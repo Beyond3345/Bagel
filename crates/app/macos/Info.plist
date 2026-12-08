@@ -4,6 +4,8 @@
 <key>CFBundleIdentifier</key><string>com.beyond3345.bagel</string>
 <key>CFBundleName</key><string>Bagel</string>
 <key>CFBundleExecutable</key><string>bagel</string>
+<key>CFBundleIconFile</key><string>bagel</string>
+<key>LSMinimumSystemVersion</key><string>13.5</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>

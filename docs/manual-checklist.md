@@ -57,3 +57,13 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Turn encryption on, quit, copy bagel.db elsewhere and open it with sqlite3: it must not read.
 - [ ] Lock screen: with the lock on, Bagel opens on "Bagel is locked" with nothing behind it; the right password opens Today, a wrong one says "That password didn't work…"; "Forgot it? Use the recovery key" unlocks with the recovery key. (Computer use cannot type into password fields.)
 - [ ] With an idle time set, leave Bagel untouched that long: it locks; unlocking returns to the same screen.
+
+## Phase 5 (ship)
+- [ ] Review the placeholder logo (`assets/logo/bagel.svg`); after changing it, `sh assets/logo/make-icons.sh` and commit the icon files.
+- [ ] Developer ID: `security find-identity -v -p codesigning`, then `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
+- [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …` (app-specific password), then run package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes; the DMG opens on a second Mac without a Gatekeeper warning.
+- [ ] Windows: install Rust and Inno Setup 6, `cargo xtask package-win`; install `dist\Bagel-<v>-setup.exe` without admin rights, open Bagel from Start, uninstall from Settings > Apps.
+- [ ] Windows signing: with a code-signing certificate in the store, `set BAGEL_WIN_SIGN_SHA1=<thumbprint>` before package-win; `signtool verify /pa dist\Bagel-<v>-setup.exe` passes.
+- [ ] Linux (x86_64, Debian or Ubuntu with `dpkg-deb`): `cargo xtask package-linux`; `sudo apt install ./dist/bagel_<v>_amd64.deb` installs, Bagel opens from the app menu with its icon; `ldd /usr/bin/bagel` shows nothing missing (else add it to Depends). The .tar.gz runs on a second distro.
+- [ ] Release key (once, your decision): `cargo xtask update-key new` prints the seed once and writes `assets/update-key.pub`. Put the seed in the Keychain and in the `BAGEL_UPDATE_KEY` Actions secret (`gh secret set BAGEL_UPDATE_KEY -R Beyond3345/Bagel`), commit the .pub, never the seed.
+- [ ] Release: `cargo xtask make-manifest --version <v> --out dist/latest.json --mac … --win … --linux …`, then `BAGEL_UPDATE_KEY=… cargo xtask sign-manifest dist/latest.json`; upload the assets, latest.json and latest.json.sig to the `v<v>` release.
