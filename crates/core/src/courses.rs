@@ -189,7 +189,7 @@ pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
 }
 
 /// Maps a UNIQUE failure to the plain message; other errors pass through.
-fn unique(e: rusqlite::Error, message: &str) -> Error {
+pub(crate) fn unique(e: rusqlite::Error, message: &str) -> Error {
     if let rusqlite::Error::SqliteFailure(f, _) = &e
         && f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
     {

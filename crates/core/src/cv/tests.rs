@@ -1,0 +1,338 @@
+use super::*;
+use crate::courses::{self, AssessmentInput, CourseInput};
+use crate::{db, search};
+
+fn temp(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("bagel-cv-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn record(title: &str, starts: &str, ends: Option<&str>) -> EntryInput {
+    EntryInput {
+        title: title.into(),
+        starts: Some(starts.into()),
+        ends: ends.map(Into::into),
+        ..EntryInput::default()
+    }
+}
+
+#[test]
+fn profile_and_contacts() {
+    let c = db::open_in_memory().unwrap();
+    assert_eq!(profile(&c).unwrap(), None);
+    assert!(set_photo(&c, None).is_err(), "photo before a name");
+    assert!(set_profile(&c, &Profile::default()).is_err());
+    set_profile(
+        &c,
+        &Profile {
+            name: " Chan Tai Man ".into(),
+            name_alt: Some("陳大文".into()),
+            headline: Some("Civil Engineering".into()),
+            summary: Some("  ".into()),
+            has_photo: true, // ignored: only set_photo changes it
+        },
+    )
+    .unwrap();
+    let p = profile(&c).unwrap().unwrap();
+    assert_eq!(
+        (
+            p.name.as_str(),
+            p.name_alt.as_deref(),
+            p.summary.as_deref(),
+            p.has_photo
+        ),
+        ("Chan Tai Man", Some("陳大文"), None, false)
+    );
+
+    let dir = temp("photo");
+    let jpg = dir.join("me.jpg");
+    std::fs::write(&jpg, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2]).unwrap();
+    let txt = dir.join("me.txt");
+    std::fs::write(&txt, "not a photo").unwrap();
+    assert!(set_photo(&c, Some(&txt)).is_err());
+    set_photo(&c, Some(&jpg)).unwrap();
+    assert!(profile(&c).unwrap().unwrap().has_photo);
+    assert_eq!(photo(&c).unwrap().unwrap().len(), 6);
+    set_profile(&c, &p).unwrap();
+    assert!(
+        profile(&c).unwrap().unwrap().has_photo,
+        "saving text keeps the photo"
+    );
+
+    let mail = add_contact(&c, "email", "taiman@example.com", None).unwrap();
+    let phone = add_contact(&c, "phone", "+852 5555 0000", None).unwrap();
+    let web = add_contact(
+        &c,
+        "link",
+        "github.com/taiman",
+        Some("https://github.com/taiman"),
+    )
+    .unwrap();
+    assert!(add_contact(&c, "fax", "123", None).is_err());
+    assert!(add_contact(&c, "email", " ", None).is_err());
+    reorder_contacts(&c, &[web, mail, phone]).unwrap();
+    let list = contacts(&c).unwrap();
+    assert_eq!(
+        list.iter().map(Contact::href).collect::<Vec<_>>(),
+        [
+            "https://github.com/taiman",
+            "mailto:taiman@example.com",
+            "tel:+85255550000"
+        ]
+    );
+    remove_contact(&c, phone).unwrap();
+    assert!(remove_contact(&c, phone).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sections_skills_and_languages() {
+    let c = db::open_in_memory().unwrap();
+    let exp = add_section(&c, "Experience", "entries", false).unwrap();
+    let langs = add_section(&c, "Languages", "skills", true).unwrap();
+    let tech = add_section(&c, "Technical skills", "skills", true).unwrap();
+    assert!(
+        add_section(&c, "Experience", "entries", false).is_err(),
+        "same title"
+    );
+    assert!(add_section(&c, "Hobbies", "list", false).is_err());
+    reorder_sections(&c, &[exp, tech, langs]).unwrap();
+    let titles: Vec<String> = sections(&c).unwrap().into_iter().map(|s| s.title).collect();
+    assert_eq!(titles[..3], ["Experience", "Technical skills", "Languages"]);
+
+    // Skills: a rating out of ten, or a note for a language.
+    assert!(
+        add_skill(&c, exp, "AutoCAD", Some(8), None).is_err(),
+        "not a skills section"
+    );
+    assert!(add_skill(&c, tech, "AutoCAD", Some(11), None).is_err());
+    let cad = add_skill(&c, tech, "AutoCAD", Some(8), None).unwrap();
+    let py = add_skill(&c, tech, "Python", Some(7), None).unwrap();
+    add_skill(&c, langs, "Cantonese", None, Some("Mother tongue")).unwrap();
+    reorder_skills(&c, &[py, cad]).unwrap();
+    assert_eq!(skills(&c, tech).unwrap()[0].name, "Python");
+    update_skill(&c, cad, "AutoCAD Civil 3D", Some(9), None).unwrap();
+    assert_eq!(skills(&c, tech).unwrap()[1].rating, Some(9));
+    assert_eq!(
+        skills(&c, langs).unwrap()[0].note.as_deref(),
+        Some("Mother tongue")
+    );
+
+    assert!(remove_section(&c, tech).is_err(), "still holds skills");
+    remove_skill(&c, cad).unwrap();
+    remove_skill(&c, py).unwrap();
+    remove_section(&c, tech).unwrap();
+    update_section(&c, exp, "Work experience", false).unwrap();
+    assert!(update_section(&c, exp, "Languages", false).is_err());
+}
+
+#[test]
+fn records_with_earlier_roles_and_links() {
+    let c = db::open_in_memory().unwrap();
+    let exp = add_section(&c, "Experience", "entries", false).unwrap();
+    let tech = add_section(&c, "Technical skills", "skills", true).unwrap();
+
+    // Dates are checked.
+    assert!(add_entry(&c, exp, &record("Tutor", "2025-13", None)).is_err());
+    assert!(add_entry(&c, exp, &record("Tutor", "2025-9", None)).is_err());
+    assert!(add_entry(&c, exp, &record("Tutor", "2025-09", Some("2025-08"))).is_err());
+    assert!(
+        add_entry(
+            &c,
+            exp,
+            &EntryInput {
+                title: "Tutor".into(),
+                ends: Some("present".into()),
+                ..EntryInput::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        add_entry(&c, tech, &record("Tutor", "2025-09", None)).is_err(),
+        "records go in a records section"
+    );
+
+    let president = add_entry(
+        &c,
+        exp,
+        &EntryInput {
+            title: "President".into(),
+            place: Some("Civil Engineering Society, Hong Kong SAR".into()),
+            starts: Some("2026-09".into()),
+            ends: Some("Present".into()),
+            bullets: vec![
+                "Ran the annual bridge-building competition for 14 teams.".into(),
+                "  ".into(),
+                "Arranged two site visits.".into(),
+            ],
+            ..EntryInput::default()
+        },
+    )
+    .unwrap();
+    let intern = add_entry(
+        &c,
+        exp,
+        &record("Site engineering intern", "2026-06", Some("2026-08")),
+    )
+    .unwrap();
+    let officer = add_role(
+        &c,
+        president,
+        &record("Events officer", "2025-09", Some("2026-08")),
+    )
+    .unwrap();
+    assert!(
+        add_role(&c, officer, &record("Member", "2024-09", None)).is_err(),
+        "one level only"
+    );
+
+    let e = entry(&c, president).unwrap();
+    assert!(e.present());
+    assert_eq!(e.bullets.len(), 2);
+    assert_eq!(
+        entries(&c, exp)
+            .unwrap()
+            .iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>(),
+        [president, intern],
+        "newest first, roles not listed"
+    );
+    let r = roles(&c, president).unwrap();
+    assert_eq!((r.len(), r[0].section_id), (1, exp));
+
+    assert_eq!(
+        search::search(&c, "bridge-building").unwrap()[0].row_id,
+        president
+    );
+    update_entry(&c, president, &record("Chair", "2026-09", Some("present"))).unwrap();
+    assert_eq!(search::search(&c, "bridge-building").unwrap().len(), 0);
+
+    remove_entry(&c, president).unwrap();
+    assert!(
+        entry(&c, officer).is_err(),
+        "earlier roles go with the record"
+    );
+}
+
+#[test]
+fn a_project_shows_links_where_the_dates_would_be() {
+    let c = db::open_in_memory().unwrap();
+    let exp = add_section(&c, "Projects", "entries", false).unwrap();
+    let project = add_entry(
+        &c,
+        exp,
+        &EntryInput {
+            title: "Truss solver".into(),
+            links: vec![
+                EntryLink {
+                    label: "Source code".into(),
+                    url: "https://example.com/truss".into(),
+                },
+                EntryLink {
+                    label: String::new(),
+                    url: "https://example.com/demo".into(),
+                },
+            ],
+            ..EntryInput::default()
+        },
+    )
+    .unwrap();
+    let links = entry(&c, project).unwrap().links;
+    assert_eq!(
+        links[0],
+        EntryLink {
+            label: "Source code".into(),
+            url: "https://example.com/truss".into()
+        }
+    );
+    assert_eq!(links[1].url, "https://example.com/demo");
+    assert!(
+        update_entry(
+            &c,
+            project,
+            &EntryInput {
+                title: "Truss solver".into(),
+                links: vec![EntryLink {
+                    label: "x".into(),
+                    url: "not a url".into()
+                }],
+                ..EntryInput::default()
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn files_kept_inside_the_database() {
+    let c = db::open_in_memory().unwrap();
+    let exp = add_section(&c, "Awards", "entries", false).unwrap();
+    let award = add_entry(&c, exp, &record("Dean's list", "2026-06", None)).unwrap();
+    let dir = temp("files");
+    let file = dir.join("Certificate.pdf");
+    std::fs::write(&file, b"%PDF-1.7 sample").unwrap();
+
+    let id = attach_file(&c, FileOwner::Entry(award), &file).unwrap();
+    assert!(attach_file(&c, FileOwner::Entry(999), &file).is_err());
+    assert!(attach_file(&c, FileOwner::Entry(award), &dir.join("gone.pdf")).is_err());
+    std::fs::remove_file(&file).unwrap(); // the copy inside Bagel survives
+    let list = attachments(&c, FileOwner::Entry(award)).unwrap();
+    assert_eq!(
+        (list[0].name.as_str(), list[0].size),
+        ("Certificate.pdf", 15)
+    );
+    let out = write_attachment(&c, id, &dir.join("open")).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 sample");
+
+    remove_entry(&c, award).unwrap();
+    assert_eq!(attachments(&c, FileOwner::Entry(award)).unwrap().len(), 0);
+    assert!(remove_attachment(&c, id).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_a_graded_assessment_as_a_record() {
+    let c = db::open_in_memory().unwrap();
+    let term = courses::add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
+    let course = courses::add_course(
+        &c,
+        term,
+        &CourseInput {
+            code: "CIVL2101".into(),
+            name: "Structures".into(),
+            credits: 3,
+            ..CourseInput::default()
+        },
+    )
+    .unwrap();
+    let report = courses::add_assessment(
+        &c,
+        course,
+        &AssessmentInput {
+            kind: "assignment".into(),
+            title: "Truss analysis report".into(),
+            weight: 30,
+            due: "2026-12-11".into(),
+            max_score: None,
+        },
+    )
+    .unwrap();
+    let projects = add_section(&c, "Projects", "entries", false).unwrap();
+    assert!(
+        save_assessment(&c, report, projects).is_err(),
+        "not graded yet"
+    );
+    courses::set_score(&c, report, Some(82.0)).unwrap();
+    courses::set_status(&c, report, "graded").unwrap();
+    let id = save_assessment(&c, report, projects).unwrap();
+    let e = entry(&c, id).unwrap();
+    assert_eq!(e.title, "Truss analysis report");
+    assert_eq!(e.place.as_deref(), Some("CIVL2101 Structures"));
+    assert_eq!((e.starts.as_deref(), e.ends), (Some("2026-12"), None));
+    assert_eq!(e.assessment_id, Some(report));
+    assert!(save_assessment(&c, report, projects).is_err(), "saved once");
+}

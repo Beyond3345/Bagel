@@ -3,6 +3,7 @@
 pub mod bibtex;
 pub mod calendar;
 pub mod courses;
+pub mod cv;
 pub mod dates;
 pub mod db;
 pub mod grades;

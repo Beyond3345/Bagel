@@ -73,7 +73,7 @@ pub struct Use {
     pub in_bib: bool,
 }
 
-fn opt(s: Option<&str>) -> Option<String> {
+pub(crate) fn opt(s: Option<&str>) -> Option<String> {
     s.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
