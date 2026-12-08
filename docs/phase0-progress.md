@@ -6,7 +6,7 @@ Read this first after a context restart; do not re-read the full plan or Spectru
 - Scope: Phase 0 spikes only. Commit per working step, no push.
 
 ## Done
-- Step 6: docs/windows-checklist.md and docs/phase0-report.md written. PHASE 0 DONE. Waiting for the owner.
+- Step 6: docs/manual-checklist.md and docs/phase0-report.md written. PHASE 0 DONE. Waiting for the owner.
 - Step 5: 109 course icons in 11 groups -> assets/icons/course/*.svg + index.json (no fills).
 - Step 4: app window on Spectrum pins (538 crates, one gpui-pre). Seen on macOS 22:25: dark system theme, title bar = Home / Today / centred palette field / sidebar toggle, matches render 1 layout; Home click did not move the window; Spectrum link read 35 projects and opened one (launch path, Spectrum not running). CJK text set into field via accessibility (NOT an IME composition test). Touch ID button and socket handover not clicked (needs owner). Bundle for testing: target/debug/Bagel.app (built by hand: copy binary, Info.plist, codesign -s -).
 - Step 3: core rules + SQLCipher spike + Spectrum link module, 12 tests green (commit "Add core rules").

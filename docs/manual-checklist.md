@@ -1,4 +1,4 @@
-# Phase 0 checks for the owner
+# Manual checks for the owner
 
 None of these has been run. Tick each one and note what you saw.
 

@@ -1,6 +1,6 @@
 # Phase 0 report
 
-Done on macOS (Apple Silicon), 8 December 2026. Nothing was checked on Windows or Linux; those checks are in `docs/windows-checklist.md`.
+Done on macOS (Apple Silicon), 8 December 2026. Nothing was checked on Windows or Linux; those checks are in `docs/manual-checklist.md`.
 
 ## What works
 
