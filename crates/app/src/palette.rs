@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use bagel_core::{courses, links, search};
+use bagel_core::{courses, library, links, search};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -70,6 +70,8 @@ impl Palette {
         let commands = [
             ("home", "Go to Today", Act::Go(Route::Today)),
             ("courses", "Go to Courses", Act::Go(Route::Courses)),
+            ("library", "Go to Library", Act::Go(Route::Library(None))),
+            ("chd", "Go to References", Act::Go(Route::References)),
             ("plus", "Add assessment", Act::Go(Route::Courses)),
             ("plus", "Add course", Act::Go(Route::Courses)),
             ("panel", "Show or hide the sidebar", Act::ToggleSidebar),
@@ -98,6 +100,12 @@ impl Palette {
                         area: format!("Assessment · {code}"),
                         act: Act::Go(Route::Assessment(a.id)),
                     }
+                }),
+                "library" => library::item(&conn, hit.row_id).ok().map(|i| Item {
+                    icon: crate::assets::ui_icon("library"),
+                    title: i.title,
+                    area: format!("Library · {}", i.kind.replace('_', " ")),
+                    act: Act::Go(Route::Library(Some(i.id))),
                 }),
                 "link" => links::link(&conn, hit.row_id).ok().map(|l| {
                     let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();

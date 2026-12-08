@@ -43,9 +43,10 @@ pub struct CoursePage {
     trial: Option<i64>,
     trial_input: Entity<InputState>,
     picker: Option<Entity<Picker>>,
-    /// 0 Assessments, 1 Notes and folders.
+    /// 0 Assessments, 1 Notes and folders, 2 Library.
     tab: usize,
     links: Vec<Link>,
+    material: Vec<bagel_core::library::Item>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     problem: Option<Problem>,
     original: bool,
@@ -104,6 +105,7 @@ impl CoursePage {
             picker: None,
             tab: 0,
             links: Vec::new(),
+            material: Vec::new(),
             sheet: None,
             problem: None,
             original: false,
@@ -124,6 +126,11 @@ impl CoursePage {
             self.list = courses::assessments(&conn, id)?;
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
+            self.material = bagel_core::library::by_course(&conn)?
+                .into_iter()
+                .find(|g| g.course_id == Some(id))
+                .map(|g| g.items)
+                .unwrap_or_default();
             Ok(())
         })();
         if let Err(e) = r {
@@ -212,6 +219,45 @@ impl CoursePage {
             }
             None => self.standing.as_ref().map(|s| (Standing { ..*s }, false)),
         }
+    }
+
+    /// Library items used in this course or its assessments; a click opens the item in the Library.
+    fn material_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let mut p = ui::panel(t);
+        if self.material.is_empty() {
+            return p.child(ui::row(t, true).child(ui::muted(
+                "Nothing from the Library is used here yet. Add a reference on an assessment, or link an item to this course in the Library.",
+                t,
+            )));
+        }
+        let n = self.material.len();
+        for (i, it) in self.material.iter().enumerate() {
+            let id = it.id;
+            let detail = [
+                it.creators.clone(),
+                it.year.map(|y| y.to_string()),
+                Some(super::library::kind_name(&it.kind)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            p = p.child(
+                div()
+                    .id(("material", i))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.subtle))
+                    .child(
+                        ui::row(t, i + 1 == n)
+                            .child(ui::icon(super::library::kind_icon(&it.kind), 15., t.faint))
+                            .child(ui::title_detail(it.title.clone(), detail, t)),
+                    )
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Library(Some(id))))),
+                    ),
+            );
+        }
+        p
     }
 
     fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
@@ -391,6 +437,7 @@ impl Render for CoursePage {
                 m.child(self.table(narrow, &t, cx))
                     .child(self.add_row(&t, cx))
             })
+            .when(self.tab == 2, |m| m.child(self.material_panel(&t, cx)))
             .when(self.tab == 1, |m| {
                 m.child(files::card(
                     &self.links,
