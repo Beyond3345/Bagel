@@ -242,33 +242,7 @@ pub fn link_row(
                 refresh,
             ));
     }
-    // tags sit beside the name so the detail line keeps the row's full width
-    let title = div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .min_w_0()
-        .child(
-            div()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .truncate()
-                .min_w_0()
-                .child(link_name(l)),
-        )
-        .children(l.tags.iter().take(3).map(|tag| {
-            ui::tag(tag.clone(), None, t)
-                .max_w(px(90.))
-                .text_size(px(11.))
-        }));
-    row = row.child(
-        div()
-            .flex_grow(1.)
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(title)
-            .child(ui::muted(detail(l), t).truncate()),
-    );
+    row = row.child(name_and_detail(l, t));
     let open: gpui_kit::AnyElement = if spectrumish {
         let p = path.clone();
         ui::button(("open", id), None, "Open in Spectrum", t)
@@ -307,6 +281,34 @@ pub fn link_row(
             t,
             refresh,
         ))
+}
+
+/// The name with its tag chips beside it, so the detail line keeps the row's full width.
+fn name_and_detail(l: &Link, t: &BagelTheme) -> Div {
+    let title = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .min_w_0()
+        .child(
+            div()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .truncate()
+                .min_w_0()
+                .child(link_name(l)),
+        )
+        .children(l.tags.iter().take(3).map(|tag| {
+            ui::tag(tag.clone(), None, t)
+                .max_w(px(90.))
+                .text_size(px(11.))
+        }));
+    div()
+        .flex_grow(1.)
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(title)
+        .child(ui::muted(detail(l), t).truncate())
 }
 
 /// Unlinks (never deletes anything on disk). A course link shown on an assessment is removed on the course.
