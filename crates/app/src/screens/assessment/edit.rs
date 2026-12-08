@@ -2,6 +2,7 @@
 
 use bagel_core::Error;
 use bagel_core::courses::{self, AssessmentInput};
+use bagel_core::cv;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, ParentElement as _, StatefulInteractiveElement as _,
@@ -9,11 +10,45 @@ use gpui_kit::{
 };
 
 use super::{AssessmentPage, trim};
-use crate::shell::db;
+use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
 impl AssessmentPage {
+    /// "Save as CV record": into a section of records whose title mentions projects, else the
+    /// first section of records, else a new "Projects" section; then shows the record.
+    pub(super) fn save_to_cv(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.a.as_ref().map(|a| a.id) else {
+            return;
+        };
+        let conn = db(cx);
+        let r = (|| {
+            let sections: Vec<_> = cv::sections(&conn)?
+                .into_iter()
+                .filter(|s| s.kind == "entries")
+                .collect();
+            let section = match sections
+                .iter()
+                .find(|s| s.title.to_lowercase().contains("project"))
+                .or(sections.first())
+            {
+                Some(s) => s.id,
+                None => cv::add_section(&conn, "Projects", "entries", false)?,
+            };
+            cv::save_assessment(&conn, id, section)
+        })();
+        match r {
+            Ok(entry) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Cv(CvAt::Record(entry))));
+            }
+            Err(e) => {
+                self.problem = Some(e.into());
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = self.a.clone() else { return };
         if self.edit.take().is_some() {
