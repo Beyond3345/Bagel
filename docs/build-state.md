@@ -12,12 +12,11 @@ Phase 2 · Working files and Library
 - Visual checks: /private/tmp/claude-501/s/017059481194/scratchpad/run.sh [BAGEL_OPEN] relaunches Bagel.app on scratch sample data (BAGEL_DATA_DIR). BAGEL_OPEN = courses | course:N | assessment:N | palette; 2nd arg = size, e.g. 860x520. wtbuild.sh builds the app against HEAD's core while an agent edits core.
 
 ## Current step
-2.1 core: links (relative to a base folder), folder freshness, library items + uses, BibTeX read/append/match, settings table.
+2.2 done except the launch check (computer use was held by another session; retry). Linking takes any folder or file, several at once, with nicknames and tags (owner asked 9 Dec; migration 004).
 
 ## Next steps (Phase 2)
-2.2 app: link sheet (render 10), Working files card, Continue working on Today, Course tabs
-2.3 app: Library screen + References view (renders 5, 6), references card on Assessment
-2.4 palette: add library/link results + "Open in Spectrum" commands (palette itself done, 92c49eb)
+2.2b launch check: assessment:4 has 5 seeded links in scratch data (python folder, .step, .xlsx, .docx, a missing pdf); course tab; Today Continue working; palette "solver"
+2.3 Library agent (worktree libwt, branch library-screens) is doing Library + References card: merge its branch, then Course "Library · N" tab
 2.5 phase check, build-log
 
 ## Last commit
