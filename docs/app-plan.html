@@ -641,7 +641,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <tr><td><code>docx-rs</code>, <code>pdf-extract</code></td><td><span class="pill change">Change</span></td><td><code>zip</code> + <code>quick-xml</code> reads .docx text for the CV importer in a few dozen lines. PDF import is new scope; leave it out.</td></tr>
     <tr><td><code>chrono</code> fixes the 2026-99-99 bug</td><td><span class="pill keep">Keep</span></td><td>Tested: <code>standardiseDueDate('2026-99-99')</code> is accepted today because it only checks the length. Spectrum already uses <code>chrono</code>.</td></tr>
     <tr><td>Cloud backup to S3 or WebDAV</td><td><span class="pill skip">Skip</span></td><td>"Back up to folder" writing one file is enough. Point it at OneDrive or iCloud Drive.</td></tr>
-    <tr><td><code>cargo-bundle</code>, <code>cargo-wix</code></td><td><span class="pill change">Change</span></td><td>Reuse Spectrum's own packaging tool (<code>spectrum-xtask</code>): it already builds the macOS disk image with code signing, the Windows setup program, Linux packages and an updater manifest. I did not find a notarisation step in it, so that part is still open for both apps.</td></tr>
+    <tr><td><code>cargo-bundle</code>, <code>cargo-wix</code></td><td><span class="pill change">Change</span></td><td>Bagel's own packaging, separate from Spectrum's (owner decision, 9 December 2026): a small <code>xtask</code> crate in Bagel's workspace that builds the macOS disk image with code signing, the Windows setup program and Linux packages. Spectrum's <code>spectrum-xtask</code> is the reference to read, not a dependency or a tool Bagel calls. It has no notarisation step, so Bagel adds its own.</td></tr>
     <tr><td>Teammates' work</td><td><span class="pill miss">Missing</span></td><td>Five other people wrote most of the Python modules. A Rust rewrite reuses their keyword lists and scoring rules. Ask them, credit them, and choose a licence before publishing.</td></tr>
     <tr><td>Existing data</td><td><span class="pill miss">Missing</span></td><td>A one-time importer for <code>data/*.json</code>. Timestamps need fixing on the way in: they are stored as <code>2026_12_05_T22:05</code>.</td></tr>
     </tbody>
@@ -1337,7 +1337,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>Back up to folder and restore from backup.</li></ul>
       <div class="exit"><b>Done when</b> a backup restores on a second machine, once plain and once encrypted.</div></div></div>
     <div class="phase"><div><h3>5 · Ship</h3><div class="when">1 to 2 weeks</div></div><div>
-      <ul><li>Final logo and icon. Installers and updater through Spectrum's packaging tool. Signing and notarisation.</li>
+      <ul><li>Final logo and icon. Installers and updater through Bagel's own packaging crate. Signing and notarisation.</li>
       <li>Hand it to a few classmates and watch them use it.</li></ul>
       <div class="exit"><b>Done when</b> someone who isn't you installs it without help.</div></div></div>
     <div class="phase"><div><h3>Later</h3><div class="when">only if asked for</div></div><div>
