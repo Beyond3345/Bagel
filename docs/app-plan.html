@@ -7,7 +7,7 @@
 <meta name="claude:search" content="A plan for Bagel, a native Rust and GPUI desktop app rewritten from uniToolkit, a Python command-line student toolkit made as university coursework. The app tracks courses, assignments, quizzes and exams by year and term, links each one to its Spectrum LaTeX or Typst project folder, keeps a library of academic reference material, and records a CV with reference letters and job or scholarship applications that Spectrum typesets from a template. The page covers the framework choice, a comparison with student planners, the database evaluation, the optional app lock and encryption, mock-up renders of every screen, about 110 course line icons, and a phased roadmap. Also findable as an app roadmap, UI mockups, course icon set or student planner design.">
 <style>
 /* Layout idea: one reading column for the argument, full-width stages for the app renders and the icon sheets.
-   Radii and spacing in the renders are Spectrum's tokens, so the two apps read as siblings. The colours are Bagel's own Wenyuan palette. */
+   Radii and spacing in the renders match Spectrum's values, so the two apps read as siblings. The colours are Bagel's own Wenyuan palette. */
 :root{
   color-scheme:light;
   --bg:light-dark(#f4f5f7,#131316); --surface:light-dark(#ffffff,#1d1d21); --ink:light-dark(#17171b,#f2f2f7);
@@ -30,7 +30,7 @@
 :root[data-theme="dark"]{color-scheme:dark}
 [data-mock="light"]{color-scheme:light}
 [data-mock="dark"]{color-scheme:dark}
-/* Bagel's own palette, drawn from the Belvedere of Literary Profundity (文淵閣). Slot names match Spectrum's,
+/* Bagel's own palette, drawn from the Belvedere of Literary Profundity (文淵閣). The twelve slot names are Bagel's own,
    so a course stores "teal" and keeps its colour whichever palette is shown. --wt-* are the pastel fills. */
 :root{--wt-red:light-dark(#fee7e4,#422825);--wt-orange:light-dark(#fee8d8,#3e2c1f);--wt-amber:light-dark(#f8ebd5,#3a2e19);--wt-olive:light-dark(#ebefdd,#2f331f);--wt-green:light-dark(#e1f3df,#253523);--wt-emerald:light-dark(#def3e8,#1f362c);--wt-teal:light-dark(#dcf2f1,#1d3534);--wt-cyan:light-dark(#dcf1f8,#1e343b);--wt-blue:light-dark(#e3eefe,#243144);--wt-purple:light-dark(#f0e9ff,#332c41);--wt-magenta:light-dark(#fbe6f1,#3d2934);--wt-grey:light-dark(#eaedf1,#2e3134);}
 [data-palette="wenyuan"]{--h-red:light-dark(#ac4a42,#d78076);--h-orange:light-dark(#955a29,#c68d62);--h-amber:light-dark(#876416,#b9944d);--h-olive:light-dark(#656f37,#93a05f);--h-green:light-dark(#44763e,#72a76d);--h-emerald:light-dark(#35765b,#5faa89);--h-teal:light-dark(#267573,#55a7a3);--h-cyan:light-dark(#2c7185,#5ba4ba);--h-blue:light-dark(#406aa9,#739bd7);--h-purple:light-dark(#755d9d,#a58dd0);--h-magenta:light-dark(#8f5777,#c485a8);--h-grey:light-dark(#616a73,#929ba5);--m-bg:light-dark(#f6f5f1,#14161a);--m-panel:light-dark(#fffefb,#1c1f24);--m-subtle:light-dark(#f1efe9,#252930);--m-text:light-dark(#16181c,#eef0f2);--m-mute:light-dark(#50545b,#a3a8b0);--m-faint:light-dark(#6b6f77,#868b94)}
@@ -278,7 +278,7 @@ table.t .nw{white-space:nowrap}
     <p>Last time I said the official <code>gpui</code> crate is frozen at 0.2.2 and that you would need git pins. The first half is still true. The second half was wrong for your situation: Spectrum's <code>Cargo.toml</code> pins <code>gpui-kit = "=0.11.0"</code>, which brings <code>gpui-pre</code> (weekly snapshots of Zed's GPUI, published to crates.io by the gpui-kit maintainer) together with gpui-component. The path already exists and you are on it.</p>
     <p>Reasons to stay:</p>
     <ul class="plain">
-      <li><b>You already own the hard parts.</b> <code>spectrum-theme</code> (tokens, palette) and <code>spectrum-ui</code> (buttons, controls, rows, sheets, menus, palette, 106 line icons) can be shared by both apps. A different framework throws all of that away.</li>
+      <li><b>You already know the toolkit.</b> Spectrum runs on the same GPUI pins, component kit (<code>gpui-kit</code>) and coding standard, so Bagel starts from what is already proven. Bagel does not depend on Spectrum's crates: Phase 0 found that <code>spectrum-ui</code> brings Spectrum's networking and updater code with it, and that <code>spectrum-theme</code> holds Spectrum's colours only. A different framework throws that experience away.</li>
       <li><b>Every component this app needs exists in gpui-kit:</b> data table, input, date picker, dialog, sidebar, tabs, resizable panels, virtual list, command palette, form, theme.</li>
       <li><b>The alternatives that are more stable are the ones you ruled out or that lack parts.</b> See the table.</li>
     </ul>
@@ -633,7 +633,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <thead><tr><th style="width:24%">Claim</th><th>Verdict</th><th>Why</th></tr></thead>
     <tbody>
     <tr><td>"Keep the same architecture, replace JSON and the CLI"</td><td><span class="pill change">Change</span></td><td>This is a rewrite of about 2,700 lines of Python plus features that exist only in the project plan: grades, GPA, priority ranking and any "update" command are not in the code today. Budget for them as new work.</td></tr>
-    <tr><td>Five-crate workspace with optional CLI</td><td><span class="pill change">Change</span></td><td>Two crates: <code>core</code> (no GPUI) and <code>app</code>. Add <code>spectrum-theme</code> and <code>spectrum-ui</code> as shared dependencies instead of copying them. Skip the CLI.</td></tr>
+    <tr><td>Five-crate workspace with optional CLI</td><td><span class="pill change">Change</span></td><td>Two crates: <code>core</code> (no GPUI) and <code>app</code>, built on <code>gpui-kit</code> with Bagel's own theme. No Spectrum crate as a dependency (decided after Phase 0, 8 December 2026). Skip the CLI.</td></tr>
     <tr><td><code>tokio</code>, <code>reqwest</code>, <code>async-imap</code></td><td><span class="pill skip">Skip</span></td><td>With mail parked and citations left to Spectrum, version 1 makes no network calls at all. If lookups come back later, Spectrum already runs tokio beside GPUI and its <code>spectrum-references</code> crate already resolves DOIs.</td></tr>
     <tr><td>Table named <code>references</code></td><td><span class="pill change">Change</span></td><td>Tested: it is a reserved word and a syntax error in SQLite. The table is now <code>library_items</code>.</td></tr>
     <tr><td>Indexes for O(log N); 120 FPS at 10,000 rows</td><td><span class="pill skip">Skip</span></td><td>True and irrelevant at a few hundred rows.</td></tr>
@@ -718,7 +718,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>"Simple" still turns every colour to grey brick.</li>
     </ul></div>
     <div class="card"><h3>How it fits Spectrum</h3><ul>
-      <li>The slot names are Spectrum's twelve (red, orange, amber and so on). A course stores the slot, so a palette change never edits data.</li>
+      <li>The twelve slot names are Bagel's own: red, orange, amber, olive, green, emerald, teal, cyan, blue, purple, magenta and grey. (Spectrum's tokens have only seven hues.) A course stores the slot, so a palette change never edits data.</li>
       <li>Bagel still shares Spectrum's radii, spacing, fonts and components. Only the colour values differ.</li>
       <li>The switch above the renders shows each screen in either palette.</li>
     </ul>
@@ -728,7 +728,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
 
 <section id="renders" data-mock="light" data-chrome="pastel" data-palette="wenyuan">
   <h2>UI renders</h2>
-  <p class="col muted">Mock-ups drawn in HTML with sample data, in the Wenyuan palette. Corner radii and spacing are Spectrum's tokens. Each render is followed by the decisions it encodes.</p>
+  <p class="col muted">Mock-ups drawn in HTML with sample data, in the Wenyuan palette. Corner radii and spacing match Spectrum's. Each render is followed by the decisions it encodes.</p>
   <div class="switches">
     <div class="switch" role="group" aria-label="App theme for the renders">
       <button type="button" data-k="mock" data-v="light" aria-pressed="true">Light</button>
@@ -1301,14 +1301,14 @@ CREATE TABLE links (                     -- working files: linked, never copied
   <div class="phases">
     <div class="phase"><div><h3>0 · Decide and spike</h3><div class="when">about 1 week</div></div><div>
       <ul><li>Ask the five teammates; agree credit and a licence.</li>
-      <li>New workspace on Spectrum's exact GPUI pins, with <code>spectrum-theme</code> and <code>spectrum-ui</code> as shared dependencies. Empty window on macOS and Windows.</li>
+      <li>New workspace on Spectrum's exact GPUI pins. Empty window on macOS and Windows.</li>
       <li>Type Traditional Chinese into a text field on Windows. This is the known weak spot.</li>
       <li>Spectrum link: read its project list and open one folder from a test button, on macOS and Windows.</li>
       <li>Build with SQLCipher through CI on Windows, and convert one file from plain to encrypted and back.</li>
       <li>Show the system fingerprint prompt from a test button: Touch ID on macOS, Windows Hello on Windows.</li>
-      <li>Measure what <code>spectrum-ui</code> brings with it: it depends on <code>spectrum-core</code> and <code>spectrum-i18n</code>.</li>
-      <li>Measure the same for <code>spectrum-references</code>, which has the BibTeX parser and duplicate rule but also depends on Spectrum's AI, compile and networking crates. Too heavy means a small parser in <code>core</code> with Spectrum's parser tests ported.</li></ul>
-      <div class="exit"><b>Done when</b> every item has a yes or a written no.</div></div></div>
+      <li>Measure what <code>spectrum-ui</code> brings with it: it depends on <code>spectrum-core</code> and <code>spectrum-i18n</code>. <i>Result: about 100 extra crates, among them an HTTP stack and the updater, for three small items. <code>spectrum-theme</code> cannot take other colours. Decision: Bagel stays separate and keeps its own theme.</i></li>
+      <li>Measure the same for <code>spectrum-references</code>, which has the BibTeX parser and duplicate rule but also depends on Spectrum's AI, compile and networking crates. Too heavy means a small parser in <code>core</code> with Spectrum's parser tests ported. <i>Settled by the decision above: a small parser in <code>core</code>.</i></li></ul>
+      <div class="exit"><b>Done when</b> every item has a yes or a written no. <i>Done on macOS, 8 December 2026: <code>docs/phase0-report.md</code>. The Windows checks, Touch ID and real input-method typing are in <code>docs/windows-checklist.md</code> for the owner.</i></div></div></div>
     <div class="phase"><div><h3>1 · Core and Courses</h3><div class="when">2 to 3 weeks</div></div><div>
       <ul><li>Schema, migrations, importer for the existing <code>data/*.json</code> into one term.</li>
       <li>Years and terms: the term switcher, the Courses page, term GPA and cumulative GPA.</li>
@@ -1360,7 +1360,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <li><b>Who holds the cover letter.</b> The plan has you write the body in Spectrum, with Bagel supplying the letterhead, recipient, date and subject. The alternative is a text box in Bagel.</li>
     <li><b>Where the build lives.</b> The build prompt starts in a new, empty folder, so the coursework repository stays as your team left it.</li>
     <li><b>Audience.</b> Engineering and cyber security students first is now the plan. Decide whether the first public version is for your university only (one GPA scale built in) or any (scale set in Settings).</li>
-    <li><b>Open source or not.</b> Spectrum is MIT. Sharing its theme and UI crates is simplest if Bagel carries a compatible licence. This also settles what you ask of your teammates.</li>
+    <li><b>Open source or not.</b> Spectrum is MIT. Bagel no longer shares Spectrum's crates, so its licence is a free choice. It still settles what you ask of your teammates.</li>
     <li><b>Pay for signing?</b> Without it the app still runs, but every new user clicks past a warning. The same question is open for Spectrum.</li>
     <li><b>The name.</b> The app is now Bagel; "uniToolkit" stays the name of the coursework it came from. Check Bagel is free as an app name and a bundle identifier before the icon is designed around it.</li>
   </ul>
