@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>uniToolkit Desktop Plan</title>
-<meta name="claude:search" content="A plan for turning uniToolkit, a Python command-line student toolkit, into a native Rust and GPUI desktop app. The app tracks courses, assignments, quizzes and exams by year and term, links each one to its Spectrum LaTeX or Typst project folder, keeps a library of academic reference material, and records a CV with reference letters and job or scholarship applications that Spectrum typesets from a template. The page covers the framework choice, a comparison with student planners, the database evaluation, the optional app lock and encryption, mock-up renders of every screen, about 110 course line icons, and a phased roadmap. Also findable as an app roadmap, UI mockups, course icon set or student planner design.">
+<title>Bagel Plan</title>
+<meta name="claude:search" content="A plan for Bagel, a native Rust and GPUI desktop app rewritten from uniToolkit, a Python command-line student toolkit made as university coursework. The app tracks courses, assignments, quizzes and exams by year and term, links each one to its Spectrum LaTeX or Typst project folder, keeps a library of academic reference material, and records a CV with reference letters and job or scholarship applications that Spectrum typesets from a template. The page covers the framework choice, a comparison with student planners, the database evaluation, the optional app lock and encryption, mock-up renders of every screen, about 110 course line icons, and a phased roadmap. Also findable as an app roadmap, UI mockups, course icon set or student planner design.">
 <style>
 /* Layout idea: one reading column for the argument, full-width stages for the app renders and the icon sheets.
    Colours and radii in the renders are Spectrum's own tokens, so the two apps read as siblings. */
@@ -238,8 +238,8 @@ table.t .nw{white-space:nowrap}
 <main class="page">
 
 <section class="col">
-  <p class="small muted">uniToolkit · from coursework CLI to desktop app · revision 3 · 8 December 2026</p>
-  <h1>uniToolkit Desktop Plan</h1>
+  <p class="small muted">Bagel · rebuilt from the uniToolkit coursework CLI · revision 4 · 8 December 2026</p>
+  <h1>Bagel Plan</h1>
   <p class="lede">A native desktop app that tracks every assignment, quiz and exam by year and term, opens the Spectrum folder you are writing it in, keeps the academic references each piece of work depends on, and records your CV for Spectrum to typeset. Built in Rust on the same GPUI stack as Spectrum, storing its data in SQLite.</p>
 </section>
 
@@ -250,7 +250,7 @@ table.t .nw{white-space:nowrap}
     <div class="card"><h3><span class="pill new">New</span> Years and terms</h3><p>Every course belongs to a term, and every term to a year. The sidebar and Today show one term. The Courses page shows all of them, each with its own GPA.</p></div>
     <div class="card"><h3><span class="pill change">Changed</span> CV records your whole CV</h3><p>Modelled on the three LaTeX files you use now: letterhead, sections, stacked roles, bullet lines, rated skills, languages. Records carry attached files.</p></div>
     <div class="card"><h3><span class="pill new">New</span> Letters and applications</h3><p>Reference letters with their referees, and applications for jobs and scholarships built from your records, letters and files.</p></div>
-    <div class="card"><h3><span class="pill new">New</span> Export to Spectrum</h3><p>uniToolkit records; Spectrum typesets. An export writes one data file beside your LaTeX or Typst template and opens the folder in Spectrum: the CV, a cover letter, or both.</p></div>
+    <div class="card"><h3><span class="pill new">New</span> Export to Spectrum</h3><p>Bagel records; Spectrum typesets. An export writes one data file beside your LaTeX or Typst template and opens the folder in Spectrum: the CV, a cover letter, or both.</p></div>
     <div class="card"><h3><span class="pill keep">Kept</span> Everything else</h3><p>Rust and GPUI are confirmed. The Spectrum folder links, the Library, the course icons and the SQLite choice stand. Mail stays parked.</p></div>
   </div>
 </section>
@@ -295,7 +295,7 @@ table.t .nw{white-space:nowrap}
     <div class="box"><b>Courses and assessments</b>Assignments, quizzes, tests, exams, labs, projects and presentations, each with weight, due date, status and score, grouped by year and term. Percentage so far, mark still needed, a GPA per term and overall, and a ranked "do next" list.</div>
     <div class="box"><b>Working files</b>Links from an assessment or a course to folders and files on disk: a Spectrum project, a notes folder, a brief. The app opens them; it never edits or moves them.</div>
     <div class="box"><b>Library</b>Academic references you want to keep: books and chapters, papers, standards and codes of practice, datasheets, lecture slides, past papers, links. Each one links to the courses and assessments that use it.</div>
-    <div class="box"><b>CV</b>Your past experience with attached files, reference letters, and applications for jobs and scholarships. uniToolkit records it; Spectrum typesets it from a template.</div>
+    <div class="box"><b>CV</b>Your past experience with attached files, reference letters, and applications for jobs and scholarships. Bagel records it; Spectrum typesets it from a template.</div>
     <div class="box"><b>People</b>Lecturers and referees, saved once. A course names its lecturer; a reference letter names its referee.</div>
     <div class="box"><b>Lock and encryption</b>Both optional. A lock on opening, by password, Touch ID or Windows Hello, and encryption of the data file on top of it.</div>
   </div>
@@ -303,8 +303,8 @@ table.t .nw{white-space:nowrap}
   <div class="col" style="display:flex;flex-direction:column;gap:12px">
     <p>Checked against Spectrum 3.0.8 and its source on this machine:</p>
     <ul class="plain">
-      <li><b>Opening.</b> Spectrum accepts a path on launch and opens a folder as a project, or a file as its project at that file (<code>shell/os.rs</code>). It is single-instance, so a second launch hands the path to the running window (<code>instance.rs</code>). uniToolkit runs <code>open -b com.beyond3345.spectrum &lt;folder&gt;</code> on macOS and <code>spectrum &lt;folder&gt;</code> on Windows and Linux.</li>
-      <li><b>Finding projects.</b> Spectrum keeps its project list in <code>registry.json</code> in its data folder, with an id, path, name and tags per project. uniToolkit reads that file, never writes it, and offers the list in a picker. This machine has 35 projects in it. "Choose folder" is always available as the fallback.</li>
+      <li><b>Opening.</b> Spectrum accepts a path on launch and opens a folder as a project, or a file as its project at that file (<code>shell/os.rs</code>). It is single-instance, so a second launch hands the path to the running window (<code>instance.rs</code>). Bagel runs <code>open -b com.beyond3345.spectrum &lt;folder&gt;</code> on macOS and <code>spectrum &lt;folder&gt;</code> on Windows and Linux.</li>
+      <li><b>Finding projects.</b> Spectrum keeps its project list in <code>registry.json</code> in its data folder, with an id, path, name and tags per project. Bagel reads that file, never writes it, and offers the list in a picker. This machine has 35 projects in it. "Choose folder" is always available as the fallback.</li>
       <li><b>Staying linked.</b> The link stores the folder path and Spectrum's project id. If the folder moves and Spectrum knows the new place, the link repairs itself from the id. Otherwise the row says the folder was not found and offers to relink. Paths inside a base folder you choose, such as OneDrive, are stored relative to it, so links survive on a second computer.</li>
       <li><b>From a reference to the work.</b> A Library item lists every assessment that uses it. Each row has "Open in Spectrum", so one click on a reference brings up the assignment you are writing.</li>
     </ul>
@@ -312,20 +312,20 @@ table.t .nw{white-space:nowrap}
   </div>
   <h3>How the CV reaches Spectrum</h3>
   <div class="col" style="display:flex;flex-direction:column;gap:12px">
-    <p>Designed from the three files you use today, <code>cv.tex</code>, <code>cover_letter.tex</code> and <code>LetterCV.tex</code>, and checked against Spectrum's template folder on this machine. Those files decide what uniToolkit has to record and what an export has to write.</p>
+    <p>Designed from the three files you use today, <code>cv.tex</code>, <code>cover_letter.tex</code> and <code>LetterCV.tex</code>, and checked against Spectrum's template folder on this machine. Those files decide what Bagel has to record and what an export has to write.</p>
     <ul class="plain">
-      <li><b>Division of work.</b> uniToolkit records what you did. Spectrum owns the layout, the fonts and the PDF. uniToolkit draws no pages.</li>
+      <li><b>Division of work.</b> Bagel records what you did. Spectrum owns the layout, the fonts and the PDF. Bagel draws no pages.</li>
       <li><b>What your CV is made of.</b> A letterhead (name in two scripts, a headline, contact lines with icons), sections in a main column and a side column, entries with a title, a place, dates and bullet lines, earlier roles stacked under one place, projects that show links where the dates would be, skills rated out of ten, languages with a note, a photo. The data model below has a field for each.</li>
       <li><b>What an export writes.</b> The first export copies a style folder and writes one data file, <code>cv-data.tex</code> or <code>cv.json</code>, and your photo. Every later export rewrites the data file and nothing else, so what you change in Spectrum is never overwritten.</li>
       <li><b>The contract.</b> The data file calls a short list of macros, and the names are the ones <code>cv.tex</code> already uses: <code>\cvsection</code>, <code>\entry</code>, <code>\daterange</code>, <code>\monthyear</code>, <code>\skill</code>, <code>\cvlanguage</code>, <code>\contact</code>. Two small changes: <code>\contact</code> takes a kind (email, phone, link) so each style picks its own icon, and <code>\role</code> is new, for an earlier role. The content arrives as <code>\cvmain</code> and <code>\cvside</code>, and the template decides where those two go.</li>
-      <li><b>Styles.</b> A style is a folder: a main file that reads the data file, plus its figures. Your layout becomes a style once, by replacing the typed-in body of <code>cv.tex</code> with <code>\input{cv-data}</code> and saving the folder as a Spectrum template in the "cv" category. uniToolkit reads Spectrum's template list, never writes it, and adds one plain built-in style. The ReCeiVe artwork and the icon font stay in your template; they are not shipped inside uniToolkit.</li>
+      <li><b>Styles.</b> A style is a folder: a main file that reads the data file, plus its figures. Your layout becomes a style once, by replacing the typed-in body of <code>cv.tex</code> with <code>\input{cv-data}</code> and saving the folder as a Spectrum template in the "cv" category. Bagel reads Spectrum's template list, never writes it, and adds one plain built-in style. The ReCeiVe artwork and the icon font stay in your template; they are not shipped inside Bagel.</li>
       <li><b>Cover letters.</b> An application supplies the letterhead, the recipient, the date and the subject line. The body is a file you write in Spectrum, created once and never overwritten. "Letter and CV" gives the two-page PDF that <code>LetterCV.tex</code> makes today.</li>
       <li><b>Text safety.</b> The LaTeX special characters are escaped on export, with a test. Typst reads JSON, which needs none.</li>
       <li><b>Chinese text.</b> Your template already requires XeLaTeX or Tectonic and names a Chinese font, so it works as it is. The built-in Typst style relies on Typst's font fallback.</li>
-      <li><b>The test.</b> The CV phase is finished when your current CV, typed into uniToolkit and exported, gives the same page as <code>cv.tex</code> does now.</li>
+      <li><b>The test.</b> The CV phase is finished when your current CV, typed into Bagel and exported, gives the same page as <code>cv.tex</code> does now.</li>
     </ul>
   </div>
-<pre><code>% cv-data.tex: written by uniToolkit on every export. Edit the template, not this file.
+<pre><code>% cv-data.tex: written by Bagel on every export. Edit the template, not this file.
 \newcommand{\cvname}{Chan Tai Man}
 \newcommand{\cvnamealt}{陳大文}
 \newcommand{\cvheadline}{Civil Engineering}
@@ -358,7 +358,7 @@ table.t .nw{white-space:nowrap}
     <ul class="plain">
       <li><b>Two switches, one rule.</b> Turning encryption on turns the lock on. The lock cannot be turned off while encryption is on. The lock on its own is allowed.</li>
       <li><b>Password first.</b> Turning the lock on sets a password. Touch ID or Windows Hello is a shortcut on top of it, and the password is what you fall back to when the sensor fails or the computer has none. Linux uses the password.</li>
-      <li><b>The fingerprint check is the system's.</b> uniToolkit asks macOS or Windows to verify you and gets back yes or no. It never sees a fingerprint. The <code>robius-authentication</code> crate (0.3.1) wraps both systems; its Linux support is incomplete.</li>
+      <li><b>The fingerprint check is the system's.</b> Bagel asks macOS or Windows to verify you and gets back yes or no. It never sees a fingerprint. The <code>robius-authentication</code> crate (0.3.1) wraps both systems; its Linux support is incomplete.</li>
       <li><b>One key, three ways to reach it.</b> A random 32-byte key is made when the lock is first turned on. Your password unwraps it (Argon2id). With the fingerprint shortcut on, a copy is kept in the system keychain. The recovery key is the third way. With encryption on, that same key encrypts the database, so changing your password never re-encrypts the data.</li>
       <li><b>Switching encryption.</b> On or off, the app copies the database into a new file with SQLCipher's export function, checks the copy, then swaps the two. The same build opens both kinds.</li>
       <li><b>A forgotten password.</b> With the lock alone, deleting the lock's small settings file removes the lock, which is also why the lock alone does not protect the file. With encryption on, a forgotten password and no recovery key means the data is gone. The app says so before you switch it on.</li>
@@ -553,7 +553,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <thead><tr><th style="width:22%">Candidate</th><th style="width:30%">State, December 2026</th><th>Fit for this app</th></tr></thead>
     <tbody>
     <tr class="best"><td>SQLite + SQLCipher<br><span class="muted small" style="font-weight:400">via rusqlite</span></td><td>rusqlite 0.43.0, SQLite 3.54, SQLCipher 4.20. Mature. MIT and BSD.</td><td><b>Chosen.</b> Full SQL with foreign keys, full-text search, one file. The same build opens a plain file or an AES-256 encrypted one, so encryption can be a switch. Spectrum already uses this exact rusqlite version. Costs are listed below.</td></tr>
-    <tr><td>SQLite, not encrypted</td><td>Same engine, the plain <code>bundled</code> build.</td><td><b>Ruled out by the encryption switch.</b> This build cannot encrypt at all. With encryption off, uniToolkit's file is this exact format, so any SQLite tool opens it.</td></tr>
+    <tr><td>SQLite, not encrypted</td><td>Same engine, the plain <code>bundled</code> build.</td><td><b>Ruled out by the encryption switch.</b> This build cannot encrypt at all. With encryption off, Bagel's file is this exact format, so any SQLite tool opens it.</td></tr>
     <tr><td>Turso Database</td><td>0.8.4, self-described beta. A rewrite of SQLite in Rust. Supabase acquired Turso in October 2026.</td><td><b>The one to watch.</b> Today its encryption is experimental, it has no FTS5 and window functions are partial. It wins once it reaches 1.0 with those finished, or if device sync becomes a near-term need.</td></tr>
     <tr><td>sqlx, Diesel, SeaORM</td><td>All stable.</td><td>Layers over the same SQLite. They add an async runtime or an object mapper and nothing this app would use.</td></tr>
     <tr><td>DuckDB</td><td>2.0, stable.</td><td>Built for analytics over large tables. Its text search handles a to z only, and it is a slow C++ build.</td></tr>
@@ -948,7 +948,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>A graded assessment can be saved as a record in one step, as "Truss analysis report" was.</li>
       <li>Reference letters are picked from the Letters tab, so one letter can serve several applications. The status word shows whether it has arrived.</li>
       <li>Files added here (a transcript, the form) are kept inside the database like record files.</li>
-      <li>"Export to Spectrum" is the only action that leaves the app. uniToolkit has no page view of the CV; Spectrum is where it becomes a document.</li>
+      <li>"Export to Spectrum" is the only action that leaves the app. Bagel has no page view of the CV; Spectrum is where it becomes a document.</li>
       <li>After the first export, the folder is linked to the application and "Open in Spectrum" works from here, from Today and from the palette.</li>
     </ul>
   </div>
@@ -977,7 +977,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
           <div class="h"><span class="lab grow">Status</span><span class="seg"><span>To ask</span><span>Asked</span><span class="on">Received</span></span></div>
           <div class="h" style="flex-wrap:wrap"><span class="tag n"><svg class="i"><use href="#cal"/></svg>Asked 24 Nov</span><span class="tag n"><svg class="i"><use href="#cal"/></svg>Received 2 Dec</span></div>
           <div class="lab">Letter</div>
-          <div class="pan"><div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><div class="grow"><div>Reference, Dr Wong.pdf</div><div class="d">184 KB · kept inside uniToolkit</div></div><span class="btn ghost">Open</span></div></div>
+          <div class="pan"><div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><div class="grow"><div>Reference, Dr Wong.pdf</div><div class="d">184 KB · kept inside Bagel</div></div><span class="btn ghost">Open</span></div></div>
           <div class="lab">Used in · 2</div>
           <div class="pan">
             <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#award"/></svg><span class="grow">Faculty of Engineering Scholarship 2027</span><span class="d">drafting</span></div>
@@ -1010,7 +1010,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
             <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Truss lab write-up</div><div class="d">~/Documents/Spectrum/truss-lab · edited 23 Oct</div></div><span class="tag n">Linked to Lab report 1</span></div>
             <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Structural Analysis notes</div><div class="d">~/Documents/Spectrum/civl2101-notes · tagged "truss"</div></div><span class="tag n">Linked to CIVL2101</span></div>
           </div>
-          <div class="d" style="display:flex;gap:6px;align-items:center;margin-top:auto"><svg class="i"><use href="#info"/></svg>35 projects read from Spectrum's list. uniToolkit never changes that list.</div>
+          <div class="d" style="display:flex;gap:6px;align-items:center;margin-top:auto"><svg class="i"><use href="#info"/></svg>35 projects read from Spectrum's list. Bagel never changes that list.</div>
         </div>
       </div>
       <div class="win mini"><div class="tb"><span class="t">Icon and colour for CIVL2101</span><span class="sp"></span><span class="btn">Done</span></div>
@@ -1072,7 +1072,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
           <div class="row"><span class="ci hu-red"><svg class="i"><use href="#key"/></svg></span><div class="grow"><div class="t">Encrypt the data file</div><div class="d">Needs the lock. The file cannot be read without your password, in backups and cloud folders too.</div></div><span class="btn ghost">Save recovery key</span><span class="seg"><span class="on">On</span><span>Off</span></span></div>
         </div>
         <div class="lab">Backup</div>
-        <div class="pan"><div class="row"><span class="ci hu-grey"><svg class="i"><use href="#folder"/></svg></span><div class="grow"><div class="t">Back up to folder</div><div class="d">Last backup 7 Dec 2026, 21:30 to OneDrive/uniToolkit</div></div><span class="btn">Back up now</span><span class="btn ghost">Change folder</span></div></div>
+        <div class="pan"><div class="row"><span class="ci hu-grey"><svg class="i"><use href="#folder"/></svg></span><div class="grow"><div class="t">Back up to folder</div><div class="d">Last backup 7 Dec 2026, 21:30 to OneDrive/Bagel</div></div><span class="btn">Back up now</span><span class="btn ghost">Change folder</span></div></div>
       </div>
     </div></div></div>
     <ul class="decisions">
@@ -1107,7 +1107,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <div class="win mini"><div class="tb"><span class="lights"><i></i><i></i><i></i></span></div>
         <div class="grow" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:11px">
           <svg class="logo"><use href="#logo"/></svg>
-          <div class="t" style="font-size:15px">uniToolkit is locked</div>
+          <div class="t" style="font-size:15px">Bagel is locked</div>
           <span class="btn"><svg class="i"><use href="#finger"/></svg>Unlock with Touch ID</span>
           <div class="d">or type your password</div>
           <div class="h"><span class="field err" style="width:210px">••••••••••</span><span class="btn">Unlock</span></div>
@@ -1198,16 +1198,16 @@ CREATE TABLE links (                     -- working files: linked, never copied
 
 <section class="col">
   <h2>Decisions that are yours</h2>
-  <p class="muted">Settled since revision 2: Rust and GPUI; encryption is a switch that needs the lock; the Library; mail parked.</p>
+  <p class="muted">Settled since revision 2: the name Bagel; Rust and GPUI; encryption is a switch that needs the lock; the Library; mail parked.</p>
   <ul class="plain">
     <li><b>Lecturers as saved people.</b> I read "to lecturers" as wanting lecturer and referee details kept. That became the People tab and the lecturer on a course. If you meant something else, those are the only two things to change.</li>
     <li><b>Copied or linked attachments.</b> Certificates, letters and your photo are copied into the database, so they cannot go missing and encryption covers them. Working folders and Library files stay linked. Say if you want everything linked instead.</li>
-    <li><b>Who holds the cover letter.</b> The plan has you write the body in Spectrum, with uniToolkit supplying the letterhead, recipient, date and subject. The alternative is a text box in uniToolkit.</li>
+    <li><b>Who holds the cover letter.</b> The plan has you write the body in Spectrum, with Bagel supplying the letterhead, recipient, date and subject. The alternative is a text box in Bagel.</li>
     <li><b>Where the build lives.</b> The build prompt starts in a new, empty folder, so the coursework repository stays as your team left it.</li>
     <li><b>Audience.</b> Engineering and cyber security students first is now the plan. Decide whether the first public version is for your university only (one GPA scale built in) or any (scale set in Settings).</li>
-    <li><b>Open source or not.</b> Spectrum is MIT. Sharing its theme and UI crates is simplest if uniToolkit carries a compatible licence. This also settles what you ask of your teammates.</li>
+    <li><b>Open source or not.</b> Spectrum is MIT. Sharing its theme and UI crates is simplest if Bagel carries a compatible licence. This also settles what you ask of your teammates.</li>
     <li><b>Pay for signing?</b> Without it the app still runs, but every new user clicks past a warning. The same question is open for Spectrum.</li>
-    <li><b>The name.</b> "uniToolkit" was the coursework title. Check it is free before the icon is designed around it.</li>
+    <li><b>The name.</b> The app is now Bagel; "uniToolkit" stays the name of the coursework it came from. Check Bagel is free as an app name and a bundle identifier before the icon is designed around it.</li>
   </ul>
 </section>
 

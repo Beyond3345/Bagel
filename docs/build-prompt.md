@@ -1,6 +1,6 @@
-# Build uniToolkit Desktop
+# Build Bagel
 
-You are building uniToolkit Desktop: a native Rust and GPUI app for university students. It tracks courses and assessments by year and term, opens the Spectrum project folder each piece of work is written in, keeps a library of academic reference material, and records a CV (experience, reference letters, applications) that Spectrum typesets from a template. Spectrum is the owner's own LaTeX and Typst editor, and this app is its sibling.
+You are building Bagel: a native Rust and GPUI app for university students. It tracks courses and assessments by year and term, opens the Spectrum project folder each piece of work is written in, keeps a library of academic reference material, and records a CV (experience, reference letters, applications) that Spectrum typesets from a template. Spectrum is the owner's own LaTeX and Typst editor, and this app is its sibling.
 
 You are working in the Bagel repository (`~/Documents/CodingProjects/Bagel`, private on GitHub as `Beyond3345/Bagel`). It holds only `docs/` so far. Build here.
 
@@ -8,7 +8,7 @@ You are working in the Bagel repository (`~/Documents/CodingProjects/Bagel`, pri
 
 1. **The plan.** `docs/app-plan.html` in this repository. It is already in this repository as `docs/app-plan.html`; it is the specification. It holds the scope, the SQL schema (already tested in SQLite), eleven UI renders, the course icon set and the roadmap. Each render is followed by a list of decisions. Those lists are requirements.
 2. **Spectrum.** `~/Documents/CodingProjects/OpenPrism/spectrum/spectrum-native`. Read `Cargo.toml`, `CODING_STANDARD.md`, `DECISIONS.md` and `DEPENDENCY_AUDIT.md`, then the crates `spectrum-theme` and `spectrum-ui`, and the parts of `spectrum-app` and `spectrum-core` the plan names (`instance.rs`, `shell/os.rs`, `project.rs`, `template.rs`). Follow its coding standard in this repository.
-3. **The Python original**, for the behaviour to port: grade formulas, the CV categoriser and three-tier match, and the README's test cases. The code is in `~/Documents/CodingProjects/uniToolkit/unitoolkit` and the README is one folder up.
+3. **The Python original, uniToolkit**, the coursework this app is rebuilt from, for the behaviour to port: grade formulas, the CV categoriser and three-tier match, and the README's test cases. The code is in `~/Documents/CodingProjects/uniToolkit/unitoolkit` and the README is one folder up.
 4. **The owner's CV templates**, which define what the CV area must record and what an export must write:
    - `~/OneDrive/大學/CV/cv.tex`
    - `~/OneDrive/大學/CoverLetter/cover_letter.tex`
