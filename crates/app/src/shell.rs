@@ -23,7 +23,7 @@ use crate::screens::{
 };
 use crate::theme::BagelTheme;
 use crate::ui::{self, hue_of};
-use chrome::nav_item;
+use chrome::{Blank, nav_item};
 
 /// The open database, shared by every screen.
 pub struct Db(pub Rc<Connection>);
@@ -450,15 +450,6 @@ impl Shell {
             t,
         )
         .on_click(cx.listener(|this, _, w, cx| this.go(Route::Library(None), w, cx)))
-    }
-}
-
-/// Placeholder view before the first screen is shown.
-struct Blank;
-
-impl Render for Blank {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
     }
 }
 

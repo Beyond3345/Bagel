@@ -4,8 +4,8 @@ use bagel_core::{courses, cv};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{CvAt, Route, Shell, db};
@@ -268,4 +268,13 @@ pub(super) fn nav_item(
                     .child(SharedString::from(n.to_string())),
             )
         })
+}
+
+/// Placeholder view before the first screen is shown.
+pub(super) struct Blank;
+
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
 }
