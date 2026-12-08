@@ -760,16 +760,16 @@ CREATE TABLE links (                     -- working files: linked, never copied
       </div>
       <div class="cols">
         <div class="stack" style="flex:1.2">
-          <div class="lab"><svg class="i"><use href="#chd"/></svg>Do next · weight × gap to target ÷ days left</div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Overdue · 1</div>
+          <div class="pan"><div class="row"><svg class="i bad"><use href="#alert"/></svg><div class="grow"><div class="t">Tutorial sheet 9</div><div class="d">MATH2011 · 0%</div></div><span class="d num bad">was due Sat 5 Dec</span><span class="btn">Mark submitted</span></div></div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Do next · weight ÷ days left, raised when a course is behind</div>
           <div class="pan">
-            <div class="row"><span class="rank">1</span><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div class="grow"><div class="t">Truss analysis report</div><div class="d">CIVL2101 · Assignment · 15%</div></div><span class="tag n">3 days</span><span class="d num w3">Fri 11 Dec</span></div>
-            <div class="row"><span class="rank">2</span><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div class="grow"><div class="t">Final exam</div><div class="d">CIVL2101 · Exam · 50%</div></div><span class="tag n">13 days</span><span class="d num w3">Mon 21 Dec</span></div>
-            <div class="row"><span class="rank">3</span><span class="ci hu-blue"><svg class="i"><use href="#c-hydraulics"/></svg></span><div class="grow"><div class="t">Quiz 4</div><div class="d">CIVL2305 · Quiz · 5%</div></div><span class="tag n">Tomorrow</span><span class="d num w3">Wed 9 Dec</span></div>
+            <div class="row"><span class="rank">1</span><span class="ci hu-blue"><svg class="i"><use href="#c-hydraulics"/></svg></span><div class="grow"><div class="t">Quiz 4</div><div class="d">CIVL2305 · Quiz · 5%</div></div><span class="tag n">Tomorrow</span><span class="d num w3">Wed 9 Dec</span></div>
+            <div class="row"><span class="rank">2</span><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div class="grow"><div class="t">Truss analysis report</div><div class="d">CIVL2101 · Assignment · 15%</div></div><span class="tag n">3 days</span><span class="d num w3">Fri 11 Dec</span></div>
+            <div class="row"><span class="rank">3</span><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div class="grow"><div class="t">Final exam</div><div class="d">CIVL2101 · Exam · 50%</div></div><span class="tag n">13 days</span><span class="d num w3">Mon 21 Dec</span></div>
             <div class="row"><span class="rank">4</span><span class="ci hu-purple"><svg class="i"><use href="#c-sigma"/></svg></span><div class="grow"><div class="t">Problem set 5</div><div class="d">MATH2011 · Assignment · 10%</div></div><span class="tag n">6 days</span><span class="d num w3">Mon 14 Dec</span></div>
             <div class="row"><span class="rank">5</span><span class="ci hu-amber"><svg class="i"><use href="#c-soil"/></svg></span><div class="grow"><div class="t">Lab 3: triaxial test</div><div class="d">CIVL2203 · Lab · 10%</div></div><span class="tag n">8 days</span><span class="d num w3">Wed 16 Dec</span></div>
           </div>
-          <div class="lab"><svg class="i"><use href="#chd"/></svg>Overdue · 1</div>
-          <div class="pan"><div class="row"><svg class="i bad"><use href="#alert"/></svg><div class="grow"><div class="t">Tutorial sheet 9</div><div class="d">MATH2011 · 0%</div></div><span class="d num bad">was due Sat 5 Dec</span><span class="btn">Mark submitted</span></div></div>
         </div>
         <div class="stack" style="flex:1">
           <div class="lab"><svg class="i"><use href="#chd"/></svg>Continue working</div>
@@ -792,8 +792,9 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <ul class="decisions">
       <li>The Home button sits at the top left of the title bar on every screen and always returns here.</li>
       <li>The command palette has a visible, clickable field in the title bar, with its shortcut printed inside.</li>
-      <li>The week strip answers "what is due when". The ranked list answers "what matters most". Quiz 4 is tomorrow but ranks third because it is worth 5%.</li>
-      <li>The ranking formula is printed in the section header, so the order can always be explained.</li>
+      <li>The week strip answers "what is due when". The ranked list answers "what matters most". Overdue work is its own group above it, never mixed into the ranking. Submitted and graded work is not ranked.</li>
+      <li>Ranking (revised 9 December 2026): score = weight ÷ max(days left, ½) × (1 + max(0, needed − target) ÷ 100). Days left counts hours ÷ 24, so 09:00 and 23:59 today differ; the ½-day floor keeps work due within hours from dividing by zero. "Needed" is the percentage the course still needs on its remaining weight; a course on or ahead of target gets no boost but never sinks, and a course with no target gets none. Quiz 4 is worth 5% but comes first because it is due tomorrow (5 ÷ 1); the 50% exam is 13 days away (50 ÷ 13 × 1.02, the boost because CIVL2101 needs 82.3% for 80).</li>
+      <li>The ranking rule is printed in the section header, so the order can always be explained.</li>
       <li>"Continue working" lists linked folders by the newest file change inside them. It is read when the screen opens; nothing watches the disk in the background.</li>
       <li>Every course has an icon and one of twelve hues. That pair is the course's identity in the sidebar, lists, chips and bars.</li>
       <li>Red appears only on overdue work and errors. Day counts stay neutral.</li>
