@@ -3,6 +3,7 @@
 pub mod assessment;
 pub mod course;
 pub mod courses;
+pub mod files;
 pub mod setup;
 pub mod today;
 

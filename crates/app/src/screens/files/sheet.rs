@@ -1,0 +1,444 @@
+//! The link sheet (render 10): Spectrum's projects, the likely match first, or any folder or file
+//! from the system dialog (Word, Excel, a Python or CAD folder, anything). One choice then asks
+//! for an optional nickname and tags; several at once are linked under their own names.
+//! The same naming step edits a link. Nothing is copied; Spectrum's list is only read.
+
+use std::path::PathBuf;
+
+use bagel_core::links::{self, Link, Owner};
+use bagel_core::spectrum::Project;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, hsla, px,
+};
+
+use super::{ago, registry, short_path};
+use crate::shell::db;
+use crate::ui::{self, Problem};
+
+/// Emitted when the sheet closes; `true` when a link was made.
+pub struct SheetClosed(pub bool);
+
+/// The second step: what was chosen (or the link being edited), with its nickname and tags.
+struct Naming {
+    kind: String,
+    path: PathBuf,
+    spectrum_id: Option<String>,
+    editing: Option<i64>,
+    name: Entity<InputState>,
+    tags: Entity<InputState>,
+    _subs: [Subscription; 2],
+}
+
+pub struct LinkSheet {
+    owner: Owner,
+    naming: Option<Naming>,
+    title: String,
+    projects: Vec<Project>,
+    /// Paths already linked somewhere, with where: "Linked to Lab report 1".
+    linked: Vec<(PathBuf, String)>,
+    search: Entity<InputState>,
+    problem: Option<Problem>,
+    _sub: Subscription,
+}
+
+impl EventEmitter<SheetClosed> for LinkSheet {}
+
+impl LinkSheet {
+    pub fn new(owner: Owner, title: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search Spectrum's projects"));
+        let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let conn = db(cx);
+        let mut linked = Vec::new();
+        if let Ok(mut st) = conn.prepare(
+            "SELECT l.path, coalesce(a.title, c.code) FROM links l
+             LEFT JOIN assessments a ON a.id = l.assessment_id LEFT JOIN courses c ON c.id = l.course_id",
+        ) {
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
+            for (stored, owner) in rows.into_iter().flatten().flatten() {
+                if let Ok(p) = links::resolve(&conn, &stored) {
+                    linked.push((p, owner.unwrap_or_default()));
+                }
+            }
+        }
+        Self {
+            owner,
+            naming: None,
+            title: title.to_owned(),
+            projects: registry().into_iter().filter(|p| !p.archived).collect(),
+            linked,
+            search,
+            problem: None,
+            _sub: sub,
+        }
+    }
+
+    /// Projects ordered by how many words of the title (or the search) they share, best first.
+    fn ordered(&self, cx: &Context<Self>) -> Vec<&Project> {
+        let q = self.search.read(cx).value().trim().to_lowercase();
+        let words: Vec<String> = if q.is_empty() {
+            self.title.to_lowercase()
+        } else {
+            q.clone()
+        }
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .map(str::to_owned)
+        .collect();
+        let mut list: Vec<(usize, &Project)> = self
+            .projects
+            .iter()
+            .filter(|p| {
+                q.is_empty()
+                    || p.name.to_lowercase().contains(&q)
+                    || p.path.to_string_lossy().to_lowercase().contains(&q)
+            })
+            .map(|p| {
+                let hay = format!("{} {}", p.name, p.path.display()).to_lowercase();
+                (words.iter().filter(|w| hay.contains(w.as_str())).count(), p)
+            })
+            .collect();
+        list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        list.into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// Opens straight on the naming step for an existing link.
+    pub fn editing(mut self, l: &Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        self.name_step(
+            &l.kind,
+            l.path.clone(),
+            l.spectrum_id.clone(),
+            Some(l),
+            window,
+            cx,
+        );
+        self
+    }
+
+    /// A project or folder on a course is its notes.
+    fn kind_for(&self, kind: &str) -> String {
+        match (self.owner, kind) {
+            (Owner::Course(_), "spectrum" | "folder") => "notes".into(),
+            (_, k) => k.into(),
+        }
+    }
+
+    fn name_step(
+        &mut self,
+        kind: &str,
+        path: PathBuf,
+        spectrum_id: Option<String>,
+        editing: Option<&Link>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = spectrum_id
+            .as_deref()
+            .and_then(|id| self.projects.iter().find(|p| p.id == id))
+            .map_or_else(
+                || {
+                    path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                },
+                |p| p.name.clone(),
+            );
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(format!("Shown as {shown}")));
+        let tags = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. python, data"));
+        if let Some(l) = editing {
+            let (label, joined) = (l.label.clone().unwrap_or_default(), l.tags.join(", "));
+            name.update(cx, |s, cx| s.set_value(label, window, cx));
+            tags.update(cx, |s, cx| s.set_value(joined, window, cx));
+        }
+        let enter = |this: &mut Self, _, e: &InputEvent, cx: &mut Context<Self>| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.save(cx);
+            }
+        };
+        let subs = [cx.subscribe(&name, enter), cx.subscribe(&tags, enter)];
+        self.problem = None;
+        self.naming = Some(Naming {
+            kind: kind.into(),
+            path,
+            spectrum_id,
+            editing: editing.map(|l| l.id),
+            name,
+            tags,
+            _subs: subs,
+        });
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = &self.naming else { return };
+        let label = n.name.read(cx).value().to_string();
+        let tags = links::split_tags(Some(&n.tags.read(cx).value()));
+        let conn = db(cx);
+        let done = match n.editing {
+            Some(id) => links::set_label(&conn, id, Some(&label), &tags),
+            None => links::add_link(
+                &conn,
+                self.owner,
+                &n.kind,
+                &n.path,
+                n.spectrum_id.as_deref(),
+            )
+            .and_then(|id| links::set_label(&conn, id, Some(&label), &tags)),
+        };
+        match done {
+            Ok(()) => cx.emit(SheetClosed(true)),
+            Err(e) => {
+                self.problem = Some(e.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Several files or folders at once: each is linked under its own name, no naming step.
+    fn link_all(&mut self, kind: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let kind = self.kind_for(kind);
+        let conn = db(cx);
+        let failed: Vec<String> = paths
+            .iter()
+            .filter_map(|p| {
+                links::add_link(&conn, self.owner, &kind, p, None)
+                    .err()
+                    .map(|e| e.to_string())
+            })
+            .collect();
+        if failed.is_empty() {
+            cx.emit(SheetClosed(true));
+        } else {
+            self.problem = Some(bagel_core::Error::Rule(failed.join(" ")).into());
+            cx.notify();
+        }
+    }
+
+    fn choose(files: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories: !files,
+            multiple: true,
+            prompt: Some("Link".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                let kind = if files { "file" } else { "folder" };
+                match paths.as_slice() {
+                    [] => {}
+                    [one] => {
+                        let kind = this.kind_for(kind);
+                        this.name_step(&kind, one.clone(), None, None, window, cx);
+                    }
+                    many => this.link_all(kind, many, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn naming_body(n: &Naming, t: &crate::theme::BagelTheme) -> gpui_kit::Div {
+        let (glyph, hue) = super::glyph(&n.kind, &n.path);
+        let (k, fill) = t.hue(hue);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                ui::row(t, true)
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .bg(fill)
+                            .child(ui::ui_icon(glyph, 14., k)),
+                    )
+                    .child(ui::title_detail(
+                        n.path
+                            .file_name()
+                            .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                        short_path(&n.path),
+                        t,
+                    )),
+            )
+            .child(ui::field("Nickname (optional)", Input::new(&n.name), t))
+            .child(ui::field(
+                "Tags, separated by commas",
+                Input::new(&n.tags),
+                t,
+            ))
+    }
+}
+
+impl Render for LinkSheet {
+    #[allow(clippy::too_many_lines)] // the sheet's two steps, read top to bottom
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme(cx);
+        let rows: Vec<_> = self
+            .ordered(cx)
+            .into_iter()
+            .take(40)
+            .enumerate()
+            .map(|(i, p)| {
+                let edited = std::fs::metadata(&p.path)
+                    .and_then(|m| m.modified())
+                    .map(ago)
+                    .map_or_else(|_| "folder not found".into(), |a| format!("edited {a}"));
+                let elsewhere = self
+                    .linked
+                    .iter()
+                    .find(|(lp, _)| *lp == p.path)
+                    .map(|(_, w)| w.clone());
+                let (path, id) = (p.path.clone(), p.id.clone());
+                let (k, fill) = t.hue(crate::theme::Hue::Orange);
+                ui::row(&t, false)
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .bg(fill)
+                            .child(ui::ui_icon("spectrum", 14., k)),
+                    )
+                    .child(ui::title_detail(
+                        p.name.clone(),
+                        format!("{} · {edited}", short_path(&p.path)),
+                        &t,
+                    ))
+                    .when_some(elsewhere, |r, w| {
+                        r.child(ui::tag(format!("Linked to {w}"), None, &t).max_w(px(160.)))
+                    })
+                    .child(
+                        ui::button(("link", i), None, "Link", &t).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                let kind = this.kind_for("spectrum");
+                                this.name_step(
+                                    &kind,
+                                    path.clone(),
+                                    Some(id.clone()),
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+            })
+            .collect();
+        let count = self.projects.len();
+        let heading = match &self.naming {
+            Some(Naming {
+                editing: Some(_), ..
+            }) => "Rename link".to_owned(),
+            Some(_) => "Name this link".to_owned(),
+            None => format!("Link to \u{201c}{}\u{201d}", self.title),
+        };
+        let card = ui::panel(&t)
+            .w(px(560.))
+            .max_h(px(480.))
+            .rounded(px(12.))
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(36.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(div().flex_grow(1.).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(heading))
+                    .child(ui::ghost("cancel", None, "Cancel", &t).on_click(cx.listener(|_, _, _, cx| cx.emit(SheetClosed(false))))),
+            )
+            .when_some(self.naming.as_ref(), |c, n| {
+                let editing = n.editing.is_some();
+                c.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .px(px(16.))
+                        .py(px(14.))
+                        .child(Self::naming_body(n, &t))
+                        .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, false, &t, |_, _| {})))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(8.))
+                                .when(!editing, |d| {
+                                    d.child(ui::ghost("back", None, "Back", &t).on_click(cx.listener(|this, _, _, cx| {
+                                        this.naming = None;
+                                        this.problem = None;
+                                        cx.notify();
+                                    })))
+                                })
+                                .child(ui::button("save", Some("link"), if editing { "Save" } else { "Link" }, &t).on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
+                        ),
+                )
+            })
+            .when(self.naming.is_none(), |c| c.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .px(px(16.))
+                    .py(px(14.))
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(ui::button("choose-folder", Some("folder"), "Choose folder", &t).on_click(cx.listener(|_, _, window, cx| Self::choose(false, window, cx))))
+                            .child(ui::button("choose-file", Some("file"), "Choose file", &t).on_click(cx.listener(|_, _, window, cx| Self::choose(true, window, cx)))),
+                    )
+                    .when(count > 0, |c| {
+                        c.child(Input::new(&self.search))
+                            .child(ui::panel(&t).id("projects").max_h(px(260.)).overflow_y_scroll().children(rows))
+                    })
+                    .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, false, &t, |_, _| {})))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(ui::ui_icon("info", 13., t.faint))
+                            .child(ui::muted(
+                                if count > 0 {
+                                    format!("{count} projects read from Spectrum's list. Bagel never changes that list.")
+                                } else {
+                                    "Link any folder or file: a Word report, a spreadsheet, a Python or CAD folder.".into()
+                                },
+                                &t,
+                            )),
+                    ),
+            ));
+        div()
+            .id("sheet-scrim")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .bg(hsla(0., 0., 0., 0.18))
+            .flex()
+            .justify_center()
+            .pt(px(60.))
+            .child(div().id("sheet-card").occlude().child(card))
+    }
+}
