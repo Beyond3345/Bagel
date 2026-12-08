@@ -24,6 +24,40 @@ pub struct DataDir(pub PathBuf);
 
 impl gpui_kit::Global for DataDir {}
 
+/// A change that needs the database closed, written by Settings before Bagel quits and done at
+/// the next open, once the key is known: `encrypt`, `decrypt` or `restore <backup file>`.
+pub const PENDING: &str = "bagel-pending.txt";
+
+/// Does the pending change, if any; the message says what happened.
+fn finish_pending(dir: &std::path::Path, key: Option<&Key>) -> Option<String> {
+    let file = dir.join(PENDING);
+    let what = std::fs::read_to_string(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    let db = dir.join("bagel.db");
+    let what = what.trim();
+    let r = match (what, key) {
+        ("encrypt", Some(k)) => {
+            lock::encrypt_db(&db, k).map(|()| "The data file is now encrypted.".to_owned())
+        }
+        ("decrypt", Some(k)) => {
+            lock::decrypt_db(&db, k).map(|()| "The data file is no longer encrypted.".to_owned())
+        }
+        (w, k) if w.starts_with("restore ") => {
+            bagel_core::backup::restore(std::path::Path::new(&w[8..]), &db, k).map(|()| {
+                "Restored from the backup. The data before it is kept as bagel.db.before-restore."
+                    .to_owned()
+            })
+        }
+        _ => {
+            return Some(
+                "A pending change needed the password and was skipped. Make it again in Settings."
+                    .into(),
+            );
+        }
+    };
+    Some(r.unwrap_or_else(|e| format!("{e} Nothing was changed.")))
+}
+
 /// The lock's current state (off when there is no lock file).
 pub fn lock_state(cx: &gpui_kit::App) -> lock::LockState {
     lock::lock_state(&cx.global::<DataDir>().0).unwrap_or_default()
@@ -70,12 +104,18 @@ impl Root {
         self.lock = None;
         self.last_input = Instant::now();
         if self.shell.is_none() {
+            let note = finish_pending(&self.dir, key.as_ref());
             let state = lock::lock_state(&self.dir).unwrap_or_default();
             let key = key.filter(|_| state.encrypted);
             match bagel_core::db::open(&self.dir.join("bagel.db"), key.as_ref()) {
                 Ok(conn) => {
+                    crate::theme::BagelTheme::apply_saved(&conn, cx);
                     cx.set_global(Db(Rc::new(conn)));
-                    self.shell = Some(cx.new(|cx| Shell::new(window, cx)));
+                    let shell = cx.new(|cx| Shell::new(window, cx));
+                    if let Some(note) = note {
+                        shell.update(cx, |s, cx| s.say(note, cx));
+                    }
+                    self.shell = Some(shell);
                 }
                 Err(e) => {
                     tracing::error!(%e, "can't open the database");

@@ -42,6 +42,7 @@ pub enum Route {
     Library(Option<i64>),
     /// The Library's References view.
     References,
+    Settings,
 }
 
 /// What a screen asks of the shell.
@@ -101,6 +102,12 @@ impl Shell {
             shell.show(&setup, window, cx);
         }
         shell
+    }
+
+    /// A message in the status bar.
+    pub fn say(&mut self, text: String, cx: &mut Context<Self>) {
+        self.status = text.into();
+        cx.notify();
     }
 
     /// Reloads terms, the chosen term's courses and the record count.
@@ -199,6 +206,10 @@ impl Shell {
                 let v = cx.new(|cx| ReferencesPage::new(window, cx));
                 self.show(&v, window, cx);
             }
+            Route::Settings => {
+                let v = cx.new(|cx| crate::screens::settings::SettingsPage::new(window, cx));
+                self.show(&v, window, cx);
+            }
         }
     }
 
@@ -262,6 +273,7 @@ impl Shell {
             // the selected item changes inside the page, so the crumb names only the view
             Some(Route::Library(_)) => "Library".into(),
             Some(Route::References) => "Library › References".into(),
+            Some(Route::Settings) => "Settings".into(),
         }
     }
 
@@ -381,7 +393,17 @@ impl Shell {
             .child(nav_item("nav-cv", "award", "CV", false, None, t).opacity(0.45))
             .child(div().flex_grow(1.))
             .child(div().h(px(1.)).mx(px(4.)).my(px(6.)).bg(t.line))
-            .child(nav_item("nav-settings", "sliders", "Settings", false, None, t).opacity(0.45))
+            .child(
+                nav_item(
+                    "nav-settings",
+                    "sliders",
+                    "Settings",
+                    self.route == Some(Route::Settings),
+                    None,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.go(Route::Settings, w, cx))),
+            )
             .child({
                 let on = crate::root::lock_state(cx).on;
                 nav_item("nav-lock", "lock", "Lock now", false, None, t)
@@ -459,6 +481,7 @@ fn start_route() -> Route {
         ("courses", _, _) => Route::Courses,
         ("library", _, _) => Route::Library(None),
         ("references", _, _) => Route::References,
+        ("settings", _, _) => Route::Settings,
         (_, Some(n), _) => Route::Course(n),
         (_, _, Some(n)) => Route::Assessment(n),
         _ => id("library:").map_or(Route::Today, |n| Route::Library(Some(n))),

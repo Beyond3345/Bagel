@@ -1,0 +1,365 @@
+//! Settings (render 11): panes on the left, one card of options on the right, and a search that
+//! matches options across every pane. Each option carries one sentence saying what it does.
+
+mod backup;
+mod grades;
+mod safety;
+
+use bagel_core::grades::{Band, Scale};
+use bagel_core::settings;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+};
+
+use super::files::{registry, short_path};
+use super::main_column;
+use crate::shell::{Nav, db};
+use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
+use crate::ui::{self, Problem};
+
+const PANES: [(&str, &str); 6] = [
+    ("Appearance", "sun"),
+    ("Courses and grades", "courses"),
+    ("Spectrum", "spectrum"),
+    ("Security", "lock"),
+    ("Backup", "sync"),
+    ("About", "info"),
+];
+
+/// One option: its name, the sentence under it, and its control.
+struct Opt {
+    title: &'static str,
+    about: String,
+    control: AnyElement,
+    /// The control goes under the text (a wide one, such as the bands).
+    stack: bool,
+}
+
+fn opt(title: &'static str, about: impl Into<String>, control: impl IntoElement) -> Opt {
+    Opt {
+        title,
+        about: about.into(),
+        control: control.into_any_element(),
+        stack: false,
+    }
+}
+
+pub struct SettingsPage {
+    pane: usize,
+    search: Entity<InputState>,
+    /// Each band with its lowest-percentage and points fields.
+    bands: Vec<(Band, Entity<InputState>, Entity<InputState>)>,
+    /// A grading system picked but not yet confirmed.
+    scale_pending: Option<Scale>,
+    safety: safety::Safety,
+    problem: Option<Problem>,
+    original: bool,
+    subs: Vec<Subscription>,
+}
+
+impl EventEmitter<Nav> for SettingsPage {}
+
+impl SettingsPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let subs = vec![cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())];
+        let mut me = Self {
+            pane: 0,
+            search,
+            bands: Vec::new(),
+            scale_pending: None,
+            safety: safety::Safety::default(),
+            problem: None,
+            original: false,
+            subs,
+        };
+        me.load_bands(window, cx);
+        me
+    }
+
+    pub(super) fn done(&mut self, r: bagel_core::Result<()>, cx: &mut Context<Self>) {
+        match r {
+            Ok(()) => {
+                self.problem = None;
+                cx.emit(Nav::Changed);
+            }
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    fn set(&mut self, key: &str, value: &str, cx: &mut Context<Self>) {
+        let r = settings::set(&db(cx), key, Some(value));
+        theme::BagelTheme::apply_saved(&db(cx), cx);
+        self.done(r, cx);
+    }
+
+    fn pick<F: Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static>(
+        cx: &Context<Self>,
+        f: F,
+    ) -> impl Fn(usize, &mut Window, &mut App) + Clone + 'static {
+        let me = cx.entity();
+        let f = std::rc::Rc::new(f);
+        move |i, window, cx| {
+            let f = f.clone();
+            me.update(cx, |this, cx| f(this, i, window, cx));
+        }
+    }
+
+    fn appearance(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
+        let theme_i = match t.appearance {
+            Appearance::System => 0,
+            Appearance::Light => 1,
+            Appearance::Dark => 2,
+        };
+        vec![
+            opt(
+                "Theme",
+                "System follows your computer's light or dark setting.",
+                ui::seg(
+                    "theme",
+                    &["System", "Light", "Dark"],
+                    theme_i,
+                    t,
+                    Self::pick(cx, |this, i, _, cx| {
+                        this.set(theme::THEME, ["system", "light", "dark"][i], cx);
+                    }),
+                ),
+            ),
+            opt(
+                "Colour style",
+                "Colour gives each course and area its own hue. Simple keeps everything neutral.",
+                ui::seg(
+                    "style",
+                    &["Colour", "Simple"],
+                    usize::from(t.style == ColourStyle::Simple),
+                    t,
+                    Self::pick(cx, |this, i, _, cx| {
+                        this.set(theme::STYLE, ["colour", "simple"][i], cx);
+                    }),
+                ),
+            ),
+            opt(
+                "Error messages",
+                "Plain explains the problem and the fix. Original shows the raw message.",
+                ui::seg(
+                    "errors",
+                    &["Plain", "Original"],
+                    usize::from(t.original_errors),
+                    t,
+                    Self::pick(cx, |this, i, _, cx| {
+                        this.set(theme::ERRORS, ["plain", "original"][i], cx);
+                    }),
+                ),
+            ),
+        ]
+    }
+
+    fn spectrum(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
+        let projects = registry().len();
+        let found =
+            bagel_core::spectrum::data_dir().is_some_and(|d| d.join("registry.json").is_file());
+        let base = settings::get(&db(cx), settings::BASE_FOLDER).ok().flatten();
+        vec![
+            opt(
+                "Spectrum",
+                if found {
+                    format!("Found {projects} projects in Spectrum's list. Linked folders open there.")
+                } else {
+                    "Spectrum was not found on this computer. Folders and files still link and open with their own apps.".into()
+                },
+                ui::tag(if found { "Connected" } else { "Not found" }, found.then_some(crate::theme::Hue::Emerald), t),
+            ),
+            opt(
+                "Base folder for links",
+                base.as_deref().map_or_else(
+                    || "Links are stored as full paths. Choose the folder your university work lives in, so links survive moving it to another computer.".to_owned(),
+                    |b| format!("Links inside {} are stored relative to it.", short_path(std::path::Path::new(b))),
+                ),
+                ui::button("base", Some("folder"), "Choose folder", t).on_click(cx.listener(|_, _, window, cx| {
+                    let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) });
+                    cx.spawn_in(window, async move |this, cx| {
+                        let Ok(Ok(Some(p))) = paths.await else { return };
+                        let Some(p) = p.into_iter().next() else { return };
+                        this.update(cx, |this, cx| {
+                            let r = settings::set(&db(cx), settings::BASE_FOLDER, Some(&p.to_string_lossy()));
+                            this.done(r, cx);
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })),
+            ),
+        ]
+    }
+
+    fn about(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
+        let dir = cx.global::<crate::root::DataDir>().0.clone();
+        vec![
+            opt(
+                "Bagel",
+                format!(
+                    "Version {}. Courses, working files, a reference library and a CV.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                div(),
+            ),
+            opt(
+                "Data folder",
+                short_path(&dir),
+                ui::ghost("reveal-data", Some("folder"), "Show", t)
+                    .on_click(move |_, _, cx| cx.reveal_path(&dir)),
+            ),
+        ]
+    }
+
+    fn options(&self, pane: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+        match pane {
+            0 => Self::appearance(t, cx),
+            1 => self.grades(t, cx),
+            2 => Self::spectrum(t, cx),
+            3 => Self::security(t, cx),
+            4 => Self::backup(t, cx),
+            _ => Self::about(t, cx),
+        }
+    }
+}
+
+fn trim(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn card(title: &str, opts: Vec<Opt>, narrow: bool, t: &BagelTheme) -> Div {
+    let n = opts.len();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(ui::label(title.to_owned(), t))
+        .child(
+            ui::panel(t).children(opts.into_iter().enumerate().map(|(i, o)| {
+                let text = div()
+                    .flex_grow(1.)
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(o.title))
+                    .child(ui::muted(o.about, t));
+                ui::row(t, i + 1 == n)
+                    .when(narrow || o.stack, |r| r.flex_col().items_start())
+                    .py(px(10.))
+                    .child(text)
+                    .child(div().flex_none().child(o.control))
+            })),
+        )
+}
+
+impl Render for SettingsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = window.viewport_size().width < px(1000.);
+        let t = ui::theme(cx);
+        let q = self.search.read(cx).value().trim().to_lowercase();
+        let panes = div()
+            .w(px(190.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().pb(px(8.)).child(Input::new(&self.search)))
+            .children(PANES.iter().enumerate().map(|(i, (name, icon))| {
+                let on = i == self.pane && q.is_empty();
+                div()
+                    .id(("pane", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(t.subtle).font_weight(FontWeight::SEMIBOLD))
+                    .hover(|d| d.bg(t.subtle))
+                    .child(ui::ui_icon(icon, 15., t.faint))
+                    .child(SharedString::from(*name))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pane = i;
+                        this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                        cx.notify();
+                    }))
+            }));
+        let mut cards = Vec::new();
+        if q.is_empty() {
+            let opts = self.options(self.pane, &t, cx);
+            cards.push(card(PANES[self.pane].0, opts, narrow, &t));
+        } else {
+            for (i, (name, _)) in PANES.iter().enumerate() {
+                let hits: Vec<Opt> = self
+                    .options(i, &t, cx)
+                    .into_iter()
+                    .filter(|o| {
+                        name.to_lowercase().contains(&q)
+                            || o.title.to_lowercase().contains(&q)
+                            || o.about.to_lowercase().contains(&q)
+                    })
+                    .collect();
+                if !hits.is_empty() {
+                    cards.push(card(name, hits, narrow, &t));
+                }
+            }
+            if cards.is_empty() {
+                cards.push(ui::muted(
+                    format!("No setting matches \u{201c}{q}\u{201d}."),
+                    &t,
+                ));
+            }
+        }
+        let me = cx.entity();
+        let toggle = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        };
+        let body = div()
+            .flex_grow(1.)
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .when_some(self.problem.as_ref(), |m, p| {
+                m.child(ui::error_box("settings-err", p, self.original, &t, toggle))
+            })
+            .children(cards);
+        let sheet = self.safety_sheet(&t, cx);
+        div()
+            .size_full()
+            .relative()
+            .child(
+                main_column()
+                    .id("settings")
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Settings"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .when(narrow, gpui_kit::Styled::flex_col)
+                            .gap(px(16.))
+                            .items_start()
+                            .child(panes)
+                            .child(body),
+                    ),
+            )
+            .children(sheet)
+    }
+}

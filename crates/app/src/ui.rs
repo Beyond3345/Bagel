@@ -263,6 +263,8 @@ pub fn error_box(
     on_toggle: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) -> Div {
     let (red, _) = t.hue(Hue::Red);
+    // the toggle flips whichever form Settings opens on
+    let show_original = show_original != t.original_errors;
     let text = if show_original && p.original != p.plain {
         p.original.clone()
     } else {

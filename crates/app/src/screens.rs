@@ -6,6 +6,7 @@ pub mod courses;
 pub mod files;
 pub mod library;
 pub mod references;
+pub mod settings;
 pub mod setup;
 pub mod today;
 

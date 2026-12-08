@@ -75,6 +75,7 @@ impl Palette {
             ("plus", "Add assessment", Act::Go(Route::Courses)),
             ("plus", "Add course", Act::Go(Route::Courses)),
             ("panel", "Show or hide the sidebar", Act::ToggleSidebar),
+            ("sliders", "Open Settings", Act::Go(Route::Settings)),
         ];
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);

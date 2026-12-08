@@ -139,7 +139,6 @@ const FONTS: (&str, &str, &[&str]) = (
     &["Noto Sans CJK HK", "Noto Sans CJK TC"],
 );
 
-#[allow(dead_code)] // Light and Dark are set from Settings (Phase 1)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Appearance {
     #[default]
@@ -156,6 +155,11 @@ pub enum ColourStyle {
     Simple,
 }
 
+/// Settings keys for the appearance choices.
+pub const THEME: &str = "ui.theme";
+pub const STYLE: &str = "ui.style";
+pub const ERRORS: &str = "ui.errors";
+
 #[derive(Clone)]
 pub struct BagelTheme {
     pub appearance: Appearance,
@@ -170,6 +174,8 @@ pub struct BagelTheme {
     pub line: Hsla,
     pub line_strong: Hsla,
     pub accent: Hsla,
+    /// Error boxes open on the original message instead of the plain one (Settings).
+    pub original_errors: bool,
     hues: [(Hsla, Hsla); 12],
 }
 
@@ -191,6 +197,7 @@ impl BagelTheme {
         Self {
             appearance,
             style,
+            original_errors: false,
             dark,
             bg: c(p.bg),
             panel: c(p.panel),
@@ -235,7 +242,8 @@ impl BagelTheme {
 
     /// Builds the theme for the current system appearance and hands its colours to the kit.
     pub fn apply(appearance: Appearance, style: ColourStyle, cx: &mut App) {
-        let theme = Self::new(appearance, style, cx.window_appearance());
+        let mut theme = Self::new(appearance, style, cx.window_appearance());
+        theme.original_errors = cx.try_global::<Self>().is_some_and(|t| t.original_errors);
         Theme::change(
             if theme.dark {
                 ThemeMode::Dark
@@ -273,6 +281,29 @@ impl BagelTheme {
             k.colors.window_border = t.line_strong;
         });
         cx.set_global(theme);
+    }
+
+    /// Applies the choices saved in Settings (`ui.theme`, `ui.style`, `ui.errors`).
+    pub fn apply_saved(conn: &bagel_core::rusqlite::Connection, cx: &mut App) {
+        let get = |k| {
+            bagel_core::settings::get(conn, k)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        };
+        let appearance = match get(THEME).as_str() {
+            "light" => Appearance::Light,
+            "dark" => Appearance::Dark,
+            _ => Appearance::System,
+        };
+        let style = if get(STYLE) == "simple" {
+            ColourStyle::Simple
+        } else {
+            ColourStyle::Colour
+        };
+        let original = get(ERRORS) == "original";
+        Self::apply(appearance, style, cx);
+        cx.global_mut::<Self>().original_errors = original;
     }
 
     /// Re-applies after the system switches light and dark.
