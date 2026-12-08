@@ -4,7 +4,8 @@ use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::grades::{self, Mark, Standing};
-use crate::{Error, Result, dates, search};
+use crate::links::Owner;
+use crate::{Error, Result, dates, library, search};
 
 pub const KINDS: [&str; 7] = [
     "assignment",
@@ -245,7 +246,8 @@ pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> 
         params![id, code, c.name.trim(), c.credits, c.target, c.icon, c.hue],
     )
     .map_err(|e| unique(e, &format!("Course '{code}' already exists in this term.")))?;
-    search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))
+    search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
+    library::reindex_users(conn, Owner::Course(id))
 }
 
 /// The final grade, entered when the term is over: a letter for a points scale, a mark for WAM.
@@ -359,7 +361,8 @@ pub fn update_assessment(conn: &Connection, id: i64, a: &AssessmentInput) -> Res
         "UPDATE assessments SET kind = ?2, title = ?3, weight = ?4, due = ?5, max_score = ?6 WHERE id = ?1",
         params![id, a.kind, a.title.trim(), a.weight, due, max],
     )?;
-    search::index(conn, "assessment", id, a.title.trim())
+    search::index(conn, "assessment", id, a.title.trim())?;
+    library::reindex_users(conn, Owner::Assessment(id))
 }
 
 /// Enters or clears a mark. A mark makes the assessment graded; clearing it makes it submitted.

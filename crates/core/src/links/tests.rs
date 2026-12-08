@@ -1,0 +1,151 @@
+use std::time::Duration;
+
+use super::*;
+use crate::courses::{self, AssessmentInput, CourseInput};
+use crate::db;
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bagel-links-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn touch(path: &Path, secs_ago: u64) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "x").unwrap();
+    let f = std::fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(SystemTime::now() - Duration::from_secs(secs_ago))
+        .unwrap();
+}
+
+fn setup(c: &Connection) -> (i64, i64, i64) {
+    let term = courses::add_term(c, "Year 2", "Semester 1", None, None).unwrap();
+    let course = courses::add_course(
+        c,
+        term,
+        &CourseInput {
+            code: "CIVL2101".into(),
+            name: "Structures".into(),
+            credits: 3,
+            ..CourseInput::default()
+        },
+    )
+    .unwrap();
+    let task = courses::add_assessment(
+        c,
+        course,
+        &AssessmentInput {
+            kind: "assignment".into(),
+            title: "Truss report".into(),
+            weight: 15,
+            due: "2026-12-11".into(),
+            max_score: None,
+        },
+    )
+    .unwrap();
+    (term, course, task)
+}
+
+#[test]
+fn links_store_relative_to_the_base_and_relink() {
+    let root = temp("base");
+    let c = db::open_in_memory().unwrap();
+    let (_, course, task) = setup(&c);
+    let notes = root.join("Uni/notes");
+    let report = root.join("Uni/truss-report");
+    let brief = root.join("Uni/brief.pdf");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&report).unwrap();
+    touch(&brief, 0);
+    settings::set(&c, settings::BASE_FOLDER, Some(root.to_str().unwrap())).unwrap();
+
+    add_link(&c, Owner::Course(course), "notes", &notes, None).unwrap();
+    let r = add_link(&c, Owner::Assessment(task), "spectrum", &report, Some("p1")).unwrap();
+    add_link(&c, Owner::Assessment(task), "file", &brief, None).unwrap();
+    let stored: String = c
+        .query_row("SELECT path FROM links WHERE id = ?1", [r], |x| x.get(0))
+        .unwrap();
+    assert_eq!(stored, "Uni/truss-report");
+    assert!(add_link(&c, Owner::Assessment(task), "spectrum", &report, None).is_err());
+    assert!(add_link(&c, Owner::Assessment(task), "file", &notes, None).is_err());
+    assert!(add_link(&c, Owner::Assessment(task), "zip", &notes, None).is_err());
+
+    let shown = assessment_links(&c, task).unwrap();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[0].path, report);
+    assert_eq!(shown[2].from_course.as_deref(), Some("CIVL2101"));
+    assert_eq!(shown[2].owner, Owner::Course(course));
+    assert_eq!(links(&c, Owner::Course(course)).unwrap().len(), 1);
+
+    // the base folder moves (a second computer): relative links follow, the folder is "not found" until then
+    let moved = temp("moved");
+    std::fs::rename(root.join("Uni"), moved.join("Uni")).unwrap();
+    assert!(
+        assessment_links(&c, task)
+            .unwrap()
+            .iter()
+            .all(|l| l.missing)
+    );
+    settings::set(&c, settings::BASE_FOLDER, Some(moved.to_str().unwrap())).unwrap();
+    assert!(
+        assessment_links(&c, task)
+            .unwrap()
+            .iter()
+            .all(|l| !l.missing)
+    );
+
+    let elsewhere = temp("elsewhere");
+    relink(&c, r, &elsewhere).unwrap();
+    assert_eq!(
+        links(&c, Owner::Assessment(task)).unwrap()[0].path,
+        elsewhere
+    );
+    assert!(relink(&c, r, &moved.join("gone")).is_err());
+    remove_link(&c, r).unwrap();
+    assert!(remove_link(&c, r).is_err());
+    for d in [root, moved, elsewhere] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn freshness_and_continue_working() {
+    let root = temp("fresh");
+    let c = db::open_in_memory().unwrap();
+    let (term, course, task) = setup(&c);
+    let report = root.join("report");
+    touch(&report.join("main.tex"), 2400);
+    touch(&report.join("main.pdf"), 2280);
+    touch(&report.join("figures/old.png"), 9000);
+    touch(&report.join(".git/index"), 0);
+    touch(&report.join("build/junk.aux"), 0);
+    let notes = root.join("notes");
+    touch(&notes.join("ch07.tex"), 60);
+
+    let f = freshness(&report);
+    assert_eq!(f.source.unwrap().path, report.join("main.tex"));
+    assert_eq!(f.pdf.unwrap().path, report.join("main.pdf"));
+    assert_eq!(
+        f.newest.unwrap().path,
+        report.join("main.pdf"),
+        "hidden and build skipped"
+    );
+    assert_eq!(
+        freshness(&notes.join("ch07.tex")).source.unwrap().path,
+        notes.join("ch07.tex")
+    );
+
+    add_link(&c, Owner::Assessment(task), "spectrum", &report, None).unwrap();
+    add_link(&c, Owner::Course(course), "notes", &notes, None).unwrap();
+    let empty = root.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    add_link(&c, Owner::Course(course), "folder", &empty, None).unwrap();
+    let order: Vec<PathBuf> = continue_working(&c, term)
+        .unwrap()
+        .into_iter()
+        .map(|(l, _)| l.path)
+        .collect();
+    assert_eq!(order, [notes, report, empty]);
+    std::fs::remove_dir_all(root).unwrap();
+}

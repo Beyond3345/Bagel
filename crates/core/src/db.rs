@@ -13,6 +13,7 @@ pub type Key = [u8; 32];
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/001_schema.sql"),
     include_str!("migrations/002_steps.sql"),
+    include_str!("migrations/003_settings.sql"),
 ];
 
 pub fn open(path: &Path, key: Option<&Key>) -> Result<Connection> {
