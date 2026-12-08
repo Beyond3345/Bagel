@@ -36,3 +36,9 @@ To make the test bundle on macOS after `cargo build`, run this one-liner:
 ```bash
 mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist target/debug/Bagel.app/Contents/ && cp target/debug/bagel target/debug/Bagel.app/Contents/MacOS/bagel && codesign -s - --force target/debug/Bagel.app && open target/debug/Bagel.app
 ```
+
+## Phase 2
+- [ ] Link sheet: Choose file with several files selected links each under its own name; choosing one asks for a nickname and tags, Return saves.
+- [ ] Rename a link (pen icon), then search its new nickname in the palette (Cmd-K) and open it from there.
+- [ ] "Open in Spectrum" on a linked project opens it in Spectrum; Open on a Word/Excel file opens its app; the folder icon reveals it in Finder.
+- [ ] With a Spectrum project linked to an assessment, add a reference from the Library: the entry appears at the end of the project's .bib and nothing else in the file changes. Delete it in Spectrum, Sync now: the row turns amber.

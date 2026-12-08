@@ -124,7 +124,7 @@ impl AssessmentPage {
                     .child(ui::muted(detail, t)),
             )
             .child(div().w(px(88.)).flex_none().child(Input::new(&self.score)))
-            .child(ui::muted(format!("/ {}", trim(a.max_score)), t))
+            .child(ui::muted(format!("/ {}", trim(a.max_score)), t).flex_none())
             .child(
                 ui::button("save-score", None, "Save", t)
                     .on_click(cx.listener(|this, _, _, cx| this.save_score(cx))),

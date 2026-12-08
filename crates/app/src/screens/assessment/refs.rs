@@ -364,14 +364,18 @@ impl Render for RefSheet {
                     .when_some(self.problem.as_ref(), |c, p| {
                         c.child(ui::error_box("ref-err", p, false, &t, |_, _| {}))
                     })
-                    .child(Input::new(&self.search))
-                    .child(
-                        ui::panel(&t)
-                            .id("lib-items")
-                            .max_h(px(190.))
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
+                    .when(!self.items.is_empty(), |c| {
+                        c.child(Input::new(&self.search)).child(
+                            ui::panel(&t)
+                                .id("lib-items")
+                                .max_h(px(190.))
+                                .overflow_y_scroll()
+                                .children(rows),
+                        )
+                    })
+                    .when(self.items.is_empty(), |c| {
+                        c.child(ui::muted("The Library is empty. Paste a BibTeX entry below to add the first reference.", &t))
+                    })
                     .child(ui::label("Or paste BibTeX", &t))
                     .child(div().h(px(90.)).child(Textarea::new(&self.paste).h_full()))
                     .child(

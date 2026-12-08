@@ -418,11 +418,12 @@ impl Render for CoursePage {
             })
             .when(self.panel == Panel::Paste, |m| m.child(paste))
             .child(self.tiles(&t, cx))
-            .child(ui::seg(
+            .child(div().flex().child(ui::seg(
                 "course-tab",
                 &[
                     "Assessments",
                     &format!("Notes and folders · {}", self.links.len()),
+                    &format!("Library · {}", self.material.len()),
                 ],
                 self.tab,
                 &t,
@@ -432,7 +433,7 @@ impl Render for CoursePage {
                         cx.notify();
                     });
                 },
-            ))
+            )))
             .when(self.tab == 0, |m| {
                 m.child(self.table(narrow, &t, cx))
                     .child(self.add_row(&t, cx))
@@ -441,7 +442,7 @@ impl Render for CoursePage {
             .when(self.tab == 1, |m| {
                 m.child(files::card(
                     &self.links,
-                    "+ Link notes, a folder or a file",
+                    "Link notes, a folder or a file",
                     &t,
                     cx,
                 ))
