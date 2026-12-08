@@ -1,6 +1,6 @@
 //! The CV: your profile and contact lines, sections in a main or side column, records with stacked
-//! earlier roles, rated skills and languages. Applications, letters and referees are in
-//! `applications` and `people`.
+//! earlier roles, rated skills and languages. Bagel records it; Spectrum typesets it from a style
+//! (`export`). Applications are in `applications`; referees and letters in `people`.
 
 use std::path::Path;
 
@@ -12,7 +12,9 @@ use crate::{Error, Result};
 
 mod applications;
 mod entries;
+mod export;
 mod files;
+mod matching;
 mod people;
 
 pub use applications::{
@@ -25,9 +27,13 @@ pub use entries::{
     Entry, EntryInput, EntryLink, add_entry, add_role, entries, entry, remove_entry, roles,
     save_assessment, update_entry,
 };
+pub use export::{
+    DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
+};
 pub use files::{
     Attachment, FileOwner, attach_file, attachments, remove_attachment, write_attachment,
 };
+pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,
     letters, people, person, remove_letter, remove_person, update_letter, update_person,
