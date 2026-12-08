@@ -24,6 +24,12 @@ anyhow = "1.0.105"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 robius-authentication = "=0.3.1"
+# The lock (Phase 4): Argon2id unwraps the key, XChaCha20-Poly1305 wraps it. Never hand-rolled.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+getrandom = "0.3.4"
+zeroize = "1.9.2"
+security-framework = "3.7.0"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -45,3 +51,7 @@ missing_errors_doc = "allow"
 codegen-units = 1
 lto = "thin"
 strip = true
+
+# Argon2id at the lock's 64 MiB cost takes seconds unoptimised; debug builds unlock in time too.
+[profile.dev.package.argon2]
+opt-level = 3
