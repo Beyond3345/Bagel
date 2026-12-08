@@ -1,0 +1,445 @@
+//! The Library's Material view (render 5): items grouped by course in collapsible sections, and the
+//! selected item's detail: where it is used, where to find it, and your notes.
+
+mod detail;
+mod form;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use bagel_core::courses::{self, Assessment, Course};
+use bagel_core::library::{self, CourseGroup, Filter, Item, Use};
+use bagel_core::{links, search};
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
+};
+
+use crate::assets;
+use crate::shell::{Nav, Route, db};
+use crate::theme::{BagelTheme, Hue};
+use crate::ui::{self, Problem, hue_of};
+
+/// One "Used in" row: the use, its assessment when it has one, and that assessment's Spectrum folder.
+struct UsedIn {
+    at: Use,
+    assessment: Option<Assessment>,
+    spectrum: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    View,
+    Add,
+    Edit(i64),
+}
+
+pub struct LibraryPage {
+    groups: Vec<CourseGroup>,
+    courses: HashMap<i64, Course>,
+    /// Open sections, by course; `None` is "No course".
+    open: HashSet<Option<i64>>,
+    /// Items matching the search, or `None` with an empty search.
+    hits: Option<HashSet<i64>>,
+    selected: Option<Item>,
+    used_in: Vec<UsedIn>,
+    refs: usize,
+    search: Entity<InputState>,
+    notes: Entity<TextareaState>,
+    mode: Mode,
+    kind: usize,
+    file: Option<PathBuf>,
+    /// Title, creators, year, link, keywords.
+    fields: [Entity<InputState>; 5],
+    form_notes: Entity<TextareaState>,
+    problem: Option<Problem>,
+    original: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<Nav> for LibraryPage {}
+
+impl LibraryPage {
+    pub fn new(item: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
+        let notes = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Plain text, saved when you click away. Notes are included in search.")
+        });
+        let fields = [
+            "Title",
+            "Authors, or the publisher of a standard",
+            "Year",
+            "Link, for example https://…",
+            "Keywords, separated by commas",
+        ]
+        .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
+        let form_notes = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your notes"));
+        let subs = vec![
+            cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.find(cx);
+                }
+            }),
+            cx.subscribe(&notes, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Blur) {
+                    this.save_notes(cx);
+                }
+            }),
+        ];
+        let mut me = Self {
+            groups: Vec::new(),
+            courses: HashMap::new(),
+            open: HashSet::new(),
+            hits: None,
+            selected: None,
+            used_in: Vec::new(),
+            refs: 0,
+            search,
+            notes,
+            mode: Mode::View,
+            kind: 0,
+            file: None,
+            fields,
+            form_notes,
+            problem: None,
+            original: false,
+            _subs: subs,
+        };
+        me.load(cx);
+        if let Some(first) = me.groups.first() {
+            me.open.insert(first.course_id);
+        }
+        if let Some(id) = item {
+            me.select(id, window, cx);
+        }
+        me
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let r = (|| -> bagel_core::Result<()> {
+            self.groups = library::by_course(&conn)?;
+            for id in self.groups.iter().filter_map(|g| g.course_id) {
+                self.courses.insert(id, courses::course(&conn, id)?);
+            }
+            self.refs = library::references(&conn, Filter::All, "")?.len();
+            Ok(())
+        })();
+        if let Err(e) = r {
+            self.problem = Some(e.into());
+        }
+        self.find(cx);
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
+        let q = self.search.read(cx).value();
+        self.hits = if q.trim().is_empty() {
+            None
+        } else {
+            search::search(&db(cx), &q).ok().map(|hits| {
+                hits.into_iter()
+                    .filter(|h| h.area == "library")
+                    .map(|h| h.row_id)
+                    .collect()
+            })
+        };
+        cx.notify();
+    }
+
+    /// Shows an item: its uses, the Spectrum folder of each assessment, and its notes.
+    fn select(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_notes(cx);
+        let conn = db(cx);
+        let r = (|| -> bagel_core::Result<(Item, Vec<UsedIn>)> {
+            let it = library::item(&conn, id)?;
+            let used = library::uses(&conn, id)?
+                .into_iter()
+                .map(|at| {
+                    let Some(a) = at.assessment_id else {
+                        return Ok(UsedIn {
+                            at,
+                            assessment: None,
+                            spectrum: None,
+                        });
+                    };
+                    let spectrum = links::assessment_links(&conn, a)?
+                        .into_iter()
+                        .find(|l| l.kind == "spectrum" && !l.missing)
+                        .map(|l| l.path);
+                    Ok(UsedIn {
+                        at,
+                        assessment: Some(courses::assessment(&conn, a)?),
+                        spectrum,
+                    })
+                })
+                .collect::<bagel_core::Result<_>>()?;
+            Ok((it, used))
+        })();
+        match r {
+            Ok((it, used)) => {
+                let notes = it.notes.clone().unwrap_or_default();
+                self.notes
+                    .update(cx, |s, cx| s.set_value(notes, window, cx));
+                self.open.extend(used.iter().map(|u| u.at.course_id));
+                if used.is_empty() {
+                    self.open.insert(None);
+                }
+                self.selected = Some(it);
+                self.used_in = used;
+                self.problem = None;
+            }
+            Err(e) => {
+                self.selected = None;
+                self.problem = Some(e.into());
+            }
+        }
+        self.mode = Mode::View;
+        cx.notify();
+    }
+
+    fn save_notes(&mut self, cx: &mut Context<Self>) {
+        let Some(it) = self.selected.as_mut() else {
+            return;
+        };
+        let text = self.notes.read(cx).value();
+        if text.trim() == it.notes.as_deref().unwrap_or_default().trim() {
+            return;
+        }
+        match library::set_notes(&db(cx), it.id, &text) {
+            Ok(()) => {
+                it.notes = Some(text.trim().to_owned()).filter(|n| !n.is_empty());
+                cx.emit(Nav::Say("Notes saved.".into()));
+            }
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    fn list(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let mut col = div().flex().flex_col().gap(px(9.));
+        let selected = self.selected.as_ref().map(|i| i.id);
+        for g in &self.groups {
+            let items: Vec<&Item> = g
+                .items
+                .iter()
+                .filter(|i| self.hits.as_ref().is_none_or(|h| h.contains(&i.id)))
+                .collect();
+            if items.is_empty() {
+                continue;
+            }
+            let key = g.course_id;
+            let gid = key.map_or(0, |k| u64::try_from(k).unwrap_or_default() + 1);
+            let open = self.hits.is_some() || self.open.contains(&key);
+            let course = key.and_then(|k| self.courses.get(&k));
+            let name = g.code.clone().unwrap_or_else(|| "No course".into());
+            let header = div()
+                .id(("group", gid))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.faint)
+                .cursor_pointer()
+                .child(ui::ui_icon(if open { "chd" } else { "chr" }, 13., t.faint))
+                .when_some(course, |d, c| {
+                    let (k, _) = t.hue(hue_of(c.hue.as_deref()));
+                    d.child(ui::icon(
+                        assets::course_icon(c.icon.as_deref().unwrap_or("book")),
+                        13.,
+                        k,
+                    ))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("{name} · {}", items.len())),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.open.remove(&key) {
+                        this.open.insert(key);
+                    }
+                    cx.notify();
+                }));
+            col = col.child(header);
+            if !open {
+                continue;
+            }
+            let n = items.len();
+            col = col.child(ui::panel(t).id(("group-items", gid)).children(
+                items.into_iter().enumerate().map(|(i, it)| {
+                    let id = it.id;
+                    let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui::row(t, i + 1 == n)
+                        .id(("item", u64::try_from(id).unwrap_or_default()))
+                        .cursor_pointer()
+                        .when(selected == Some(id), |r| r.bg(t.subtle))
+                        .hover(|r| r.bg(t.subtle))
+                        .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
+                        .child(ui::title_detail(it.title.clone(), detail, t))
+                        .on_click(cx.listener(move |this, _, w, cx| this.select(id, w, cx)))
+                }),
+            ));
+        }
+        if self.hits.as_ref().is_some_and(HashSet::is_empty) {
+            col = col.child(ui::muted("Nothing in the Library matches that search.", t));
+        } else if self.groups.is_empty() {
+            col = col.child(ui::muted(
+                "The Library is empty. Add a book, paper or standard, or paste BibTeX in References.",
+                t,
+            ));
+        }
+        col
+    }
+}
+
+/// "Past paper" from `past_paper`.
+pub fn kind_name(kind: &str) -> String {
+    ui::kind_word(&kind.replace('_', " "))
+}
+
+/// Each Library kind's line icon.
+pub fn kind_icon(kind: &str) -> SharedString {
+    match kind {
+        "paper" => assets::ui_icon("file"),
+        "link" => assets::ui_icon("link"),
+        "other" => assets::ui_icon("clip"),
+        "standard" => assets::course_icon("scales"),
+        "datasheet" => assets::course_icon("chip"),
+        "slides" => assets::course_icon("presentation"),
+        "past_paper" => assets::course_icon("exam"),
+        _ => assets::course_icon("book"),
+    }
+}
+
+/// A course code in its hue with its icon.
+pub fn course_chip(c: &Course, t: &BagelTheme) -> Div {
+    let (k, fill) = t.hue(hue_of(c.hue.as_deref()));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .px(px(8.))
+        .py(px(1.))
+        .rounded(px(99.))
+        .bg(fill)
+        .text_color(k)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(ui::icon(
+            assets::course_icon(c.icon.as_deref().unwrap_or("book")),
+            12.,
+            k,
+        ))
+        .child(c.code.clone())
+}
+
+/// The switch between the Library's two views: "Material | References · N".
+pub fn views<V: EventEmitter<Nav>>(refs: bool, n: usize, t: &BagelTheme, me: Entity<V>) -> Div {
+    let label = format!("References · {n}");
+    ui::seg(
+        "views",
+        &["Material", &label],
+        usize::from(refs),
+        t,
+        move |i, _, cx| {
+            if (i == 1) != refs {
+                let to = if i == 1 {
+                    Route::References
+                } else {
+                    Route::Library(None)
+                };
+                me.update(cx, |_, cx| cx.emit(Nav::Go(to)));
+            }
+        },
+    )
+}
+
+impl Render for LibraryPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme(cx);
+        // below this the list and the detail are too narrow side by side: stack them
+        let narrow = window.viewport_size().width < px(1000.);
+        let me = cx.entity();
+        let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        };
+        let left =
+            div()
+                .id("lib-list")
+                .flex()
+                .flex_col()
+                .gap(px(9.))
+                .px(px(12.))
+                .py(px(14.))
+                .when(!narrow, |d| {
+                    d.w(px(320.))
+                        .flex_none()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .border_r_1()
+                        .border_color(t.line)
+                })
+                .when(narrow, |d| d.border_b_1().border_color(t.line))
+                .child(div().flex().child(views(false, self.refs, &t, cx.entity())))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div().flex_grow(1.).min_w_0().child(
+                                Input::new(&self.search)
+                                    .prefix(ui::ui_icon("search", 14., t.faint))
+                                    .cleanable(true),
+                            ),
+                        )
+                        .child(ui::button("add", Some("plus"), "Add", &t).on_click(
+                            cx.listener(|this, _, w, cx| this.open_form(Mode::Add, w, cx)),
+                        )),
+                )
+                .child(self.list(&t, cx));
+        let body = match (self.mode, self.selected.as_ref()) {
+            (Mode::Add | Mode::Edit(_), _) => self.form(&t, cx),
+            (Mode::View, Some(it)) => self.detail(it, &t, cx),
+            (Mode::View, None) => div().child(ui::muted(
+                "Choose an item to see where it is used, where to find it and your notes.",
+                &t,
+            )),
+        };
+        let right = div()
+            .id("lib-detail")
+            .flex_grow(1.)
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(11.))
+            .px(px(20.))
+            .py(px(16.))
+            .when(!narrow, |d| d.h_full().overflow_y_scroll())
+            .when_some(self.problem.as_ref(), |d, p| {
+                d.child(ui::error_box("lib-err", p, self.original, &t, toggle))
+            })
+            .child(body);
+        div()
+            .id("library")
+            .size_full()
+            .flex()
+            .when(narrow, |d| d.flex_col().overflow_y_scroll())
+            .child(left)
+            .child(right)
+    }
+}

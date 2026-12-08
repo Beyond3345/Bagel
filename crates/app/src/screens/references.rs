@@ -1,0 +1,360 @@
+//! The Library's References view (render 6): every item with a BibTeX entry, searchable, split into
+//! All, Cited and Unlinked, each row saying where it was cited; and the "Paste BibTeX" sheet.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use bagel_core::courses::{self, Course};
+use bagel_core::library::{self, Filter, Reference};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, hsla, px,
+};
+
+use super::library::{kind_icon, kind_name, views};
+use super::{heading, main_column};
+use crate::shell::{Nav, Route, db};
+use crate::theme::{BagelTheme, Hue};
+use crate::ui::{self, Problem, hue_of};
+
+const FILTERS: [Filter; 3] = [Filter::All, Filter::Cited, Filter::Unlinked];
+
+pub struct ReferencesPage {
+    list: Vec<Reference>,
+    filter: usize,
+    total: usize,
+    unlinked: usize,
+    courses: HashMap<i64, Course>,
+    search: Entity<InputState>,
+    paste: Option<Entity<TextareaState>>,
+    problem: Option<Problem>,
+    original: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<Nav> for ReferencesPage {}
+
+impl ReferencesPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search title, authors, key, keywords, notes and where it was used")
+        });
+        let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                this.load(cx);
+            }
+        })];
+        let mut me = Self {
+            list: Vec::new(),
+            filter: 0,
+            total: 0,
+            unlinked: 0,
+            courses: HashMap::new(),
+            search,
+            paste: None,
+            problem: None,
+            original: false,
+            _subs: subs,
+        };
+        me.load(cx);
+        me
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let q = self.search.read(cx).value();
+        let r = (|| -> bagel_core::Result<()> {
+            self.list = library::references(&conn, FILTERS[self.filter], &q)?;
+            self.total = library::references(&conn, Filter::All, "")?.len();
+            self.unlinked = library::references(&conn, Filter::Unlinked, &q)?.len();
+            for id in self
+                .list
+                .iter()
+                .flat_map(|r| &r.uses)
+                .filter_map(|u| u.course_id)
+            {
+                if let Entry::Vacant(e) = self.courses.entry(id) {
+                    e.insert(courses::course(&conn, id)?);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = r {
+            self.problem = Some(e.into());
+        }
+        cx.notify();
+    }
+
+    fn open_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let area = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Paste one or more BibTeX entries, each starting with @")
+        });
+        self.paste = Some(area);
+        self.problem = None;
+        cx.notify();
+    }
+
+    fn add_pasted(&mut self, cx: &mut Context<Self>) {
+        let Some(area) = &self.paste else { return };
+        let text = area.read(cx).value();
+        match library::paste_bibtex(&db(cx), &text) {
+            Ok(p) => {
+                let (a, b) = (p.added.len(), p.already.len());
+                let msg = match (a, b) {
+                    (0, _) => format!("Nothing added: the Library already had all {b}."),
+                    (_, 0) => format!("Added {a} unlinked reference(s)."),
+                    _ => format!("Added {a} unlinked reference(s); {b} already in the Library."),
+                };
+                self.paste = None;
+                self.problem = None;
+                self.load(cx);
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Say(msg.into()));
+            }
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    /// "Used in" chips in the course hue; each opens its assessment (or course).
+    fn chips(&self, r: &Reference, t: &BagelTheme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let key = u64::try_from(r.item.id).unwrap_or_default();
+        let mut chips = div()
+            .id(("chips", key))
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .min_w_0();
+        if r.uses.is_empty() {
+            chips = chips.child(ui::tag("Unlinked", None, t));
+        }
+        for (j, u) in r.uses.iter().enumerate() {
+            let hue = u
+                .course_id
+                .and_then(|c| self.courses.get(&c))
+                .map(|c| hue_of(c.hue.as_deref()));
+            let (label, to) = match (u.assessment_id, u.course_id) {
+                (Some(a), _) => (
+                    u.assessment_title.clone().unwrap_or_default(),
+                    Route::Assessment(a),
+                ),
+                (None, Some(c)) => (u.course_code.clone().unwrap_or_default(), Route::Course(c)),
+                (None, None) => continue,
+            };
+            chips = chips.child(
+                div()
+                    .id(("chip", j))
+                    .max_w(px(200.))
+                    .cursor_pointer()
+                    .child(ui::tag(label, hue, t).flex_shrink(1.))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(to)))),
+            );
+        }
+        chips
+    }
+
+    fn rows(&self, narrow: bool, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let n = self.list.len();
+        if n == 0 {
+            return ui::panel(t).child(ui::row(t, true).child(ui::muted(
+                "No references here. Paste BibTeX, or add a reference to an assessment.",
+                t,
+            )));
+        }
+        let mut panel = ui::panel(t);
+        for (i, r) in self.list.iter().enumerate() {
+            let it = &r.item;
+            let detail = [
+                it.creators.clone(),
+                it.year.map(|y| y.to_string()),
+                Some(kind_name(&it.kind).to_lowercase()),
+                Some(r.key.clone()).filter(|k| !k.is_empty()),
+                Some(it.keywords.join(", ")).filter(|k| !k.is_empty()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let (bib, cite) = (it.bibtex.clone().unwrap_or_default(), r.key.clone());
+            let copy = ui::ghost(
+                ("copy", u64::try_from(it.id).unwrap_or_default()),
+                Some("copy"),
+                "Copy BibTeX",
+                t,
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(bib.clone()));
+                cx.emit(Nav::Say(format!("Copied the BibTeX entry {cite}.").into()));
+            }));
+            let hue = if r.uses.is_empty() {
+                Hue::Grey
+            } else {
+                Hue::Purple
+            };
+            let chips = self.chips(r, t, cx);
+            let text = div()
+                .flex_grow(1.)
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(ui::title_detail(it.title.clone(), detail, t));
+            let row = ui::row(t, i + 1 == n).child(ui::badge_at(kind_icon(&it.kind), hue, 24., t));
+            panel = panel.child(if narrow {
+                // chips under the title: the row is too narrow to hold them beside it
+                row.child(text.child(chips)).child(copy)
+            } else {
+                row.child(text)
+                    .child(chips.max_w(px(360.)).flex_shrink_0().justify_end())
+                    .child(copy)
+            });
+        }
+        panel
+    }
+
+    fn sheet(
+        &self,
+        area: &Entity<TextareaState>,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let card = ui::panel(t)
+            .w(px(520.))
+            .max_w_full()
+            .p(px(16.))
+            .gap(px(10.))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Paste BibTeX"))
+            .child(ui::muted(
+                "Each entry becomes an unlinked reference: a reading list to cite later. Entries the \
+                 Library already has (same DOI, or same first author, title and year) are skipped.",
+                t,
+            ))
+            .child(div().h(px(180.)).child(Textarea::new(area).h_full()))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        ui::button("paste-add", Some("plus"), "Add references", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.add_pasted(cx))),
+                    )
+                    .child(ui::ghost("paste-cancel", None, "Cancel", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.paste = None;
+                            this.problem = None;
+                            cx.notify();
+                        },
+                    ))),
+            )
+            .when_some(self.problem.as_ref(), |c, p| {
+                c.child(ui::error_box("paste-err", p, self.original, t, Self::toggle(cx)))
+            });
+        // the overlay swallows clicks: nothing under it reacts while the sheet is open
+        div()
+            .id("paste-overlay")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .p(px(20.))
+            .bg(hsla(0., 0., 0., 0.18))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().id("paste-card").occlude().max_w_full().child(card))
+    }
+
+    fn toggle(
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&mut Window, &mut gpui_kit::App) + Clone + 'static {
+        let me = cx.entity();
+        move |_, cx| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        }
+    }
+}
+
+impl Render for ReferencesPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme(cx);
+        let narrow = window.viewport_size().width < px(1000.);
+        let unlinked = format!("Unlinked · {}", self.unlinked);
+        let me = cx.entity();
+        let filter = ui::seg(
+            "filter",
+            &["All", "Cited", &unlinked],
+            self.filter,
+            &t,
+            move |i, _, cx| {
+                me.update(cx, |this, cx| {
+                    this.filter = i;
+                    this.load(cx);
+                });
+            },
+        );
+        let q = self.search.read(cx).value();
+        let n = self.list.len();
+        let count = match (q.trim().is_empty(), n) {
+            (true, 1) => "1 reference".to_owned(),
+            (true, _) => format!("{n} references"),
+            (false, 1) => format!("1 reference matches \"{}\"", q.trim()),
+            (false, _) => format!("{n} references match \"{}\"", q.trim()),
+        };
+        let head = heading("References", "", &t)
+            .child(views(true, self.total, &t, cx.entity()))
+            .child(
+                ui::button("paste", Some("plus"), "Paste BibTeX", &t)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_paste(w, cx))),
+            );
+        let search = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div().flex_grow(1.).min_w_0().child(
+                    Input::new(&self.search)
+                        .prefix(ui::ui_icon("search", 14., t.faint))
+                        .cleanable(true),
+                ),
+            )
+            .child(filter);
+        let page = main_column()
+            .id("references")
+            .overflow_y_scroll()
+            .child(head)
+            .child(search)
+            .when(self.paste.is_none(), |m| {
+                m.when_some(self.problem.as_ref(), |m, p| {
+                    m.child(ui::error_box("refs-err", p, self.original, &t, Self::toggle(cx)))
+                })
+            })
+            .child(ui::label(count, &t))
+            .child(self.rows(narrow, &t, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .child(ui::ui_icon("info", 14., t.faint))
+                    .child(ui::muted(
+                        "Search covers title, authors, citation key, keywords, notes, and the names of \
+                         the courses and assessments each reference was used in.",
+                        &t,
+                    )),
+            );
+        div()
+            .size_full()
+            .relative()
+            .child(page)
+            .when_some(self.paste.clone(), |d, area| {
+                d.child(self.sheet(&area, &t, cx))
+            })
+    }
+}

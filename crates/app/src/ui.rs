@@ -176,6 +176,11 @@ pub fn tag(text: impl Into<SharedString>, hue: Option<Hue>, t: &BagelTheme) -> D
 
 /// The course identity: its icon on its hue (`.ci`), `size` 24 in lists, 36 in headers.
 pub fn badge(icon_id: &str, hue: Hue, size: f32, t: &BagelTheme) -> Div {
+    badge_at(assets::course_icon(icon_id), hue, size, t)
+}
+
+/// A badge around any icon path: a Library kind's icon may be an interface icon.
+pub fn badge_at(path: SharedString, hue: Hue, size: f32, t: &BagelTheme) -> Div {
     let (k, c) = t.hue(hue);
     div()
         .size(px(size))
@@ -185,7 +190,7 @@ pub fn badge(icon_id: &str, hue: Hue, size: f32, t: &BagelTheme) -> Div {
         .justify_center()
         .rounded(px(if size > 30. { 10. } else { 7. }))
         .bg(c)
-        .child(icon(assets::course_icon(icon_id), size * 0.6, k))
+        .child(icon(path, size * 0.6, k))
 }
 
 /// A segmented choice. `on_pick` gets the index picked.

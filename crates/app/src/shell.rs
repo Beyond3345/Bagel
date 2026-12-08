@@ -17,8 +17,8 @@ use gpui_kit::{
 
 use crate::palette::{Act, Chosen, Palette};
 use crate::screens::{
-    assessment::AssessmentPage, course::CoursePage, courses::CoursesPage, setup::Setup,
-    today::Today,
+    assessment::AssessmentPage, course::CoursePage, courses::CoursesPage, library::LibraryPage,
+    references::ReferencesPage, setup::Setup, today::Today,
 };
 use crate::theme::BagelTheme;
 use crate::ui::{self, hue_of};
@@ -38,6 +38,10 @@ pub enum Route {
     Courses,
     Course(i64),
     Assessment(i64),
+    /// The Library's Material view, with an item selected or not.
+    Library(Option<i64>),
+    /// The Library's References view.
+    References,
 }
 
 /// What a screen asks of the shell.
@@ -59,6 +63,7 @@ pub struct Shell {
     sidebar: bool,
     status: SharedString,
     records: i64,
+    library: usize,
     palette: Option<(Entity<Palette>, Subscription)>,
     focus: FocusHandle,
     subscriptions: Vec<Subscription>,
@@ -79,6 +84,7 @@ impl Shell {
             sidebar: true,
             status: SharedString::default(),
             records: 0,
+            library: 0,
             palette: None,
             focus: cx.focus_handle(),
             subscriptions: vec![follow],
@@ -124,6 +130,11 @@ impl Shell {
                 |r| r.get(0),
             )
             .unwrap_or(0);
+        self.library = conn
+            .query_row("SELECT count(*) FROM library_items", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map_or(0, |n| usize::try_from(n).unwrap_or_default());
         cx.notify();
     }
 
@@ -178,6 +189,14 @@ impl Shell {
             }
             Route::Assessment(id) => {
                 let v = cx.new(|cx| AssessmentPage::new(id, window, cx));
+                self.show(&v, window, cx);
+            }
+            Route::Library(item) => {
+                let v = cx.new(|cx| LibraryPage::new(item, window, cx));
+                self.show(&v, window, cx);
+            }
+            Route::References => {
+                let v = cx.new(|cx| ReferencesPage::new(window, cx));
                 self.show(&v, window, cx);
             }
         }
@@ -240,6 +259,9 @@ impl Shell {
                 .map_or("Assessment".into(), |(c, a)| {
                     format!("{} › {}", c.code, a.title).into()
                 }),
+            // the selected item changes inside the page, so the crumb names only the view
+            Some(Route::Library(_)) => "Library".into(),
+            Some(Route::References) => "Library › References".into(),
         }
     }
 
@@ -354,12 +376,29 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, w, cx| this.go(Route::Course(id), w, cx))),
             );
         }
-        side.child(nav_item("nav-library", "library", "Library", false, None, t).opacity(0.45))
+        side.child(self.library_item(t, cx))
             .child(nav_item("nav-cv", "award", "CV", false, None, t).opacity(0.45))
             .child(div().flex_grow(1.))
             .child(div().h(px(1.)).mx(px(4.)).my(px(6.)).bg(t.line))
             .child(nav_item("nav-settings", "sliders", "Settings", false, None, t).opacity(0.45))
             .child(nav_item("nav-lock", "lock", "Lock now", false, None, t).opacity(0.45))
+    }
+
+    fn library_item(
+        &self,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let on = matches!(self.route, Some(Route::Library(_) | Route::References));
+        nav_item(
+            "nav-library",
+            "library",
+            "Library",
+            on,
+            Some(self.library),
+            t,
+        )
+        .on_click(cx.listener(|this, _, w, cx| this.go(Route::Library(None), w, cx)))
     }
 }
 
@@ -400,16 +439,19 @@ fn nav_item(
         })
 }
 
-/// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `palette`) opens a screen at launch: for visual
+/// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `library`, `library:2`, `references`,
+/// `palette`) opens a screen at launch: for visual
 /// checks, where the window may not repaint after a click.
 fn start_route() -> Route {
     let v = std::env::var("BAGEL_OPEN").unwrap_or_default();
     let id = |p: &str| v.strip_prefix(p).and_then(|n| n.parse().ok());
     match (v.as_str(), id("course:"), id("assessment:")) {
         ("courses", _, _) => Route::Courses,
+        ("library", _, _) => Route::Library(None),
+        ("references", _, _) => Route::References,
         (_, Some(n), _) => Route::Course(n),
         (_, _, Some(n)) => Route::Assessment(n),
-        _ => Route::Today,
+        _ => id("library:").map_or(Route::Today, |n| Route::Library(Some(n))),
     }
 }
 
