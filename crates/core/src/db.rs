@@ -3,11 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode, OpenFlags};
+use zeroize::Zeroizing;
 
 use crate::{Error, Result};
 
-pub type Key = [u8; 32];
+/// The lock's 32-byte key, wiped from memory when dropped.
+pub type Key = Zeroizing<[u8; 32]>;
 
 /// Ordered migrations; index + 1 is the `user_version` each one leaves behind.
 const MIGRATIONS: &[&str] = &[
@@ -18,10 +20,77 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/005_cv.sql"),
 ];
 
+/// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
 pub fn open(path: &Path, key: Option<&Key>) -> Result<Connection> {
     let conn = Connection::open(path)?;
-    setup(&conn, key)?;
+    setup(&conn, key).map_err(|e| plain_open_error(e, path, key))?;
     Ok(conn)
+}
+
+/// True when the file has no plain `SQLite` header, which for Bagel means `SQLCipher`.
+pub fn is_encrypted(path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut head = [0u8; 16];
+    let n = std::fs::File::open(path)?.read(&mut head)?;
+    Ok(n > 0 && head[..n] != b"SQLite format 3\0"[..n])
+}
+
+/// Turns "file is not a database" into what it means for the person at the keyboard.
+fn plain_open_error(e: Error, path: &Path, key: Option<&Key>) -> Error {
+    let not_a_db = matches!(&e, Error::Sql(rusqlite::Error::SqliteFailure(f, _))
+        if f.code == ErrorCode::NotADatabase);
+    if !not_a_db {
+        return e;
+    }
+    let encrypted = is_encrypted(path).unwrap_or(false);
+    Error::Rule(
+        match (key.is_some(), encrypted) {
+            (true, true) => {
+                "That key does not open the data file. Unlock with your password or \
+                recovery key; after restoring a backup, use the password from when it was made."
+            }
+            (false, true) => {
+                "The data file is encrypted and needs your password. Keep \
+                bagel-lock.json beside it: it holds the key."
+            }
+            _ => "The data file is damaged or is not a Bagel database. Restore it from a backup.",
+        }
+        .into(),
+    )
+}
+
+/// Checks a file opens with `key` and was made by this Bagel or an older one, without
+/// migrating or writing to it. Used before a restore.
+pub(crate) fn check_readable(path: &Path, key: Option<&Key>) -> Result<()> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let probe = || -> Result<()> {
+        if let Some(key) = key {
+            conn.execute_batch(&Zeroizing::new(format!(
+                "PRAGMA key = \"{}\";",
+                raw_key(key).as_str()
+            )))?;
+        }
+        conn.execute_batch("PRAGMA cipher_compatibility = 4;")?;
+        let ok: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        if ok != "ok" {
+            return Err(Error::Rule(
+                "This backup is damaged. Choose another backup.".into(),
+            ));
+        }
+        Ok(())
+    };
+    probe().map_err(|e| plain_open_error(e, path, key))?;
+    if user_version(&conn)? > MIGRATIONS.len() {
+        return Err(Error::Rule(
+            "This backup was made by a newer Bagel. Update Bagel, then restore it.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn user_version(conn: &Connection) -> Result<usize> {
+    let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(usize::try_from(v).unwrap_or(usize::MAX))
 }
 
 pub fn open_in_memory() -> Result<Connection> {
@@ -32,7 +101,10 @@ pub fn open_in_memory() -> Result<Connection> {
 
 fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     if let Some(key) = key {
-        conn.execute_batch(&format!("PRAGMA key = \"{}\";", raw_key(key)))?;
+        conn.execute_batch(&Zeroizing::new(format!(
+            "PRAGMA key = \"{}\";",
+            raw_key(key).as_str()
+        )))?;
     }
     // SQLCipher 4 settings stated outright: later SQLCipher releases changed the defaults.
     conn.execute_batch("PRAGMA cipher_compatibility = 4; PRAGMA foreign_keys = ON;")?;
@@ -40,8 +112,7 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
 }
 
 fn migrate(conn: &Connection) -> Result<()> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let version = usize::try_from(version).unwrap_or(usize::MAX);
+    let version = user_version(conn)?;
     if version > MIGRATIONS.len() {
         return Err(Error::Rule(
             "This database was made by a newer Bagel. Update Bagel to open it.".into(),
@@ -60,10 +131,10 @@ fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn raw_key(key: &Key) -> String {
+fn raw_key(key: &Key) -> Zeroizing<String> {
     use std::fmt::Write;
-    let mut out = String::from("x'");
-    for b in key {
+    let mut out = Zeroizing::new(String::from("x'"));
+    for b in key.iter() {
         let _ = write!(out, "{b:02x}");
     }
     out.push('\'');
@@ -78,16 +149,20 @@ pub fn set_encryption(path: &Path, from: Option<&Key>, to: Option<&Key>) -> Resu
     let _ = std::fs::remove_file(&copy);
     {
         let src = open(path, from)?;
-        let attach_key = to.map_or_else(|| "''".to_owned(), |k| format!("\"{}\"", raw_key(k)));
-        src.execute_batch(&format!(
-            "ATTACH DATABASE '{}' AS converted KEY {attach_key};
+        let attach_key = to.map_or_else(
+            || Zeroizing::new("''".to_owned()),
+            |k| Zeroizing::new(format!("\"{}\"", raw_key(k).as_str())),
+        );
+        src.execute_batch(&Zeroizing::new(format!(
+            "ATTACH DATABASE '{}' AS converted KEY {};
              PRAGMA converted.cipher_compatibility = 4;
              SELECT sqlcipher_export('converted');
              PRAGMA converted.user_version = {};
              DETACH DATABASE converted;",
             copy.display().to_string().replace('\'', "''"),
+            attach_key.as_str(),
             MIGRATIONS.len(),
-        ))?;
+        )))?;
     }
     verify(&copy, to, path, from)?;
     std::fs::rename(&copy, path)?;
@@ -104,7 +179,10 @@ fn verify(
     let new = open(copy, key)?;
     let ok: String = new.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     let old = open(original, original_key)?;
-    if ok != "ok" || row_counts(&new)? != row_counts(&old)? {
+    if ok != "ok"
+        || user_version(&new)? != user_version(&old)?
+        || row_counts(&new)? != row_counts(&old)?
+    {
         let _ = std::fs::remove_file(copy);
         return Err(Error::Rule(
             "The converted copy did not match. Nothing was changed; your data is as it was.".into(),
@@ -131,7 +209,7 @@ fn row_counts(conn: &Connection) -> Result<Vec<(String, i64)>> {
         .collect()
 }
 
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{suffix}"));
     path.with_file_name(name)
@@ -186,7 +264,7 @@ mod tests {
             .unwrap()
             .execute_batch("INSERT INTO terms (year, name) VALUES ('Year 1', '學期一')")
             .unwrap();
-        let key = [7u8; 32];
+        let key = Key::new([7u8; 32]);
 
         set_encryption(&path, None, Some(&key)).unwrap();
         let bytes = std::fs::read(&path).unwrap();
@@ -196,7 +274,7 @@ mod tests {
         );
         assert!(open(&path, None).is_err(), "opened without the key");
         assert!(
-            open(&path, Some(&[8u8; 32])).is_err(),
+            open(&path, Some(&Key::new([8u8; 32]))).is_err(),
             "opened with the wrong key"
         );
         let name: String = open(&path, Some(&key))
