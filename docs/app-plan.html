@@ -236,6 +236,8 @@ table.t .nw{white-space:nowrap}
 <symbol id="boxc" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3.5"/><path d="M8.6 12.2l2.4 2.4 4.4-4.8"/></symbol>
 <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.5"/></symbol>
 <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/></symbol>
+<symbol id="sync" viewBox="0 0 24 24"><path d="M19.5 9A8 8 0 0 0 5 7.5L4 9M4.5 15A8 8 0 0 0 19 16.5L20 15M4 4.5V9h4.5M20 19.5V15h-4.5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
 <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></symbol>
 <symbol id="mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7.5l8.5 6 8.5-6"/></symbol>
 <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5M16 7.5l3 3M13.5 10l2.5 2.5"/></symbol>
@@ -250,7 +252,7 @@ table.t .nw{white-space:nowrap}
 <main class="page">
 
 <section class="col">
-  <p class="small muted">Bagel · rebuilt from the uniToolkit coursework CLI · revision 5 · 8 December 2026</p>
+  <p class="small muted">Bagel · rebuilt from the uniToolkit coursework CLI · revision 6 · 8 December 2026</p>
   <h1>Bagel Plan</h1>
   <p class="lede">A native desktop app that tracks every assignment, quiz and exam by year and term, opens the Spectrum folder you are writing it in, keeps the academic references each piece of work depends on, and records your CV for Spectrum to typeset. Built in Rust on the same GPUI stack as Spectrum, storing its data in SQLite.</p>
 </section>
@@ -263,6 +265,7 @@ table.t .nw{white-space:nowrap}
     <div class="card"><h3><span class="pill change">Changed</span> CV records your whole CV</h3><p>Modelled on the three LaTeX files you use now: letterhead, sections, stacked roles, bullet lines, rated skills, languages. Records carry attached files.</p></div>
     <div class="card"><h3><span class="pill new">New</span> Letters and applications</h3><p>Reference letters with their referees, and applications for jobs and scholarships built from your records, letters and files.</p></div>
     <div class="card"><h3><span class="pill new">New</span> Export to Spectrum</h3><p>Bagel records; Spectrum typesets. An export writes one data file beside your LaTeX or Typst template and opens the folder in Spectrum: the CV, a cover letter, or both.</p></div>
+    <div class="card"><h3><span class="pill new">New</span> References that follow Spectrum</h3><p>An optional reference list on every assessment that stays in step with the project's BibTeX file, and a searchable References view in the Library that keeps unlinked references too.</p></div>
     <div class="card"><h3><span class="pill new">New</span> The Wenyuan palette</h3><p>Bagel's own twelve pastel colours, taken from the Forbidden City's imperial library and the colour-coded bindings of the books it held.</p></div>
     <div class="card"><h3><span class="pill keep">Kept</span> Everything else</h3><p>Rust and GPUI are confirmed. The Spectrum folder links, the Library, the course icons and the SQLite choice stand. Mail stays parked.</p></div>
   </div>
@@ -320,9 +323,25 @@ table.t .nw{white-space:nowrap}
       <li><b>Finding projects.</b> Spectrum keeps its project list in <code>registry.json</code> in its data folder, with an id, path, name and tags per project. Bagel reads that file, never writes it, and offers the list in a picker. This machine has 35 projects in it. "Choose folder" is always available as the fallback.</li>
       <li><b>Staying linked.</b> The link stores the folder path and Spectrum's project id. If the folder moves and Spectrum knows the new place, the link repairs itself from the id. Otherwise the row says the folder was not found and offers to relink. Paths inside a base folder you choose, such as OneDrive, are stored relative to it, so links survive on a second computer.</li>
       <li><b>From a reference to the work.</b> A Library item lists every assessment that uses it. Each row has "Open in Spectrum", so one click on a reference brings up the assignment you are writing.</li>
+      <li><b>The bibliography too.</b> When the linked project has a <code>.bib</code> file, the assessment's references follow it. The next section explains how.</li>
     </ul>
     <p class="muted small">Spectrum's registry is its private file and its format may change. The picker checks <code>version: 1</code> and falls back to the folder chooser on anything else.</p>
   </div>
+  <h3>How references stay in step with Spectrum</h3>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <p>Every assessment can have a reference list, and it is optional. With a linked Spectrum project, the list follows the project's BibTeX file; without one, it is kept in Bagel. Checked against Spectrum's <code>spectrum-references</code> crate on this machine.</p>
+    <ul class="plain">
+      <li><b>From Spectrum.</b> Bagel reads the project's <code>.bib</code> files when you open the assessment and when you come back to the window, and skips any file whose modified time has not changed. Each entry becomes a Library item tagged with that assessment and its course, with title, authors, year and keywords taken from the entry. Nothing watches the disk in the background.</li>
+      <li><b>To Spectrum.</b> "Add from Library" and "Paste BibTeX" on an assessment append the entry to the project's <code>.bib</code>. Every existing byte stays as it was, the way Spectrum's own add does. The file is chosen by Spectrum's rule: the one the document loads, else <code>references.bib</code>, else a new <code>references.bib</code> (<code>refs.bib</code> for Typst).</li>
+      <li><b>One paper, one reference.</b> An entry is matched to an existing reference by DOI, ISBN or arXiv id, else by first author, title and year: Spectrum's duplicate rule. A paper cited in two projects is one Library item with two uses, each with its own citation key.</li>
+      <li><b>Bagel never edits or deletes an entry.</b> If you delete an entry in Spectrum, the use is marked "removed from references.bib" and the reference stays in your Library. Changes to an entry made in Spectrum are read back on the next sync; Spectrum's file wins.</li>
+      <li><b>Without a project.</b> The list is stored in Bagel. "Copy BibTeX" copies one entry or the whole list, ready to paste into any <code>.bib</code>.</li>
+      <li><b>Unlinked references.</b> A reference with no uses is allowed: a paper for later, a reading list. The Library's References view has an Unlinked filter.</li>
+      <li><b>Still Spectrum's job:</b> formatting citations, citation styles, DOI lookup and Zotero. Bagel makes no network calls in version 1, so references come in as BibTeX, from Spectrum or pasted.</li>
+      <li><b>The one write.</b> This is the only place Bagel writes into a linked folder, and only when you add an entry. It is listed with the other decisions below.</li>
+    </ul>
+  </div>
+
   <h3>How the CV reaches Spectrum</h3>
   <div class="col" style="display:flex;flex-direction:column;gap:12px">
     <p>Designed from the three files you use today, <code>cv.tex</code>, <code>cover_letter.tex</code> and <code>LetterCV.tex</code>, and checked against Spectrum's template folder on this machine. Those files decide what Bagel has to record and what an export has to write.</p>
@@ -381,7 +400,7 @@ table.t .nw{white-space:nowrap}
   </div>
 
   <h3>The data model</h3>
-  <p class="col">Sixteen tables. Run in SQLite on this machine: valid rows go in, and these are refused: a second course with the same code in one term, a link with two owners, an attachment with none, deleting a term that still has courses, deleting a referee who still has a letter.</p>
+  <p class="col">Sixteen tables; references are Library items with a BibTeX entry, not a table of their own. Run in SQLite on this machine: valid rows go in, and these are refused: a second course with the same code in one term, a link with two owners, an attachment with none, deleting a term that still has courses, deleting a referee who still has a letter.</p>
 <pre><code>CREATE TABLE terms (
   id     INTEGER PRIMARY KEY,
   year   TEXT NOT NULL,                  -- 'Year 2'
@@ -419,12 +438,17 @@ CREATE TABLE assessments (
 );
 CREATE TABLE library_items (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
-  creators TEXT, year INTEGER, url TEXT, file_path TEXT, notes TEXT
+  creators TEXT, year INTEGER, url TEXT, file_path TEXT, notes TEXT,
+  bibtex   TEXT,                         -- the entry as written; NULL for material that is not cited
+  keywords TEXT                          -- yours, plus the entry's own keywords field
 );
-CREATE TABLE library_uses (              -- which work uses which reference
+CREATE TABLE library_uses (              -- which work uses which reference; none = unlinked
   item_id       INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
   course_id     INTEGER REFERENCES courses(id)     ON DELETE CASCADE,
-  assessment_id INTEGER REFERENCES assessments(id) ON DELETE CASCADE
+  assessment_id INTEGER REFERENCES assessments(id) ON DELETE CASCADE,
+  cite_key TEXT,                         -- the key in that project, which may differ between projects
+  bib_file TEXT,                         -- 'references.bib' when the use came from a Spectrum project
+  in_bib   INTEGER NOT NULL DEFAULT 1    -- 0 once the entry has gone from that file
 );
 CREATE TABLE cv_profile (                -- the letterhead of every export; one row
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -843,7 +867,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>The Spectrum mark at the end of a row means a project folder is linked. Clicking it opens Spectrum.</li>
       <li>A missing score reads "not yet", never 0. The database stores NULL.</li>
       <li>Two totals with plain names: "So far" is the average of marked work, "Banked" is what is already secured out of 100. Typing into a "not yet" cell tries a pretend score without saving it.</li>
-      <li>Clicking the course icon opens the icon and colour picker (render 9).</li>
+      <li>Clicking the course icon opens the icon and colour picker (render 10).</li>
       <li>The lecturer is a saved person. Clicking the name shows their email address and anything linked to them, such as a reference letter.</li>
       <li>Errors appear under the form in plain English with a fix. The Plain / Original switch shows the raw message; Settings holds the default.</li>
       <li>Dates are parsed strictly. 2026-99-99 gets "That date doesn't exist", in the same error style.</li>
@@ -875,12 +899,13 @@ CREATE TABLE links (                     -- working files: linked, never copied
           </div>
         </div>
         <div class="stack" style="flex:1">
-          <div class="lab"><svg class="i"><use href="#chd"/></svg>References for this work · 3</div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>References · 4</div>
           <div class="pan">
-            <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t">Structural Analysis</div><div class="d">Hibbeler · book · chapter 3</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
-            <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-presentation"/></svg></span><div class="grow"><div class="t">Week 7: joints and sections</div><div class="d">Lecture slides</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
-            <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Code of Practice for the Structural Use of Steel 2011</div><div class="d">Standard · Buildings Department</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
-            <div class="row"><svg class="i" style="color:var(--m-faint);margin:0 4.5px"><use href="#plus"/></svg><span class="ph grow">Add from Library</span></div>
+            <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--h-emerald)"><use href="#sync"/></svg><div class="grow"><div class="t">Synced with references.bib</div><div class="d">Read 2 min ago · nothing changed</div></div><span class="btn ghost">Sync now</span></div>
+            <div class="row" style="padding:7px 12px"><span class="ci hu-purple"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t">Structural Analysis</div><div class="d num">hibbeler2017 · book</div></div></div>
+            <div class="row" style="padding:7px 12px"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Structural Use of Steel 2011</div><div class="d num">bd2011steel · standard</div></div></div>
+            <div class="row" style="padding:7px 12px"><span class="ci hu-amber"><svg class="i"><use href="#alert"/></svg></span><div class="grow"><div class="t">Eurocode 3, Part 1-1</div><div class="d">Removed from references.bib · kept in Library</div></div><span class="btn ghost">Unlink</span></div>
+            <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint);margin:0 4.5px"><use href="#plus"/></svg><span class="ph grow">Add from Library or paste BibTeX</span></div>
           </div>
           <div class="lab"><svg class="i"><use href="#chd"/></svg>Mark</div>
           <div class="pan"><div class="row"><div class="grow"><div class="t">Not marked yet</div><div class="d">Counts 15% toward CIVL2101. You need 82.3% across what is left.</div></div><span class="field ph" style="width:56px">Score</span><span class="d">/ 100</span></div></div>
@@ -896,6 +921,10 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>Steps are a plain checklist. No sub-steps, no dates, no assignees.</li>
       <li>If a linked folder is missing, its row turns into "Folder not found" with a Relink button, in the plain-English error style.</li>
       <li>The Mark card repeats what this score will do to the course, so entering it has visible effect.</li>
+      <li>The References card is optional and starts empty. With a Spectrum project linked, its first row says which <code>.bib</code> it follows and when it was last read.</li>
+      <li>A reference shows its citation key, so it can be typed straight into the document.</li>
+      <li>An entry deleted in Spectrum turns amber, not red: nothing is broken. "Unlink" removes the use; the reference stays in the Library.</li>
+      <li>Adding a reference here appends it to the project's <code>.bib</code>, and the add sheet says which file before it writes.</li>
     </ul>
   </div>
 
@@ -934,7 +963,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       </div>
     </div></div></div>
     <ul class="decisions">
-      <li>The Library saves and organises references. It does not format citations or export BibTeX; Spectrum does that, next to the document that needs it.</li>
+      <li>The Library saves and organises reference material. Material with a BibTeX entry also appears in the References view (render 6). Formatting citations stays in Spectrum, next to the document that needs it.</li>
       <li>"Used in" is the centre of the screen. Clicking a row goes to the assessment; "Open in Spectrum" goes straight to its project folder.</li>
       <li>Items are grouped by course in collapsible sections that carry the course's icon and hue. An item used by two courses appears under both.</li>
       <li>Kinds are fixed: book, paper, standard, datasheet, slides, past paper, link, other. Each has a line icon.</li>
@@ -944,9 +973,37 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </ul>
   </div>
 
-  <!-- 6 CV RECORDS -->
+  <!-- 6 LIBRARY REFERENCES -->
   <div class="render">
-    <header><h3>6. CV: records</h3><p class="muted small">Your past experience, in the shape a CV prints it. Modelled on the LaTeX CV you use now.</p></header>
+    <header><h3>6. Library: references</h3><p class="muted small">Every reference you have cited, searchable, with the work it was cited in. Unlinked references live here too.</p></header>
+    <div class="stage"><div class="win" data-nav="library" data-crumb="Library / References"><div class="main">
+      <div class="h"><h4>References</h4><span class="sp"></span><span class="seg"><span>Material</span><span class="on">References · 48</span></span><span class="btn"><svg class="i"><use href="#plus"/></svg>Paste BibTeX</span></div>
+      <div class="h"><span class="field grow"><svg class="i" style="color:var(--m-faint)"><use href="#search"/></svg>truss</span><span class="seg"><span class="on">All</span><span>Cited</span><span>Unlinked · 3</span></span></div>
+      <div class="h" style="flex-wrap:wrap;gap:6px"><span class="d">Filter</span><span class="tag hu-teal"><svg class="i"><use href="#c-truss"/></svg>CIVL2101</span><span class="tag n"><svg class="i"><use href="#c-assignment"/></svg>Truss analysis report</span><span class="tag n">keyword: influence lines</span><span class="tag n">2000 to 2026</span></div>
+      <div class="lab"><svg class="i"><use href="#chd"/></svg>4 references match "truss"</div>
+      <div class="pan">
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Influence lines for indeterminate trusses</div><div class="d">Chen and Lui · 2005 · paper · <span class="num">chen2005influence</span> · trusses, influence lines</div></div><span class="tag hu-teal">Truss analysis report</span><span class="tag hu-teal">Lab report 1</span><span class="btn ghost"><svg class="i"><use href="#copy"/></svg>Copy BibTeX</span></div>
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t">Structural Analysis</div><div class="d">Hibbeler · 2017 · book · <span class="num">hibbeler2017</span> · trusses</div></div><span class="tag hu-teal">Truss analysis report</span><span class="tag hu-teal">Midterm test</span><span class="btn ghost"><svg class="i"><use href="#copy"/></svg>Copy BibTeX</span></div>
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Structural Use of Steel 2011</div><div class="d">Buildings Department · 2011 · standard · <span class="num">bd2011steel</span></div></div><span class="tag hu-teal">Truss analysis report</span><span class="btn ghost"><svg class="i"><use href="#copy"/></svg>Copy BibTeX</span></div>
+          <div class="row"><span class="ci hu-grey"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Space truss optimisation with genetic algorithms</div><div class="d">Rajeev and Krishnamoorthy · 1992 · paper · reading list</div></div><span class="tag n">Unlinked</span><span class="btn ghost"><svg class="i"><use href="#copy"/></svg>Copy BibTeX</span></div>
+      </div>
+      <div class="d" style="display:flex;gap:6px;align-items:center"><svg class="i"><use href="#info"/></svg>Search covers title, authors, citation key, keywords, notes, and the names of the courses and assessments each reference was used in.</div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>The Library has two views on one set of items: Material (render 5) and References. A reference is any item with a BibTeX entry.</li>
+      <li>One search box covers title, authors, key, keywords and notes, plus where it was used, so "truss" finds a paper cited in the truss report even if the word is not in its title.</li>
+      <li>Filters are chips that stack: a course, an assessment, a keyword, a year range. All, Cited and Unlinked split by whether it is used anywhere.</li>
+      <li>Each row says where it was cited, as chips in the course's colour. Clicking a chip opens that assessment.</li>
+      <li>Course and assessment tags come from where a reference is used and cannot drift. Keywords are yours, merged with the entry's own keywords field.</li>
+      <li>"Copy BibTeX" copies the entry exactly as stored. Selecting several rows copies them all.</li>
+      <li>"Paste BibTeX" adds references without linking them, which is how a reading list starts.</li>
+      <li>Deleting a reference that is still in a project's <code>.bib</code> is refused with a plain message naming the project; unlink it there first.</li>
+    </ul>
+  </div>
+
+  <!-- 7 CV RECORDS -->
+  <div class="render">
+    <header><h3>7. CV: records</h3><p class="muted small">Your past experience, in the shape a CV prints it. Modelled on the LaTeX CV you use now.</p></header>
     <div class="stage"><div class="win" data-nav="cv" data-crumb="CV / Records"><div class="main" style="padding:0;gap:0;flex-direction:row">
       <div style="width:300px;flex:none;border-right:1px solid var(--m-line);padding:14px 12px;display:flex;flex-direction:column;gap:9px">
         <div class="h"><span class="field grow ph"><svg class="i"><use href="#search"/></svg>Search records</span><span class="btn"><svg class="i"><use href="#plus"/></svg>Add</span></div>
@@ -998,9 +1055,9 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </ul>
   </div>
 
-  <!-- 7 CV APPLICATION -->
+  <!-- 8 CV APPLICATION -->
   <div class="render">
-    <header><h3>7. CV: one application</h3><p class="muted small">A scholarship or a job: the records, letters and files it needs, and the folder Spectrum typesets it in.</p></header>
+    <header><h3>8. CV: one application</h3><p class="muted small">A scholarship or a job: the records, letters and files it needs, and the folder Spectrum typesets it in.</p></header>
     <div class="stage"><div class="win" data-nav="cv" data-crumb="CV / Applications"><div class="main" style="gap:11px">
       <div class="h"><span class="ci lg hu-emerald"><svg class="i"><use href="#award"/></svg></span><div><h4>Faculty of Engineering Scholarship 2027</h4><div class="d">Scholarship · Faculty of Engineering</div></div><span class="sp"></span><span class="seg"><span>Records</span><span>Letters</span><span class="on">Applications</span><span>People</span></span></div>
       <div class="h" style="flex-wrap:wrap"><span class="tag n"><svg class="i"><use href="#cal"/></svg>Fri 15 Jan 2027</span><span class="tag n">38 days left</span><span class="tag hu-blue">Drafting</span><span class="sp"></span><span class="btn"><svg class="i" style="color:var(--h-orange)"><use href="#spectrum"/></svg>Export to Spectrum</span></div>
@@ -1048,9 +1105,9 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </ul>
   </div>
 
-  <!-- 8 EXPORT + LETTER -->
+  <!-- 9 EXPORT + LETTER -->
   <div class="render">
-    <header><h3>8. Exporting to Spectrum, and a reference letter</h3><p class="muted small">Two small sheets.</p></header>
+    <header><h3>9. Exporting to Spectrum, and a reference letter</h3><p class="muted small">Two small sheets.</p></header>
     <div class="stage pair">
       <div class="win mini"><div class="tb"><span class="t">Export to Spectrum</span><span class="sp"></span><span class="btn ghost">Cancel</span></div>
         <div class="main" style="padding:14px 16px;gap:10px">
@@ -1092,9 +1149,9 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </ul>
   </div>
 
-  <!-- 9 LINK + ICON PICKER -->
+  <!-- 10 LINK + ICON PICKER -->
   <div class="render">
-    <header><h3>9. Linking a Spectrum project, and choosing a course icon</h3><p class="muted small">Two small sheets.</p></header>
+    <header><h3>10. Linking a Spectrum project, and choosing a course icon</h3><p class="muted small">Two small sheets.</p></header>
     <div class="stage pair">
       <div class="win mini"><div class="tb"><span class="t">Link a folder to "Truss analysis report"</span><span class="sp"></span><span class="btn ghost">Cancel</span></div>
         <div class="main" style="padding:14px 16px;gap:10px">
@@ -1133,9 +1190,9 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </ul>
   </div>
 
-  <!-- 10 SETTINGS -->
+  <!-- 11 SETTINGS -->
   <div class="render">
-    <header><h3>10. Settings</h3><p class="muted small">Grouped cards, searchable, same title bar as everywhere else.</p></header>
+    <header><h3>11. Settings</h3><p class="muted small">Grouped cards, searchable, same title bar as everywhere else.</p></header>
     <div class="stage"><div class="win" data-nav="settings" data-crumb="Settings" style="height:830px"><div class="main" style="padding:0;gap:0;flex-direction:row">
       <div style="width:210px;flex:none;border-right:1px solid var(--m-line);padding:14px 10px;display:flex;flex-direction:column;gap:2px">
         <span class="field ph" style="margin-bottom:8px"><svg class="i"><use href="#search"/></svg>Search settings</span>
@@ -1184,9 +1241,9 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </ul>
   </div>
 
-  <!-- 11 PALETTE + LOCK -->
+  <!-- 12 PALETTE + LOCK -->
   <div class="render">
-    <header><h3>11. Command palette and lock screen</h3><p class="muted small">Two small surfaces that complete the set.</p></header>
+    <header><h3>12. Command palette and lock screen</h3><p class="muted small">Two small surfaces that complete the set.</p></header>
     <div class="stage pair">
       <div class="win mini"><div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="btn ghost"><svg class="i"><use href="#home"/></svg>Home</span></div>
         <div class="grow"></div><div class="scrim"></div>
@@ -1249,7 +1306,8 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>Spectrum link: read its project list and open one folder from a test button, on macOS and Windows.</li>
       <li>Build with SQLCipher through CI on Windows, and convert one file from plain to encrypted and back.</li>
       <li>Show the system fingerprint prompt from a test button: Touch ID on macOS, Windows Hello on Windows.</li>
-      <li>Measure what <code>spectrum-ui</code> brings with it: it depends on <code>spectrum-core</code> and <code>spectrum-i18n</code>.</li></ul>
+      <li>Measure what <code>spectrum-ui</code> brings with it: it depends on <code>spectrum-core</code> and <code>spectrum-i18n</code>.</li>
+      <li>Measure the same for <code>spectrum-references</code>, which has the BibTeX parser and duplicate rule but also depends on Spectrum's AI, compile and networking crates. Too heavy means a small parser in <code>core</code> with Spectrum's parser tests ported.</li></ul>
       <div class="exit"><b>Done when</b> every item has a yes or a written no.</div></div></div>
     <div class="phase"><div><h3>1 · Core and Courses</h3><div class="when">2 to 3 weeks</div></div><div>
       <ul><li>Schema, migrations, importer for the existing <code>data/*.json</code> into one term.</li>
@@ -1262,6 +1320,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <div class="phase"><div><h3>2 · Working files and Library</h3><div class="when">2 to 3 weeks</div></div><div>
       <ul><li>Link folders and files to assessments and courses. Spectrum project picker. Open in Spectrum. "Continue working".</li>
       <li>Library items, their kinds, and links to courses and assessments in both directions.</li>
+      <li>References: the assessment card, reading and appending a project's <code>.bib</code>, duplicate matching, the References view with search, filters and Unlinked, Copy and Paste BibTeX.</li>
       <li>Search and the command palette.</li></ul>
       <div class="exit"><b>Done when</b> one real assignment is written start to finish with its folder and references linked.</div></div></div>
     <div class="phase"><div><h3>3 · CV</h3><div class="when">3 to 4 weeks</div></div><div>
@@ -1295,6 +1354,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
   <h2>Decisions that are yours</h2>
   <p class="muted">Settled since revision 2: the name Bagel; the Wenyuan palette; Rust and GPUI; encryption is a switch that needs the lock; the Library; mail parked.</p>
   <ul class="plain">
+    <li><b>Writing to a project's .bib.</b> Adding a reference from Bagel appends it to the linked project's BibTeX file; nothing else in a linked folder is ever written. If you would rather Bagel never write there, "Copy BibTeX" alone covers it.</li>
     <li><b>Lecturers as saved people.</b> I read "to lecturers" as wanting lecturer and referee details kept. That became the People tab and the lecturer on a course. If you meant something else, those are the only two things to change.</li>
     <li><b>Copied or linked attachments.</b> Certificates, letters and your photo are copied into the database, so they cannot go missing and encryption covers them. Working folders and Library files stay linked. Say if you want everything linked instead.</li>
     <li><b>Who holds the cover letter.</b> The plan has you write the body in Spectrum, with Bagel supplying the letterhead, recipient, date and subject. The alternative is a text box in Bagel.</li>

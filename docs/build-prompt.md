@@ -24,7 +24,7 @@ Everything outside this repository is read-only. Never edit Spectrum, its data f
 - Storage: one SQLite file through `rusqlite` with `bundled-sqlcipher-vendored-openssl`, the rusqlite version Spectrum uses. Foreign keys on, default journal mode, migrations by `PRAGMA user_version`, one FTS5 trigram table with a `LIKE` fallback for queries under three characters.
 - The lock and encryption are separate and both off by default. Encryption requires the lock; the lock does not require encryption. The plan's "How the lock and encryption work" section is the design.
 - No network calls in version 1. No mail module.
-- Linked folders and files are opened, never edited, moved or copied. Attachments on CV records, letters and applications are the exception: they are stored inside the database.
+- Linked folders and files are opened, never edited, moved or copied. Two exceptions: attachments on CV records, letters and applications are stored inside the database, and adding a reference to an assessment appends its BibTeX entry to the linked Spectrum project's `.bib`, leaving every existing byte as it was. Bagel never edits or deletes a `.bib` entry.
 - The CV is recorded here and typeset in Spectrum. An export writes a data file beside a template and opens the folder in Spectrum. This app renders no pages.
 
 ## Interface rules
@@ -42,7 +42,7 @@ These are the owner's standing preferences. The renders already follow them.
 ## How to work
 
 - Follow the roadmap in the plan one phase at a time. Do Phase 0 now and nothing after it.
-- Phase 0 is a set of spikes, each settling one risk: a themed empty window on Spectrum's pins; Traditional Chinese typed into a text field; Spectrum's project list read and one folder opened in Spectrum; a SQLCipher build with one file converted from plain to encrypted and back; the system fingerprint prompt from a test button; what `spectrum-ui` brings with it. Checks that need Windows go into a checklist file for the owner to run. Do not report them as passing.
+- Phase 0 is a set of spikes, each settling one risk: a themed empty window on Spectrum's pins; Traditional Chinese typed into a text field; Spectrum's project list read and one folder opened in Spectrum; a SQLCipher build with one file converted from plain to encrypted and back; the system fingerprint prompt from a test button; what `spectrum-ui` brings with it, and what `spectrum-references` would bring for its BibTeX parser and duplicate rule (too heavy means a small parser in `core` with Spectrum's parser tests ported). Checks that need Windows go into a checklist file for the owner to run. Do not report them as passing.
 - Rules live in `core` with a test each against an in-memory database: grade maths, strict date parsing, the weight check, the term and GPA sums, LaTeX escaping, the search fallback.
 - Run what you build. After each interface step, launch the app, compare it with the matching render, and say what you saw. Say so when you could not check something.
 - Keep it small: no abstraction with one implementation, no dependency for what a few lines do, nothing from the roadmap's "Later" list.
