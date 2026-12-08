@@ -7,7 +7,7 @@
 <meta name="claude:search" content="A plan for Bagel, a native Rust and GPUI desktop app rewritten from uniToolkit, a Python command-line student toolkit made as university coursework. The app tracks courses, assignments, quizzes and exams by year and term, links each one to its Spectrum LaTeX or Typst project folder, keeps a library of academic reference material, and records a CV with reference letters and job or scholarship applications that Spectrum typesets from a template. The page covers the framework choice, a comparison with student planners, the database evaluation, the optional app lock and encryption, mock-up renders of every screen, about 110 course line icons, and a phased roadmap. Also findable as an app roadmap, UI mockups, course icon set or student planner design.">
 <style>
 /* Layout idea: one reading column for the argument, full-width stages for the app renders and the icon sheets.
-   Colours and radii in the renders are Spectrum's own tokens, so the two apps read as siblings. */
+   Radii and spacing in the renders are Spectrum's tokens, so the two apps read as siblings. The colours are Bagel's own Wenyuan palette. */
 :root{
   color-scheme:light;
   --bg:light-dark(#f4f5f7,#131316); --surface:light-dark(#ffffff,#1d1d21); --ink:light-dark(#17171b,#f2f2f7);
@@ -30,12 +30,24 @@
 :root[data-theme="dark"]{color-scheme:dark}
 [data-mock="light"]{color-scheme:light}
 [data-mock="dark"]{color-scheme:dark}
+/* Bagel's own palette, drawn from the Belvedere of Literary Profundity (文淵閣). Slot names match Spectrum's,
+   so a course stores "teal" and keeps its colour whichever palette is shown. --wt-* are the pastel fills. */
+:root{--wt-red:light-dark(#fee7e4,#422825);--wt-orange:light-dark(#fee8d8,#3e2c1f);--wt-amber:light-dark(#f8ebd5,#3a2e19);--wt-olive:light-dark(#ebefdd,#2f331f);--wt-green:light-dark(#e1f3df,#253523);--wt-emerald:light-dark(#def3e8,#1f362c);--wt-teal:light-dark(#dcf2f1,#1d3534);--wt-cyan:light-dark(#dcf1f8,#1e343b);--wt-blue:light-dark(#e3eefe,#243144);--wt-purple:light-dark(#f0e9ff,#332c41);--wt-magenta:light-dark(#fbe6f1,#3d2934);--wt-grey:light-dark(#eaedf1,#2e3134);}
+[data-palette="wenyuan"]{--h-red:light-dark(#ac4a42,#d78076);--h-orange:light-dark(#955a29,#c68d62);--h-amber:light-dark(#876416,#b9944d);--h-olive:light-dark(#656f37,#93a05f);--h-green:light-dark(#44763e,#72a76d);--h-emerald:light-dark(#35765b,#5faa89);--h-teal:light-dark(#267573,#55a7a3);--h-cyan:light-dark(#2c7185,#5ba4ba);--h-blue:light-dark(#406aa9,#739bd7);--h-purple:light-dark(#755d9d,#a58dd0);--h-magenta:light-dark(#8f5777,#c485a8);--h-grey:light-dark(#616a73,#929ba5);--m-bg:light-dark(#f6f5f1,#14161a);--m-panel:light-dark(#fffefb,#1c1f24);--m-subtle:light-dark(#f1efe9,#252930);--m-text:light-dark(#16181c,#eef0f2);--m-mute:light-dark(#50545b,#a3a8b0);--m-faint:light-dark(#6b6f77,#868b94)}
+[data-palette="wenyuan"] .hu-red{--c:var(--wt-red)} [data-palette="wenyuan"] .hu-orange{--c:var(--wt-orange)} [data-palette="wenyuan"] .hu-amber{--c:var(--wt-amber)} [data-palette="wenyuan"] .hu-olive{--c:var(--wt-olive)} [data-palette="wenyuan"] .hu-green{--c:var(--wt-green)} [data-palette="wenyuan"] .hu-emerald{--c:var(--wt-emerald)} [data-palette="wenyuan"] .hu-teal{--c:var(--wt-teal)} [data-palette="wenyuan"] .hu-cyan{--c:var(--wt-cyan)} [data-palette="wenyuan"] .hu-blue{--c:var(--wt-blue)} [data-palette="wenyuan"] .hu-purple{--c:var(--wt-purple)} [data-palette="wenyuan"] .hu-magenta{--c:var(--wt-magenta)} [data-palette="wenyuan"] .hu-grey{--c:var(--wt-grey)}
 [data-chrome="simple"]{--h-red:var(--h-grey);--h-orange:var(--h-grey);--h-amber:var(--h-grey);--h-olive:var(--h-grey);--h-green:var(--h-grey);
   --h-emerald:var(--h-grey);--h-teal:var(--h-grey);--h-cyan:var(--h-grey);--h-blue:var(--h-grey);--h-purple:var(--h-grey);--h-magenta:var(--h-grey)}
 .hu-red{--k:var(--h-red)}.hu-orange{--k:var(--h-orange)}.hu-amber{--k:var(--h-amber)}.hu-olive{--k:var(--h-olive)}
 .hu-green{--k:var(--h-green)}.hu-emerald{--k:var(--h-emerald)}.hu-teal{--k:var(--h-teal)}.hu-cyan{--k:var(--h-cyan)}
 .hu-blue{--k:var(--h-blue)}.hu-purple{--k:var(--h-purple)}.hu-magenta{--k:var(--h-magenta)}.hu-grey{--k:var(--h-grey)}
 [class*="hu-"]{--c:color-mix(in srgb,var(--k) 13%,var(--m-panel))}
+[data-chrome="simple"][data-palette="wenyuan"] [class*="hu-"]{--c:var(--wt-grey)}
+.pal{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.pal .pc{display:flex;gap:12px;align-items:center;background:var(--m-panel);color:var(--m-text);border:1px solid var(--m-line);border-radius:10px;padding:10px 12px}
+.pal .pc .ci{width:40px;height:40px;border-radius:11px}.pal .pc .ci .i{width:21px;height:21px}
+.pal .zh{color:var(--m-faint);font-weight:400}.pal .hx{font:11px var(--mono);color:var(--m-faint)}
+.palstage{display:grid;grid-template-columns:1fr 1fr;gap:14px}.palstage>div{background:var(--m-bg);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+@media (max-width:760px){.palstage{grid-template-columns:1fr}}
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -238,7 +250,7 @@ table.t .nw{white-space:nowrap}
 <main class="page">
 
 <section class="col">
-  <p class="small muted">Bagel · rebuilt from the uniToolkit coursework CLI · revision 4 · 8 December 2026</p>
+  <p class="small muted">Bagel · rebuilt from the uniToolkit coursework CLI · revision 5 · 8 December 2026</p>
   <h1>Bagel Plan</h1>
   <p class="lede">A native desktop app that tracks every assignment, quiz and exam by year and term, opens the Spectrum folder you are writing it in, keeps the academic references each piece of work depends on, and records your CV for Spectrum to typeset. Built in Rust on the same GPUI stack as Spectrum, storing its data in SQLite.</p>
 </section>
@@ -251,6 +263,7 @@ table.t .nw{white-space:nowrap}
     <div class="card"><h3><span class="pill change">Changed</span> CV records your whole CV</h3><p>Modelled on the three LaTeX files you use now: letterhead, sections, stacked roles, bullet lines, rated skills, languages. Records carry attached files.</p></div>
     <div class="card"><h3><span class="pill new">New</span> Letters and applications</h3><p>Reference letters with their referees, and applications for jobs and scholarships built from your records, letters and files.</p></div>
     <div class="card"><h3><span class="pill new">New</span> Export to Spectrum</h3><p>Bagel records; Spectrum typesets. An export writes one data file beside your LaTeX or Typst template and opens the folder in Spectrum: the CV, a cover letter, or both.</p></div>
+    <div class="card"><h3><span class="pill new">New</span> The Wenyuan palette</h3><p>Bagel's own twelve pastel colours, taken from the Forbidden City's imperial library and the colour-coded bindings of the books it held.</p></div>
     <div class="card"><h3><span class="pill keep">Kept</span> Everything else</h3><p>Rust and GPUI are confirmed. The Spectrum folder links, the Library, the course icons and the SQLite choice stand. Mail stays parked.</p></div>
   </div>
 </section>
@@ -611,9 +624,87 @@ CREATE TABLE links (                     -- working files: linked, never copied
   </table></div>
 </section>
 
-<section id="renders" data-mock="light" data-chrome="pastel">
+<section>
+  <h2>Colour: the Wenyuan palette</h2>
+  <p class="answer col"><b>Bagel has its own twelve colours, taken from the Belvedere of Literary Profundity (文淵閣)</b>, the Forbidden City library built in 1776 to hold the Complete Library of the Four Treasuries. An app that keeps your coursework borrows its colours from a building made to keep books.</p>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <ul class="plain">
+      <li><b>A cool building on purpose.</b> Most of the Forbidden City is yellow tile and red walls. The Belvedere was painted in cool colours instead: grey brick, deep green columns, blue and green beams. Its roof is black glazed tile edged in green, because black stood for water and was meant to keep fire from the books. The palette keeps that calm.</li>
+      <li><b>The books were colour-coded.</b> The Four Treasuries had four sections, each bound in silk of one colour, one per season: Classics green for spring, History red for summer, Masters blue for autumn, Collected Works grey for winter. The southern copies used jade and lotus-root mauve for the last two. Five of the twelve colours come from these bindings, which is the same job colour does in Bagel: telling sections apart at a glance.</li>
+      <li><b>The rest is the building and its grounds:</b> the green tile edging, the deep green columns, the azurite blue and purple of the painted beams and ridge, the square pond, the pines on the rockery, the yellow-tiled stele pavilion beside it, and the nanmu wood of the book cases.</li>
+      <li><b>The two backgrounds</b> are the white Kaihua paper the books were copied on (light theme) and the black roof tiles (dark theme), each tinted very slightly.</li>
+    </ul>
+  </div>
+  <div class="palstage" data-palette="wenyuan">
+    <div data-mock="light"><div class="lab" style="color:var(--m-faint)">Light · Kaihua paper</div><div class="pal">
+<div class="pc hu-red"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Annals red <span class="zh">史部赤</span></div><div class="d">Silk covers of the History section</div><div class="hx">#ac4a42 · #d78076 · fill #fee7e4</div></div></div>
+<div class="pc hu-orange"><span class="ci"><svg class="i"><use href="#library"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Nanmu <span class="zh">楠木</span></div><div class="d">Nanmu wood of the book cases</div><div class="hx">#955a29 · #c68d62 · fill #fee8d8</div></div></div>
+<div class="pc hu-amber"><span class="ci"><svg class="i"><use href="#c-house"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Stele glaze <span class="zh">黃琉璃</span></div><div class="d">Yellow tiles of the stele pavilion</div><div class="hx">#876416 · #b9944d · fill #f8ebd5</div></div></div>
+<div class="pc hu-olive"><span class="ci"><svg class="i"><use href="#c-leaf"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Pine <span class="zh">松柏</span></div><div class="d">Pines and cypresses on the rockery</div><div class="hx">#656f37 · #93a05f · fill #ebefdd</div></div></div>
+<div class="pc hu-green"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Classics green <span class="zh">經部綠</span></div><div class="d">Silk covers of the Classics section; green tile edging</div><div class="hx">#44763e · #72a76d · fill #e1f3df</div></div></div>
+<div class="pc hu-emerald"><span class="ci"><svg class="i"><use href="#c-pillars"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Column green <span class="zh">深綠廊柱</span></div><div class="d">Deep green columns of the front gallery</div><div class="hx">#35765b · #5faa89 · fill #def3e8</div></div></div>
+<div class="pc hu-teal"><span class="ci"><svg class="i"><use href="#c-hydraulics"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Pond <span class="zh">方池</span></div><div class="d">Water of the square pond</div><div class="hx">#267573 · #55a7a3 · fill #dcf2f1</div></div></div>
+<div class="pc hu-cyan"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Moon white <span class="zh">月白</span></div><div class="d">The pale blue first chosen for the Masters section</div><div class="hx">#2c7185 · #5ba4ba · fill #dcf1f8</div></div></div>
+<div class="pc hu-blue"><span class="ci"><svg class="i"><use href="#c-palette"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Azurite <span class="zh">石青</span></div><div class="d">Azurite blue in the Su-style paintwork</div><div class="hx">#406aa9 · #739bd7 · fill #e3eefe</div></div></div>
+<div class="pc hu-purple"><span class="ci"><svg class="i"><use href="#home"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Ridge purple <span class="zh">紫琉璃</span></div><div class="d">Purple glaze on the roof ridge</div><div class="hx">#755d9d · #a58dd0 · fill #f0e9ff</div></div></div>
+<div class="pc hu-magenta"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Lotus root <span class="zh">藕荷</span></div><div class="d">Lotus-root mauve of the southern copies</div><div class="hx">#8f5777 · #c485a8 · fill #fbe6f1</div></div></div>
+<div class="pc hu-grey"><span class="ci"><svg class="i"><use href="#c-bricks"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Grey brick <span class="zh">青磚</span></div><div class="d">Polished grey brick of the gable walls</div><div class="hx">#616a73 · #929ba5 · fill #eaedf1</div></div></div>
+    </div></div>
+    <div data-mock="dark"><div class="lab" style="color:var(--m-faint)">Dark · roof ink</div><div class="pal">
+<div class="pc hu-red"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Annals red <span class="zh">史部赤</span></div><div class="d">Silk covers of the History section</div><div class="hx">#ac4a42 · #d78076 · fill #fee7e4</div></div></div>
+<div class="pc hu-orange"><span class="ci"><svg class="i"><use href="#library"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Nanmu <span class="zh">楠木</span></div><div class="d">Nanmu wood of the book cases</div><div class="hx">#955a29 · #c68d62 · fill #fee8d8</div></div></div>
+<div class="pc hu-amber"><span class="ci"><svg class="i"><use href="#c-house"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Stele glaze <span class="zh">黃琉璃</span></div><div class="d">Yellow tiles of the stele pavilion</div><div class="hx">#876416 · #b9944d · fill #f8ebd5</div></div></div>
+<div class="pc hu-olive"><span class="ci"><svg class="i"><use href="#c-leaf"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Pine <span class="zh">松柏</span></div><div class="d">Pines and cypresses on the rockery</div><div class="hx">#656f37 · #93a05f · fill #ebefdd</div></div></div>
+<div class="pc hu-green"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Classics green <span class="zh">經部綠</span></div><div class="d">Silk covers of the Classics section; green tile edging</div><div class="hx">#44763e · #72a76d · fill #e1f3df</div></div></div>
+<div class="pc hu-emerald"><span class="ci"><svg class="i"><use href="#c-pillars"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Column green <span class="zh">深綠廊柱</span></div><div class="d">Deep green columns of the front gallery</div><div class="hx">#35765b · #5faa89 · fill #def3e8</div></div></div>
+<div class="pc hu-teal"><span class="ci"><svg class="i"><use href="#c-hydraulics"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Pond <span class="zh">方池</span></div><div class="d">Water of the square pond</div><div class="hx">#267573 · #55a7a3 · fill #dcf2f1</div></div></div>
+<div class="pc hu-cyan"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Moon white <span class="zh">月白</span></div><div class="d">The pale blue first chosen for the Masters section</div><div class="hx">#2c7185 · #5ba4ba · fill #dcf1f8</div></div></div>
+<div class="pc hu-blue"><span class="ci"><svg class="i"><use href="#c-palette"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Azurite <span class="zh">石青</span></div><div class="d">Azurite blue in the Su-style paintwork</div><div class="hx">#406aa9 · #739bd7 · fill #e3eefe</div></div></div>
+<div class="pc hu-purple"><span class="ci"><svg class="i"><use href="#home"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Ridge purple <span class="zh">紫琉璃</span></div><div class="d">Purple glaze on the roof ridge</div><div class="hx">#755d9d · #a58dd0 · fill #f0e9ff</div></div></div>
+<div class="pc hu-magenta"><span class="ci"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Lotus root <span class="zh">藕荷</span></div><div class="d">Lotus-root mauve of the southern copies</div><div class="hx">#8f5777 · #c485a8 · fill #fbe6f1</div></div></div>
+<div class="pc hu-grey"><span class="ci"><svg class="i"><use href="#c-bricks"/></svg></span><div class="grow"><div class="t" style="color:var(--k)">Grey brick <span class="zh">青磚</span></div><div class="d">Polished grey brick of the gable walls</div><div class="hx">#616a73 · #929ba5 · fill #eaedf1</div></div></div>
+    </div></div>
+  </div>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>Slot</th><th>Colour</th><th>Text colour, light · dark</th><th>Contrast on the panel</th><th>Contrast on its own fill</th></tr></thead>
+    <tbody>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#ac4a42;vertical-align:-1px;margin-right:6px"></span>red</td><td>Annals red <span class="muted">史部赤</span></td><td class="nw">#ac4a42 · #d78076</td><td class="num">5.5 · 5.7</td><td class="num">4.7 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#955a29;vertical-align:-1px;margin-right:6px"></span>orange</td><td>Nanmu <span class="muted">楠木</span></td><td class="nw">#955a29 · #c68d62</td><td class="num">5.5 · 5.8</td><td class="num">4.7 · 4.7</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#876416;vertical-align:-1px;margin-right:6px"></span>amber</td><td>Stele glaze <span class="muted">黃琉璃</span></td><td class="nw">#876416 · #b9944d</td><td class="num">5.4 · 5.8</td><td class="num">4.6 · 4.7</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#656f37;vertical-align:-1px;margin-right:6px"></span>olive</td><td>Pine <span class="muted">松柏</span></td><td class="nw">#656f37 · #93a05f</td><td class="num">5.4 · 5.8</td><td class="num">4.6 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#44763e;vertical-align:-1px;margin-right:6px"></span>green</td><td>Classics green <span class="muted">經部綠</span></td><td class="nw">#44763e · #72a76d</td><td class="num">5.3 · 5.9</td><td class="num">4.6 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#35765b;vertical-align:-1px;margin-right:6px"></span>emerald</td><td>Column green <span class="muted">深綠廊柱</span></td><td class="nw">#35765b · #5faa89</td><td class="num">5.3 · 6.0</td><td class="num">4.7 · 4.7</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#267573;vertical-align:-1px;margin-right:6px"></span>teal</td><td>Pond <span class="muted">方池</span></td><td class="nw">#267573 · #55a7a3</td><td class="num">5.4 · 5.9</td><td class="num">4.7 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#2c7185;vertical-align:-1px;margin-right:6px"></span>cyan</td><td>Moon white <span class="muted">月白</span></td><td class="nw">#2c7185 · #5ba4ba</td><td class="num">5.5 · 5.9</td><td class="num">4.7 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#406aa9;vertical-align:-1px;margin-right:6px"></span>blue</td><td>Azurite <span class="muted">石青</span></td><td class="nw">#406aa9 · #739bd7</td><td class="num">5.4 · 5.8</td><td class="num">4.7 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#755d9d;vertical-align:-1px;margin-right:6px"></span>purple</td><td>Ridge purple <span class="muted">紫琉璃</span></td><td class="nw">#755d9d · #a58dd0</td><td class="num">5.5 · 5.8</td><td class="num">4.7 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#8f5777;vertical-align:-1px;margin-right:6px"></span>magenta</td><td>Lotus root <span class="muted">藕荷</span></td><td class="nw">#8f5777 · #c485a8</td><td class="num">5.5 · 5.7</td><td class="num">4.7 · 4.6</td></tr>
+    <tr><td><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:#616a73;vertical-align:-1px;margin-right:6px"></span>grey</td><td>Grey brick <span class="muted">青磚</span></td><td class="nw">#616a73 · #929ba5</td><td class="num">5.5 · 5.9</td><td class="num">4.7 · 4.6</td></tr>
+    </tbody>
+  </table></div>
+  <div class="grid3">
+    <div class="card"><h3>How it was made</h3><ul>
+      <li>Each colour is set in OKLCH: a hue angle from its source, and a chroma kept between a half and two thirds of Spectrum's, so it reads as pastel.</li>
+      <li>Lightness is then solved so text in that colour reaches 4.6 to 1 on the panel, the page background and its own pastel fill, in both themes.</li>
+      <li>The pastel fill is the same hue near white (light) or near the roof black (dark), not a see-through wash, so it looks the same on every surface.</li>
+    </ul></div>
+    <div class="card"><h3>What it costs</h3><ul>
+      <li>Softer colours sit closer together. The nearest pairs are pond and moon white, and the two greens: about 3.6 apart in OKLab, against 5.3 for Spectrum's nearest pair.</li>
+      <li>That is why a course always has an icon as well as a colour. Colour is never the only way to tell two courses apart, which also covers colour blindness.</li>
+      <li>"Simple" still turns every colour to grey brick.</li>
+    </ul></div>
+    <div class="card"><h3>How it fits Spectrum</h3><ul>
+      <li>The slot names are Spectrum's twelve (red, orange, amber and so on). A course stores the slot, so a palette change never edits data.</li>
+      <li>Bagel still shares Spectrum's radii, spacing, fonts and components. Only the colour values differ.</li>
+      <li>The switch above the renders shows each screen in either palette.</li>
+    </ul>
+    <p class="small muted">Sources: <a href="https://www.dpm.org.cn/explore/building/236513.html">Palace Museum, Wenyuan Ge</a>, <a href="https://www.dpm.org.cn/ancient/mingqing/181019.html">Palace Museum, the Four Treasuries</a>, <a href="https://epaper.gmw.cn/gmrb/html/2015-04/29/nw.D110000gmrb_20150429_2-10.htm?div=-1">Guangming Daily</a>, <a href="https://www.nlc.cn/migrated/www.nlc.cn/newhxjy/wjsy/wjls/wjqcsy/wjd56q/skqs/201701/P020170111541552244361.pdf">National Library of China</a>.</p></div>
+  </div>
+</section>
+
+<section id="renders" data-mock="light" data-chrome="pastel" data-palette="wenyuan">
   <h2>UI renders</h2>
-  <p class="col muted">Mock-ups drawn in HTML with sample data. Surface colours, the twelve hues and the corner radii are Spectrum's own tokens. Each render is followed by the decisions it encodes.</p>
+  <p class="col muted">Mock-ups drawn in HTML with sample data, in the Wenyuan palette. Corner radii and spacing are Spectrum's tokens. Each render is followed by the decisions it encodes.</p>
   <div class="switches">
     <div class="switch" role="group" aria-label="App theme for the renders">
       <button type="button" data-k="mock" data-v="light" aria-pressed="true">Light</button>
@@ -622,6 +713,10 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <div class="switch" role="group" aria-label="Colour style for the renders">
       <button type="button" data-k="chrome" data-v="pastel" aria-pressed="true">Colour</button>
       <button type="button" data-k="chrome" data-v="simple" aria-pressed="false">Simple</button>
+    </div>
+    <div class="switch" role="group" aria-label="Palette for the renders">
+      <button type="button" data-k="palette" data-v="wenyuan" aria-pressed="true">Wenyuan</button>
+      <button type="button" data-k="palette" data-v="spectrum" aria-pressed="false">Spectrum</button>
     </div>
   </div>
 
@@ -1033,7 +1128,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>A project already linked elsewhere says so. One project may be linked to several assessments.</li>
       <li>"Choose folder" and "Choose file" use the system file dialog. Nothing is copied.</li>
       <li>The icon picker suggests icons from the course name with a keyword list per icon ("structur" suggests the truss). The same technique as the Python categoriser, no model involved.</li>
-      <li>Icon and colour are separate choices. The twelve colours are Spectrum's twelve hues, so a course keeps a colour that is readable in both themes.</li>
+      <li>Icon and colour are separate choices. The twelve colours are the Wenyuan palette, each readable in both themes. The course stores the slot name, not the colour.</li>
       <li>The preview shows the pair exactly as lists draw it.</li>
     </ul>
   </div>
@@ -1140,7 +1235,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li><b>Not yet drawn:</b> chemical, biomedical and aerospace engineering in depth, nursing specialities, law specialities, languages by name. Add them in the same grid when a user needs them.</li>
     </ul>
   </div>
-  <div id="iconsets" style="display:flex;flex-direction:column;gap:26px"></div>
+  <div id="iconsets" data-palette="wenyuan" style="display:flex;flex-direction:column;gap:26px"></div>
 </section>
 
 <section>
@@ -1198,7 +1293,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
 
 <section class="col">
   <h2>Decisions that are yours</h2>
-  <p class="muted">Settled since revision 2: the name Bagel; Rust and GPUI; encryption is a switch that needs the lock; the Library; mail parked.</p>
+  <p class="muted">Settled since revision 2: the name Bagel; the Wenyuan palette; Rust and GPUI; encryption is a switch that needs the lock; the Library; mail parked.</p>
   <ul class="plain">
     <li><b>Lecturers as saved people.</b> I read "to lecturers" as wanting lecturer and referee details kept. That became the People tab and the lecturer on a course. If you meant something else, those are the only two things to change.</li>
     <li><b>Copied or linked attachments.</b> Certificates, letters and your photo are copied into the database, so they cannot go missing and encryption covers them. Working folders and Library files stay linked. Say if you want everything linked instead.</li>

@@ -32,6 +32,7 @@ Everything outside this repository is read-only. Never edit Spectrum, its data f
 These are the owner's standing preferences. The renders already follow them.
 
 - Calm pastel colour, used for orientation only, with a neutral "Simple" style in Settings. No filled or gradient buttons.
+- Colour values are Bagel's own Wenyuan palette, in the plan's "Colour: the Wenyuan palette" section: twelve hues with a light and a dark text colour and a pastel fill each, plus the paper and roof-ink surfaces. Keep Spectrum's twelve slot names and store the slot name, never a colour. Apply the palette as Bagel's values for `spectrum-theme`'s tokens rather than forking the crate; if `spectrum-theme` cannot take other values, stop and report.
 - Thin-stroke line icons everywhere, beside their labels. The course icons are in the plan page's script: extract them to SVG files (24 by 24, 1.8 stroke, `currentColor`).
 - The same title bar on every screen: Home at the top left, and a visible, clickable command-palette field.
 - Low clutter: collapsible groups, resizable panels, Settings grouped and searchable.
