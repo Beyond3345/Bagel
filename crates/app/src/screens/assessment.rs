@@ -3,6 +3,7 @@
 
 mod edit;
 mod mark;
+mod refs;
 
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
@@ -26,6 +27,9 @@ pub struct AssessmentPage {
     course: Option<Course>,
     steps: Vec<Step>,
     links: Vec<Link>,
+    refs: Vec<(bagel_core::library::Item, bagel_core::library::Use)>,
+    bib: Option<refs::Bib>,
+    ref_sheet: Option<(Entity<refs::RefSheet>, gpui_kit::Subscription)>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     new_step: Entity<InputState>,
     score: Entity<InputState>,
@@ -84,6 +88,9 @@ impl AssessmentPage {
             course: None,
             steps: Vec::new(),
             links: Vec::new(),
+            refs: Vec::new(),
+            bib: None,
+            ref_sheet: None,
             sheet: None,
             new_step,
             score,
@@ -103,6 +110,7 @@ impl AssessmentPage {
             self.course = Some(courses::course(&conn, a.course_id)?);
             self.steps = steps::steps(&conn, id)?;
             self.links = links::assessment_links(&conn, id)?;
+            self.sync(id, cx)?;
             self.a = Some(a);
             Ok(())
         })();
@@ -321,7 +329,9 @@ impl Render for AssessmentPage {
                 format!("Steps · {done} of {} done", self.steps.len()),
                 &t,
             ))
-            .child(self.steps_panel(&t, cx));
+            .child(self.steps_panel(&t, cx))
+            .child(ui::label(format!("References · {}", self.refs.len()), &t))
+            .child(self.refs_panel(&t, cx));
         let right = div()
             .when(!narrow, |r| r.w(gpui_kit::relative(0.45)).flex_none())
             .flex()
@@ -361,6 +371,10 @@ impl Render for AssessmentPage {
             .size_full()
             .child(page)
             .when_some(sheet, gpui_kit::ParentElement::child)
+            .when_some(
+                self.ref_sheet.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
             .into_any_element()
     }
 }
