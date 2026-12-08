@@ -1,19 +1,51 @@
 //! The title bar (36 px, like Spectrum's) and the status bar (26 px).
 
+use bagel_core::{courses, cv};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::{Route, Shell};
+use super::{CvAt, Route, Shell, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, non_drag};
 
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
 impl Shell {
+    pub(super) fn crumb(&self, cx: &App) -> SharedString {
+        let conn = db(cx);
+        match self.route {
+            None => "Welcome".into(),
+            Some(Route::Today) => "Today".into(),
+            Some(Route::Courses) => "Courses".into(),
+            Some(Route::Course(id)) => courses::course(&conn, id)
+                .map_or("Course".into(), |c| format!("Courses › {}", c.code).into()),
+            Some(Route::Assessment(id)) => courses::assessment(&conn, id)
+                .and_then(|a| Ok((courses::course(&conn, a.course_id)?, a)))
+                .map_or("Assessment".into(), |(c, a)| {
+                    format!("{} › {}", c.code, a.title).into()
+                }),
+            // the selected item changes inside the page, so the crumb names only the view
+            Some(Route::Library(_)) => "Library".into(),
+            Some(Route::References) => "Library › References".into(),
+            Some(Route::Settings) => "Settings".into(),
+            Some(Route::Cv(at)) => match at {
+                CvAt::Letters(_) => "CV › Letters",
+                CvAt::Applications => "CV › Applications",
+                CvAt::People(_) => "CV › People",
+                _ => "CV › Records",
+            }
+            .into(),
+            Some(Route::Application(id)) => cv::application(&conn, id)
+                .map_or("CV › Applications".into(), |a| {
+                    format!("CV › Applications › {}", a.title).into()
+                }),
+        }
+    }
+
     pub(super) fn title_bar(
         &self,
         t: &BagelTheme,
@@ -156,4 +188,71 @@ fn item(glyph: &str, text: &'static str, t: &BagelTheme) -> gpui_kit::Div {
         .gap(px(5.))
         .child(ui::ui_icon(glyph, 13., t.faint))
         .child(text)
+}
+
+/// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `library`, `library:2`, `references`,
+/// `cv`, `cv:profile`, `record:4`, `section:2`, `letters`, `letter:1`, `applications`, `people`,
+/// `application:1`, `export:1`, `import`, `settings`, `palette`) opens a screen at launch: for visual
+/// checks, where the window may not repaint after a click.
+pub(super) fn start_route() -> Route {
+    let v = std::env::var("BAGEL_OPEN").unwrap_or_default();
+    let (name, n) = v
+        .split_once(':')
+        .map_or((v.as_str(), None), |(a, b)| (a, b.parse::<i64>().ok()));
+    match (name, n) {
+        ("courses", _) => Route::Courses,
+        ("library", n) => Route::Library(n),
+        ("references", _) => Route::References,
+        ("settings", _) => Route::Settings,
+        ("course", Some(n)) => Route::Course(n),
+        ("assessment", Some(n)) => Route::Assessment(n),
+        ("cv", _) if v == "cv:profile" => Route::Cv(CvAt::Profile),
+        ("cv" | "import", _) => Route::Cv(CvAt::Records),
+        ("record", Some(n)) => Route::Cv(CvAt::Record(n)),
+        ("section", Some(n)) => Route::Cv(CvAt::Section(n)),
+        ("letters", _) => Route::Cv(CvAt::Letters(None)),
+        ("letter", n) => Route::Cv(CvAt::Letters(n)),
+        ("applications", _) => Route::Cv(CvAt::Applications),
+        ("people", n) => Route::Cv(CvAt::People(n)),
+        ("application" | "export", Some(n)) => Route::Application(n),
+        _ => Route::Today,
+    }
+}
+
+/// One sidebar destination: its icon, name and an optional count.
+pub(super) fn nav_item(
+    id: &'static str,
+    glyph: &str,
+    text: &'static str,
+    on: bool,
+    count: Option<usize>,
+    t: &BagelTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let (k, fill) = t.hue(crate::theme::Hue::Blue);
+    div()
+        .id(id)
+        .h(px(29.))
+        .px(px(9.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(9.))
+        .rounded(px(8.))
+        .text_size(px(12.5))
+        .cursor_pointer()
+        .when(on, |s| {
+            s.bg(fill).text_color(k).font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!on, |s| s.text_color(t.text).hover(|s| s.bg(t.subtle)))
+        .child(ui::ui_icon(glyph, 15., if on { k } else { t.mute }))
+        .child(text)
+        .when_some(count.filter(|&n| n > 0), |s, n| {
+            s.child(
+                div()
+                    .ml_auto()
+                    .text_size(px(11.))
+                    .text_color(t.faint)
+                    .child(SharedString::from(n.to_string())),
+            )
+        })
 }

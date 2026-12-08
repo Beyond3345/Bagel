@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use bagel_core::{courses, library, links, search};
+use bagel_core::{courses, cv, library, links, search};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -12,7 +12,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, hsla, px,
 };
 
-use crate::shell::{Route, db};
+use crate::shell::{CvAt, Route, db};
 use crate::ui;
 
 /// What choosing a result does.
@@ -72,6 +72,17 @@ impl Palette {
             ("courses", "Go to Courses", Act::Go(Route::Courses)),
             ("library", "Go to Library", Act::Go(Route::Library(None))),
             ("chd", "Go to References", Act::Go(Route::References)),
+            ("award", "Go to CV", Act::Go(Route::Cv(CvAt::Records))),
+            (
+                "award",
+                "Go to Applications",
+                Act::Go(Route::Cv(CvAt::Applications)),
+            ),
+            (
+                "mail",
+                "Go to Reference letters",
+                Act::Go(Route::Cv(CvAt::Letters(None))),
+            ),
             ("plus", "Add assessment", Act::Go(Route::Courses)),
             ("plus", "Add course", Act::Go(Route::Courses)),
             ("panel", "Show or hide the sidebar", Act::ToggleSidebar),
@@ -127,7 +138,7 @@ impl Palette {
                         act: Act::Open(l.path, spectrum),
                     }
                 }),
-                _ => None,
+                area => cv_item(&conn, area, hit.row_id, &mut items),
             };
             items.extend(item);
         }
@@ -160,6 +171,68 @@ impl Palette {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+/// A CV search hit: a record, skill, person, letter or application. An exported application
+/// also adds "Open … in Spectrum" to `extra`.
+fn cv_item(
+    conn: &bagel_core::rusqlite::Connection,
+    area: &str,
+    id: i64,
+    extra: &mut Vec<Item>,
+) -> Option<Item> {
+    match area {
+        "cv_entry" => cv::entry(conn, id).ok().map(|e| Item {
+            icon: crate::assets::course_icon("briefcase"),
+            title: e.title,
+            area: format!("CV record{}", e.place.map(|p| format!(" · {p}")).unwrap_or_default()),
+            act: Act::Go(Route::Cv(CvAt::Record(e.id))),
+        }),
+        "cv_skill" => conn
+            .query_row(
+                "SELECT k.name, s.id, s.title FROM cv_skills k JOIN cv_sections s ON s.id = k.section_id
+                 WHERE k.id = ?1",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)),
+            )
+            .ok()
+            .map(|(name, section, title)| Item {
+                icon: crate::assets::ui_icon("award"),
+                title: name,
+                area: format!("CV · {title}"),
+                act: Act::Go(Route::Cv(CvAt::Section(section))),
+            }),
+        "person" => cv::person(conn, id).ok().map(|p| Item {
+            icon: crate::assets::ui_icon("user"),
+            title: p.name,
+            area: "Person".into(),
+            act: Act::Go(Route::Cv(CvAt::People(Some(p.id)))),
+        }),
+        "letter" => cv::letter(conn, id).ok().map(|l| Item {
+            icon: crate::assets::ui_icon("mail"),
+            title: format!("Letter from {}", l.referee),
+            area: format!("Reference letter · {}", l.status.replace('_', " ")),
+            act: Act::Go(Route::Cv(CvAt::Letters(Some(l.id)))),
+        }),
+        "application" => cv::application(conn, id).ok().map(|a| {
+            // its Spectrum folder, once exported, opens straight from here
+            if let Ok(Some(folder)) = cv::application_folder(conn, a.id) {
+                extra.push(Item {
+                    icon: crate::assets::ui_icon("spectrum"),
+                    title: format!("Open {} in Spectrum", a.title),
+                    area: "Application".into(),
+                    act: Act::Open(folder, true),
+                });
+            }
+            Item {
+                icon: crate::assets::ui_icon("award"),
+                title: a.title,
+                area: format!("Application · {}", a.status),
+                act: Act::Go(Route::Application(a.id)),
+            }
+        }),
+        _ => None,
     }
 }
 

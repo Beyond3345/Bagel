@@ -17,11 +17,13 @@ use gpui_kit::{
 
 use crate::palette::{Act, Chosen, Palette};
 use crate::screens::{
-    assessment::AssessmentPage, course::CoursePage, courses::CoursesPage, library::LibraryPage,
-    references::ReferencesPage, setup::Setup, today::Today,
+    application::ApplicationPage, assessment::AssessmentPage, course::CoursePage,
+    courses::CoursesPage, cv::CvPage, library::LibraryPage, references::ReferencesPage,
+    setup::Setup, today::Today,
 };
 use crate::theme::BagelTheme;
 use crate::ui::{self, hue_of};
+use chrome::nav_item;
 
 /// The open database, shared by every screen.
 pub struct Db(pub Rc<Connection>);
@@ -43,6 +45,25 @@ pub enum Route {
     /// The Library's References view.
     References,
     Settings,
+    /// The CV's Records, Letters, Applications and People tabs.
+    Cv(CvAt),
+    /// One application (render 8).
+    Application(i64),
+}
+
+/// Where in the CV: a tab and what is chosen in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CvAt {
+    /// The Records tab with the first record chosen.
+    Records,
+    Profile,
+    Record(i64),
+    /// A section's settings, and its skills for a skills section.
+    Section(i64),
+    /// With a letter's sheet open.
+    Letters(Option<i64>),
+    Applications,
+    People(Option<i64>),
 }
 
 /// What a screen asks of the shell.
@@ -93,7 +114,7 @@ impl Shell {
         window.focus(&shell.focus, cx);
         if matches!(study::study(&db(cx)), Ok(Some(_))) {
             shell.reload(cx);
-            shell.go(start_route(), window, cx);
+            shell.go(chrome::start_route(), window, cx);
             if std::env::var("BAGEL_OPEN").is_ok_and(|v| v == "palette") {
                 shell.open_palette(window, cx);
             }
@@ -210,6 +231,14 @@ impl Shell {
                 let v = cx.new(|cx| crate::screens::settings::SettingsPage::new(window, cx));
                 self.show(&v, window, cx);
             }
+            Route::Cv(at) => {
+                let v = cx.new(|cx| CvPage::new(at, window, cx));
+                self.show(&v, window, cx);
+            }
+            Route::Application(id) => {
+                let v = cx.new(|cx| ApplicationPage::new(id, window, cx));
+                self.show(&v, window, cx);
+            }
         }
     }
 
@@ -257,27 +286,7 @@ impl Shell {
         self.go(route, window, cx);
     }
 
-    fn crumb(&self, cx: &App) -> SharedString {
-        let conn = db(cx);
-        match self.route {
-            None => "Welcome".into(),
-            Some(Route::Today) => "Today".into(),
-            Some(Route::Courses) => "Courses".into(),
-            Some(Route::Course(id)) => courses::course(&conn, id)
-                .map_or("Course".into(), |c| format!("Courses › {}", c.code).into()),
-            Some(Route::Assessment(id)) => courses::assessment(&conn, id)
-                .and_then(|a| Ok((courses::course(&conn, a.course_id)?, a)))
-                .map_or("Assessment".into(), |(c, a)| {
-                    format!("{} › {}", c.code, a.title).into()
-                }),
-            // the selected item changes inside the page, so the crumb names only the view
-            Some(Route::Library(_)) => "Library".into(),
-            Some(Route::References) => "Library › References".into(),
-            Some(Route::Settings) => "Settings".into(),
-        }
-    }
-
-    #[allow(clippy::too_many_lines)] // the sidebar, read top to bottom
+    #[allow(clippy::too_many_lines)] // the sidebar's items, read top to bottom
     fn sidebar(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let on = |r: Route| self.route == Some(r);
         let course_on = |id: i64| match self.route {
@@ -390,7 +399,17 @@ impl Shell {
             );
         }
         side.child(self.library_item(t, cx))
-            .child(nav_item("nav-cv", "award", "CV", false, None, t).opacity(0.45))
+            .child(
+                nav_item(
+                    "nav-cv",
+                    "award",
+                    "CV",
+                    matches!(self.route, Some(Route::Cv(_) | Route::Application(_))),
+                    None,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.go(Route::Cv(CvAt::Records), w, cx))),
+            )
             .child(div().flex_grow(1.))
             .child(div().h(px(1.)).mx(px(4.)).my(px(6.)).bg(t.line))
             .child(
@@ -431,60 +450,6 @@ impl Shell {
             t,
         )
         .on_click(cx.listener(|this, _, w, cx| this.go(Route::Library(None), w, cx)))
-    }
-}
-
-fn nav_item(
-    id: &'static str,
-    glyph: &str,
-    text: &'static str,
-    on: bool,
-    count: Option<usize>,
-    t: &BagelTheme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (k, fill) = t.hue(crate::theme::Hue::Blue);
-    div()
-        .id(id)
-        .h(px(29.))
-        .px(px(9.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(9.))
-        .rounded(px(8.))
-        .text_size(px(12.5))
-        .cursor_pointer()
-        .when(on, |s| {
-            s.bg(fill).text_color(k).font_weight(FontWeight::SEMIBOLD)
-        })
-        .when(!on, |s| s.text_color(t.text).hover(|s| s.bg(t.subtle)))
-        .child(ui::ui_icon(glyph, 15., if on { k } else { t.mute }))
-        .child(text)
-        .when_some(count.filter(|&n| n > 0), |s, n| {
-            s.child(
-                div()
-                    .ml_auto()
-                    .text_size(px(11.))
-                    .text_color(t.faint)
-                    .child(SharedString::from(n.to_string())),
-            )
-        })
-}
-
-/// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `library`, `library:2`, `references`,
-/// `palette`) opens a screen at launch: for visual
-/// checks, where the window may not repaint after a click.
-fn start_route() -> Route {
-    let v = std::env::var("BAGEL_OPEN").unwrap_or_default();
-    let id = |p: &str| v.strip_prefix(p).and_then(|n| n.parse().ok());
-    match (v.as_str(), id("course:"), id("assessment:")) {
-        ("courses", _, _) => Route::Courses,
-        ("library", _, _) => Route::Library(None),
-        ("references", _, _) => Route::References,
-        ("settings", _, _) => Route::Settings,
-        (_, Some(n), _) => Route::Course(n),
-        (_, _, Some(n)) => Route::Assessment(n),
-        _ => id("library:").map_or(Route::Today, |n| Route::Library(Some(n))),
     }
 }
 

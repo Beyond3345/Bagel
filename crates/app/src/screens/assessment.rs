@@ -237,6 +237,9 @@ impl Render for AssessmentPage {
             "submitted" => ui::ghost("unsubmit", None, "Mark not submitted", &t)
                 .on_click(cx.listener(|this, _, _, cx| this.set_status("pending", cx)))
                 .into_any_element(),
+            "graded" => ui::button("to-cv", Some("award"), "Save as CV record", &t)
+                .on_click(cx.listener(|this, _, _, cx| this.save_to_cv(cx)))
+                .into_any_element(),
             _ => div().into_any_element(),
         };
         let course_id = c.id;

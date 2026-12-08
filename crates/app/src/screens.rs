@@ -1,8 +1,10 @@
 //! The screens the shell shows. Each emits `Nav` to move or to report a change.
 
+pub mod application;
 pub mod assessment;
 pub mod course;
 pub mod courses;
+pub mod cv;
 pub mod files;
 pub mod library;
 pub mod references;

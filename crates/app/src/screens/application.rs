@@ -1,0 +1,299 @@
+//! One application (render 8): kind, deadline and status; the advert with its keyword chips and
+//! the three-tier match; the records, letters and files it uses; and its folder in Spectrum.
+
+mod export;
+mod form;
+mod parts;
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use bagel_core::cv::{self, Application, Attachment, FileOwner, Letter, Match};
+use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Subscription,
+    Window, div, px,
+};
+
+use super::cv::{status_tag, tabs};
+use super::{days_left, main_column};
+use crate::assets;
+use crate::shell::{Nav, db};
+use crate::theme::Hue;
+use crate::ui::{self, Problem};
+use export::ExportSheet;
+
+pub struct ApplicationPage {
+    id: i64,
+    app: Option<Application>,
+    /// Chips the user removed; the match runs without them.
+    removed: Vec<String>,
+    found: Match,
+    ticked: HashSet<i64>,
+    show_unrelated: bool,
+    letters: Vec<Letter>,
+    /// The other letters, while choosing one to add.
+    picking: Option<Vec<Letter>>,
+    files: Vec<Attachment>,
+    folder: Option<PathBuf>,
+    /// Title, organisation, deadline, subject line.
+    fields: [Entity<InputState>; 4],
+    /// The advert, the recipient's address block.
+    areas: [Entity<TextareaState>; 2],
+    editing: bool,
+    kind: usize,
+    status: usize,
+    export: Option<(Entity<ExportSheet>, [Subscription; 2])>,
+    problem: Option<Problem>,
+    original: bool,
+}
+
+impl EventEmitter<Nav> for ApplicationPage {}
+
+impl ApplicationPage {
+    pub fn new(id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let fields = [
+            "Title",
+            "Organisation",
+            "YYYY-MM-DD or YYYY-MM-DD HH:MM",
+            "Subject line; blank prints \u{201c}Application for\u{201d} and the title",
+        ]
+        .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
+        let areas = [
+            "Paste the advert: what they ask for",
+            "The cover letter's address block, one line each",
+        ]
+        .map(|ph| cx.new(|cx| TextareaState::new(window, cx).placeholder(ph)));
+        let mut me = Self {
+            id,
+            app: None,
+            removed: Vec::new(),
+            found: Match::default(),
+            ticked: HashSet::new(),
+            show_unrelated: false,
+            letters: Vec::new(),
+            picking: None,
+            files: Vec::new(),
+            folder: None,
+            fields,
+            areas,
+            editing: false,
+            kind: 0,
+            status: 0,
+            export: None,
+            problem: None,
+            original: false,
+        };
+        me.load(cx);
+        if std::env::var("BAGEL_OPEN").is_ok_and(|v| v.starts_with("export:")) {
+            me.open_export(window, cx);
+        }
+        me
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let id = self.id;
+        let r = (|| -> bagel_core::Result<()> {
+            let app = cv::application(&conn, id)?;
+            let keywords: Vec<String> =
+                cv::advert_keywords(app.description.as_deref().unwrap_or_default())
+                    .into_iter()
+                    .filter(|k| !self.removed.contains(k))
+                    .collect();
+            self.found = cv::match_records(&conn, &keywords)?;
+            self.ticked = cv::application_entries(&conn, id)?.into_iter().collect();
+            self.letters = cv::application_letters(&conn, id)?;
+            self.files = cv::attachments(&conn, FileOwner::Application(id))?;
+            self.folder = cv::application_folder(&conn, id)?;
+            self.app = Some(app);
+            Ok(())
+        })();
+        if let Err(e) = r {
+            self.problem = Some(e.into());
+        }
+        cx.notify();
+    }
+
+    /// After a change: reload or show the problem.
+    fn done(&mut self, r: bagel_core::Result<()>, _: &mut Window, cx: &mut Context<Self>) {
+        match r {
+            Ok(()) => {
+                self.problem = None;
+                self.load(cx);
+                cx.emit(Nav::Changed);
+            }
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| ExportSheet::new(self.id, self.folder.clone(), window, cx));
+        let closed = cx.subscribe(&sheet, |this, _, e: &super::cv::Closed, cx| {
+            this.export = None;
+            if e.0 {
+                this.load(cx);
+                cx.emit(Nav::Changed);
+            }
+            cx.notify();
+        });
+        let say = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
+            if let Nav::Say(text) = nav {
+                cx.emit(Nav::Say(text.clone()));
+            }
+        });
+        self.export = Some((sheet, [closed, say]));
+        cx.notify();
+    }
+}
+
+impl Render for ApplicationPage {
+    #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme(cx);
+        // below this the two columns are too narrow: stack them
+        let narrow = window.viewport_size().width < px(1000.);
+        let Some(a) = self.app.clone() else {
+            return main_column()
+                .child(ui::muted("This application no longer exists.", &t))
+                .when_some(self.problem.as_ref(), |m, p| {
+                    m.child(ui::error_box("app-err", p, false, &t, |_, _| {}))
+                })
+                .into_any_element();
+        };
+        let me = cx.entity();
+        let toggle = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        };
+        let detail = [Some(ui::kind_word(&a.kind)), a.organisation.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.))
+            .child(ui::badge_at(
+                assets::ui_icon("award"),
+                Hue::Emerald,
+                36.,
+                &t,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(a.title.clone()),
+                    )
+                    .child(ui::muted(detail, &t).truncate()),
+            )
+            .child(
+                ui::ghost("a-edit", Some("pen"), "Edit", &t)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_form(w, cx))),
+            )
+            .child(tabs(2, &t, cx.entity()));
+        let now = chrono::Local::now().naive_local();
+        let due = a
+            .due
+            .as_deref()
+            .and_then(|d| chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%dT%H:%M").ok());
+        let (word, hue) = status_tag(&a.status);
+        let open = a.status == "planning" || a.status == "drafting";
+        let tags = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .when_some(due, |d, due| {
+                d.child(ui::tag(due.format("%a %-d %b %Y").to_string(), None, &t))
+                    .when(open && due >= now, |d| {
+                        d.child(ui::tag(
+                            match days_left(due, now).as_str() {
+                                "Today" => "Due today".to_owned(),
+                                "Tomorrow" => "Due tomorrow".to_owned(),
+                                n => format!("{n} left"),
+                            },
+                            None,
+                            &t,
+                        ))
+                    })
+                    .when(open && due < now, |d| {
+                        d.child(ui::tag("Past the deadline", Some(Hue::Red), &t))
+                    })
+            })
+            .when(due.is_none(), |d| d.child(ui::tag("No deadline", None, &t)))
+            .child(ui::tag(word, hue, &t))
+            .child(div().flex_grow(1.))
+            .child(
+                ui::button("a-export", Some("spectrum"), "Export to Spectrum", &t)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_export(w, cx))),
+            );
+        let left = div()
+            .when(!narrow, |d| d.flex_grow(1.25).flex_basis(px(0.)))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(ui::label("What they ask for", &t))
+            .child(self.advert(&a, &t, cx))
+            .child(self.records(&t, cx));
+        let right = div()
+            .when(!narrow, |d| d.flex_grow(1.).flex_basis(px(0.)))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.letters_card(&t, cx))
+            .child(ui::label(format!("Files · {}", self.files.len()), &t))
+            .child(super::cv::files_panel(
+                FileOwner::Application(self.id),
+                &self.files,
+                &t,
+                cx,
+                Self::done,
+            ))
+            .child(ui::label("Typeset in Spectrum", &t))
+            .child(self.spectrum_card(&t, cx));
+        let page = main_column()
+            .id("application")
+            .overflow_y_scroll()
+            .gap(px(11.))
+            .child(head)
+            .when(self.editing, |m| m.child(self.form(&t, cx)))
+            .child(tags)
+            .when_some(self.problem.as_ref(), |m, p| {
+                m.child(ui::error_box("app-err", p, self.original, &t, toggle))
+            })
+            .child(
+                div()
+                    .flex()
+                    .when(narrow, Styled::flex_col)
+                    .when(!narrow, Styled::items_start)
+                    .gap(px(14.))
+                    .child(left)
+                    .child(right),
+            );
+        div()
+            .relative()
+            .size_full()
+            .child(page)
+            .when_some(
+                self.export.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
+            .into_any_element()
+    }
+}

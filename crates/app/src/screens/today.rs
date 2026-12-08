@@ -1,4 +1,7 @@
-//! Today: the week strip, overdue work, the Do next ranking, and grades so far.
+//! Today: the week strip, overdue work, the Do next ranking, application deadlines and grades so
+//! far.
+
+mod side;
 
 use std::collections::HashMap;
 
@@ -25,6 +28,8 @@ pub struct Today {
     list: DoNext,
     week: Vec<Assessment>,
     grades: Vec<(Course, Option<f64>)>,
+    /// Applications in planning or drafting due within 30 days.
+    deadlines: Vec<bagel_core::cv::Application>,
     gpa: Option<(String, String)>,
     /// Continue working: a link, where it belongs, and "main.tex edited 40 min ago".
     working: Vec<(Link, String, String)>,
@@ -43,6 +48,7 @@ impl Today {
             list: DoNext::default(),
             week: Vec::new(),
             grades: Vec::new(),
+            deadlines: Vec::new(),
             gpa: None,
             working: Vec::new(),
             now: chrono::Local::now().naive_local(),
@@ -116,6 +122,7 @@ impl Today {
                 (l, place, fresh)
             })
             .collect();
+        self.deadlines = bagel_core::cv::upcoming_deadlines(&conn, self.now.date(), 30)?;
         self.courses = list.into_iter().map(|c| (c.id, c)).collect();
         Ok(())
     }
@@ -321,92 +328,6 @@ impl Today {
                 )
         }))
     }
-
-    // percentages fit an f32 exactly enough for a 6 px bar
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    fn grades(&self, t: &BagelTheme) -> impl IntoElement + use<> {
-        let mut p = ui::panel(t).p(px(12.)).gap(px(10.));
-        let marked: Vec<_> = self
-            .grades
-            .iter()
-            .filter_map(|(c, s)| s.map(|s| (c, s)))
-            .collect();
-        if marked.is_empty() {
-            p = p.child(ui::muted(
-                "No marks yet. Enter a score on an assessment to see it here.",
-                t,
-            ));
-        }
-        for (c, so_far) in marked {
-            let (k, _) = t.hue(hue_of(c.hue.as_deref()));
-            let of = c.target.map(|tg| format!(" of {tg}")).unwrap_or_default();
-            let bar = div()
-                .relative()
-                .w_full()
-                .h(px(6.))
-                .rounded(px(3.))
-                .bg(t.subtle)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .h_full()
-                        .w(relative((so_far / 100.0).clamp(0.0, 1.0) as f32))
-                        .rounded(px(3.))
-                        .bg(k)
-                        .opacity(0.8),
-                )
-                .when_some(c.target, |b, tg| {
-                    b.child(
-                        div()
-                            .absolute()
-                            .top(px(-3.))
-                            .left(relative(tg as f32 / 100.0))
-                            .w(px(2.))
-                            .h(px(12.))
-                            .rounded(px(1.))
-                            .bg(t.text),
-                    )
-                });
-            p = p.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .child(
-                                div()
-                                    .flex_grow(1.)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(c.code.clone()),
-                            )
-                            .child(ui::muted(format!("{}{of}", percent(so_far)), t)),
-                    )
-                    .child(bar),
-            );
-        }
-        if let Some((label, value)) = &self.gpa {
-            p = p.child(
-                div()
-                    .flex()
-                    .pt(px(9.))
-                    .border_t_1()
-                    .border_color(t.line)
-                    .child(
-                        div()
-                            .flex_grow(1.)
-                            .text_size(px(11.5))
-                            .text_color(t.mute)
-                            .child(label.clone()),
-                    )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(value.clone())),
-            );
-        }
-        p
-    }
 }
 
 /// A clickable title and detail that opens the assessment.
@@ -465,6 +386,13 @@ impl Render for Today {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .when(!self.deadlines.is_empty(), |r| {
+                r.child(ui::label(
+                    format!("Applications due · next 30 days · {}", self.deadlines.len()),
+                    &t,
+                ))
+                .child(self.deadlines(&t, cx))
+            })
             .child(ui::label("Continue working", &t))
             .child(self.continue_working(&t, cx))
             .child(ui::label("Grades so far · the line marks your target", &t))

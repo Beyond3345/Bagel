@@ -1,0 +1,131 @@
+//! Today's side column: application deadlines coming up, and grades so far.
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
+};
+
+use super::{Today, days_left, percent};
+use crate::assets;
+use crate::shell::{Nav, Route};
+use crate::theme::{BagelTheme, Hue};
+use crate::ui::{self, hue_of};
+
+impl Today {
+    /// Applications still being prepared that are due in the next 30 days.
+    pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let n = self.deadlines.len();
+        let mut p = ui::panel(t);
+        for (i, a) in self.deadlines.iter().enumerate() {
+            let id = a.id;
+            let due = a
+                .due
+                .as_deref()
+                .and_then(|d| chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%dT%H:%M").ok());
+            let when = due.map_or_else(String::new, |d| {
+                format!("{} · {}", d.format("%a %-d %b"), days_left(d, self.now))
+            });
+            let (word, hue) = crate::screens::cv::status_tag(&a.status);
+            p = p.child(
+                ui::row(t, i + 1 == n)
+                    .id(("deadline", u64::try_from(id).unwrap_or_default()))
+                    .cursor_pointer()
+                    .hover(|r| r.bg(t.subtle))
+                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Emerald, 24., t))
+                    .child(ui::title_detail(a.title.clone(), when, t))
+                    .child(ui::tag(word, hue, t))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(Nav::Go(Route::Application(id)));
+                    })),
+            );
+        }
+        p
+    }
+
+    // percentages fit an f32 exactly enough for a 6 px bar
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    pub(super) fn grades(&self, t: &BagelTheme) -> impl IntoElement + use<> {
+        let mut p = ui::panel(t).p(px(12.)).gap(px(10.));
+        let marked: Vec<_> = self
+            .grades
+            .iter()
+            .filter_map(|(c, s)| s.map(|s| (c, s)))
+            .collect();
+        if marked.is_empty() {
+            p = p.child(ui::muted(
+                "No marks yet. Enter a score on an assessment to see it here.",
+                t,
+            ));
+        }
+        for (c, so_far) in marked {
+            let (k, _) = t.hue(hue_of(c.hue.as_deref()));
+            let of = c.target.map(|tg| format!(" of {tg}")).unwrap_or_default();
+            let bar = div()
+                .relative()
+                .w_full()
+                .h(px(6.))
+                .rounded(px(3.))
+                .bg(t.subtle)
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(relative((so_far / 100.0).clamp(0.0, 1.0) as f32))
+                        .rounded(px(3.))
+                        .bg(k)
+                        .opacity(0.8),
+                )
+                .when_some(c.target, |b, tg| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .top(px(-3.))
+                            .left(relative(tg as f32 / 100.0))
+                            .w(px(2.))
+                            .h(px(12.))
+                            .rounded(px(1.))
+                            .bg(t.text),
+                    )
+                });
+            p = p.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(c.code.clone()),
+                            )
+                            .child(ui::muted(format!("{}{of}", percent(so_far)), t)),
+                    )
+                    .child(bar),
+            );
+        }
+        if let Some((label, value)) = &self.gpa {
+            p = p.child(
+                div()
+                    .flex()
+                    .pt(px(9.))
+                    .border_t_1()
+                    .border_color(t.line)
+                    .child(
+                        div()
+                            .flex_grow(1.)
+                            .text_size(px(11.5))
+                            .text_color(t.mute)
+                            .child(label.clone()),
+                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(value.clone())),
+            );
+        }
+        p
+    }
+}
