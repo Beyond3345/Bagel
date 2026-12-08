@@ -12,7 +12,10 @@ Phase 3 · CV
 - Visual checks: /private/tmp/claude-501/s/017059481194/scratchpad/run.sh [BAGEL_OPEN] relaunches Bagel.app on scratch sample data (BAGEL_DATA_DIR). BAGEL_OPEN = courses | course:N | assessment:N | palette; 2nd arg = size, e.g. 860x520. wtbuild.sh builds the app against HEAD's core while an agent edits core.
 
 ## Current step
-3.1 CV core: an Opus agent works in worktree scratchpad/cvwt on branch cv-core (all of core for Phase 3). When it reports: merge refs/heads/cv-core, then build the CV screens (renders 7, 8, 9) on its API.
+CV core merged (db215e8). Two agents in parallel, each in its own worktree:
+- CV screens (renders 7-9): scratchpad/cvappwt, branch cv-screens (app only)
+- Phase 4 core (lock file, Argon2id key, keychain, encrypt/decrypt via sqlcipher_export, backup/restore): scratchpad/lockwt, branch safety-core (core only)
+When each reports: merge its refs/heads/ branch, lint, test, launch-check. Then Phase 3 check + log, then Phase 4 app (Settings render 11, lock screen render 12, Touch ID).
 
 ## Next steps
 3.1 core: CV profile, sections, records, skills, people, letters, applications, match 60/20, export LaTeX then Typst, import docx/txt/md
