@@ -115,7 +115,7 @@ impl AssessmentPage {
         };
         let mut row = ui::row(t, true)
             .child(ui::title_detail(title, detail, t))
-            .child(div().w(px(64.)).flex_none().child(Input::new(&self.score)))
+            .child(div().w(px(88.)).flex_none().child(Input::new(&self.score)))
             .child(ui::muted(format!("/ {}", trim(a.max_score)), t))
             .child(
                 ui::button("save-score", None, "Save", t)
