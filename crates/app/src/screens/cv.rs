@@ -1,0 +1,474 @@
+//! The CV (render 7): the Records tab with the profile, sections, records, skills and languages;
+//! and the Letters, Applications and People tabs. Bagel records the CV; Spectrum typesets it
+//! (see `application`).
+
+mod attach;
+mod import;
+mod letter;
+mod list;
+mod profile;
+mod record;
+mod section;
+mod show;
+mod tabs;
+
+use std::collections::{HashMap, HashSet};
+
+use bagel_core::cv::{
+    self, Application, Attachment, Contact, Entry, FileOwner, Letter, Person, Profile, Section,
+    Skill,
+};
+use bagel_core::search;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px,
+};
+
+pub use attach::files_panel;
+use import::ImportSheet;
+use letter::LetterSheet;
+pub use show::{size, span};
+pub use tabs::{day, letter_tag, status_tag};
+
+use crate::shell::{CvAt, Nav, Route, db};
+use crate::theme::BagelTheme;
+use crate::ui::{self, Problem};
+
+/// A record in the list: how many earlier roles and files it has.
+struct Listed {
+    entry: Entry,
+    roles: usize,
+    files: usize,
+}
+
+/// The chosen record with what the detail shows.
+struct Shown {
+    entry: Entry,
+    section: Section,
+    roles: Vec<Entry>,
+    files: Vec<Attachment>,
+    used: Vec<Application>,
+}
+
+/// A blank form on the right instead of the chosen thing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum New {
+    /// "Add": what to add.
+    Choose,
+    Record(i64),
+    Role(i64),
+    Section,
+    Person,
+    Application,
+}
+
+/// Emitted by the CV's sheets when they close; `true` when something changed.
+pub struct Closed(pub bool);
+
+pub struct CvPage {
+    at: CvAt,
+    new: Option<New>,
+    profile: Option<Profile>,
+    contacts: Vec<Contact>,
+    sections: Vec<Section>,
+    records: HashMap<i64, Vec<Listed>>,
+    skills: HashMap<i64, Vec<Skill>>,
+    open: HashSet<i64>,
+    /// Records and skills matching the search, `(is_skill, id)`; `None` with an empty search.
+    hits: Option<HashSet<(bool, i64)>>,
+    record: Option<Shown>,
+    letters: Vec<Letter>,
+    people: Vec<Person>,
+    apps: Vec<Application>,
+    search: Entity<InputState>,
+    /// Text fields shared by whichever form is showing; each form sets their placeholders.
+    fields: [Entity<InputState>; 6],
+    areas: [Entity<TextareaState>; 2],
+    /// A form's choice: a contact's kind, a new section's kind, an application's kind.
+    pick: usize,
+    /// "now" on a record; the side column on a section.
+    flag: bool,
+    /// The contact or skill being edited in its add row.
+    editing: Option<i64>,
+    letter_sheet: Option<(Entity<LetterSheet>, Subscription)>,
+    import_sheet: Option<(Entity<ImportSheet>, [Subscription; 2])>,
+    problem: Option<Problem>,
+    original: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<Nav> for CvPage {}
+
+/// Sets a shared field's text and placeholder.
+fn fill(
+    input: &Entity<InputState>,
+    value: impl Into<String>,
+    placeholder: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (value, placeholder) = (value.into(), placeholder.to_owned());
+    input.update(cx, |s, cx| {
+        s.set_placeholder(placeholder, window, cx);
+        s.set_value(value, window, cx);
+    });
+}
+
+fn fill_area(
+    area: &Entity<TextareaState>,
+    value: impl Into<String>,
+    placeholder: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (value, placeholder) = (value.into(), placeholder.to_owned());
+    area.update(cx, |s, cx| {
+        s.set_placeholder(placeholder, window, cx);
+        s.set_value(value, window, cx);
+    });
+}
+
+/// A field's trimmed text.
+fn text(input: &Entity<InputState>, cx: &App) -> String {
+    input.read(cx).value().trim().to_owned()
+}
+
+/// The CV's four tabs, in the same place on each CV screen.
+pub fn tabs<V: EventEmitter<Nav>>(on: usize, t: &BagelTheme, me: Entity<V>) -> Div {
+    ui::seg(
+        "cv-tabs",
+        &["Records", "Letters", "Applications", "People"],
+        on,
+        t,
+        move |i, _, cx| {
+            if i != on {
+                let at = [
+                    CvAt::Records,
+                    CvAt::Letters(None),
+                    CvAt::Applications,
+                    CvAt::People(None),
+                ][i];
+                me.update(cx, |_, cx| cx.emit(Nav::Go(Route::Cv(at))));
+            }
+        },
+    )
+}
+
+impl CvPage {
+    pub fn new(at: CvAt, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search records"));
+        let fields = [(); 6].map(|()| cx.new(|cx| InputState::new(window, cx)));
+        let areas = [(); 2].map(|()| cx.new(|cx| TextareaState::new(window, cx)));
+        let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                this.find(cx);
+            }
+        })];
+        let mut me = Self {
+            at,
+            new: None,
+            profile: None,
+            contacts: Vec::new(),
+            sections: Vec::new(),
+            records: HashMap::new(),
+            skills: HashMap::new(),
+            open: HashSet::new(),
+            hits: None,
+            record: None,
+            letters: Vec::new(),
+            people: Vec::new(),
+            apps: Vec::new(),
+            search,
+            fields,
+            areas,
+            pick: 0,
+            flag: false,
+            editing: None,
+            letter_sheet: None,
+            import_sheet: None,
+            problem: None,
+            original: false,
+            _subs: subs,
+        };
+        me.load(cx);
+        me.choose(at, window, cx);
+        match std::env::var("BAGEL_OPEN").as_deref() {
+            Ok("import") => me.open_import(window, cx),
+            _ => {
+                if let CvAt::Letters(Some(id)) = me.at {
+                    me.open_letter(Some(id), window, cx);
+                }
+            }
+        }
+        me
+    }
+
+    /// Reloads everything the list and the tabs show.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let r = (|| -> bagel_core::Result<()> {
+            self.profile = cv::profile(&conn)?;
+            self.contacts = cv::contacts(&conn)?;
+            self.sections = cv::sections(&conn)?;
+            self.records.clear();
+            self.skills.clear();
+            for s in &self.sections {
+                if s.kind == "skills" {
+                    self.skills.insert(s.id, cv::skills(&conn, s.id)?);
+                    continue;
+                }
+                let mut list = Vec::new();
+                for entry in cv::entries(&conn, s.id)? {
+                    list.push(Listed {
+                        roles: cv::roles(&conn, entry.id)?.len(),
+                        files: cv::attachments(&conn, FileOwner::Entry(entry.id))?.len(),
+                        entry,
+                    });
+                }
+                self.records.insert(s.id, list);
+            }
+            self.letters = cv::letters(&conn)?;
+            self.people = cv::people(&conn)?;
+            self.apps = cv::applications(&conn)?;
+            Ok(())
+        })();
+        if let Err(e) = r {
+            self.problem = Some(e.into());
+        }
+        self.find(cx);
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
+        let q = self.search.read(cx).value();
+        self.hits = if q.trim().is_empty() {
+            None
+        } else {
+            search::search(&db(cx), &q).ok().map(|hits| {
+                hits.into_iter()
+                    .filter_map(|h| match h.area.as_str() {
+                        "cv_entry" => Some((false, h.row_id)),
+                        "cv_skill" => Some((true, h.row_id)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        };
+        cx.notify();
+    }
+
+    /// Shows something in the detail and fills its form.
+    fn choose(&mut self, at: CvAt, window: &mut Window, cx: &mut Context<Self>) {
+        // the Records tab opens on its first record, else the profile
+        let at = match at {
+            CvAt::Records => self
+                .sections
+                .iter()
+                .find_map(|s| self.records.get(&s.id)?.first())
+                .map_or(CvAt::Profile, |l| CvAt::Record(l.entry.id)),
+            at => at,
+        };
+        self.at = at;
+        self.new = None;
+        self.editing = None;
+        self.problem = None;
+        self.record = None;
+        match at {
+            CvAt::Profile => self.fill_profile(window, cx),
+            CvAt::Record(id) => self.show_record(id, window, cx),
+            CvAt::Section(id) => {
+                self.open.insert(id);
+                self.fill_section(id, window, cx);
+            }
+            CvAt::People(id) => self.fill_person(id, window, cx),
+            CvAt::Records | CvAt::Letters(_) | CvAt::Applications => {}
+        }
+        cx.notify();
+    }
+
+    /// Opens a blank form.
+    fn start(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.editing = None;
+        match new {
+            New::Record(_) | New::Role(_) => self.fill_record(None, window, cx),
+            New::Section => {
+                fill(
+                    &self.fields[0],
+                    "",
+                    "Section title, for example Experience",
+                    window,
+                    cx,
+                );
+                self.pick = 0;
+                self.flag = false;
+            }
+            New::Person => self.fill_person(None, window, cx),
+            New::Application => self.fill_new_application(window, cx),
+            New::Choose => {}
+        }
+        self.new = Some(new);
+        cx.notify();
+    }
+
+    /// After a change: reload, show `at`, and tell the shell.
+    fn done(&mut self, r: bagel_core::Result<CvAt>, window: &mut Window, cx: &mut Context<Self>) {
+        match r {
+            Ok(at) => {
+                self.load(cx);
+                self.choose(at, window, cx);
+                cx.emit(Nav::Changed);
+            }
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    /// The import sheet over the page.
+    fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| ImportSheet::new(window, cx));
+        let sub = cx.subscribe_in(&sheet, window, |this, _, e: &Closed, window, cx| {
+            this.import_sheet = None;
+            if e.0 {
+                this.load(cx);
+                this.choose(CvAt::Records, window, cx);
+                cx.emit(Nav::Changed);
+            }
+            cx.notify();
+        });
+        let say = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
+            if let Nav::Say(text) = nav {
+                cx.emit(Nav::Say(text.clone()));
+            }
+        });
+        self.import_sheet = Some((sheet, [sub, say]));
+        cx.notify();
+    }
+
+    /// The letter sheet (render 9): `None` asks for a new letter.
+    fn open_letter(&mut self, id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| LetterSheet::new(id, window, cx));
+        let sub = cx.subscribe(&sheet, |this, _, e: &Closed, cx| {
+            this.letter_sheet = None;
+            if e.0 {
+                this.load(cx);
+                cx.emit(Nav::Changed);
+            }
+            cx.notify();
+        });
+        self.letter_sheet = Some((sheet, sub));
+        cx.notify();
+    }
+
+    /// The Records tab's detail: a blank form, or the chosen profile, record or section.
+    fn detail(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        match (self.new, self.at) {
+            (Some(New::Choose), _) => self.add_menu(t, cx),
+            (Some(New::Section), _) => self.new_section(t, cx),
+            (Some(New::Record(_) | New::Role(_)), _) => self.record_form(None, t, cx),
+            (_, CvAt::Profile) => self.profile_view(t, cx),
+            (_, CvAt::Section(id)) => self.section_view(id, t, cx),
+            (_, CvAt::Record(_)) => match &self.record {
+                Some(s) => self.record_view(s, t, cx),
+                None => div(),
+            },
+            _ => div().child(ui::muted(
+                "Choose a record, or the profile, to see it here.",
+                t,
+            )),
+        }
+    }
+}
+
+impl Render for CvPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme(cx);
+        // below this the list and the detail are too narrow side by side: stack them
+        let narrow = window.viewport_size().width < px(1000.);
+        let me = cx.entity();
+        let toggle = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        };
+        let tab = match self.at {
+            CvAt::Letters(_) => 1,
+            CvAt::Applications => 2,
+            CvAt::People(_) => 3,
+            _ => 0,
+        };
+        let problem = self
+            .problem
+            .as_ref()
+            .map(|p| ui::error_box("cv-err", p, self.original, &t, toggle));
+        let page = if tab == 0 {
+            let left = self.list(&t, cx);
+            let right = div()
+                .id("cv-detail")
+                .flex_grow(1.)
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .px(px(20.))
+                .py(px(16.))
+                .when(!narrow, |d| d.h_full().overflow_y_scroll())
+                .when(!narrow, |d| {
+                    d.child(div().flex().justify_end().child(tabs(0, &t, cx.entity())))
+                })
+                .children(problem)
+                .child(self.detail(&t, cx));
+            div()
+                .id("cv")
+                .size_full()
+                .flex()
+                .when(narrow, |d| d.flex_col().overflow_y_scroll())
+                .child(
+                    div()
+                        .id("cv-list")
+                        .flex()
+                        .flex_col()
+                        .gap(px(9.))
+                        .px(px(12.))
+                        .py(px(14.))
+                        .when(!narrow, |d| {
+                            d.w(px(300.))
+                                .flex_none()
+                                .h_full()
+                                .overflow_y_scroll()
+                                .border_r_1()
+                                .border_color(t.line)
+                        })
+                        .when(narrow, |d| {
+                            d.border_b_1()
+                                .border_color(t.line)
+                                .child(div().flex().child(tabs(0, &t, cx.entity())))
+                        })
+                        .child(left),
+                )
+                .child(right)
+        } else {
+            super::main_column()
+                .id("cv")
+                .overflow_y_scroll()
+                .child(self.tab_view(tab, &t, cx))
+                .children(problem)
+                .child(self.tab_body(tab, &t, cx))
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(page)
+            .when_some(
+                self.letter_sheet.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
+            .when_some(
+                self.import_sheet.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
+    }
+}
