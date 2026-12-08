@@ -9,7 +9,6 @@ license.workspace = true
 anyhow.workspace = true
 bagel-core.workspace = true
 gpui-kit.workspace = true
-spectrum-theme.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 robius-authentication.workspace = true

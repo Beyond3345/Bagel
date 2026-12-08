@@ -20,5 +20,7 @@ Read this first after a context restart; do not re-read the full plan or Spectru
 - Stop items already found are listed above; they go in the report, they do not block the unblocked spikes.
 - Stop the watch for good when: the Phase 0 report is written, a gate stays red after one fix attempt, or a new plan-is-wrong point blocks every remaining step.
 
+- Owner chose: Bagel separate from Spectrum crates. Own theme in crates/app/src/theme.rs (Wenyuan), spectrum-theme dropped. Prompt + report updated.
+
 ## Next exact step
 None. Phase 0 is done; do not resume until the owner answers the report.

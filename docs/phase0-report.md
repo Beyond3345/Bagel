@@ -32,7 +32,16 @@ Done on macOS (Apple Silicon), 8 December 2026. Nothing was checked on Windows o
   - Bagel today has 538 crates. On macOS there is no reqwest, tokio or hyper; GPUI brings only its own small `http-client` trait crate.
   - On Windows the tree has three versions of the `windows` crate: 0.62 (GPUI), 0.58 (gpui-base) and 0.56 (robius-authentication).
 
-## Stopped, as the build prompt says: your decision needed
+## Decided after this report (8 December 2026)
+
+You chose to keep Bagel separate from Spectrum's crates, so both stop points below are settled that way:
+- Bagel no longer depends on `spectrum-theme` or `spectrum-ui`; it has no Spectrum crate at all (535 crates).
+- `crates/app/src/theme.rs` holds the Wenyuan palette (12 hues, light and dark, Colour or Simple). It passes the palette's colours to the component kit, follows the system's light or dark setting, and sets the UI font with PingFang HK / Microsoft JhengHei as Traditional Chinese fallbacks.
+- A test checks every hue's text against its fill, the page and the panel. All 24 pairs meet the plan's 4.6:1.
+- Seen in dark mode: roof-ink surfaces and the twelve hue chips, and 戶 drawn in its Traditional form. Light mode was not looked at.
+- Not carried over from Spectrum: its 106 line icons and its command palette and notice widgets. Bagel needs its own line icons for the interface: the course icons are done, the interface icons are not.
+
+## Stopped, as the build prompt says: your decision needed (now settled, see above)
 
 1. **`spectrum-ui` brings more than Bagel should carry.**
    - It adds about 100 crates, almost all through `spectrum-core`: reqwest with rustls/aws-lc (a C build that needs CMake on Windows), tokio, rusqlite with plain bundled SQLite, rusty-leveldb, ed25519 (the updater), tar, zip and notify.

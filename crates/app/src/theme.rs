@@ -1,0 +1,330 @@
+//! Bagel's own theme: the plan's Wenyuan palette, applied to the component kit.
+//! The one place colour values live; everything else reads `cx.global::<BagelTheme>()`.
+
+// colours stay `0xrrggbb`, as the plan prints them
+#![allow(clippy::unreadable_literal)]
+
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Font, FontFallbacks, Global, Hsla, WindowAppearance, font, px, rgb, rgba};
+
+/// The twelve hue slots. A course stores the slot name, never a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hue {
+    Red,
+    Orange,
+    Amber,
+    Olive,
+    Green,
+    Emerald,
+    Teal,
+    Cyan,
+    Blue,
+    Purple,
+    Magenta,
+    Grey,
+}
+
+impl Hue {
+    pub const ALL: [Self; 12] = [
+        Self::Red,
+        Self::Orange,
+        Self::Amber,
+        Self::Olive,
+        Self::Green,
+        Self::Emerald,
+        Self::Teal,
+        Self::Cyan,
+        Self::Blue,
+        Self::Purple,
+        Self::Magenta,
+        Self::Grey,
+    ];
+
+    pub fn slot(self) -> &'static str {
+        [
+            "red", "orange", "amber", "olive", "green", "emerald", "teal", "cyan", "blue",
+            "purple", "magenta", "grey",
+        ][self as usize]
+    }
+
+    #[allow(dead_code)] // read when a course's hue loads (Phase 1)
+    pub fn from_slot(slot: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|h| h.slot() == slot)
+    }
+}
+
+/// One mode's values, as `0xRRGGBB`: surfaces, then `(text, fill)` per hue in `Hue::ALL` order.
+struct Palette {
+    bg: u32,
+    panel: u32,
+    subtle: u32,
+    text: u32,
+    mute: u32,
+    faint: u32,
+    /// `0xRRGGBBAA`
+    line: u32,
+    line_strong: u32,
+    hues: [(u32, u32); 12],
+}
+
+/// Kaihua paper.
+const LIGHT: Palette = Palette {
+    bg: 0xf6f5f1,
+    panel: 0xfffefb,
+    subtle: 0xf1efe9,
+    text: 0x16181c,
+    mute: 0x50545b,
+    faint: 0x6b6f77,
+    line: 0x0000_001a,
+    line_strong: 0x0000_002e,
+    hues: [
+        (0xac4a42, 0xfee7e4),
+        (0x955a29, 0xfee8d8),
+        (0x876416, 0xf8ebd5),
+        (0x656f37, 0xebefdd),
+        (0x44763e, 0xe1f3df),
+        (0x35765b, 0xdef3e8),
+        (0x267573, 0xdcf2f1),
+        (0x2c7185, 0xdcf1f8),
+        (0x406aa9, 0xe3eefe),
+        (0x755d9d, 0xf0e9ff),
+        (0x8f5777, 0xfbe6f1),
+        (0x616a73, 0xeaedf1),
+    ],
+};
+
+/// Roof ink.
+const DARK: Palette = Palette {
+    bg: 0x14161a,
+    panel: 0x1c1f24,
+    subtle: 0x252930,
+    text: 0xeef0f2,
+    mute: 0xa3a8b0,
+    faint: 0x868b94,
+    line: 0xffff_ff1a,
+    line_strong: 0xffff_ff2e,
+    hues: [
+        (0xd78076, 0x422825),
+        (0xc68d62, 0x3e2c1f),
+        (0xb9944d, 0x3a2e19),
+        (0x93a05f, 0x2f331f),
+        (0x72a76d, 0x253523),
+        (0x5faa89, 0x1f362c),
+        (0x55a7a3, 0x1d3534),
+        (0x5ba4ba, 0x1e343b),
+        (0x739bd7, 0x243144),
+        (0xa58dd0, 0x332c41),
+        (0xc485a8, 0x3d2934),
+        (0x929ba5, 0x2e3134),
+    ],
+};
+
+/// System UI font on each platform, with the Traditional Chinese faces first among the
+/// fallbacks: left to itself the system falls back to a Simplified Chinese face.
+#[cfg(target_os = "macos")]
+const FONTS: (&str, &str, &[&str]) = (
+    ".AppleSystemUIFont",
+    "SF Mono",
+    &["PingFang HK", "PingFang TC"],
+);
+#[cfg(windows)]
+const FONTS: (&str, &str, &[&str]) = (
+    "Segoe UI",
+    "Consolas",
+    &["Microsoft JhengHei UI", "Microsoft JhengHei"],
+);
+#[cfg(not(any(target_os = "macos", windows)))]
+const FONTS: (&str, &str, &[&str]) = (
+    "DejaVu Sans",
+    "DejaVu Sans Mono",
+    &["Noto Sans CJK HK", "Noto Sans CJK TC"],
+);
+
+#[allow(dead_code)] // Light and Dark are set from Settings (Phase 1)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Colour (the twelve hues) or Simple (every hue grey).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColourStyle {
+    #[default]
+    Colour,
+    Simple,
+}
+
+#[derive(Clone)]
+pub struct BagelTheme {
+    pub appearance: Appearance,
+    pub style: ColourStyle,
+    pub dark: bool,
+    pub bg: Hsla,
+    pub panel: Hsla,
+    pub subtle: Hsla,
+    pub text: Hsla,
+    pub mute: Hsla,
+    pub faint: Hsla,
+    pub line: Hsla,
+    pub line_strong: Hsla,
+    pub accent: Hsla,
+    hues: [(Hsla, Hsla); 12],
+}
+
+impl Global for BagelTheme {}
+
+impl BagelTheme {
+    fn new(appearance: Appearance, style: ColourStyle, system: WindowAppearance) -> Self {
+        let dark = match appearance {
+            Appearance::Light => false,
+            Appearance::Dark => true,
+            Appearance::System => matches!(
+                system,
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
+        let p = if dark { &DARK } else { &LIGHT };
+        let c = |v: u32| Hsla::from(rgb(v));
+        let hues = p.hues.map(|(t, f)| (c(t), c(f)));
+        Self {
+            appearance,
+            style,
+            dark,
+            bg: c(p.bg),
+            panel: c(p.panel),
+            subtle: c(p.subtle),
+            text: c(p.text),
+            mute: c(p.mute),
+            faint: c(p.faint),
+            line: rgba(p.line).into(),
+            line_strong: rgba(p.line_strong).into(),
+            accent: hues[Hue::Blue as usize].0,
+            hues,
+        }
+    }
+
+    /// `(text, fill)` for a hue; grey for every hue in the Simple style.
+    pub fn hue(&self, hue: Hue) -> (Hsla, Hsla) {
+        let hue = if self.style == ColourStyle::Simple {
+            Hue::Grey
+        } else {
+            hue
+        };
+        self.hues[hue as usize]
+    }
+
+    /// The root font: the system UI face with the Traditional Chinese fallbacks.
+    pub fn ui_font() -> Font {
+        let mut f = font(FONTS.0);
+        f.fallbacks = Some(FontFallbacks::from_fonts(
+            FONTS.2.iter().map(|s| (*s).to_owned()).collect(),
+        ));
+        f
+    }
+
+    /// Initialises the component kit with Bagel's fonts. Call once, before [`Self::apply`].
+    pub fn init(cx: &mut App) {
+        let mut kit = Theme::default();
+        kit.font_family = FONTS.0.into();
+        kit.mono_font_family = FONTS.1.into();
+        cx.set_global(kit);
+        gpui_kit::init(cx);
+    }
+
+    /// Builds the theme for the current system appearance and hands its colours to the kit.
+    pub fn apply(appearance: Appearance, style: ColourStyle, cx: &mut App) {
+        let theme = Self::new(appearance, style, cx.window_appearance());
+        Theme::change(
+            if theme.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            },
+            None,
+            cx,
+        );
+        let t = theme.clone();
+        Theme::update(cx, |k| {
+            k.font_size = px(14.);
+            k.font_family = FONTS.0.into();
+            k.radius = px(10.);
+            k.radius_lg = px(12.);
+            let blue_fill = t.hues[Hue::Blue as usize].1;
+            k.colors.background = t.panel;
+            k.colors.foreground = t.text;
+            k.colors.border = t.line;
+            k.colors.input = t.line_strong;
+            k.colors.ring = t.accent;
+            k.colors.caret = t.accent;
+            k.colors.selection = blue_fill;
+            k.colors.muted = t.subtle;
+            k.colors.muted_foreground = t.mute;
+            k.colors.accent = t.subtle;
+            k.colors.accent_foreground = t.text;
+            k.colors.secondary = t.subtle;
+            k.colors.secondary_foreground = t.text;
+            k.colors.primary = t.accent;
+            k.colors.popover = t.panel;
+            k.colors.popover_foreground = t.text;
+            k.colors.title_bar = t.bg;
+            k.colors.title_bar_border = t.line;
+            k.colors.window_border = t.line_strong;
+        });
+        cx.set_global(theme);
+    }
+
+    /// Re-applies after the system switches light and dark.
+    pub fn follow_system(cx: &mut App) {
+        let (appearance, style) = {
+            let t = cx.global::<Self>();
+            (t.appearance, t.style)
+        };
+        if appearance == Appearance::System {
+            Self::apply(appearance, style, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_round_trip() {
+        for h in Hue::ALL {
+            assert_eq!(Hue::from_slot(h.slot()), Some(h));
+        }
+        assert_eq!(Hue::from_slot("#ff0000"), None);
+    }
+
+    /// The plan asks for at least 4.6:1 for hue text on its fill and on the page.
+    #[test]
+    fn hue_text_contrast() {
+        fn lum(v: u32) -> f64 {
+            let ch = |s: u32| {
+                let c = f64::from(s & 0xff) / 255.0;
+                if c <= 0.039_28 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(v >> 16) + 0.7152 * ch(v >> 8) + 0.0722 * ch(v)
+        }
+        let ratio = |a: u32, b: u32| {
+            let (x, y) = (lum(a), lum(b));
+            (x.max(y) + 0.05) / (x.min(y) + 0.05)
+        };
+        for p in [&LIGHT, &DARK] {
+            for (i, (text, fill)) in p.hues.iter().enumerate() {
+                let worst = ratio(*text, *fill)
+                    .min(ratio(*text, p.bg))
+                    .min(ratio(*text, p.panel));
+                assert!(worst >= 4.6, "{} {worst:.2}", Hue::ALL[i].slot());
+            }
+        }
+    }
+}

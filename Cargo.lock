@@ -552,7 +552,6 @@ dependencies = [
  "bagel-core",
  "gpui-kit",
  "robius-authentication",
- "spectrum-theme",
  "tracing",
  "tracing-subscriber",
 ]
@@ -6488,24 +6487,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "spectrum-i18n"
-version = "3.0.11"
-dependencies = [
- "objc2-foundation 0.3.2",
- "serde",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "spectrum-theme"
-version = "3.0.11"
-dependencies = [
- "gpui-kit",
- "spectrum-i18n",
- "tracing",
 ]
 
 [[package]]

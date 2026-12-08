@@ -11,8 +11,6 @@ license = "MIT"
 
 [workspace.dependencies]
 bagel-core = { path = "crates/core" }
-# Spectrum's checkout, read-only. spectrum-ui is left out until the owner decides (docs/phase0-report.md).
-spectrum-theme = { path = "../OpenPrism/spectrum/spectrum-native/crates/spectrum-theme" }
 # The same GPUI pins as Spectrum. Never add a second GPUI package.
 gpui-kit = "=0.11.0"
 rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }

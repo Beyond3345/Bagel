@@ -20,7 +20,7 @@ Everything outside this repository is read-only. Never edit Spectrum, its data f
 
 - Rust, edition 2024, the toolchain in Spectrum's `rust-toolchain.toml`. GPUI through the same exact pins as Spectrum (`gpui-kit`, and `gpui = { package = "gpui-pre" }`): take the versions from Spectrum's `Cargo.toml` and never add a second GPUI package. No webview.
 - Two crates: `core` (data and rules, no GPUI) and `app`. No command-line interface.
-- Reuse `spectrum-theme` and `spectrum-ui` as path dependencies on the Spectrum checkout; do not copy them. `spectrum-ui` depends on `spectrum-core` and `spectrum-i18n`. If that brings in more than this app should carry, stop and report the options.
+- Bagel is separate from Spectrum's crates (owner decision, 8 December 2026, after Phase 0): no path dependency on `spectrum-theme`, `spectrum-ui` or any other Spectrum crate. Bagel builds its controls on `gpui-kit` directly and keeps its own theme in `crates/app/src/theme.rs`. Spectrum stays the reference for the coding standard, the GPUI pins and how its project list and single-instance handover work.
 - Storage: one SQLite file through `rusqlite` with `bundled-sqlcipher-vendored-openssl`, the rusqlite version Spectrum uses. Foreign keys on, default journal mode, migrations by `PRAGMA user_version`, one FTS5 trigram table with a `LIKE` fallback for queries under three characters.
 - The lock and encryption are separate and both off by default. Encryption requires the lock; the lock does not require encryption. The plan's "How the lock and encryption work" section is the design.
 - No network calls in version 1. No mail module.
@@ -32,7 +32,7 @@ Everything outside this repository is read-only. Never edit Spectrum, its data f
 These are the owner's standing preferences. The renders already follow them.
 
 - Calm pastel colour, used for orientation only, with a neutral "Simple" style in Settings. No filled or gradient buttons.
-- Colour values are Bagel's own Wenyuan palette, in the plan's "Colour: the Wenyuan palette" section: twelve hues with a light and a dark text colour and a pastel fill each, plus the paper and roof-ink surfaces. Keep Spectrum's twelve slot names and store the slot name, never a colour. Apply the palette as Bagel's values for `spectrum-theme`'s tokens rather than forking the crate; if `spectrum-theme` cannot take other values, stop and report.
+- Colour values are Bagel's own Wenyuan palette, in the plan's "Colour: the Wenyuan palette" section: twelve hues with a light and a dark text colour and a pastel fill each, plus the paper and roof-ink surfaces. The twelve slot names are Bagel's own (red, orange, amber, olive, green, emerald, teal, cyan, blue, purple, magenta, grey); store the slot name, never a colour. All colour values live in `theme.rs`.
 - Thin-stroke line icons everywhere, beside their labels. The course icons are in the plan page's script: extract them to SVG files (24 by 24, 1.8 stroke, `currentColor`).
 - The same title bar on every screen: Home at the top left, and a visible, clickable command-palette field.
 - Low clutter: collapsible groups, resizable panels, Settings grouped and searchable.

@@ -7,27 +7,32 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, px, size,
 };
-use spectrum_theme::{ColourStyle, SpectrumTheme, ThemeMode};
 
 mod fingerprint;
+mod theme;
+
+use theme::{Appearance, BagelTheme, ColourStyle, Hue};
 
 const TITLE_BAR_HEIGHT: f32 = 40.;
 
 struct BagelView {
     input: Entity<InputState>,
     status: SharedString,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl BagelView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type 功課 or 期末考試 here"));
+        let input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Type 功課、戶口 or 期末考試 here"));
+        let follow = cx.observe_window_appearance(window, |_, _, cx| BagelTheme::follow_system(cx));
         Self {
             input,
             status: "Ready.".into(),
+            _subscriptions: vec![follow],
         }
     }
 
@@ -85,7 +90,7 @@ impl BagelView {
         .detach();
     }
 
-    fn title_bar(theme: &SpectrumTheme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn title_bar(theme: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = non_drag(div().id("palette"))
             .w(px(340.))
             .h(px(26.))
@@ -95,12 +100,12 @@ impl BagelView {
             .justify_between()
             .rounded(px(10.))
             .border_1()
-            .border_color(theme.border)
-            .bg(theme.bg_panel)
+            .border_color(theme.line)
+            .bg(theme.panel)
             .text_size(px(12.))
-            .text_color(theme.text_tertiary)
+            .text_color(theme.faint)
             .cursor_pointer()
-            .hover(|s| s.border_color(theme.border_strong))
+            .hover(|s| s.border_color(theme.line_strong))
             .child("⌕  Search or run a command")
             .child("⌘K")
             .on_click(cx.listener(|this, _, _, cx| {
@@ -122,7 +127,7 @@ impl BagelView {
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(theme.text_secondary)
+                    .text_color(theme.mute)
                     .child("Today"),
             )
             .child(div().flex_grow(1.))
@@ -136,8 +141,8 @@ impl BagelView {
             .child(div().w(px(4.)));
         TitleBar::new()
             .h(px(TITLE_BAR_HEIGHT))
-            .bg(theme.bg_app)
-            .border_color(theme.border)
+            .bg(theme.bg)
+            .border_color(theme.line)
             .child(row)
     }
 }
@@ -153,7 +158,7 @@ fn non_drag(el: Stateful<Div>) -> Stateful<Div> {
 }
 
 /// Plain button, bordered on hover: never filled, never a gradient.
-fn ghost_button(id: &'static str, label: &'static str, theme: &SpectrumTheme) -> Stateful<Div> {
+fn ghost_button(id: &'static str, label: &'static str, theme: &BagelTheme) -> Stateful<Div> {
     non_drag(div().id(id))
         .h(px(26.))
         .px(px(8.))
@@ -165,17 +170,36 @@ fn ghost_button(id: &'static str, label: &'static str, theme: &SpectrumTheme) ->
         .text_size(px(13.))
         .text_color(theme.text)
         .cursor_pointer()
-        .hover(|s| s.border_color(theme.border).bg(theme.bg_hover))
+        .hover(|s| s.border_color(theme.line).bg(theme.subtle))
         .child(label)
 }
 
-fn bordered_button(id: &'static str, label: &'static str, theme: &SpectrumTheme) -> Stateful<Div> {
-    ghost_button(id, label, theme).border_color(theme.border)
+fn bordered_button(id: &'static str, label: &'static str, theme: &BagelTheme) -> Stateful<Div> {
+    ghost_button(id, label, theme).border_color(theme.line)
+}
+
+/// The twelve Wenyuan hues as course chips: slot name in the hue's text colour on its fill.
+fn hue_strip(theme: &BagelTheme) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(Hue::ALL.map(|h| {
+            let (text, fill) = theme.hue(h);
+            div()
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(10.))
+                .bg(fill)
+                .text_color(text)
+                .text_size(px(12.))
+                .child(h.slot())
+        }))
 }
 
 impl Render for BagelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<SpectrumTheme>().clone();
+        let theme = cx.global::<BagelTheme>().clone();
         let buttons = div()
             .flex()
             .gap(px(8.))
@@ -195,8 +219,8 @@ impl Render for BagelView {
             .gap(px(12.))
             .rounded(px(12.))
             .border_1()
-            .border_color(theme.border)
-            .bg(theme.bg_panel)
+            .border_color(theme.line)
+            .bg(theme.panel)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -204,25 +228,27 @@ impl Render for BagelView {
             )
             .child(
                 div()
-                    .text_color(theme.text_secondary)
+                    .text_color(theme.mute)
                     .child("Traditional Chinese input"),
             )
             .child(Input::new(&self.input))
             .child(buttons)
+            .child(hue_strip(&theme))
             .child(
                 div()
                     .id("status")
                     .text_size(px(12.))
-                    .text_color(theme.text_secondary)
+                    .text_color(theme.mute)
                     .child(self.status.clone()),
             );
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.bg_canvas)
+            .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(14.))
+            .font(BagelTheme::ui_font())
             .child(Self::title_bar(&theme, cx))
             .child(
                 div()
@@ -238,8 +264,8 @@ impl Render for BagelView {
 fn main() {
     tracing_subscriber::fmt().with_env_filter("info").init();
     gpui_kit::application().run(|cx: &mut App| {
-        spectrum_theme::init(cx);
-        SpectrumTheme::apply(ThemeMode::System, ColourStyle::default(), cx);
+        BagelTheme::init(cx);
+        BagelTheme::apply(Appearance::System, ColourStyle::Colour, cx);
         let bounds = Bounds::centered(None, size(px(1030.), px(660.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
