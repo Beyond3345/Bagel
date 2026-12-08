@@ -6,6 +6,7 @@ Read this first after a context restart; do not re-read the full plan or Spectru
 - Scope: Phase 0 spikes only. Commit per working step, no push.
 
 ## Done
+- Step 4: app window on Spectrum pins (538 crates, one gpui-pre). Seen on macOS 22:25: dark system theme, title bar = Home / Today / centred palette field / sidebar toggle, matches render 1 layout; Home click did not move the window; Spectrum link read 35 projects and opened one (launch path, Spectrum not running). CJK text set into field via accessibility (NOT an IME composition test). Touch ID button and socket handover not clicked (needs owner). Bundle for testing: target/debug/Bagel.app (built by hand: copy binary, Info.plist, codesign -s -).
 - Step 3: core rules + SQLCipher spike + Spectrum link module, 12 tests green (commit "Add core rules").
 - Step 1: summaries in docs/phase0-notes.md (read that, not the plan).
 - STOP items for report: (1) spectrum-ui drags spectrum-core (reqwest/tokio/sqlite...). (2) spectrum-theme can't take Wenyuan values (hardcoded tokens; only 7 hues). (3) Python has no grade formulas; plan's GPA scale undefined. (4) Plan CV match 60/20% vs Python thresholds. (5) Plan names 'Colour' style, Spectrum enum calls it 'Spectrum'.
@@ -18,7 +19,7 @@ Read this first after a context restart; do not re-read the full plan or Spectru
 - Stop the watch for good when: the Phase 0 report is written, a gate stays red after one fix attempt, or a new plan-is-wrong point blocks every remaining step.
 
 ## Next exact step
-Step 4 (app): write crates/app/src/main.rs: gpui_kit Application, spectrum_theme::init + SpectrumTheme::apply(System, default style), window with transparent titlebar (traffic lights at 12,11), title bar row 40px: Home button, breadcrumb, centred clickable 340px "Search or run a command ⌘K" field, sidebar toggle; body with a gpui-kit Input (CJK test), "Open in Spectrum" test button listing registry projects, fingerprint test button. Read gpui-kit 0.11.0 source in ~/.cargo/registry for signatures; copy Spectrum's crates/spectrum-ui/src/title_bar.rs pattern for drag/non-drag.
+Step 5: extract course icons. Evaluate `var SETS` (+ helpers p, c, r, e, W, svgOpen) from docs/app-plan.html script (~line 1320) with node or python, write assets/icons/course/<id>.svg (24x24, stroke 1.8, currentColor, no fill) and assets/icons/course/index.json [{id,label,group,hue}]. Commit "Extract course icons".
 
 ## Remaining after that
 4. app crate: themed empty window (spectrum-theme with Spectrum values, flagged), title bar (Home + palette field), CJK text field (gpui-kit Input), Spectrum test button, fingerprint test button (robius-authentication 0.3.1). Launch, screenshot, compare to render 1.
