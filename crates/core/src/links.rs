@@ -262,6 +262,17 @@ pub fn links(conn: &Connection, owner: Owner) -> Result<Vec<Link>> {
 
 /// What an assessment's Working files card shows: its own links, then every link on its course, each of
 /// those carrying the course code it came from.
+/// One link by id (a palette hit).
+pub fn link(conn: &Connection, id: i64) -> Result<Link> {
+    load(
+        conn,
+        &format!("SELECT {COLS}, NULL FROM links l WHERE l.id = ?1"),
+        id,
+    )?
+    .pop()
+    .ok_or_else(|| Error::Rule("That link no longer exists.".into()))
+}
+
 pub fn assessment_links(conn: &Connection, assessment_id: i64) -> Result<Vec<Link>> {
     load(
         conn,

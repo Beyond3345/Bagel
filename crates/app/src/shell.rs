@@ -197,6 +197,17 @@ impl Shell {
                 match act {
                     Some(Act::Go(route)) => this.go(*route, window, cx),
                     Some(Act::ToggleSidebar) => this.sidebar = !this.sidebar,
+                    Some(Act::Open(path, true)) => {
+                        let me = cx.entity();
+                        let say: crate::screens::files::Say = std::rc::Rc::new(move |text, cx| {
+                            me.update(cx, |this, cx| {
+                                this.status = text.into();
+                                cx.notify();
+                            });
+                        });
+                        crate::screens::files::open_in_spectrum(path.clone(), say, cx);
+                    }
+                    Some(Act::Open(path, false)) => cx.open_with_system(path),
                     None => {}
                 }
                 cx.notify();

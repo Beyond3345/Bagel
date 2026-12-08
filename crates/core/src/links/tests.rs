@@ -114,6 +114,7 @@ fn links_store_relative_to_the_base_and_relink() {
     let l = &links(&c, Owner::Assessment(task)).unwrap()[0];
     assert_eq!(l.label.as_deref(), Some("Truss model"));
     assert_eq!(l.tags, ["cad", "final"]);
+    assert_eq!(&link(&c, r).unwrap(), l);
     assert_eq!(split_tags(Some("a, ,b")), ["a", "b"]);
     set_label(&c, r, Some("  "), &[]).unwrap();
     let l = &links(&c, Owner::Assessment(task)).unwrap()[0];

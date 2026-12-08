@@ -1,7 +1,9 @@
 //! The command palette (render 12): commands and records in one list, each labelled with its
 //! area. A scrim covers the window and swallows clicks while it is open.
 
-use bagel_core::{courses, search};
+use std::path::PathBuf;
+
+use bagel_core::{courses, links, search};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,6 +19,8 @@ use crate::ui;
 #[derive(Clone, Debug)]
 pub enum Act {
     Go(Route),
+    /// Open a linked folder or file: in Spectrum when `true`, else with the system's app.
+    Open(PathBuf, bool),
     ToggleSidebar,
 }
 
@@ -93,6 +97,25 @@ impl Palette {
                         title: a.title,
                         area: format!("Assessment · {code}"),
                         act: Act::Go(Route::Assessment(a.id)),
+                    }
+                }),
+                "link" => links::link(&conn, hit.row_id).ok().map(|l| {
+                    let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
+                    let (glyph, _) = crate::screens::files::glyph(&l.kind, &l.path);
+                    let tags = if l.tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", l.tags.join(", "))
+                    };
+                    Item {
+                        icon: crate::assets::ui_icon(glyph),
+                        title: format!(
+                            "Open {}{}",
+                            crate::screens::files::link_name(&l),
+                            if spectrum { " in Spectrum" } else { "" }
+                        ),
+                        area: format!("Linked{tags}"),
+                        act: Act::Open(l.path, spectrum),
                     }
                 }),
                 _ => None,
