@@ -251,7 +251,8 @@ fn tile(label: &str, value: String, detail: &str, t: &BagelTheme) -> Div {
 }
 
 impl Render for CoursePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = window.viewport_size().width < px(1000.);
         let t = ui::theme(cx);
         let Some(c) = self.course.clone() else {
             return main_column()
@@ -345,7 +346,7 @@ impl Render for CoursePage {
             })
             .when(self.panel == Panel::Paste, |m| m.child(paste))
             .child(self.tiles(&t, cx))
-            .child(self.table(&t, cx))
+            .child(self.table(narrow, &t, cx))
             .child(self.add_row(&t, cx))
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("course-err", p, self.original, &t, toggle))

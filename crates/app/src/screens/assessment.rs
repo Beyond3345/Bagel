@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 
 use super::{days_left, main_column, percent};
@@ -150,6 +150,7 @@ impl AssessmentPage {
                     .child(
                         div()
                             .flex_grow(1.)
+                            .min_w_0()
                             .when(done, |d| d.text_color(t.mute))
                             .child(s.text.clone()),
                     )
@@ -189,7 +190,9 @@ fn trim(v: f64) -> String {
 
 impl Render for AssessmentPage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // below this the two columns are too narrow: stack them
+        let narrow = window.viewport_size().width < px(1000.);
         let t = ui::theme(cx);
         let (Some(a), Some(c)) = (self.a.clone(), self.course.clone()) else {
             return main_column()
@@ -300,8 +303,7 @@ impl Render for AssessmentPage {
             ))
             .child(self.steps_panel(&t, cx));
         let right = div()
-            .w(gpui_kit::relative(0.45))
-            .flex_none()
+            .when(!narrow, |r| r.w(gpui_kit::relative(0.45)).flex_none())
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -327,8 +329,9 @@ impl Render for AssessmentPage {
             .child(
                 div()
                     .flex()
+                    .when(narrow, |d| d.flex_col().items_stretch())
+                    .when(!narrow, Styled::items_start)
                     .gap(px(14.))
-                    .items_start()
                     .child(left)
                     .child(right),
             )

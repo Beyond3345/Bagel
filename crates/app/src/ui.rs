@@ -100,8 +100,9 @@ pub fn label(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.faint)
+        .min_w_0()
         .child(ui_icon("chd", 13., t.faint))
-        .child(text.into())
+        .child(div().min_w_0().truncate().child(text.into()))
 }
 
 pub fn panel(t: &BagelTheme) -> Div {
@@ -146,11 +147,12 @@ pub fn title_detail(
                 .truncate()
                 .child(title.into()),
         )
-        .child(muted(detail, t))
+        .child(muted(detail, t).truncate())
 }
 
 pub fn muted(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
     div()
+        .min_w_0()
         .text_size(px(11.5))
         .text_color(t.mute)
         .child(text.into())
@@ -160,9 +162,8 @@ pub fn muted(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
 pub fn tag(text: impl Into<SharedString>, hue: Option<Hue>, t: &BagelTheme) -> Div {
     let (k, c) = hue.map_or((t.mute, t.subtle), |h| t.hue(h));
     div()
-        .flex()
         .flex_none()
-        .items_center()
+        .truncate()
         .px(px(8.))
         .py(px(1.))
         .rounded(px(99.))

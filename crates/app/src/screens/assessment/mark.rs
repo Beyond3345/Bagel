@@ -5,7 +5,8 @@ use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::grades;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
+    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    div, px,
 };
 
 use super::{AssessmentPage, percent, trim};
@@ -114,7 +115,14 @@ impl AssessmentPage {
             }
         };
         let mut row = ui::row(t, true)
-            .child(ui::title_detail(title, detail, t))
+            // the detail is a sentence to read, so it wraps rather than truncating
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(ui::muted(detail, t)),
+            )
             .child(div().w(px(88.)).flex_none().child(Input::new(&self.score)))
             .child(ui::muted(format!("/ {}", trim(a.max_score)), t))
             .child(

@@ -10,11 +10,12 @@ use bagel_core::rusqlite::Connection;
 use bagel_core::{calendar, study};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight, Global,
+    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
+use crate::palette::{Act, Chosen, Palette};
 use crate::screens::{
     assessment::AssessmentPage, course::CoursePage, courses::CoursesPage, setup::Setup,
     today::Today,
@@ -58,8 +59,12 @@ pub struct Shell {
     sidebar: bool,
     status: SharedString,
     records: i64,
+    palette: Option<(Entity<Palette>, Subscription)>,
+    focus: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
+
+gpui_kit::actions!(bagel, [OpenPalette]);
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -74,11 +79,17 @@ impl Shell {
             sidebar: true,
             status: SharedString::default(),
             records: 0,
+            palette: None,
+            focus: cx.focus_handle(),
             subscriptions: vec![follow],
         };
+        window.focus(&shell.focus, cx);
         if matches!(study::study(&db(cx)), Ok(Some(_))) {
             shell.reload(cx);
             shell.go(start_route(), window, cx);
+            if std::env::var("BAGEL_OPEN").is_ok_and(|v| v == "palette") {
+                shell.open_palette(window, cx);
+            }
         } else {
             let setup = cx.new(|cx| Setup::new(window, cx));
             shell.show(&setup, window, cx);
@@ -170,6 +181,29 @@ impl Shell {
                 self.show(&v, window, cx);
             }
         }
+    }
+
+    pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.route.is_none() || self.palette.is_some() {
+            return;
+        }
+        let palette = cx.new(|cx| Palette::new(window, cx));
+        let sub = cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, Chosen(act): &Chosen, window, cx| {
+                this.palette = None;
+                window.focus(&this.focus, cx);
+                match act {
+                    Some(Act::Go(route)) => this.go(*route, window, cx),
+                    Some(Act::ToggleSidebar) => this.sidebar = !this.sidebar,
+                    None => {}
+                }
+                cx.notify();
+            },
+        );
+        self.palette = Some((palette, sub));
+        cx.notify();
     }
 
     fn pick_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -355,7 +389,7 @@ fn nav_item(
         })
 }
 
-/// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`) opens a screen at launch: for visual
+/// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `palette`) opens a screen at launch: for visual
 /// checks, where the window may not repaint after a click.
 fn start_route() -> Route {
     let v = std::env::var("BAGEL_OPEN").unwrap_or_default();
@@ -395,6 +429,9 @@ impl Render for Shell {
             );
         div()
             .size_full()
+            .relative()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &OpenPalette, w, cx| this.open_palette(w, cx)))
             .flex()
             .flex_col()
             .bg(t.bg)
@@ -404,5 +441,9 @@ impl Render for Shell {
             .child(self.title_bar(&t, cx))
             .child(body)
             .when(set_up, |w| w.child(self.status_bar(&t, cx)))
+            .when_some(
+                self.palette.as_ref().map(|(p, _)| p.clone()),
+                ParentElement::child,
+            )
     }
 }

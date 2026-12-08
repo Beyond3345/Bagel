@@ -4,12 +4,13 @@ use std::rc::Rc;
 
 use anyhow::Context as _;
 use gpui_kit::{
-    App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, point, px, size,
+    App, AppContext as _, Bounds, KeyBinding, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, point, px, size,
 };
 
 mod assets;
 mod fingerprint;
+mod palette;
 mod screens;
 mod shell;
 mod theme;
@@ -45,7 +46,21 @@ fn main() {
             BagelTheme::init(cx);
             BagelTheme::apply(Appearance::System, ColourStyle::Colour, cx);
             cx.set_global(Db(Rc::new(conn)));
-            let bounds = Bounds::centered(None, size(px(1030.), px(660.)), cx);
+            let key = if cfg!(target_os = "macos") {
+                "cmd-k"
+            } else {
+                "ctrl-k"
+            };
+            cx.bind_keys([KeyBinding::new(key, shell::OpenPalette, None)]);
+            // BAGEL_SIZE=860x520 opens at another size, for checking layouts at the limits
+            let (w, h) = std::env::var("BAGEL_SIZE")
+                .ok()
+                .and_then(|v| {
+                    v.split_once('x')
+                        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                })
+                .unwrap_or((1030., 660.));
+            let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {

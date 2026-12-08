@@ -35,6 +35,7 @@ impl Shell {
             .text_color(t.faint)
             .cursor_pointer()
             .hover(|s| s.border_color(t.line_strong))
+            .on_click(cx.listener(|this, _, w, cx| this.open_palette(w, cx)))
             .child(ui::ui_icon("search", 14., t.faint))
             .child("Search or run a command")
             .child(

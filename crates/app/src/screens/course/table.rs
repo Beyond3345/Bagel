@@ -1,6 +1,7 @@
 //! The assessment table, one row per assessment.
 
 use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -13,7 +14,8 @@ use crate::ui;
 
 impl CoursePage {
     #[allow(clippy::too_many_lines)] // the table, column by column
-    pub(super) fn table(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    /// `narrow` drops the Kind column: the row's icon already shows the kind.
+    pub(super) fn table(&self, narrow: bool, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let th = |s: &'static str, w: f32| div().w(px(w)).flex_none().child(s);
         let head = div()
             .flex()
@@ -27,7 +29,7 @@ impl CoursePage {
             .text_color(t.faint)
             .child(div().w(px(18.)).flex_none())
             .child(div().flex_grow(1.).child("Assessment"))
-            .child(th("Kind", 86.))
+            .when(!narrow, |h| h.child(th("Kind", 86.)))
             .child(th("Weight", 62.))
             .child(th("Due", 104.))
             .child(th("Status", 86.))
@@ -111,13 +113,15 @@ impl CoursePage {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(a.title.clone()),
                             )
-                            .child(
-                                div()
-                                    .w(px(86.))
-                                    .flex_none()
-                                    .text_color(t.mute)
-                                    .child(ui::kind_word(&a.kind)),
-                            )
+                            .when(!narrow, |r| {
+                                r.child(
+                                    div()
+                                        .w(px(86.))
+                                        .flex_none()
+                                        .text_color(t.mute)
+                                        .child(ui::kind_word(&a.kind)),
+                                )
+                            })
                             .child(div().w(px(62.)).flex_none().child(format!("{}%", a.weight)))
                             .child(div().w(px(104.)).flex_none().text_color(t.mute).child(due))
                             .child(div().w(px(86.)).flex_none().child(ui::tag(status, hue, t)))

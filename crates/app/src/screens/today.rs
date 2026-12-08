@@ -9,7 +9,7 @@ use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
 };
 
 use super::{days_left, heading, main_column, percent, short_date};
@@ -341,8 +341,10 @@ fn open_title(
 }
 
 impl Render for Today {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
+        // below this the two columns are too narrow for a title and its detail: stack them
+        let narrow = window.viewport_size().width < px(1000.);
         let detail = self.term.as_ref().map_or_else(String::new, |term| {
             let week = term
                 .starts
@@ -373,8 +375,7 @@ impl Render for Today {
             ))
             .child(self.ranked(&t, cx));
         let right = div()
-            .w(relative(0.45))
-            .flex_none()
+            .when(!narrow, |r| r.w(relative(0.45)).flex_none())
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -403,8 +404,10 @@ impl Render for Today {
             .child(
                 div()
                     .flex()
+                    .when(narrow, Styled::flex_col)
                     .gap(px(14.))
                     .items_start()
+                    .when(narrow, Styled::items_stretch)
                     .child(left)
                     .child(right),
             )
