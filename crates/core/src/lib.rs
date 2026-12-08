@@ -1,10 +1,12 @@
 //! Bagel's data and rules. No GPUI here: everything builds and tests headless.
 
 pub mod calendar;
+pub mod courses;
 pub mod dates;
 pub mod db;
 pub mod grades;
 pub mod latex;
+pub mod next;
 pub mod search;
 pub mod spectrum;
 

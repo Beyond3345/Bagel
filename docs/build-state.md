@@ -8,13 +8,14 @@ End of each phase: cargo fmt --check, clippy -D warnings, cargo test --workspace
 Phase 1 · Core and Courses
 
 ## Done
+- 1.1 core courses.rs (terms/courses/assessments, rules, README TC1) + next.rs (Do next).
 
 ## Current step
-1.1 core store: terms, courses, assessments CRUD with rules (weight check, strict dates, code normalising, refusals).
+1.2 legacy importer (core/import.rs).
 
 ## Next steps (Phase 1)
-1.2 legacy importer for uniToolkit data/*.json (courses.json, assignments.json; ids like "COMP1080ABC"; timestamps 2026_12_05_T22:05) into one term
-1.3 README test cases as Rust tests (TC1 courses/assessments) + do-next ranking + paste-table parser
+1.2 legacy importer for uniToolkit data/*.json ({version,next_id,records}; course id=code, name, credits, target; assignment course_id, title, weight, due, score, max_score, status) into one term
+1.3 paste-table parser (course outline rows -> AssessmentInput, confirm)
 1.4 app: assets (course + UI icons via build.rs), shell (title bar, sidebar, status bar), DB at data dir
 1.5 screens: Today, Courses (term switcher), Course, Assessment; icon + hue picker
 1.6 phase check, build-log
