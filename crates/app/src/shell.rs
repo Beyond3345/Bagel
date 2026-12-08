@@ -265,6 +265,7 @@ impl Shell {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // the sidebar, read top to bottom
     fn sidebar(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let on = |r: Route| self.route == Some(r);
         let course_on = |id: i64| match self.route {
@@ -381,7 +382,16 @@ impl Shell {
             .child(div().flex_grow(1.))
             .child(div().h(px(1.)).mx(px(4.)).my(px(6.)).bg(t.line))
             .child(nav_item("nav-settings", "sliders", "Settings", false, None, t).opacity(0.45))
-            .child(nav_item("nav-lock", "lock", "Lock now", false, None, t).opacity(0.45))
+            .child({
+                let on = crate::root::lock_state(cx).on;
+                nav_item("nav-lock", "lock", "Lock now", false, None, t)
+                    .when(!on, |n| n.opacity(0.45))
+                    .when(on, |n| {
+                        n.on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::root::LockNow), cx);
+                        })
+                    })
+            })
     }
 
     fn library_item(

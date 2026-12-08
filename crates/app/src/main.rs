@@ -1,7 +1,5 @@
 //! Bagel: courses, working files, a reference library and a CV, in one native window.
 
-use std::rc::Rc;
-
 use anyhow::Context as _;
 use gpui_kit::{
     App, AppContext as _, Bounds, KeyBinding, TitlebarOptions, WindowBackgroundAppearance,
@@ -10,33 +8,35 @@ use gpui_kit::{
 
 mod assets;
 mod fingerprint;
+mod lock_screen;
 mod palette;
+mod root;
 mod screens;
 mod shell;
 mod theme;
 mod ui;
 
-use shell::{Db, Shell};
 use theme::{Appearance, BagelTheme, ColourStyle};
 
 pub const BUNDLE_ID: &str = "com.beyond3345.bagel";
 
-fn open_db() -> anyhow::Result<bagel_core::rusqlite::Connection> {
+/// The folder that holds `bagel.db` and the lock file.
+fn data_dir() -> anyhow::Result<std::path::PathBuf> {
     // BAGEL_DATA_DIR points a test run at a scratch folder instead of the real data
     let dir = match std::env::var_os("BAGEL_DATA_DIR") {
         Some(d) => d.into(),
         None => bagel_core::app_dir(BUNDLE_ID).context("no home folder to keep Bagel's data in")?,
     };
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    Ok(bagel_core::db::open(&dir.join("bagel.db"), None)?)
+    Ok(dir)
 }
 
 fn main() {
     tracing_subscriber::fmt().with_env_filter("info").init();
-    let conn = match open_db() {
-        Ok(c) => c,
+    let dir = match data_dir() {
+        Ok(d) => d,
         Err(err) => {
-            tracing::error!(%err, "can't open the database");
+            tracing::error!(%err, "can't find Bagel's data folder");
             std::process::exit(1);
         }
     };
@@ -45,7 +45,6 @@ fn main() {
         .run(move |cx: &mut App| {
             BagelTheme::init(cx);
             BagelTheme::apply(Appearance::System, ColourStyle::Colour, cx);
-            cx.set_global(Db(Rc::new(conn)));
             let key = if cfg!(target_os = "macos") {
                 "cmd-k"
             } else {
@@ -75,7 +74,7 @@ fn main() {
                 ..WindowOptions::default()
             };
             let opened = gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(window, cx))
+                cx.new(|cx| root::Root::new(dir.clone(), window, cx))
             });
             if let Err(err) = opened {
                 tracing::error!(%err, "can't open the window");

@@ -99,7 +99,7 @@ impl Shell {
     pub(super) fn status_bar(
         &self,
         t: &BagelTheme,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let spectrum = bagel_core::spectrum::data_dir()
             .map(|d| d.join("registry.json"))
@@ -115,7 +115,15 @@ impl Shell {
             .border_color(t.line)
             .text_size(px(11.5))
             .text_color(t.faint)
-            .child(item("lock", "Lock off · not encrypted", t))
+            .child(item(
+                "lock",
+                match crate::root::lock_state(cx) {
+                    s if s.encrypted => "Locked on open · encrypted",
+                    s if s.on => "Lock on · not encrypted",
+                    _ => "Lock off · not encrypted",
+                },
+                t,
+            ))
             .child(item(
                 "spectrum",
                 if spectrum {

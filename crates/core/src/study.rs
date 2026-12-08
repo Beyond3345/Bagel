@@ -88,6 +88,69 @@ pub fn first_run(conn: &Connection, s: Study, year: &str, today: chrono::NaiveDa
     Ok(())
 }
 
+/// Settings: the calendar and the month Term 1 starts. Terms already made are left as they are
+/// (they are edited on the Courses page); new years use the new choice.
+pub fn set_calendar(conn: &Connection, calendar: Calendar, year_start: YearStart) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE study SET calendar = ?1, year_start = ?2 WHERE id = 1",
+        params![
+            match calendar {
+                Calendar::Semester => "semester",
+                Calendar::Trimester => "trimester",
+            },
+            match year_start {
+                YearStart::February => 2,
+                YearStart::September => 9,
+            }
+        ],
+    )?;
+    if n == 0 {
+        return Err(Error::Rule(
+            "Finish the first-run setup before changing the calendar.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Settings: a new grading system. Its starting bands replace the old ones; every GPA is
+/// worked out again from the marks the next time it is shown.
+pub fn set_scale(conn: &Connection, scale: Scale) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute("UPDATE study SET scale = ?1 WHERE id = 1", [scale.key()])? == 0 {
+        return Err(Error::Rule(
+            "Finish the first-run setup before changing the grading system.".into(),
+        ));
+    }
+    tx.execute("DELETE FROM grade_bands", [])?;
+    for b in scale.preset_bands() {
+        tx.execute(
+            "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
+            params![b.grade, b.from, b.points],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Settings: one band edited to the university's handbook (its lowest percentage and points).
+pub fn set_band(conn: &Connection, grade: &str, from: f64, points: f64) -> Result<()> {
+    if !(0.0..=100.0).contains(&from) {
+        return Err(Error::Rule(format!(
+            "{grade}'s lowest mark must be between 0 and 100."
+        )));
+    }
+    if conn.execute(
+        "UPDATE grade_bands SET from_percent = ?2, points = ?3 WHERE grade = ?1",
+        params![grade, from, points],
+    )? == 0
+    {
+        return Err(Error::Rule(format!(
+            "There is no grade called {grade} in this scale."
+        )));
+    }
+    Ok(())
+}
+
 /// The bands, highest first. Empty for WAM.
 pub fn bands(conn: &Connection) -> Result<Vec<Band>> {
     let mut st = conn.prepare(
@@ -161,5 +224,42 @@ mod tests {
         let step = crate::steps::add_step(&conn, 1, "x");
         assert!(step.is_err(), "steps need an assessment");
         assert_eq!(gpa(&conn, &[]).unwrap(), None);
+    }
+
+    #[test]
+    fn settings_change_the_calendar_scale_and_bands() {
+        let conn = crate::db::open_in_memory().unwrap();
+        assert!(set_scale(&conn, Scale::Wam).is_err(), "needs setup first");
+        let s = Study {
+            calendar: Calendar::Semester,
+            year_start: YearStart::February,
+            scale: Scale::Four,
+        };
+        first_run(
+            &conn,
+            s,
+            "Year 1",
+            NaiveDate::from_ymd_opt(2027, 3, 1).unwrap(),
+        )
+        .unwrap();
+        set_calendar(&conn, Calendar::Trimester, YearStart::September).unwrap();
+        set_scale(&conn, Scale::Seven).unwrap();
+        let now = study(&conn).unwrap().unwrap();
+        assert_eq!(
+            (now.calendar, now.scale),
+            (Calendar::Trimester, Scale::Seven)
+        );
+        assert_eq!(
+            crate::courses::terms(&conn).unwrap().len(),
+            2,
+            "existing terms are kept"
+        );
+        let top = bands(&conn).unwrap()[0].clone();
+        set_band(&conn, &top.grade, 84.5, 7.0).unwrap();
+        assert!((bands(&conn).unwrap()[0].from - 84.5).abs() < 1e-9);
+        assert!(set_band(&conn, "Z", 50.0, 1.0).is_err());
+        assert!(set_band(&conn, &top.grade, 101.0, 7.0).is_err());
+        set_scale(&conn, Scale::Wam).unwrap();
+        assert!(bands(&conn).unwrap().is_empty());
     }
 }

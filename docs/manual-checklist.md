@@ -48,3 +48,5 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Time the unlock with the full Argon2id cost (64 MiB, 3 passes) in a release build; note it here.
 - [ ] Back up to a folder, then restore that backup on a second Mac: once with encryption off, once with it on (the password then is the one in use when the backup was made).
 - [ ] Turn encryption on, quit, copy bagel.db elsewhere and open it with sqlite3: it must not read.
+- [ ] Lock screen: with the lock on, Bagel opens on "Bagel is locked" with nothing behind it; the right password opens Today, a wrong one says "That password didn't work…"; "Forgot it? Use the recovery key" unlocks with the recovery key. (Computer use cannot type into password fields.)
+- [ ] With an idle time set, leave Bagel untouched that long: it locks; unlocking returns to the same screen.
