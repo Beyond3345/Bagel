@@ -12,12 +12,14 @@ Phase 2 · Working files and Library
 - Visual checks: /private/tmp/claude-501/s/017059481194/scratchpad/run.sh [BAGEL_OPEN] relaunches Bagel.app on scratch sample data (BAGEL_DATA_DIR). BAGEL_OPEN = courses | course:N | assessment:N | palette; 2nd arg = size, e.g. 860x520. wtbuild.sh builds the app against HEAD's core while an agent edits core.
 
 ## Current step
-2.2 done except the launch check (computer use was held by another session; retry). Linking takes any folder or file, several at once, with nicknames and tags (owner asked 9 Dec; migration 004).
+Phase 2 code complete (Library merged f5407d6, References card d5ea83b, Course Library tab cd804f0). Phase 2 launch check PENDING: computer use held by another session since ~1 h; owner granted full computer use (9 Dec, afk). Retry app_screenshot com.beyond3345.bagel; then check assessment:4, course:1 (3 tabs), Today, library, references, palette, at 860x520 and 1600x1000; then the Phase 2 build-log entry.
+Meanwhile: Phase 3 (CV) started.
 
-## Next steps (Phase 2)
-2.2b launch check: assessment:4 has 5 seeded links in scratch data (python folder, .step, .xlsx, .docx, a missing pdf); course tab; Today Continue working; palette "solver"
-2.3 Library agent (worktree libwt, branch library-screens) is doing Library + References card: merge its branch, then Course "Library · N" tab
-2.5 phase check, build-log
+## Next steps
+3.1 core: CV profile, sections, records, skills, people, letters, applications, match 60/20, export LaTeX then Typst, import docx/txt/md
+3.2 app: CV screens per renders
+3.3 Phase 3 check
+4 Settings, lock, encryption, backup · 5 Ship
 
 ## Last commit
 (see git log)
