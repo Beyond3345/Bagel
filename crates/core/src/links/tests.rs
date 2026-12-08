@@ -102,6 +102,25 @@ fn links_store_relative_to_the_base_and_relink() {
         elsewhere
     );
     assert!(relink(&c, r, &moved.join("gone")).is_err());
+
+    // nicknames and tags: several links on one assessment, each with its own name
+    set_label(
+        &c,
+        r,
+        Some(" Truss model "),
+        &[" cad".into(), String::new(), "final".into()],
+    )
+    .unwrap();
+    let l = &links(&c, Owner::Assessment(task)).unwrap()[0];
+    assert_eq!(l.label.as_deref(), Some("Truss model"));
+    assert_eq!(l.tags, ["cad", "final"]);
+    assert_eq!(split_tags(Some("a, ,b")), ["a", "b"]);
+    set_label(&c, r, Some("  "), &[]).unwrap();
+    let l = &links(&c, Owner::Assessment(task)).unwrap()[0];
+    assert!(l.label.is_none() && l.tags.is_empty());
+    let hits = crate::search::search(&c, "brief").unwrap();
+    assert!(hits.iter().any(|h| h.area == "link"));
+    assert!(set_label(&c, 999, None, &[]).is_err());
     remove_link(&c, r).unwrap();
     assert!(remove_link(&c, r).is_err());
     for d in [root, moved, elsewhere] {

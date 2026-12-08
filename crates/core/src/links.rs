@@ -38,6 +38,9 @@ pub struct Link {
     pub spectrum_id: Option<String>,
     /// The target is gone: show "Folder not found" (or "File not found") with Relink.
     pub missing: bool,
+    /// The user's nickname for it; the folder or file name when `None`.
+    pub label: Option<String>,
+    pub tags: Vec<String>,
     /// On an assessment's list: the code of the course the link was made on, for "linked from CIVL2101".
     pub from_course: Option<String>,
 }
@@ -116,7 +119,50 @@ pub fn add_link(
         "INSERT INTO links (course_id, assessment_id, kind, path, spectrum_id) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![course, assessment, kind, stored, spectrum_id],
     )?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    crate::search::index(conn, "link", id, file_name(&stored))?;
+    Ok(id)
+}
+
+/// Sets a link's nickname (`None` or blank shows the file name) and its tags.
+pub fn set_label(conn: &Connection, id: i64, label: Option<&str>, tags: &[String]) -> Result<()> {
+    let label = label.map(str::trim).filter(|l| !l.is_empty());
+    let tags: Vec<&str> = tags
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let tags = (!tags.is_empty()).then(|| tags.join(", "));
+    if conn.execute(
+        "UPDATE links SET label = ?2, tags = ?3 WHERE id = ?1",
+        params![id, label, tags],
+    )? == 0
+    {
+        return Err(Error::Rule("That link no longer exists.".into()));
+    }
+    let stored: String =
+        conn.query_row("SELECT path FROM links WHERE id = ?1", [id], |r| r.get(0))?;
+    let text = format!(
+        "{} {} {}",
+        label.unwrap_or_default(),
+        tags.unwrap_or_default(),
+        file_name(&stored)
+    );
+    crate::search::index(conn, "link", id, text.trim())
+}
+
+fn file_name(stored: &str) -> &str {
+    stored.rsplit(['/', '\\']).next().unwrap_or(stored)
+}
+
+/// "python, data" → `["python", "data"]`.
+pub fn split_tags(s: Option<&str>) -> Vec<String> {
+    s.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Removes the link only; the folder or file is untouched.
@@ -124,6 +170,10 @@ pub fn remove_link(conn: &Connection, id: i64) -> Result<()> {
     if conn.execute("DELETE FROM links WHERE id = ?1", [id])? == 0 {
         return Err(Error::Rule("That link no longer exists.".into()));
     }
+    conn.execute(
+        "DELETE FROM search_index WHERE area = 'link' AND row_id = ?1",
+        [id],
+    )?;
     Ok(())
 }
 
@@ -148,9 +198,11 @@ type RawLink = (
     String,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
-/// Rows of `id, course_id, assessment_id, kind, path, spectrum_id, from_course`, resolved.
+/// Rows of `id, course_id, assessment_id, kind, path, spectrum_id, label, tags, from_course`, resolved.
 fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
     let mut st = conn.prepare(sql)?;
     let rows: Vec<RawLink> = st
@@ -163,12 +215,14 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     rows.into_iter()
         .filter_map(
-            |(id, course, assessment, kind, stored, spectrum_id, from)| {
+            |(id, course, assessment, kind, stored, spectrum_id, label, tags, from)| {
                 let owner = match (course, assessment) {
                     (Some(c), _) => Owner::Course(c),
                     (_, Some(a)) => Owner::Assessment(a),
@@ -181,6 +235,8 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
                     kind,
                     path,
                     spectrum_id,
+                    label,
+                    tags: split_tags(tags.as_deref()),
                     from_course: from,
                 }))
             },
@@ -188,7 +244,8 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
         .collect()
 }
 
-const COLS: &str = "l.id, l.course_id, l.assessment_id, l.kind, l.path, l.spectrum_id";
+const COLS: &str =
+    "l.id, l.course_id, l.assessment_id, l.kind, l.path, l.spectrum_id, l.label, l.tags";
 
 /// The links made on a course or on an assessment itself.
 pub fn links(conn: &Connection, owner: Owner) -> Result<Vec<Link>> {
