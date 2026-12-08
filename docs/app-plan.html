@@ -134,7 +134,7 @@ table.t .nw{white-space:nowrap}
 .win.mini{width:492px;min-width:492px;height:410px;position:relative}
 .win *{min-width:0}
 .i{width:15px;height:15px;flex:none}
-.tb{height:40px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--m-line)}
+.tb{height:36px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--m-line)}
 .lights{display:flex;gap:7px;margin-right:4px}
 .lights i{width:11px;height:11px;border-radius:50%;background:var(--m-sel)}
 .btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--m-line);border-radius:8px;background:var(--m-panel);color:var(--m-text);font-size:12px;white-space:nowrap}
@@ -802,6 +802,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     </div></div></div>
     <ul class="decisions">
       <li>The Home button sits at the top left of the title bar on every screen and always returns here.</li>
+      <li>The title bar is 36 px high, the same as Spectrum's, with the window buttons centred in it (decided 9 December 2026).</li>
       <li>The command palette has a visible, clickable field in the title bar, with its shortcut printed inside.</li>
       <li>The week strip answers "what is due when". The ranked list answers "what matters most". Overdue work is its own group above it, never mixed into the ranking. Submitted and graded work is not ranked.</li>
       <li>Ranking (revised 9 December 2026): score = weight ÷ max(days left, ½) × (1 + max(0, needed − target) ÷ 100). Days left counts hours ÷ 24, so 09:00 and 23:59 today differ; the ½-day floor keeps work due within hours from dividing by zero. "Needed" is the percentage the course still needs on its remaining weight; a course on or ahead of target gets no boost but never sinks, and a course with no target gets none. Quiz 4 is worth 5% but comes first because it is due tomorrow (5 ÷ 1); the 50% exam is 13 days away (50 ÷ 13 × 1.02, the boost because CIVL2101 needs 82.3% for 80).</li>

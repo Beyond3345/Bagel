@@ -16,7 +16,7 @@ mod theme;
 
 use theme::{Appearance, BagelTheme, ColourStyle, Hue};
 
-const TITLE_BAR_HEIGHT: f32 = 40.;
+const TITLE_BAR_HEIGHT: f32 = 36.;
 
 struct BagelView {
     input: Entity<InputState>,
@@ -272,7 +272,7 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Bagel".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(12.), px(13.))),
+                traffic_light_position: Some(point(px(12.), px(11.))),
             }),
             app_owns_titlebar_drag: true,
             window_background: WindowBackgroundAppearance::Opaque,
