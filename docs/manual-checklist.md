@@ -43,6 +43,13 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] "Open in Spectrum" on a linked project opens it in Spectrum; Open on a Word/Excel file opens its app; the folder icon reveals it in Finder.
 - [ ] With a Spectrum project linked to an assessment, add a reference from the Library: the entry appears at the end of the project's .bib and nothing else in the file changes. Delete it in Spectrum, Sync now: the row turns amber.
 
+## Phase 3 (CV)
+
+- [ ] Enter your real CV, export it to a Spectrum folder with your own style, and compile: the page matches today's cv.tex.
+- [ ] One real application start to finish: advert pasted, records ticked, letters attached, exported, compiled in Spectrum.
+- [ ] Import a .docx CV and check the preview before adding it.
+- [ ] Click through records, letters, people and an application (adding, editing and removing). The test driver can't type into fields.
+
 ## Phase 4 (safety core)
 - [ ] Turn on "Unlock with Touch ID": macOS may ask to allow Bagel into the login keychain; the fingerprint prompt appears at the next launch and unlocks.
 - [ ] Time the unlock with the full Argon2id cost (64 MiB, 3 passes) in a release build; note it here.
