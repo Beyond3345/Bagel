@@ -1,0 +1,1406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>uniToolkit Desktop Plan</title>
+<meta name="claude:search" content="A plan for turning uniToolkit, a Python command-line student toolkit, into a native Rust and GPUI desktop app. The app tracks courses, assignments, quizzes and exams by year and term, links each one to its Spectrum LaTeX or Typst project folder, keeps a library of academic reference material, and records a CV with reference letters and job or scholarship applications that Spectrum typesets from a template. The page covers the framework choice, a comparison with student planners, the database evaluation, the optional app lock and encryption, mock-up renders of every screen, about 110 course line icons, and a phased roadmap. Also findable as an app roadmap, UI mockups, course icon set or student planner design.">
+<style>
+/* Layout idea: one reading column for the argument, full-width stages for the app renders and the icon sheets.
+   Colours and radii in the renders are Spectrum's own tokens, so the two apps read as siblings. */
+:root{
+  color-scheme:light;
+  --bg:light-dark(#f4f5f7,#131316); --surface:light-dark(#ffffff,#1d1d21); --ink:light-dark(#17171b,#f2f2f7);
+  --muted:light-dark(#5a5a63,#a1a1aa); --line:light-dark(#dfe0e5,#313138); --accent:light-dark(#0067c8,#7ab4fe);
+  --code-bg:light-dark(#eceef2,#26262c);
+  /* Spectrum's twelve area hues, text-safe on each theme */
+  --h-red:light-dark(#d23855,#ff8893); --h-orange:light-dark(#c45001,#fe8f5b); --h-amber:light-dark(#9e6a04,#e8a127);
+  --h-olive:light-dark(#7f7703,#c0b529); --h-green:light-dark(#438303,#86c660); --h-emerald:light-dark(#03845f,#2cce99);
+  --h-teal:light-dark(#0a8282,#10caca); --h-cyan:light-dark(#067fa1,#00c3f5); --h-blue:light-dark(#0073df,#7ab4fe);
+  --h-purple:light-dark(#7361e4,#a9a5ff); --h-magenta:light-dark(#a34ec6,#d592f2); --h-grey:light-dark(#6e6e73,#a1a1a6);
+  /* app surface tokens */
+  --m-bg:light-dark(#f7f7f8,#151518); --m-panel:light-dark(#ffffff,#1d1d21); --m-subtle:light-dark(#f3f3f5,#26262c);
+  --m-line:light-dark(rgba(0,0,0,.1),rgba(255,255,255,.1)); --m-text:light-dark(#0d0d10,#f2f2f7);
+  --m-mute:light-dark(#54545c,#a1a1aa); --m-faint:light-dark(#71717a,#84848e);
+  --m-hover:light-dark(rgba(0,0,0,.045),rgba(255,255,255,.07)); --m-sel:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.12));
+  --sans:system-ui,-apple-system,"Segoe UI","PingFang HK","Microsoft JhengHei",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark}}
+:root[data-theme="dark"]{color-scheme:dark}
+[data-mock="light"]{color-scheme:light}
+[data-mock="dark"]{color-scheme:dark}
+[data-chrome="simple"]{--h-red:var(--h-grey);--h-orange:var(--h-grey);--h-amber:var(--h-grey);--h-olive:var(--h-grey);--h-green:var(--h-grey);
+  --h-emerald:var(--h-grey);--h-teal:var(--h-grey);--h-cyan:var(--h-grey);--h-blue:var(--h-grey);--h-purple:var(--h-grey);--h-magenta:var(--h-grey)}
+.hu-red{--k:var(--h-red)}.hu-orange{--k:var(--h-orange)}.hu-amber{--k:var(--h-amber)}.hu-olive{--k:var(--h-olive)}
+.hu-green{--k:var(--h-green)}.hu-emerald{--k:var(--h-emerald)}.hu-teal{--k:var(--h-teal)}.hu-cyan{--k:var(--h-cyan)}
+.hu-blue{--k:var(--h-blue)}.hu-purple{--k:var(--h-purple)}.hu-magenta{--k:var(--h-magenta)}.hu-grey{--k:var(--h-grey)}
+[class*="hu-"]{--c:color-mix(in srgb,var(--k) 13%,var(--m-panel))}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans)}
+.page{max-width:1120px;margin:0 auto;padding:48px 20px 96px;display:flex;flex-direction:column;gap:56px}
+.col{max-width:68ch}
+h1,h2,h3{text-wrap:balance;line-height:1.2;margin:0}
+h1{font-size:2.1rem;font-weight:650;letter-spacing:-.02em}
+h2{font-size:1.45rem;font-weight:650;letter-spacing:-.01em}
+h3{font-size:1.02rem;font-weight:650}
+p{margin:0}
+section{display:flex;flex-direction:column;gap:18px}
+.lede{font-size:1.1rem;color:var(--muted)}
+.muted{color:var(--muted)}
+.small{font-size:.86rem}
+code{font:0.86em var(--mono);background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{margin:0;font:13px/1.55 var(--mono);background:var(--code-bg);padding:14px 16px;border-radius:8px;overflow-x:auto}
+pre code{background:none;padding:0;font-size:inherit}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ul.plain{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px}
+
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.card ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:.93rem}
+.card p{font-size:.93rem}
+.answer{border-left:3px solid var(--accent);padding:4px 0 4px 16px;font-size:1.05rem}
+
+.pill{display:inline-block;font-size:.74rem;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap;background:var(--c);color:var(--k)}
+.keep{--k:var(--h-green)}.change{--k:var(--h-amber)}.skip{--k:var(--h-grey)}.miss{--k:var(--h-red)}.new{--k:var(--h-blue)}
+.keep,.change,.skip,.miss,.new{--c:color-mix(in srgb,var(--k) 14%,var(--surface))}
+
+.tablewrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+table.t{border-collapse:collapse;width:100%;min-width:760px;font-size:.92rem}
+table.t th{text-align:left;font-size:.76rem;font-weight:600;color:var(--muted);padding:10px 14px;border-bottom:1px solid var(--line)}
+table.t td{padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t tr:last-child td{border-bottom:0}
+table.t td:first-child{font-weight:600}
+table.t tr.best td{background:color-mix(in srgb,var(--h-green) 7%,var(--surface))}
+table.t .nw{white-space:nowrap}
+
+.arch{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.arch .wide{grid-column:1/-1}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
+.box b{font-size:.95rem}
+.arrow{grid-column:1/-1;text-align:center;color:var(--muted);font-size:.8rem;line-height:1}
+@media (max-width:640px){.arch{grid-template-columns:1fr}}
+
+.phases{display:flex;flex-direction:column;gap:12px}
+.phase{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;display:grid;grid-template-columns:170px 1fr;gap:6px 20px}
+.phase .when{font-size:.82rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.phase ul{margin:6px 0 0;padding-left:18px;font-size:.93rem;display:flex;flex-direction:column;gap:4px}
+.phase .exit{font-size:.88rem;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+@media (max-width:640px){.phase{grid-template-columns:1fr}}
+
+/* ---------- icon sheets ---------- */
+.ln,.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.iconset{display:flex;flex-direction:column;gap:10px}
+.iconset h3 span{font-weight:400}
+.icongrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+.ico{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px 10px;border:1px solid var(--line);border-radius:10px;
+  background:var(--surface);font:inherit;font-size:.75rem;line-height:1.25;color:var(--ink);cursor:pointer;text-align:center}
+.ico:hover{border-color:var(--k)}
+.ico .sw{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;background:var(--c);color:var(--k)}
+.ico .sw svg{width:26px;height:26px}
+.ico .mini{position:absolute;top:8px;right:8px;width:16px;height:16px;color:var(--muted)}
+#copied{min-height:1.4em}
+
+/* ---------- renders ---------- */
+.switches{display:flex;flex-wrap:wrap;gap:10px}
+.switch{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.switch button{font:inherit;font-size:.86rem;padding:6px 14px;border:0;background:none;color:var(--muted);cursor:pointer}
+.switch button[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 13%,var(--surface));color:var(--ink);font-weight:600}
+.render{display:flex;flex-direction:column;gap:14px}
+.render>header{display:flex;flex-direction:column;gap:4px}
+.stage{overflow-x:auto;padding:22px;border-radius:14px;background:var(--code-bg);border:1px solid var(--line)}
+.stage.pair{display:flex;gap:22px}
+.decisions{margin:0;padding-left:18px;columns:2;column-gap:36px;font-size:.92rem}
+.decisions li{break-inside:avoid;margin-bottom:8px}
+@media (max-width:720px){.decisions{columns:1}}
+
+.win{width:1030px;min-width:1030px;height:660px;background:var(--m-bg);color:var(--m-text);border:1px solid var(--m-line);border-radius:12px;
+  overflow:hidden;display:flex;flex-direction:column;font:12.5px/1.45 var(--sans);box-shadow:0 14px 34px rgba(20,25,40,.18)}
+.win.mini{width:492px;min-width:492px;height:410px;position:relative}
+.win *{min-width:0}
+.i{width:15px;height:15px;flex:none}
+.tb{height:40px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--m-line)}
+.lights{display:flex;gap:7px;margin-right:4px}
+.lights i{width:11px;height:11px;border-radius:50%;background:var(--m-sel)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--m-line);border-radius:8px;background:var(--m-panel);color:var(--m-text);font-size:12px;white-space:nowrap}
+.btn.ghost{border-color:transparent;background:none;color:var(--m-mute)}
+.crumb{color:var(--m-mute)}
+.cmd{margin:0 auto;width:340px;height:26px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--m-line);border-radius:8px;background:var(--m-panel);color:var(--m-faint)}
+.cmd kbd{margin-left:auto;font:11px var(--sans);border:1px solid var(--m-line);border-radius:4px;padding:0 5px}
+.body{flex:1;display:flex;min-height:0}
+.side{width:200px;flex:none;border-right:1px solid var(--m-line);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;align-items:center;gap:9px;height:29px;padding:0 9px;border-radius:8px;color:var(--m-text)}
+.nav .i{color:var(--k,var(--m-mute))}
+.nav.on{background:var(--c,var(--m-sel));color:var(--k,var(--m-text));font-weight:600}
+.nav .n{margin-left:auto;font-size:11px;color:var(--m-faint);font-variant-numeric:tabular-nums}
+.sub{display:flex;align-items:center;gap:8px;height:26px;padding:0 9px 0 26px;border-radius:8px;color:var(--m-mute);font-size:12px}
+.sub .i{color:var(--k);width:14px;height:14px}
+.sub.on{background:var(--c);color:var(--m-text);font-weight:600}
+.term{display:flex;align-items:center;gap:5px;height:22px;padding:0 9px 0 26px;font-size:11px;font-weight:600;color:var(--m-faint)}
+.term .i{width:12px;height:12px}
+.side .gap{flex:1}
+.sep{height:1px;background:var(--m-line);margin:6px 4px}
+.main{flex:1;display:flex;flex-direction:column;min-height:0;padding:18px 20px;gap:14px;overflow:hidden}
+.sb{height:26px;flex:none;display:flex;align-items:center;gap:16px;padding:0 12px;border-top:1px solid var(--m-line);color:var(--m-faint);font-size:11.5px}
+.sb span{display:inline-flex;align-items:center;gap:5px}.sb .i{width:13px;height:13px}
+.sb .r{margin-left:auto}
+.h{display:flex;align-items:center;gap:10px}
+.h h4{margin:0;font-size:17px;font-weight:650}
+.sp{flex:1}
+.lab{font-size:11px;font-weight:600;color:var(--m-faint);display:flex;align-items:center;gap:6px}
+.pan{background:var(--m-panel);border:1px solid var(--m-line);border-radius:10px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--m-line)}
+.row:last-child{border-bottom:0}
+.row.sel{background:var(--m-hover)}
+.grow{flex:1}
+.t{font-weight:600}
+.d{color:var(--m-mute);font-size:11.5px}
+.num{font-variant-numeric:tabular-nums}
+.bad{color:var(--h-red)}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--c);color:var(--k);white-space:nowrap}
+.tag.n{background:var(--m-hover);color:var(--m-mute)}
+.tag .i{width:12px;height:12px}
+.ci{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:var(--c);color:var(--k);flex:none}
+.ci.lg{width:36px;height:36px;border-radius:10px}.ci.lg .i{width:21px;height:21px}
+.bar{height:6px;border-radius:3px;background:var(--m-hover);position:relative;width:100%}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--k);opacity:.8}
+.bar b{position:absolute;top:-3px;width:2px;height:12px;background:var(--m-text);border-radius:1px}
+.rank{width:18px;text-align:center;font-size:11.5px;font-weight:700;color:var(--m-faint);flex:none}
+.cols{display:flex;gap:14px;flex:1;min-height:0}
+.stack{display:flex;flex-direction:column;gap:12px}
+.field{height:27px;display:flex;align-items:center;gap:6px;padding:0 9px;border:1px solid var(--m-line);border-radius:8px;background:var(--m-panel);color:var(--m-text)}
+.field.err{border-color:var(--h-red)}
+.ph{color:var(--m-faint)}
+.errbox{border:1px solid var(--h-red);border-radius:9px;padding:8px 11px;display:flex;gap:9px;align-items:flex-start;background:var(--m-panel)}
+.errbox>.i{color:var(--h-red);margin-top:1px}
+.seg{display:inline-flex;border:1px solid var(--m-line);border-radius:8px;overflow:hidden;background:var(--m-panel);white-space:nowrap}
+.seg span{padding:3px 11px;color:var(--m-mute)}.seg .on{background:var(--m-sel);color:var(--m-text);font-weight:600}
+.th{display:flex;gap:10px;padding:7px 12px;border-bottom:1px solid var(--m-line);font-size:11px;font-weight:600;color:var(--m-faint)}
+.w0{width:18px;flex:none}.w1{width:62px;flex:none}.w2{width:104px;flex:none}.w3{width:86px;flex:none}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{background:var(--m-panel);border:1px solid var(--m-line);border-radius:9px;padding:6px 8px;min-height:52px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.day.now{border-color:var(--h-blue)}
+.dn{font-size:11px;font-weight:600;color:var(--m-mute)}
+.pick{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.pick span{aspect-ratio:1;border-radius:8px;display:grid;place-items:center;color:var(--m-mute);border:1px solid transparent}
+.pick .i{width:18px;height:18px}
+.pick .on{background:var(--c);color:var(--k);border-color:var(--k)}
+.swatches{display:flex;gap:8px}
+.swatches i{width:17px;height:17px;border-radius:50%;background:var(--k)}
+.swatches .on{outline:2px solid var(--k);outline-offset:2px}
+.logo{width:54px;height:54px}
+.scrim{position:absolute;inset:0;background:rgba(20,24,34,.3)}
+.palette{position:absolute;left:50%;top:44px;transform:translateX(-50%);width:410px;background:var(--m-panel);border:1px solid var(--m-line);border-radius:12px;box-shadow:0 18px 40px rgba(20,25,40,.3);overflow:hidden}
+@media (prefers-reduced-motion:no-preference){.switch button,.ico{transition:background .15s,border-color .15s}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="courses" viewBox="0 0 24 24"><path d="M5 4h13v15H6.5a1.5 1.5 0 0 0 0 3H18M5 4v16.5"/></symbol>
+<symbol id="library" viewBox="0 0 24 24"><path d="M5 20V4M9 20V4M13 20V7M16.2 7.6l3.8 11.8"/></symbol>
+<symbol id="award" viewBox="0 0 24 24"><circle cx="12" cy="9" r="5"/><path d="M9 13.5L8 21l4-2 4 2-1-7.5"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="chd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="chr" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></symbol>
+<symbol id="clip" viewBox="0 0 24 24"><path d="M8 12.5l6-6a3 3 0 0 1 4.2 4.2l-7.5 7.5a5 5 0 0 1-7-7L10 5"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></symbol>
+<symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+<symbol id="ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+<symbol id="spectrum" viewBox="0 0 24 24"><path d="M13.5 2.5H7.2A1.7 1.7 0 0 0 5.5 4.2v15.6a1.7 1.7 0 0 0 1.7 1.7h9.6a1.7 1.7 0 0 0 1.7-1.7V7.5zM13.5 2.5v3.7a1.3 1.3 0 0 0 1.3 1.3h3.7M8.5 10.5h6.7M8.5 13.2h5.3M8.5 15.9h6.5M8.5 18.6h3.3"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3.5"/></symbol>
+<symbol id="boxc" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3.5"/><path d="M8.6 12.2l2.4 2.4 4.4-4.8"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.5"/></symbol>
+<symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/></symbol>
+<symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></symbol>
+<symbol id="mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7.5l8.5 6 8.5-6"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5M16 7.5l3 3M13.5 10l2.5 2.5"/></symbol>
+<symbol id="finger" viewBox="0 0 24 24"><path d="M5.5 16.5A14 14 0 0 1 5 12.5V11a7 7 0 0 1 14 0v1.5a14 14 0 0 0 .7 4.5M9 20a17 17 0 0 1-1-6v-3a4 4 0 0 1 8 0v2a17 17 0 0 0 1.2 6.3M12 11v2.5a20 20 0 0 0 1.5 7.5"/></symbol>
+<symbol id="logo" viewBox="0 0 54 54"><rect x="1" y="1" width="52" height="52" rx="13" fill="var(--m-panel)" stroke="var(--m-line)" stroke-width="1.2"/>
+  <rect x="11" y="11" width="14" height="14" rx="4" fill="color-mix(in srgb,var(--h-blue) 16%,var(--m-panel))" stroke="var(--h-blue)" stroke-width="1.5"/>
+  <rect x="29" y="11" width="14" height="14" rx="4" fill="color-mix(in srgb,var(--h-orange) 16%,var(--m-panel))" stroke="var(--h-orange)" stroke-width="1.5"/>
+  <rect x="11" y="29" width="14" height="14" rx="4" fill="color-mix(in srgb,var(--h-emerald) 16%,var(--m-panel))" stroke="var(--h-emerald)" stroke-width="1.5"/>
+  <rect x="29" y="29" width="14" height="14" rx="4" fill="color-mix(in srgb,var(--h-purple) 16%,var(--m-panel))" stroke="var(--h-purple)" stroke-width="1.5"/></symbol>
+</defs></svg>
+
+<main class="page">
+
+<section class="col">
+  <p class="small muted">uniToolkit · from coursework CLI to desktop app · revision 3 · 8 December 2026</p>
+  <h1>uniToolkit Desktop Plan</h1>
+  <p class="lede">A native desktop app that tracks every assignment, quiz and exam by year and term, opens the Spectrum folder you are writing it in, keeps the academic references each piece of work depends on, and records your CV for Spectrum to typeset. Built in Rust on the same GPUI stack as Spectrum, storing its data in SQLite.</p>
+</section>
+
+<section>
+  <h2>What changed in this revision</h2>
+  <div class="grid3">
+    <div class="card"><h3><span class="pill change">Changed</span> Lock and encryption</h3><p>Two separate switches, both off until you turn them on. The lock asks for a password, Touch ID or Windows Hello when the app opens. Encryption needs the lock; the lock does not need encryption.</p></div>
+    <div class="card"><h3><span class="pill new">New</span> Years and terms</h3><p>Every course belongs to a term, and every term to a year. The sidebar and Today show one term. The Courses page shows all of them, each with its own GPA.</p></div>
+    <div class="card"><h3><span class="pill change">Changed</span> CV records your whole CV</h3><p>Modelled on the three LaTeX files you use now: letterhead, sections, stacked roles, bullet lines, rated skills, languages. Records carry attached files.</p></div>
+    <div class="card"><h3><span class="pill new">New</span> Letters and applications</h3><p>Reference letters with their referees, and applications for jobs and scholarships built from your records, letters and files.</p></div>
+    <div class="card"><h3><span class="pill new">New</span> Export to Spectrum</h3><p>uniToolkit records; Spectrum typesets. An export writes one data file beside your LaTeX or Typst template and opens the folder in Spectrum: the CV, a cover letter, or both.</p></div>
+    <div class="card"><h3><span class="pill keep">Kept</span> Everything else</h3><p>Rust and GPUI are confirmed. The Spectrum folder links, the Library, the course icons and the SQLite choice stand. Mail stays parked.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Should you replace GPUI?</h2>
+  <p class="answer col"><b>No.</b> Stay on GPUI, and take it the way Spectrum already does: the <code>gpui-kit</code> package from crates.io, pinned to an exact version.</p>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <p>Last time I said the official <code>gpui</code> crate is frozen at 0.2.2 and that you would need git pins. The first half is still true. The second half was wrong for your situation: Spectrum's <code>Cargo.toml</code> pins <code>gpui-kit = "=0.11.0"</code>, which brings <code>gpui-pre</code> (weekly snapshots of Zed's GPUI, published to crates.io by the gpui-kit maintainer) together with gpui-component. The path already exists and you are on it.</p>
+    <p>Reasons to stay:</p>
+    <ul class="plain">
+      <li><b>You already own the hard parts.</b> <code>spectrum-theme</code> (tokens, palette) and <code>spectrum-ui</code> (buttons, controls, rows, sheets, menus, palette, 106 line icons) can be shared by both apps. A different framework throws all of that away.</li>
+      <li><b>Every component this app needs exists in gpui-kit:</b> data table, input, date picker, dialog, sidebar, tabs, resizable panels, virtual list, command palette, form, theme.</li>
+      <li><b>The alternatives that are more stable are the ones you ruled out or that lack parts.</b> See the table.</li>
+    </ul>
+    <p>Risks to accept with open eyes:</p>
+    <ul class="plain">
+      <li>The stack is pre-1.0 and gpui-kit shipped breaking changes in each of its last three weekly releases. Pin exact versions and upgrade both apps together, on purpose.</li>
+      <li>The GPUI snapshots depend on one third-party maintainer. Zed announced a standalone GPUI repository on 23 November 2026, but it holds a single commit so far and no official release has followed.</li>
+      <li>Screen-reader support landed in GPUI in May 2026 and is still rough; Zed itself turned it off after crashes.</li>
+      <li>Chinese input works but has open bugs, including one on Windows where composition is not cancelled when a field loses focus. Test Traditional Chinese input on Windows in the first week.</li>
+    </ul>
+    <p>Reconsider only if one of these becomes true: you need a phone app, screen-reader support becomes a requirement, or gpui-kit stops publishing while Zed's own crate still has not shipped.</p>
+  </div>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>Option</th><th>State, December 2026</th><th>Why not for this app</th></tr></thead>
+    <tbody>
+    <tr class="best"><td>GPUI via gpui-kit</td><td>gpui-kit 0.13.0 (7 Dec 2026), weekly releases, Apache-2.0. Spectrum is on 0.11.0.</td><td>Chosen. Pre-1.0; pin exactly.</td></tr>
+    <tr><td>Tauri</td><td>2.13.0, the most mature option.</td><td>The interface is HTML in a webview, which your preferences rule out.</td></tr>
+    <tr><td>Slint</td><td>1.19.1, stable 1.x, screen-reader support on by default.</td><td>No splitter, sidebar or command palette. Free licence requires showing a Slint badge.</td></tr>
+    <tr><td>egui</td><td>0.38.0, screen-reader support since 2022.</td><td>Chinese input is its weak point: 21 open input-method issues.</td></tr>
+    <tr><td>Iced</td><td>0.14.0, no release for a year.</td><td>No screen-reader support; slow release pace.</td></tr>
+    <tr><td>Dioxus</td><td>0.7.10 stable.</td><td>Mature only through a webview. Its native renderer is still beta.</td></tr>
+    <tr><td>Xilem, Freya, Floem, Makepad</td><td>All active, all earlier in life than GPUI.</td><td>Each is missing at least one of: table, date picker, split view, accessibility.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>What the app does now</h2>
+  <div class="arch">
+    <div class="box"><b>Courses and assessments</b>Assignments, quizzes, tests, exams, labs, projects and presentations, each with weight, due date, status and score, grouped by year and term. Percentage so far, mark still needed, a GPA per term and overall, and a ranked "do next" list.</div>
+    <div class="box"><b>Working files</b>Links from an assessment or a course to folders and files on disk: a Spectrum project, a notes folder, a brief. The app opens them; it never edits or moves them.</div>
+    <div class="box"><b>Library</b>Academic references you want to keep: books and chapters, papers, standards and codes of practice, datasheets, lecture slides, past papers, links. Each one links to the courses and assessments that use it.</div>
+    <div class="box"><b>CV</b>Your past experience with attached files, reference letters, and applications for jobs and scholarships. uniToolkit records it; Spectrum typesets it from a template.</div>
+    <div class="box"><b>People</b>Lecturers and referees, saved once. A course names its lecturer; a reference letter names its referee.</div>
+    <div class="box"><b>Lock and encryption</b>Both optional. A lock on opening, by password, Touch ID or Windows Hello, and encryption of the data file on top of it.</div>
+  </div>
+  <h3>How the Spectrum link works</h3>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <p>Checked against Spectrum 3.0.8 and its source on this machine:</p>
+    <ul class="plain">
+      <li><b>Opening.</b> Spectrum accepts a path on launch and opens a folder as a project, or a file as its project at that file (<code>shell/os.rs</code>). It is single-instance, so a second launch hands the path to the running window (<code>instance.rs</code>). uniToolkit runs <code>open -b com.beyond3345.spectrum &lt;folder&gt;</code> on macOS and <code>spectrum &lt;folder&gt;</code> on Windows and Linux.</li>
+      <li><b>Finding projects.</b> Spectrum keeps its project list in <code>registry.json</code> in its data folder, with an id, path, name and tags per project. uniToolkit reads that file, never writes it, and offers the list in a picker. This machine has 35 projects in it. "Choose folder" is always available as the fallback.</li>
+      <li><b>Staying linked.</b> The link stores the folder path and Spectrum's project id. If the folder moves and Spectrum knows the new place, the link repairs itself from the id. Otherwise the row says the folder was not found and offers to relink. Paths inside a base folder you choose, such as OneDrive, are stored relative to it, so links survive on a second computer.</li>
+      <li><b>From a reference to the work.</b> A Library item lists every assessment that uses it. Each row has "Open in Spectrum", so one click on a reference brings up the assignment you are writing.</li>
+    </ul>
+    <p class="muted small">Spectrum's registry is its private file and its format may change. The picker checks <code>version: 1</code> and falls back to the folder chooser on anything else.</p>
+  </div>
+  <h3>How the CV reaches Spectrum</h3>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <p>Designed from the three files you use today, <code>cv.tex</code>, <code>cover_letter.tex</code> and <code>LetterCV.tex</code>, and checked against Spectrum's template folder on this machine. Those files decide what uniToolkit has to record and what an export has to write.</p>
+    <ul class="plain">
+      <li><b>Division of work.</b> uniToolkit records what you did. Spectrum owns the layout, the fonts and the PDF. uniToolkit draws no pages.</li>
+      <li><b>What your CV is made of.</b> A letterhead (name in two scripts, a headline, contact lines with icons), sections in a main column and a side column, entries with a title, a place, dates and bullet lines, earlier roles stacked under one place, projects that show links where the dates would be, skills rated out of ten, languages with a note, a photo. The data model below has a field for each.</li>
+      <li><b>What an export writes.</b> The first export copies a style folder and writes one data file, <code>cv-data.tex</code> or <code>cv.json</code>, and your photo. Every later export rewrites the data file and nothing else, so what you change in Spectrum is never overwritten.</li>
+      <li><b>The contract.</b> The data file calls a short list of macros, and the names are the ones <code>cv.tex</code> already uses: <code>\cvsection</code>, <code>\entry</code>, <code>\daterange</code>, <code>\monthyear</code>, <code>\skill</code>, <code>\cvlanguage</code>, <code>\contact</code>. Two small changes: <code>\contact</code> takes a kind (email, phone, link) so each style picks its own icon, and <code>\role</code> is new, for an earlier role. The content arrives as <code>\cvmain</code> and <code>\cvside</code>, and the template decides where those two go.</li>
+      <li><b>Styles.</b> A style is a folder: a main file that reads the data file, plus its figures. Your layout becomes a style once, by replacing the typed-in body of <code>cv.tex</code> with <code>\input{cv-data}</code> and saving the folder as a Spectrum template in the "cv" category. uniToolkit reads Spectrum's template list, never writes it, and adds one plain built-in style. The ReCeiVe artwork and the icon font stay in your template; they are not shipped inside uniToolkit.</li>
+      <li><b>Cover letters.</b> An application supplies the letterhead, the recipient, the date and the subject line. The body is a file you write in Spectrum, created once and never overwritten. "Letter and CV" gives the two-page PDF that <code>LetterCV.tex</code> makes today.</li>
+      <li><b>Text safety.</b> The LaTeX special characters are escaped on export, with a test. Typst reads JSON, which needs none.</li>
+      <li><b>Chinese text.</b> Your template already requires XeLaTeX or Tectonic and names a Chinese font, so it works as it is. The built-in Typst style relies on Typst's font fallback.</li>
+      <li><b>The test.</b> The CV phase is finished when your current CV, typed into uniToolkit and exported, gives the same page as <code>cv.tex</code> does now.</li>
+    </ul>
+  </div>
+<pre><code>% cv-data.tex: written by uniToolkit on every export. Edit the template, not this file.
+\newcommand{\cvname}{Chan Tai Man}
+\newcommand{\cvnamealt}{陳大文}
+\newcommand{\cvheadline}{Civil Engineering}
+\newcommand{\cvcontacts}{%
+  \contact{email}{taiman@example.com}{mailto:taiman@example.com}}
+\newcommand{\cvmain}{%
+  \cvsection{Experience}
+  \entry{President}{\daterange{Sep}{2026}{Present}}{Civil Engineering Society, Hong Kong SAR}
+  \begin{itemize}
+    \item Ran the annual bridge-building competition for 14 teams.
+    \role{Events officer}{\daterange{Sep}{2025}{\monthyear{Aug}{2026}}}
+    \item Booked venues and speakers for six talks.
+  \end{itemize}}
+\newcommand{\cvside}{%
+  \cvsection{Technical skills}
+  \skill{AutoCAD}{8}
+  \cvsection{Languages}
+  \cvlanguage{Cantonese}{Mother tongue}}</code></pre>
+
+  <h3>How the lock and encryption work</h3>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th style="width:22%">Setting</th><th>What it stops</th><th>What it does not stop</th></tr></thead>
+    <tbody>
+    <tr><td>Neither<br><span class="muted small" style="font-weight:400">the default</span></td><td>Nothing. The app opens straight to Today.</td><td>Anyone at your unlocked computer can open the app and the file.</td></tr>
+    <tr><td>Lock</td><td>Someone opening the app on your unlocked computer.</td><td>Another program reading the data file. The file is ordinary SQLite.</td></tr>
+    <tr><td>Lock and encryption</td><td>The above, and anyone reading the file from a backup, a cloud folder or a lost disk.</td><td>Software running as you while the app is unlocked.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <ul class="plain">
+      <li><b>Two switches, one rule.</b> Turning encryption on turns the lock on. The lock cannot be turned off while encryption is on. The lock on its own is allowed.</li>
+      <li><b>Password first.</b> Turning the lock on sets a password. Touch ID or Windows Hello is a shortcut on top of it, and the password is what you fall back to when the sensor fails or the computer has none. Linux uses the password.</li>
+      <li><b>The fingerprint check is the system's.</b> uniToolkit asks macOS or Windows to verify you and gets back yes or no. It never sees a fingerprint. The <code>robius-authentication</code> crate (0.3.1) wraps both systems; its Linux support is incomplete.</li>
+      <li><b>One key, three ways to reach it.</b> A random 32-byte key is made when the lock is first turned on. Your password unwraps it (Argon2id). With the fingerprint shortcut on, a copy is kept in the system keychain. The recovery key is the third way. With encryption on, that same key encrypts the database, so changing your password never re-encrypts the data.</li>
+      <li><b>Switching encryption.</b> On or off, the app copies the database into a new file with SQLCipher's export function, checks the copy, then swaps the two. The same build opens both kinds.</li>
+      <li><b>A forgotten password.</b> With the lock alone, deleting the lock's small settings file removes the lock, which is also why the lock alone does not protect the file. With encryption on, a forgotten password and no recovery key means the data is gone. The app says so before you switch it on.</li>
+      <li><b>The stricter choice.</b> The fingerprint shortcut keeps a copy of the key in the keychain, guarded by your computer login. Password only keeps no copy anywhere.</li>
+    </ul>
+    <p class="muted small">Sources: <a href="https://www.zetetic.net/sqlcipher/sqlcipher-api/">SQLCipher API</a> (export between plain and encrypted, and why <code>rekey</code> cannot do it), <a href="https://docs.rs/crate/robius-authentication/0.3.1">robius-authentication</a>.</p>
+  </div>
+
+  <h3>The data model</h3>
+  <p class="col">Sixteen tables. Run in SQLite on this machine: valid rows go in, and these are refused: a second course with the same code in one term, a link with two owners, an attachment with none, deleting a term that still has courses, deleting a referee who still has a letter.</p>
+<pre><code>CREATE TABLE terms (
+  id     INTEGER PRIMARY KEY,
+  year   TEXT NOT NULL,                  -- 'Year 2'
+  name   TEXT NOT NULL,                  -- 'Term 1'
+  starts TEXT, ends TEXT,                -- the term that contains today is the current one
+  UNIQUE (year, name)
+);
+CREATE TABLE people (                    -- lecturers and referees
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  role TEXT, organisation TEXT, email TEXT, notes TEXT
+);
+CREATE TABLE courses (
+  id          INTEGER PRIMARY KEY,
+  term_id     INTEGER NOT NULL REFERENCES terms(id) ON DELETE RESTRICT,
+  code        TEXT NOT NULL,             -- 'CIVL2101'
+  name        TEXT NOT NULL,
+  credits     INTEGER NOT NULL CHECK (credits &gt; 0),
+  target      INTEGER CHECK (target BETWEEN 0 AND 100),
+  grade       TEXT,                      -- final grade, entered when the term is over
+  lecturer_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+  icon TEXT, hue TEXT,
+  UNIQUE (term_id, code)                 -- a retake in a later term is a separate course
+);
+CREATE TABLE assessments (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE RESTRICT,
+  kind      TEXT NOT NULL CHECK (kind IN
+            ('assignment','quiz','test','exam','lab','project','presentation')),
+  title     TEXT NOT NULL,
+  weight    INTEGER NOT NULL CHECK (weight BETWEEN 0 AND 100),
+  due       TEXT NOT NULL,               -- '2026-12-11T23:59'
+  score     REAL,                        -- NULL until marked
+  max_score REAL NOT NULL DEFAULT 100,
+  status    TEXT NOT NULL CHECK (status IN ('pending','submitted','graded'))
+);
+CREATE TABLE library_items (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
+  creators TEXT, year INTEGER, url TEXT, file_path TEXT, notes TEXT
+);
+CREATE TABLE library_uses (              -- which work uses which reference
+  item_id       INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+  course_id     INTEGER REFERENCES courses(id)     ON DELETE CASCADE,
+  assessment_id INTEGER REFERENCES assessments(id) ON DELETE CASCADE
+);
+CREATE TABLE cv_profile (                -- the letterhead of every export; one row
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  name TEXT NOT NULL, name_alt TEXT,     -- name_alt: the name in a second script
+  headline TEXT, summary TEXT, photo BLOB
+);
+CREATE TABLE cv_contacts (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,                    -- 'email', 'phone', 'link': the style picks the icon
+  label TEXT NOT NULL, url TEXT, sort INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE cv_sections (               -- 'Education', 'Experience', 'Technical skills'
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('entries','skills')),
+  side INTEGER NOT NULL DEFAULT 0,       -- 1 = the narrow column of a two-column style
+  sort INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE cv_entries (                -- one role, project, award or course of study
+  id INTEGER PRIMARY KEY,
+  section_id INTEGER NOT NULL REFERENCES cv_sections(id) ON DELETE RESTRICT,
+  parent_id  INTEGER REFERENCES cv_entries(id) ON DELETE CASCADE,  -- an earlier role at the same place
+  title   TEXT NOT NULL,                 -- 'Engineering Intern'
+  place   TEXT,                          -- 'Example Consultants, Hong Kong SAR'
+  starts  TEXT, ends TEXT,               -- '2026-06'; ends may be 'present'
+  bullets TEXT,                          -- what you did, one line each
+  links   TEXT,                          -- 'GitHub https://...', one per line, shown in place of dates
+  assessment_id INTEGER REFERENCES assessments(id) ON DELETE SET NULL
+);
+CREATE TABLE cv_skills (                 -- skills and languages
+  id INTEGER PRIMARY KEY,
+  section_id INTEGER NOT NULL REFERENCES cv_sections(id) ON DELETE RESTRICT,
+  name   TEXT NOT NULL,
+  rating INTEGER CHECK (rating BETWEEN 0 AND 10),  -- 'Python 8/10'; empty for a language
+  note   TEXT,                           -- 'Mother tongue, IELTS 8.5'
+  sort   INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE letters (                   -- reference letters
+  id INTEGER PRIMARY KEY,
+  referee_id INTEGER NOT NULL REFERENCES people(id) ON DELETE RESTRICT,
+  purpose TEXT, asked_on TEXT, received_on TEXT, notes TEXT,
+  status TEXT NOT NULL CHECK (status IN ('to_ask','asked','received'))
+);
+CREATE TABLE applications (              -- jobs, internships, scholarships
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('job','internship','scholarship','programme','other')),
+  title TEXT NOT NULL, organisation TEXT, due TEXT,
+  description TEXT,                      -- the advert, pasted in; used for matching
+  recipient TEXT,                        -- the address block of the cover letter
+  status TEXT NOT NULL CHECK (status IN
+         ('planning','drafting','submitted','successful','unsuccessful'))
+);
+CREATE TABLE application_items (         -- what one application uses
+  application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  entry_id  INTEGER REFERENCES cv_entries(id) ON DELETE CASCADE,
+  letter_id INTEGER REFERENCES letters(id)    ON DELETE CASCADE,
+  CHECK ((entry_id IS NULL) &lt;&gt; (letter_id IS NULL))
+);
+CREATE TABLE attachments (               -- files kept inside the database
+  id INTEGER PRIMARY KEY,
+  entry_id       INTEGER REFERENCES cv_entries(id)   ON DELETE CASCADE,
+  letter_id      INTEGER REFERENCES letters(id)      ON DELETE CASCADE,
+  application_id INTEGER REFERENCES applications(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, bytes BLOB NOT NULL, added TEXT NOT NULL,
+  CHECK ((entry_id IS NOT NULL) + (letter_id IS NOT NULL) + (application_id IS NOT NULL) = 1)
+);
+CREATE TABLE links (                     -- working files: linked, never copied
+  id             INTEGER PRIMARY KEY,
+  course_id      INTEGER REFERENCES courses(id)      ON DELETE CASCADE,
+  assessment_id  INTEGER REFERENCES assessments(id)  ON DELETE CASCADE,
+  application_id INTEGER REFERENCES applications(id) ON DELETE CASCADE,
+  kind           TEXT NOT NULL CHECK (kind IN ('spectrum','notes','file','folder')),
+  path           TEXT NOT NULL,
+  spectrum_id    TEXT,                   -- Spectrum's registry id, when it has one
+  CHECK ((course_id IS NOT NULL) + (assessment_id IS NOT NULL) + (application_id IS NOT NULL) = 1)
+);</code></pre>
+</section>
+
+<section>
+  <h2>What similar tools do</h2>
+  <p class="col muted">Surveyed in December 2026 from product sites, store pages and reviews. Prices are US list prices.</p>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th style="width:18%">Product</th><th style="width:38%">What it does best</th><th>Where it falls short</th></tr></thead>
+    <tbody>
+    <tr><td>MyStudyLife</td><td>Rotating timetables, exam tracking, calendar-feed import. Web and mobile.</td><td>Free tier limited to 5 active tasks; a 2025 to 2026 redesign brought bugs, data-loss reports and paywalls.</td></tr>
+    <tr><td>Shovel</td><td>"Cushion": free hours before a deadline minus hours the work needs, with a default time estimate per task type.</td><td>Subscription only (US$7 a month), web first, weak mobile app.</td></tr>
+    <tr><td>Power Planner</td><td>Weighted grades, GPA and a "What If?" mode. Runs on Windows and Mac. Low one-off price.</td><td>No import from the learning platform; no files, no references.</td></tr>
+    <tr><td>iStudiez Pro</td><td>Weighted grades and GPA on Apple devices.</td><td>Its developer says server rent forced a sync subscription; sync outages followed.</td></tr>
+    <tr><td>Notion templates, Obsidian</td><td>Flexible: relational tables in Notion, local Markdown with links in Obsidian.</td><td>You build and maintain the system yourself. Neither has grade logic.</td></tr>
+    <tr><td>Todoist, TickTick</td><td>Fast natural-language entry; TickTick adds a focus timer per task.</td><td>No weights or marks. Links to local files are unreliable.</td></tr>
+    <tr><td>Zotero</td><td>The model for a reference library: one item in many collections, tags, notes, linked files, fully usable offline.</td><td>Knows nothing about deadlines or which assignment a source is for.</td></tr>
+    <tr><td>Canvas and Moodle</td><td>Both publish a private calendar-feed address that lists deadlines without a login.</td><td>Canvas's grade totals ignore unmarked work and are widely misread. Moodle's feed covers only 60 days ahead by default.</td></tr>
+    <tr><td>Grade calculators</td><td>"What do I need on the final", drop-lowest rules.</td><td>Nothing is saved; you retype it every time.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Features worth borrowing</h3>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th style="width:30%">Feature</th><th class="nw">Seen in</th><th class="nw">When</th><th>How it lands here</th></tr></thead>
+    <tbody>
+    <tr><td>What-if scores</td><td class="nw">Power Planner</td><td><span class="pill keep">Phase 1</span></td><td>Type a pretend score into any unmarked assessment and watch the course percentage and GPA move. Pretend scores are shown in italics and never saved as marks.</td></tr>
+    <tr><td>Two totals, clearly named</td><td class="nw">Canvas, badly</td><td><span class="pill keep">Phase 1</span></td><td>"So far" (average of marked work) beside "Banked" (marks already secured out of 100). Students misread a single total. Render 2 shows both.</td></tr>
+    <tr><td>Paste the assessment table</td><td class="nw">Shovel, DormWay</td><td><span class="pill keep">Phase 1</span></td><td>Paste the assessment list from a course outline; the app finds names and percentages and asks you to confirm. Done locally by pattern matching, where the others send the document to a server.</td></tr>
+    <tr><td>Links that survive a move</td><td class="nw">Zotero</td><td><span class="pill keep">Phase 2</span></td><td>Paths inside a chosen base folder (for example your OneDrive folder) are stored relative to it, so links still work on a second computer. Anything missing offers to relink.</td></tr>
+    <tr><td>One reference, many homes</td><td class="nw">Zotero</td><td><span class="pill keep">Phase 2</span></td><td>A Library item can belong to several courses and assessments, with tags and notes.</td></tr>
+    <tr><td>Deadline import from the calendar feed</td><td class="nw">MyStudyLife</td><td><span class="pill change">Next</span></td><td>Paste the private feed address from Moodle or Canvas; the app re-reads it, matches entries by their feed id and never duplicates. Likely the most-wanted feature, and the first one that needs the network, so it comes right after version 1.</td></tr>
+    <tr><td>Best N of M rules</td><td class="nw">Calculators</td><td><span class="pill change">Next</span></td><td>"Best 4 of 5 quizzes count" is common in engineering courses. Needs assessment groups; the schema leaves room for a group column.</td></tr>
+    <tr><td>Time cushion and estimates</td><td class="nw">Shovel</td><td><span class="pill skip">Later</span></td><td>Needs a timetable first. Worth doing once the timetable exists.</td></tr>
+    <tr><td>Natural-language quick add</td><td class="nw">Todoist</td><td><span class="pill skip">Later</span></td><td>"quiz 3 civl2101 fri 5%" typed into the palette.</td></tr>
+    <tr><td>Timetable, focus timer</td><td class="nw">MyStudyLife, TickTick</td><td><span class="pill skip">Later</span></td><td>Each is a product in itself. Only on request.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="grid3">
+    <div class="card"><h3>Do not copy</h3><ul>
+      <li>Your own accounts and sync server. It forced iStudiez into subscriptions. Use the user's own synced folder.</li>
+      <li>Sign-in integrations with the learning platform. Each university must approve them, and Canvas student tokens now expire within 30 days.</li>
+      <li>AI planners and automatic calendar scheduling.</li>
+      <li>Social timetable sharing. Saturn was blocked by schools over privacy.</li>
+      <li>PDF annotation and citation formatting. Zotero and Spectrum already do them.</li>
+    </ul></div>
+    <div class="card"><h3>Where nothing else goes</h3><ul>
+      <li>Linking a task to the folder you do it in. No planner surveyed offers it.</li>
+      <li>Deadlines and a reference library in one place.</li>
+      <li>Fully offline with encryption on disk. Every planner surveyed syncs through its own account.</li>
+      <li>Engineering kinds of work: labs, problem sets, LaTeX reports.</li>
+    </ul></div>
+    <div class="card"><h3>A caution</h3><p>The folder-link gap is inferred from what the products lack. The survey found no thread of students asking for it. It is clearly what you want; whether others do is something phase 5's classmates will tell you.</p>
+    <p class="small muted">Sources: <a href="https://mystudylife.com/">MyStudyLife</a>, <a href="https://shovelapp.io/pricing/">Shovel</a>, <a href="https://powerplanner.net/">Power Planner</a>, <a href="https://apps.apple.com/us/app/istudiez-pro-legendary-planner/id310636441">iStudiez Pro</a>, <a href="https://www.zotero.org/support/attaching_files">Zotero linked files</a>, <a href="https://docs.moodle.org/en/Calendar_export">Moodle calendar export</a>, <a href="https://community.instructure.com/en/kb/articles/662804-how-do-i-view-the-calendar-ical-feed-to-import-and-subscribe-to-an-external-calendar">Canvas calendar feed</a>, <a href="https://community.instructure.com/en/kb/articles/662901-how-do-i-manage-api-access-tokens-in-my-user-account">Canvas tokens</a>.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Which database</h2>
+  <p class="answer col"><b>SQLite, through <code>rusqlite</code>, in the build that can encrypt.</b> One file, ordinary SQLite until you switch encryption on. Nothing else surveyed meets every need, and most of the alternatives fail on the first one.</p>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <p>What the data needs, in order of weight: links that cannot break (an assessment always has a course, a reference use always points at something real); sums and averages for grades and GPA; search that works for Traditional Chinese; encryption on disk as an option; one file to back up; a format that standard tools can open ten years from now; and a build that works on Windows without a fight.</p>
+  </div>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th style="width:22%">Candidate</th><th style="width:30%">State, December 2026</th><th>Fit for this app</th></tr></thead>
+    <tbody>
+    <tr class="best"><td>SQLite + SQLCipher<br><span class="muted small" style="font-weight:400">via rusqlite</span></td><td>rusqlite 0.43.0, SQLite 3.54, SQLCipher 4.20. Mature. MIT and BSD.</td><td><b>Chosen.</b> Full SQL with foreign keys, full-text search, one file. The same build opens a plain file or an AES-256 encrypted one, so encryption can be a switch. Spectrum already uses this exact rusqlite version. Costs are listed below.</td></tr>
+    <tr><td>SQLite, not encrypted</td><td>Same engine, the plain <code>bundled</code> build.</td><td><b>Ruled out by the encryption switch.</b> This build cannot encrypt at all. With encryption off, uniToolkit's file is this exact format, so any SQLite tool opens it.</td></tr>
+    <tr><td>Turso Database</td><td>0.8.4, self-described beta. A rewrite of SQLite in Rust. Supabase acquired Turso in October 2026.</td><td><b>The one to watch.</b> Today its encryption is experimental, it has no FTS5 and window functions are partial. It wins once it reaches 1.0 with those finished, or if device sync becomes a near-term need.</td></tr>
+    <tr><td>sqlx, Diesel, SeaORM</td><td>All stable.</td><td>Layers over the same SQLite. They add an async runtime or an object mapper and nothing this app would use.</td></tr>
+    <tr><td>DuckDB</td><td>2.0, stable.</td><td>Built for analytics over large tables. Its text search handles a to z only, and it is a slow C++ build.</td></tr>
+    <tr><td>Key-value stores<br><span class="muted small" style="font-weight:400">redb, fjall, LMDB, sled</span></td><td>redb 5.0 and fjall 3.1 are stable; sled has not released since 2021.</td><td>No joins, sums, foreign keys or search. You would write a small database on top of them. No encryption.</td></tr>
+    <tr><td>Document stores<br><span class="muted small" style="font-weight:400">SurrealDB, PoloDB</span></td><td>SurrealDB 4.0 under a source-available licence; PoloDB says to test before production.</td><td>Own query languages, own tools, weaker integrity. Solves nothing SQLite does not.</td></tr>
+    <tr><td>Plain files<br><span class="muted small" style="font-weight:400">JSON or Markdown per record</span></td><td>What the Python version does, and what Spectrum uses for settings.</td><td>Easy to read by eye. No transactions, no enforced links, no single file. These are the exact limits your project plan listed.</td></tr>
+    <tr><td>Sync-first stores<br><span class="muted small" style="font-weight:400">Automerge, Loro, cr-sqlite</span></td><td>Automerge and Loro are stable; cr-sqlite has not released since January 2024.</td><td>They solve a problem this app does not have. Choosing SQLite now does not block sync later.</td></tr>
+    <tr><td>Tantivy<br><span class="muted small" style="font-weight:400">a search engine beside the store</span></td><td>0.27, stable, with Chinese tokenizers.</td><td>Best ranking of anything here, but it keeps a second, unencrypted index folder. Not needed at a few thousand rows.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="grid3">
+    <div class="card"><h3>How to set it up</h3><ul>
+      <li><code>rusqlite</code> with the <code>bundled-sqlcipher-vendored-openssl</code> feature.</li>
+      <li>Encryption off: no key, an ordinary SQLite file. Encryption on: a random 32-byte raw key, so opening is instant. Switching copies the data across with <code>sqlcipher_export</code>.</li>
+      <li>Attached files live inside the same file, up to 20 MB each, so one backup holds everything and encryption covers them.</li>
+      <li>Foreign keys on. Default journal mode, so the database stays one file.</li>
+      <li>Schema version in <code>PRAGMA user_version</code>, migrations as an ordered list of SQL run at start-up, after copying the file.</li>
+      <li>One FTS5 table with the trigram tokenizer. Three characters and up use it, with ranking. One or two characters use <code>LIKE</code>.</li>
+    </ul></div>
+    <div class="card"><h3>Costs of the SQLCipher build</h3><ul>
+      <li>The Windows build needs Perl for the bundled OpenSSL. Prove it in CI in phase 0.</li>
+      <li>The stock <code>sqlite3</code> tool cannot open an encrypted file. Use the SQLCipher shell or DB Browser for SQLite.</li>
+      <li>SQLCipher 5 had a release candidate on 1 December 2026 with incompatible defaults. Set the version-4 settings explicitly and treat the move to 5 as a planned migration.</li>
+      <li>An encrypted backup is unreadable without the password or the recovery key. Settings offers "Save recovery key" the moment encryption is turned on.</li>
+    </ul></div>
+    <div class="card"><h3>Honest limits</h3><ul>
+      <li>Encryption protects the file when it leaves the machine: a backup in OneDrive, a lost disk. It does not protect against software running as you while the app is unlocked.</li>
+      <li>Switching encryption on deletes the plain file, but a disk can keep old blocks. Switch it on before adding anything sensitive.</li>
+      <li>Two-character Chinese searches are found but not ranked. A per-character tokenizer exists if ranking ever matters.</li>
+      <li>If sync is ever wanted, a unique id column can be added by migration.</li>
+    </ul>
+    <p class="small muted">Sources: <a href="https://github.com/rusqlite/rusqlite/blob/master/README.md">rusqlite</a>, <a href="https://sqlite.org/fts5.html">SQLite FTS5</a>, <a href="https://www.zetetic.net/blog/">SQLCipher releases</a>, <a href="https://www.zetetic.net/sqlcipher/sqlcipher-api/">SQLCipher API</a>, <a href="https://github.com/tursodatabase/turso/blob/main/COMPAT.md">Turso compatibility</a>, <a href="https://supabase.com/blog/supabase-is-acquiring-turso">Supabase and Turso</a>, <a href="https://duckdb.org/docs/2.0/core_extensions/full_text_search.html">DuckDB text search</a>.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Gemini's claims, updated</h2>
+  <p class="col muted">The review from revision 1, shortened and corrected for the new scope. Rows marked "tested" were run on this machine.</p>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th style="width:24%">Claim</th><th>Verdict</th><th>Why</th></tr></thead>
+    <tbody>
+    <tr><td>"Keep the same architecture, replace JSON and the CLI"</td><td><span class="pill change">Change</span></td><td>This is a rewrite of about 2,700 lines of Python plus features that exist only in the project plan: grades, GPA, priority ranking and any "update" command are not in the code today. Budget for them as new work.</td></tr>
+    <tr><td>Five-crate workspace with optional CLI</td><td><span class="pill change">Change</span></td><td>Two crates: <code>core</code> (no GPUI) and <code>app</code>. Add <code>spectrum-theme</code> and <code>spectrum-ui</code> as shared dependencies instead of copying them. Skip the CLI.</td></tr>
+    <tr><td><code>tokio</code>, <code>reqwest</code>, <code>async-imap</code></td><td><span class="pill skip">Skip</span></td><td>With mail parked and citations left to Spectrum, version 1 makes no network calls at all. If lookups come back later, Spectrum already runs tokio beside GPUI and its <code>spectrum-references</code> crate already resolves DOIs.</td></tr>
+    <tr><td>Table named <code>references</code></td><td><span class="pill change">Change</span></td><td>Tested: it is a reserved word and a syntax error in SQLite. The table is now <code>library_items</code>.</td></tr>
+    <tr><td>Indexes for O(log N); 120 FPS at 10,000 rows</td><td><span class="pill skip">Skip</span></td><td>True and irrelevant at a few hundred rows.</td></tr>
+    <tr><td>FTS5 search</td><td><span class="pill keep">Keep</span></td><td>With a correction to my own note. Tested: the trigram tokenizer finds Chinese text only for queries of three or more characters. A two-character word such as 功課 returns nothing through FTS and is found by a plain <code>LIKE</code>. Use FTS for three characters and up, <code>LIKE</code> below that. At this size both are instant.</td></tr>
+    <tr><td><code>docx-rs</code>, <code>pdf-extract</code></td><td><span class="pill change">Change</span></td><td><code>zip</code> + <code>quick-xml</code> reads .docx text for the CV importer in a few dozen lines. PDF import is new scope; leave it out.</td></tr>
+    <tr><td><code>chrono</code> fixes the 2026-99-99 bug</td><td><span class="pill keep">Keep</span></td><td>Tested: <code>standardiseDueDate('2026-99-99')</code> is accepted today because it only checks the length. Spectrum already uses <code>chrono</code>.</td></tr>
+    <tr><td>Cloud backup to S3 or WebDAV</td><td><span class="pill skip">Skip</span></td><td>"Back up to folder" writing one file is enough. Point it at OneDrive or iCloud Drive.</td></tr>
+    <tr><td><code>cargo-bundle</code>, <code>cargo-wix</code></td><td><span class="pill change">Change</span></td><td>Reuse Spectrum's own packaging tool (<code>spectrum-xtask</code>): it already builds the macOS disk image with code signing, the Windows setup program, Linux packages and an updater manifest. I did not find a notarisation step in it, so that part is still open for both apps.</td></tr>
+    <tr><td>Teammates' work</td><td><span class="pill miss">Missing</span></td><td>Five other people wrote most of the Python modules. A Rust rewrite reuses their keyword lists and scoring rules. Ask them, credit them, and choose a licence before publishing.</td></tr>
+    <tr><td>Existing data</td><td><span class="pill miss">Missing</span></td><td>A one-time importer for <code>data/*.json</code>. Timestamps need fixing on the way in: they are stored as <code>2026_12_05_T22:05</code>.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="renders" data-mock="light" data-chrome="pastel">
+  <h2>UI renders</h2>
+  <p class="col muted">Mock-ups drawn in HTML with sample data. Surface colours, the twelve hues and the corner radii are Spectrum's own tokens. Each render is followed by the decisions it encodes.</p>
+  <div class="switches">
+    <div class="switch" role="group" aria-label="App theme for the renders">
+      <button type="button" data-k="mock" data-v="light" aria-pressed="true">Light</button>
+      <button type="button" data-k="mock" data-v="dark" aria-pressed="false">Dark</button>
+    </div>
+    <div class="switch" role="group" aria-label="Colour style for the renders">
+      <button type="button" data-k="chrome" data-v="pastel" aria-pressed="true">Colour</button>
+      <button type="button" data-k="chrome" data-v="simple" aria-pressed="false">Simple</button>
+    </div>
+  </div>
+
+  <!-- 1 TODAY -->
+  <div class="render">
+    <header><h3>1. Today</h3><p class="muted small">The home screen: this week, what to do next, and where you left off.</p></header>
+    <div class="stage"><div class="win" data-nav="today" data-crumb="Today"><div class="main">
+      <div class="h"><h4>Tuesday 8 December</h4><span class="d">Year 2 · Term 1 · week 14</span><span class="sp"></span><span class="btn"><svg class="i"><use href="#plus"/></svg>Add assessment</span></div>
+      <div class="week">
+        <div class="day now"><span class="dn">Tue 8</span><span class="d">Today</span></div>
+        <div class="day"><span class="dn">Wed 9</span><span class="tag hu-blue">Quiz 4</span></div>
+        <div class="day"><span class="dn">Thu 10</span></div>
+        <div class="day"><span class="dn">Fri 11</span><span class="tag hu-teal">Truss report</span></div>
+        <div class="day"><span class="dn">Sat 12</span></div>
+        <div class="day"><span class="dn">Sun 13</span></div>
+        <div class="day"><span class="dn">Mon 14</span><span class="tag hu-purple">Problem set 5</span></div>
+      </div>
+      <div class="cols">
+        <div class="stack" style="flex:1.2">
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Do next · weight × gap to target ÷ days left</div>
+          <div class="pan">
+            <div class="row"><span class="rank">1</span><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div class="grow"><div class="t">Truss analysis report</div><div class="d">CIVL2101 · Assignment · 15%</div></div><span class="tag n">3 days</span><span class="d num w3">Fri 11 Dec</span></div>
+            <div class="row"><span class="rank">2</span><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div class="grow"><div class="t">Final exam</div><div class="d">CIVL2101 · Exam · 50%</div></div><span class="tag n">13 days</span><span class="d num w3">Mon 21 Dec</span></div>
+            <div class="row"><span class="rank">3</span><span class="ci hu-blue"><svg class="i"><use href="#c-hydraulics"/></svg></span><div class="grow"><div class="t">Quiz 4</div><div class="d">CIVL2305 · Quiz · 5%</div></div><span class="tag n">Tomorrow</span><span class="d num w3">Wed 9 Dec</span></div>
+            <div class="row"><span class="rank">4</span><span class="ci hu-purple"><svg class="i"><use href="#c-sigma"/></svg></span><div class="grow"><div class="t">Problem set 5</div><div class="d">MATH2011 · Assignment · 10%</div></div><span class="tag n">6 days</span><span class="d num w3">Mon 14 Dec</span></div>
+            <div class="row"><span class="rank">5</span><span class="ci hu-amber"><svg class="i"><use href="#c-soil"/></svg></span><div class="grow"><div class="t">Lab 3: triaxial test</div><div class="d">CIVL2203 · Lab · 10%</div></div><span class="tag n">8 days</span><span class="d num w3">Wed 16 Dec</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Overdue · 1</div>
+          <div class="pan"><div class="row"><svg class="i bad"><use href="#alert"/></svg><div class="grow"><div class="t">Tutorial sheet 9</div><div class="d">MATH2011 · 0%</div></div><span class="d num bad">was due Sat 5 Dec</span><span class="btn">Mark submitted</span></div></div>
+        </div>
+        <div class="stack" style="flex:1">
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Continue working</div>
+          <div class="pan">
+            <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Truss analysis report</div><div class="d">main.tex · 40 min ago</div></div><span class="btn">Open in Spectrum</span></div>
+            <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Structural Analysis notes</div><div class="d">ch07-influence-lines.tex · yesterday</div></div><span class="btn ghost">Open</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Grades so far · the line marks your target</div>
+          <div class="pan" style="padding:12px;display:flex;flex-direction:column;gap:10px">
+            <div class="hu-teal"><div class="h"><span class="t grow">CIVL2101</span><span class="num d">75.7% of 80</span></div><div class="bar"><i style="width:75.7%"></i><b style="left:80%"></b></div></div>
+            <div class="hu-amber"><div class="h"><span class="t grow">CIVL2203</span><span class="num d">74% of 80</span></div><div class="bar"><i style="width:74%"></i><b style="left:80%"></b></div></div>
+            <div class="hu-blue"><div class="h"><span class="t grow">CIVL2305</span><span class="num d">77% of 80</span></div><div class="bar"><i style="width:77%"></i><b style="left:80%"></b></div></div>
+            <div class="hu-purple"><div class="h"><span class="t grow">MATH2011</span><span class="num d">72% of 80</span></div><div class="bar"><i style="width:72%"></i><b style="left:80%"></b></div></div>
+            <div class="hu-green"><div class="h"><span class="t grow">COMP1080ABC</span><span class="num d">82% of 85</span></div><div class="bar"><i style="width:82%"></i><b style="left:85%"></b></div></div>
+            <div class="h" style="border-top:1px solid var(--m-line);padding-top:9px"><span class="grow d">Projected GPA</span><span class="t num">3.31</span></div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>The Home button sits at the top left of the title bar on every screen and always returns here.</li>
+      <li>The command palette has a visible, clickable field in the title bar, with its shortcut printed inside.</li>
+      <li>The week strip answers "what is due when". The ranked list answers "what matters most". Quiz 4 is tomorrow but ranks third because it is worth 5%.</li>
+      <li>The ranking formula is printed in the section header, so the order can always be explained.</li>
+      <li>"Continue working" lists linked folders by the newest file change inside them. It is read when the screen opens; nothing watches the disk in the background.</li>
+      <li>Every course has an icon and one of twelve hues. That pair is the course's identity in the sidebar, lists, chips and bars.</li>
+      <li>Red appears only on overdue work and errors. Day counts stay neutral.</li>
+      <li>Buttons are plain and bordered. Nothing is filled or gradient.</li>
+      <li>Today shows the current term only. Application deadlines from the CV area appear in the same week strip.</li>
+    </ul>
+  </div>
+
+  <!-- 2 COURSES -->
+  <div class="render">
+    <header><h3>2. Courses, by year and term</h3><p class="muted small">Every term you have taken, each with its own GPA. The newest year is open; older years fold down to one line per term.</p></header>
+    <div class="stage"><div class="win" data-nav="courses" data-crumb="Courses"><div class="main" style="gap:10px">
+      <div class="h"><h4>Courses</h4><span class="sp"></span><span class="btn ghost"><svg class="i"><use href="#plus"/></svg>Add term</span><span class="btn"><svg class="i"><use href="#plus"/></svg>Add course</span></div>
+      <div class="cols" style="flex:none">
+        <div class="pan grow" style="padding:9px 12px"><div class="d">Cumulative GPA</div><div class="t num" style="font-size:16px">3.40</div><div class="d">from 2 finished terms</div></div>
+        <div class="pan grow" style="padding:9px 12px"><div class="d">Credits earned</div><div class="t num" style="font-size:16px">30</div><div class="d">15 more in progress</div></div>
+        <div class="pan grow" style="padding:9px 12px"><div class="d">This term, projected</div><div class="t num" style="font-size:16px">3.31</div><div class="d">from marks so far</div></div>
+      </div>
+      <div class="lab"><svg class="i"><use href="#chd"/></svg>Year 2</div>
+      <div class="h"><span class="t">Term 1</span><span class="tag hu-blue">Current</span><span class="d">1 Sep to 22 Dec 2026 · 5 courses · 15 credits</span></div>
+      <div class="pan">
+        <div class="row" style="padding:6px 12px"><span class="ci hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><span class="t w2">CIVL2101</span><span class="grow">Structural Analysis</span><span class="d w2">Dr K. Y. Wong</span><span class="d num w1">3 credits</span><span class="num w3" style="text-align:right">75.7% so far</span></div>
+        <div class="row" style="padding:6px 12px"><span class="ci hu-amber"><svg class="i"><use href="#c-soil"/></svg></span><span class="t w2">CIVL2203</span><span class="grow">Soil Mechanics</span><span class="d w2">Dr M. Leung</span><span class="d num w1">3 credits</span><span class="num w3" style="text-align:right">74% so far</span></div>
+        <div class="row" style="padding:6px 12px"><span class="ci hu-blue"><svg class="i"><use href="#c-hydraulics"/></svg></span><span class="t w2">CIVL2305</span><span class="grow">Hydraulics</span><span class="d w2">Prof. S. Ho</span><span class="d num w1">3 credits</span><span class="num w3" style="text-align:right">77% so far</span></div>
+        <div class="row" style="padding:6px 12px"><span class="ci hu-purple"><svg class="i"><use href="#c-sigma"/></svg></span><span class="t w2">MATH2011</span><span class="grow">Engineering Mathematics</span><span class="d w2">Dr A. Cheng</span><span class="d num w1">3 credits</span><span class="num w3" style="text-align:right">72% so far</span></div>
+        <div class="row" style="padding:6px 12px"><span class="ci hu-green"><svg class="i"><use href="#c-code"/></svg></span><span class="t w2">COMP1080ABC</span><span class="grow">Computing</span><span class="d w2">Mr T. Lau</span><span class="d num w1">3 credits</span><span class="num w3" style="text-align:right">82% so far</span></div>
+      </div>
+      <div class="h"><span class="t">Term 2</span><span class="d">11 Jan to 8 May 2027 · no courses yet</span><span class="sp"></span><span class="btn ghost"><svg class="i"><use href="#plus"/></svg>Add course</span></div>
+      <div class="lab"><svg class="i"><use href="#chd"/></svg>Year 1 · GPA 3.40 · 30 credits</div>
+      <div class="pan">
+        <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg><span class="t">Term 1</span><span class="d grow">Sep to Dec 2025 · 5 courses · 15 credits</span><span class="t num">GPA 3.26</span></div>
+        <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg><span class="t">Term 2</span><span class="d grow">Jan to May 2026 · 5 courses · 15 credits</span><span class="t num">GPA 3.54</span></div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>A course belongs to one term, and a term to one year. Both names are free text ("Year 2", "Term 1", "Summer"), so any university's calendar fits.</li>
+      <li>The current term is the one whose dates contain today. Today, the sidebar and the ranked list show that term only. The switcher above the sidebar's course list changes it.</li>
+      <li>The newest year is open. Older years show one row per term with its GPA; click a term to unfold its courses.</li>
+      <li>A finished course takes a final grade. Term GPA and cumulative GPA use final grades where they exist and projected grades where they do not, and the label says which.</li>
+      <li>A new term never touches an old one. The same course code in a later term is a separate course, which is how a retake is recorded.</li>
+      <li>"Add term" asks for a year, a name and two dates, and nothing else.</li>
+      <li>Library items and CV records are not tied to a term, so they stay in view across years.</li>
+    </ul>
+  </div>
+
+  <!-- 3 COURSE -->
+  <div class="render">
+    <header><h3>3. Course</h3><p class="muted small">All assessments for one course, the percentage so far, and the mark still needed.</p></header>
+    <div class="stage"><div class="win" data-nav="courses" data-sub="0" data-crumb="Courses / CIVL2101"><div class="main">
+      <div class="h"><span class="ci lg hu-teal"><svg class="i"><use href="#c-truss"/></svg></span><div><h4>Structural Analysis</h4><div class="d">CIVL2101 · 3 credits · target 80% · Dr K. Y. Wong</div></div><span class="sp"></span><span class="seg"><span class="on">Assessments</span><span>Notes and folders</span><span>Library · 4</span></span><span class="btn"><svg class="i"><use href="#plus"/></svg>Add assessment</span></div>
+      <div class="cols" style="flex:none">
+        <div class="pan grow" style="padding:10px 12px"><div class="d">So far</div><div class="t num" style="font-size:16px">75.7%</div><div class="d">on 35% of the course</div></div>
+        <div class="pan grow" style="padding:10px 12px"><div class="d">Needed on the remaining 65%</div><div class="t num" style="font-size:16px">82.3%</div><div class="d">to finish on 80%</div></div>
+        <div class="pan grow" style="padding:10px 12px"><div class="d">Banked</div><div class="t num" style="font-size:16px">26.5 of 100</div><div class="d">marks already secured</div></div>
+      </div>
+      <div class="pan">
+        <div class="th"><span class="w0"></span><span class="grow">Assessment</span><span class="w3">Kind</span><span class="w1">Weight</span><span class="w2">Due</span><span class="w3">Status</span><span class="w1" style="text-align:right">Score</span><span class="w0"></span></div>
+        <div class="row"><svg class="i w0" style="color:var(--m-faint)"><use href="#c-quiz"/></svg><span class="grow t">Quiz 1</span><span class="w3 d">Quiz</span><span class="w1 num">5%</span><span class="w2 num d">2 Oct</span><span class="w3"><span class="tag hu-emerald">Graded</span></span><span class="w1 num" style="text-align:right">8 / 10</span><span class="w0"></span></div>
+        <div class="row"><svg class="i w0" style="color:var(--m-faint)"><use href="#c-tube"/></svg><span class="grow t">Lab report 1</span><span class="w3 d">Lab</span><span class="w1 num">10%</span><span class="w2 num d">23 Oct</span><span class="w3"><span class="tag hu-emerald">Graded</span></span><span class="w1 num" style="text-align:right">85 / 100</span><svg class="i w0" style="color:var(--h-orange)"><use href="#spectrum"/></svg></div>
+        <div class="row"><svg class="i w0" style="color:var(--m-faint)"><use href="#c-quiz"/></svg><span class="grow t">Quiz 2</span><span class="w3 d">Quiz</span><span class="w1 num">5%</span><span class="w2 num d">6 Nov</span><span class="w3"><span class="tag hu-emerald">Graded</span></span><span class="w1 num" style="text-align:right">7 / 10</span><span class="w0"></span></div>
+        <div class="row"><svg class="i w0" style="color:var(--m-faint)"><use href="#c-test"/></svg><span class="grow t">Midterm test</span><span class="w3 d">Test</span><span class="w1 num">15%</span><span class="w2 num d">13 Nov</span><span class="w3"><span class="tag hu-emerald">Graded</span></span><span class="w1 num" style="text-align:right">70 / 100</span><span class="w0"></span></div>
+        <div class="row sel"><svg class="i w0" style="color:var(--m-faint)"><use href="#c-assignment"/></svg><span class="grow t">Truss analysis report</span><span class="w3 d">Assignment</span><span class="w1 num">15%</span><span class="w2 num d">11 Dec 23:59</span><span class="w3"><span class="tag hu-blue">Pending</span></span><span class="w1 d" style="text-align:right">not yet</span><svg class="i w0" style="color:var(--h-orange)"><use href="#spectrum"/></svg></div>
+        <div class="row"><svg class="i w0" style="color:var(--m-faint)"><use href="#c-exam"/></svg><span class="grow t">Final exam</span><span class="w3 d">Exam</span><span class="w1 num">50%</span><span class="w2 num d">21 Dec 09:30</span><span class="w3"><span class="tag n">Upcoming</span></span><span class="w1 d" style="text-align:right">not yet</span><span class="w0"></span></div>
+      </div>
+      <div class="h"><span class="field w3">Quiz <svg class="i" style="margin-left:auto;color:var(--m-faint)"><use href="#chd"/></svg></span><span class="field grow">Quiz 3</span><span class="field err w1">5</span><span class="field w2">2026-12-15</span><span class="btn">Add</span></div>
+      <div class="errbox"><svg class="i"><use href="#alert"/></svg><div class="grow"><div class="t">The weights would add up to 105%.</div><div class="d">This course already has 100% entered. Lower another assessment first, or enter 0 if this quiz does not count toward the grade.</div></div><span class="seg"><span class="on">Plain</span><span>Original</span></span></div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>One table for every kind of assessment. The kind is shown by an icon at the start of the row and a word, and counts toward the grade the same way.</li>
+      <li>A weight of 0 is allowed, for practice quizzes and ungraded tutorial sheets that you still want to track.</li>
+      <li>The Spectrum mark at the end of a row means a project folder is linked. Clicking it opens Spectrum.</li>
+      <li>A missing score reads "not yet", never 0. The database stores NULL.</li>
+      <li>Two totals with plain names: "So far" is the average of marked work, "Banked" is what is already secured out of 100. Typing into a "not yet" cell tries a pretend score without saving it.</li>
+      <li>Clicking the course icon opens the icon and colour picker (render 9).</li>
+      <li>The lecturer is a saved person. Clicking the name shows their email address and anything linked to them, such as a reference letter.</li>
+      <li>Errors appear under the form in plain English with a fix. The Plain / Original switch shows the raw message; Settings holds the default.</li>
+      <li>Dates are parsed strictly. 2026-99-99 gets "That date doesn't exist", in the same error style.</li>
+      <li>The three tabs are the three things a course owns: assessments, linked notes and folders, and Library items.</li>
+    </ul>
+  </div>
+
+  <!-- 4 ASSESSMENT -->
+  <div class="render">
+    <header><h3>4. Assessment</h3><p class="muted small">The hub for one piece of work: its files, its steps, its references, its mark.</p></header>
+    <div class="stage"><div class="win" data-nav="courses" data-sub="0" data-crumb="Courses / CIVL2101 / Truss analysis report"><div class="main">
+      <div class="h"><span class="ci lg hu-teal"><svg class="i"><use href="#c-assignment"/></svg></span><div><h4>Truss analysis report</h4><div class="d">Assignment · 15% of Structural Analysis</div></div><span class="sp"></span><span class="btn ghost">Edit</span><span class="btn"><svg class="i"><use href="#check"/></svg>Mark submitted</span></div>
+      <div class="h" style="flex-wrap:wrap"><span class="tag hu-teal"><svg class="i"><use href="#c-truss"/></svg>CIVL2101</span><span class="tag n"><svg class="i"><use href="#cal"/></svg>Fri 11 Dec, 23:59</span><span class="tag n">3 days left</span><span class="tag hu-blue">Pending</span></div>
+      <div class="cols">
+        <div class="stack" style="flex:1.3">
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Working files</div>
+          <div class="pan">
+            <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Truss analysis report</div><div class="d">Spectrum project · main.tex edited 40 min ago · PDF built 38 min ago</div></div><span class="btn">Open in Spectrum</span><svg class="i" style="color:var(--m-faint)"><use href="#folder"/></svg></div>
+            <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Structural Analysis notes</div><div class="d">Course notes, linked from CIVL2101 · ch07-influence-lines.tex</div></div><span class="btn ghost">Open</span><svg class="i" style="color:var(--m-faint)"><use href="#folder"/></svg></div>
+            <div class="row"><span class="ci hu-grey"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Assignment brief.pdf</div><div class="d">Linked file</div></div><span class="btn ghost">Open</span><svg class="i" style="color:var(--m-faint)"><use href="#folder"/></svg></div>
+            <div class="row"><svg class="i" style="color:var(--m-faint);margin:0 4.5px"><use href="#plus"/></svg><span class="ph grow">Link a Spectrum project, folder or file</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Steps · 2 of 4 done</div>
+          <div class="pan">
+            <div class="row"><svg class="i" style="color:var(--h-emerald)"><use href="#boxc"/></svg><span class="grow d">Free-body diagram and support reactions</span></div>
+            <div class="row"><svg class="i" style="color:var(--h-emerald)"><use href="#boxc"/></svg><span class="grow d">Method of joints for members 1 to 9</span></div>
+            <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#box"/></svg><span class="grow">Check three members by method of sections</span></div>
+            <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#box"/></svg><span class="grow">Write the discussion and proofread</span></div>
+          </div>
+        </div>
+        <div class="stack" style="flex:1">
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>References for this work · 3</div>
+          <div class="pan">
+            <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t">Structural Analysis</div><div class="d">Hibbeler · book · chapter 3</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
+            <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-presentation"/></svg></span><div class="grow"><div class="t">Week 7: joints and sections</div><div class="d">Lecture slides</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
+            <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Code of Practice for the Structural Use of Steel 2011</div><div class="d">Standard · Buildings Department</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
+            <div class="row"><svg class="i" style="color:var(--m-faint);margin:0 4.5px"><use href="#plus"/></svg><span class="ph grow">Add from Library</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Mark</div>
+          <div class="pan"><div class="row"><div class="grow"><div class="t">Not marked yet</div><div class="d">Counts 15% toward CIVL2101. You need 82.3% across what is left.</div></div><span class="field ph" style="width:56px">Score</span><span class="d">/ 100</span></div></div>
+        </div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>This is the screen a Library item, a Today row, a calendar chip and a palette result all lead to.</li>
+      <li>"Open in Spectrum" is the one bordered button in the files card. Other files open in their default app.</li>
+      <li>Folders linked to the course (notes) show on every assessment of that course, labelled with where the link came from.</li>
+      <li>File freshness ("edited 40 min ago", "PDF built 38 min ago") comes from file times in the folder. It shows whether the PDF is stale without opening anything.</li>
+      <li>The small folder icon on each row reveals the item in Finder or Explorer.</li>
+      <li>Steps are a plain checklist. No sub-steps, no dates, no assignees.</li>
+      <li>If a linked folder is missing, its row turns into "Folder not found" with a Relink button, in the plain-English error style.</li>
+      <li>The Mark card repeats what this score will do to the course, so entering it has visible effect.</li>
+    </ul>
+  </div>
+
+  <!-- 5 LIBRARY -->
+  <div class="render">
+    <header><h3>5. Library</h3><p class="muted small">Saved academic references, and the work each one is used in.</p></header>
+    <div class="stage"><div class="win" data-nav="library" data-crumb="Library"><div class="main" style="padding:0;gap:0;flex-direction:row">
+      <div style="width:320px;flex:none;border-right:1px solid var(--m-line);padding:14px 12px;display:flex;flex-direction:column;gap:9px">
+        <div class="h"><span class="field grow ph"><svg class="i"><use href="#search"/></svg>Search the Library</span><span class="btn"><svg class="i"><use href="#plus"/></svg>Add</span></div>
+        <div class="lab hu-teal"><svg class="i"><use href="#chd"/></svg><svg class="i" style="color:var(--k)"><use href="#c-truss"/></svg>CIVL2101 · 4</div>
+        <div class="pan">
+          <div class="row sel"><span class="ci hu-purple"><svg class="i"><use href="#c-book"/></svg></span><div class="grow"><div class="t">Structural Analysis</div><div class="d">Hibbeler · book</div></div></div>
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-presentation"/></svg></span><div class="grow"><div class="t">Week 7: joints and sections</div><div class="d">Lecture slides</div></div></div>
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Structural Use of Steel 2011</div><div class="d">Standard · Buildings Department</div></div></div>
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Eurocode 3, Part 1-1</div><div class="d">Standard · EN 1993-1-1</div></div></div>
+        </div>
+        <div class="lab hu-amber"><svg class="i"><use href="#chr"/></svg><svg class="i" style="color:var(--k)"><use href="#c-soil"/></svg>CIVL2203 · 2</div>
+        <div class="lab hu-blue"><svg class="i"><use href="#chr"/></svg><svg class="i" style="color:var(--k)"><use href="#c-hydraulics"/></svg>CIVL2305 · 2</div>
+        <div class="lab"><svg class="i"><use href="#chr"/></svg>No course · 1</div>
+      </div>
+      <div class="grow" style="padding:16px 20px;display:flex;flex-direction:column;gap:11px">
+        <div class="h"><span class="ci lg hu-purple"><svg class="i"><use href="#c-book"/></svg></span><div><h4 style="font-size:15px">Structural Analysis</h4><div class="d">R. C. Hibbeler · 10th edition, 2017 · Pearson</div></div><span class="sp"></span><span class="btn ghost">Edit</span></div>
+        <div class="h" style="flex-wrap:wrap"><span class="tag hu-purple">Book</span><span class="tag hu-teal"><svg class="i"><use href="#c-truss"/></svg>CIVL2101</span><span class="tag n">trusses</span><span class="tag n">influence lines</span></div>
+        <div class="lab"><svg class="i"><use href="#chd"/></svg>Used in</div>
+        <div class="pan">
+          <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#c-assignment"/></svg><div class="grow"><div class="t">Truss analysis report</div><div class="d">CIVL2101 · due Fri 11 Dec · pending</div></div><span class="btn"><svg class="i" style="color:var(--h-orange)"><use href="#spectrum"/></svg>Open in Spectrum</span><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
+          <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#c-test"/></svg><div class="grow"><div class="t">Midterm test</div><div class="d">CIVL2101 · graded 70 / 100</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
+        </div>
+        <div class="lab"><svg class="i"><use href="#chd"/></svg>Where to find it</div>
+        <div class="pan">
+          <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#link"/></svg><span class="grow">University library e-book</span><span class="btn ghost"><svg class="i"><use href="#ext"/></svg>Open link</span></div>
+          <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><div class="grow"><div>chapter-3-summary.pdf</div><div class="d">Linked file in Structural Analysis notes</div></div><span class="btn ghost">Open</span></div>
+        </div>
+        <div class="lab"><svg class="i"><use href="#chd"/></svg>Your notes</div>
+        <div class="pan" style="padding:11px 13px;line-height:1.6">Chapter 3 covers the method of joints and the method of sections. The zero-force member rules are near the start. The sign convention in lectures differs from the book: tension is positive in both, but the lecture draws unknown forces away from the joint.</div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>The Library saves and organises references. It does not format citations or export BibTeX; Spectrum does that, next to the document that needs it.</li>
+      <li>"Used in" is the centre of the screen. Clicking a row goes to the assessment; "Open in Spectrum" goes straight to its project folder.</li>
+      <li>Items are grouped by course in collapsible sections that carry the course's icon and hue. An item used by two courses appears under both.</li>
+      <li>Kinds are fixed: book, paper, standard, datasheet, slides, past paper, link, other. Each has a line icon.</li>
+      <li>Files are linked where they already are, never copied in. A missing file gets the same "not found, relink" row as a missing folder.</li>
+      <li>"Your notes" is plain text and is included in search.</li>
+      <li>The same item can be added from an assessment ("Add from Library"), so linking works in both directions.</li>
+    </ul>
+  </div>
+
+  <!-- 6 CV RECORDS -->
+  <div class="render">
+    <header><h3>6. CV: records</h3><p class="muted small">Your past experience, in the shape a CV prints it. Modelled on the LaTeX CV you use now.</p></header>
+    <div class="stage"><div class="win" data-nav="cv" data-crumb="CV / Records"><div class="main" style="padding:0;gap:0;flex-direction:row">
+      <div style="width:300px;flex:none;border-right:1px solid var(--m-line);padding:14px 12px;display:flex;flex-direction:column;gap:9px">
+        <div class="h"><span class="field grow ph"><svg class="i"><use href="#search"/></svg>Search records</span><span class="btn"><svg class="i"><use href="#plus"/></svg>Add</span></div>
+        <div class="pan"><div class="row"><span class="ci hu-emerald"><svg class="i"><use href="#user"/></svg></span><div class="grow"><div class="t">Profile and contact lines</div><div class="d">The letterhead of every export</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div></div>
+        <div class="lab"><svg class="i"><use href="#chr"/></svg>Education · 1</div>
+        <div class="lab"><svg class="i"><use href="#chd"/></svg>Experience · 3</div>
+        <div class="pan">
+          <div class="row sel"><div class="grow"><div class="t">President</div><div class="d">Civil Engineering Society · Sep 2026 to now</div></div><span class="tag n">2 roles</span></div>
+          <div class="row"><div class="grow"><div class="t">Site engineering intern</div><div class="d">Example Consultants · Jun to Aug 2026</div></div><svg class="i" style="color:var(--m-faint)"><use href="#clip"/></svg></div>
+          <div class="row"><div class="grow"><div class="t">Part-time tutor</div><div class="d">Secondary mathematics · Sep 2025 to now</div></div></div>
+        </div>
+        <div class="lab"><svg class="i"><use href="#chr"/></svg>Projects and competitions · 3</div>
+        <div class="lab"><svg class="i"><use href="#chr"/></svg>Technical skills · 6<span class="sp"></span><span class="tag n">side column</span></div>
+        <div class="lab"><svg class="i"><use href="#chr"/></svg>Languages · 3<span class="sp"></span><span class="tag n">side column</span></div>
+      </div>
+      <div class="grow" style="padding:16px 20px;display:flex;flex-direction:column;gap:10px">
+        <div class="h"><span class="ci lg hu-emerald"><svg class="i"><use href="#c-briefcase"/></svg></span><div><h4 style="font-size:15px">President</h4><div class="d">Experience · 2 roles</div></div><span class="sp"></span><span class="seg"><span class="on">Records</span><span>Letters</span><span>Applications</span><span>People</span></span></div>
+        <span class="field">Civil Engineering Society, Hong Kong SAR</span>
+        <div class="h"><span class="field grow">President</span><span class="field num">Sep 2026</span><span class="d">to</span><span class="tag n"><svg class="i"><use href="#boxc"/></svg>now</span></div>
+        <div class="lab"><svg class="i"><use href="#chd"/></svg>What you did · one line each</div>
+        <div class="pan">
+          <div class="row" style="padding:7px 12px"><span class="grow">Ran the annual bridge-building competition for 14 teams.</span></div>
+          <div class="row" style="padding:7px 12px"><span class="grow">Arranged two site visits with a contractor.</span></div>
+          <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#plus"/></svg><span class="ph grow">Add a line</span></div>
+        </div>
+        <div class="lab"><svg class="i"><use href="#chd"/></svg>Earlier roles at the same place · 1</div>
+        <div class="pan">
+          <div class="row"><div class="grow"><div class="t">Events officer</div><div class="d">Sep 2025 to Aug 2026 · 1 line</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div>
+          <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#plus"/></svg><span class="ph grow">Add an earlier role</span></div>
+        </div>
+        <div class="cols" style="flex:none">
+          <div class="stack grow" style="gap:8px"><div class="lab"><svg class="i"><use href="#chd"/></svg>Files · 1</div>
+            <div class="pan"><div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><div class="grow"><div>Appointment letter.pdf</div><div class="d">96 KB</div></div><span class="btn ghost">Open</span></div></div></div>
+          <div class="stack grow" style="gap:8px"><div class="lab"><svg class="i"><use href="#chd"/></svg>Used in · 1</div>
+            <div class="pan"><div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#award"/></svg><div class="grow"><div class="t">Faculty of Engineering Scholarship 2027</div><div class="d">Drafting · due 15 Jan</div></div><svg class="i" style="color:var(--m-faint)"><use href="#chr"/></svg></div></div></div>
+        </div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>CV has four tabs in the same place on each of its screens: Records, Letters, Applications, People.</li>
+      <li>A record is one role, project, award or course of study: a title, a place, two dates and one line for each thing you did. That is what a CV entry prints.</li>
+      <li>Several roles at one place stack under the newest, as President sits above the earlier roles on your CV.</li>
+      <li>Sections are yours to name and order. Each is marked main or side column, so a two-column template knows where it goes.</li>
+      <li>Dates are a month and a year. "now" is a tick box and prints as "Present". A project can show links where the dates would be.</li>
+      <li>Skills take a rating out of ten; languages take a note instead. Both are optional.</li>
+      <li>"Profile and contact lines" is one form: your name in two scripts, a headline, contact lines, a photo and a short summary.</li>
+      <li>Files attach to a record and are kept inside the database, so a certificate cannot go missing from Downloads.</li>
+      <li>"Used in" lists the applications that include this record, the same pattern as the Library.</li>
+    </ul>
+  </div>
+
+  <!-- 7 CV APPLICATION -->
+  <div class="render">
+    <header><h3>7. CV: one application</h3><p class="muted small">A scholarship or a job: the records, letters and files it needs, and the folder Spectrum typesets it in.</p></header>
+    <div class="stage"><div class="win" data-nav="cv" data-crumb="CV / Applications"><div class="main" style="gap:11px">
+      <div class="h"><span class="ci lg hu-emerald"><svg class="i"><use href="#award"/></svg></span><div><h4>Faculty of Engineering Scholarship 2027</h4><div class="d">Scholarship · Faculty of Engineering</div></div><span class="sp"></span><span class="seg"><span>Records</span><span>Letters</span><span class="on">Applications</span><span>People</span></span></div>
+      <div class="h" style="flex-wrap:wrap"><span class="tag n"><svg class="i"><use href="#cal"/></svg>Fri 15 Jan 2027</span><span class="tag n">38 days left</span><span class="tag hu-blue">Drafting</span><span class="sp"></span><span class="btn"><svg class="i" style="color:var(--h-orange)"><use href="#spectrum"/></svg>Export to Spectrum</span></div>
+      <div class="cols">
+        <div class="stack" style="flex:1.25">
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>What they ask for</div>
+          <div class="pan" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+            <div class="d">For second-year engineering students. Academic merit, a design or competition achievement, and service to other students.</div>
+            <div class="h" style="flex-wrap:wrap;gap:6px"><span class="d">Keywords found</span><span class="tag hu-emerald">engineering</span><span class="tag hu-emerald">design</span><span class="tag hu-emerald">competition</span><span class="tag hu-emerald">service</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Records to include · 3 of 4 ticked</div>
+          <div class="pan">
+            <div class="row"><svg class="i" style="color:var(--h-emerald)"><use href="#boxc"/></svg><div class="grow"><div class="t">Bridge design competition, second place</div><div class="d">Most related · Projects · Mar 2026</div></div><svg class="i" style="color:var(--m-faint)"><use href="#clip"/></svg><span class="num t w1" style="text-align:right">score 11</span></div>
+            <div class="row"><svg class="i" style="color:var(--h-emerald)"><use href="#boxc"/></svg><div class="grow"><div class="t">President</div><div class="d">Most related · Experience · Sep 2026 to now</div></div><svg class="i" style="color:var(--m-faint)"><use href="#clip"/></svg><span class="num t w1" style="text-align:right">score 9</span></div>
+            <div class="row"><svg class="i" style="color:var(--h-emerald)"><use href="#boxc"/></svg><div class="grow"><div class="t">Truss analysis report</div><div class="d">Semi-related · saved from CIVL2101 · Dec 2026</div></div><span class="i"></span><span class="num d w1" style="text-align:right">score 5</span></div>
+            <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#box"/></svg><div class="grow"><div class="t">Part-time tutor</div><div class="d">Semi-related · Experience · Sep 2025 to now</div></div><span class="i"></span><span class="num d w1" style="text-align:right">score 3</span></div>
+          </div>
+          <div class="d">Five records are not related and are folded away. Your profile, skills and languages are always included.</div>
+        </div>
+        <div class="stack" style="flex:1">
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Reference letters · 2</div>
+          <div class="pan">
+            <div class="row"><span class="ci hu-emerald"><svg class="i"><use href="#mail"/></svg></span><div class="grow"><div class="t">Dr K. Y. Wong</div><div class="d">Lecturer · received 2 Dec</div></div><svg class="i" style="color:var(--m-faint)"><use href="#clip"/></svg><span class="tag hu-emerald">Received</span></div>
+            <div class="row"><span class="ci hu-emerald"><svg class="i"><use href="#mail"/></svg></span><div class="grow"><div class="t">Ms J. Lam</div><div class="d">Supervisor · asked 28 Nov</div></div><span class="tag n">Asked</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Files · 2</div>
+          <div class="pan">
+            <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><span class="grow">Transcript, Year 1.pdf</span><span class="d num">212 KB</span><span class="btn ghost">Open</span></div>
+            <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><span class="grow">Application form.pdf</span><span class="d num">88 KB</span><span class="btn ghost">Open</span></div>
+          </div>
+          <div class="lab"><svg class="i"><use href="#chd"/></svg>Typeset in Spectrum</div>
+          <div class="pan"><div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Letter and CV</div><div class="d">Exported 7 Dec, 21:10</div></div><span class="btn">Open in Spectrum</span></div></div>
+        </div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>Jobs, internships, scholarships and programmes are one kind of thing: a title, a deadline, a status, and what goes into it.</li>
+      <li>Paste the advert. The three-tier match from the Python CV module ranks your records against it, with the same thresholds (60% and 20% of the best score). Tick the ones to include.</li>
+      <li>Keyword chips make the score explainable. Removing a chip re-runs the match.</li>
+      <li>A graded assessment can be saved as a record in one step, as "Truss analysis report" was.</li>
+      <li>Reference letters are picked from the Letters tab, so one letter can serve several applications. The status word shows whether it has arrived.</li>
+      <li>Files added here (a transcript, the form) are kept inside the database like record files.</li>
+      <li>"Export to Spectrum" is the only action that leaves the app. uniToolkit has no page view of the CV; Spectrum is where it becomes a document.</li>
+      <li>After the first export, the folder is linked to the application and "Open in Spectrum" works from here, from Today and from the palette.</li>
+    </ul>
+  </div>
+
+  <!-- 8 EXPORT + LETTER -->
+  <div class="render">
+    <header><h3>8. Exporting to Spectrum, and a reference letter</h3><p class="muted small">Two small sheets.</p></header>
+    <div class="stage pair">
+      <div class="win mini"><div class="tb"><span class="t">Export to Spectrum</span><span class="sp"></span><span class="btn ghost">Cancel</span></div>
+        <div class="main" style="padding:14px 16px;gap:10px">
+          <div class="h"><span class="lab grow">What to typeset</span><span class="seg"><span>CV</span><span>Cover letter</span><span class="on">Letter and CV</span></span></div>
+          <div class="lab">Style</div>
+          <div class="pan">
+            <div class="row sel"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Two-column with side panel</div><div class="d">Your Spectrum template · LaTeX</div></div><span class="tag n">Yours</span></div>
+            <div class="row"><span class="ci hu-grey"><svg class="i"><use href="#file"/></svg></span><div class="grow"><div class="t">Plain one-column</div><div class="d">Built in · Typst</div></div></div>
+          </div>
+          <div class="lab">Folder</div>
+          <span class="field"><svg class="i" style="color:var(--m-faint)"><use href="#folder"/></svg>~/Documents/Spectrum/scholarship-2027</span>
+          <div class="d" style="display:flex;gap:6px;align-items:flex-start"><svg class="i"><use href="#info"/></svg><span>The template is copied once and is yours to edit. Only cv-data.tex is rewritten when you export again.</span></div>
+          <div class="h" style="margin-top:auto"><span class="d grow">3 records · 6 skills · 3 languages</span><span class="btn"><svg class="i" style="color:var(--h-orange)"><use href="#spectrum"/></svg>Export and open</span></div>
+        </div>
+      </div>
+      <div class="win mini"><div class="tb"><span class="t">Reference letter</span><span class="sp"></span><span class="btn">Done</span></div>
+        <div class="main" style="padding:14px 16px;gap:10px">
+          <div class="h"><span class="ci lg hu-emerald"><svg class="i"><use href="#user"/></svg></span><div class="grow"><div class="t">Dr K. Y. Wong</div><div class="d">Lecturer, Structural Analysis · kywong@example.edu</div></div></div>
+          <div class="h"><span class="lab grow">Status</span><span class="seg"><span>To ask</span><span>Asked</span><span class="on">Received</span></span></div>
+          <div class="h" style="flex-wrap:wrap"><span class="tag n"><svg class="i"><use href="#cal"/></svg>Asked 24 Nov</span><span class="tag n"><svg class="i"><use href="#cal"/></svg>Received 2 Dec</span></div>
+          <div class="lab">Letter</div>
+          <div class="pan"><div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#file"/></svg><div class="grow"><div>Reference, Dr Wong.pdf</div><div class="d">184 KB · kept inside uniToolkit</div></div><span class="btn ghost">Open</span></div></div>
+          <div class="lab">Used in · 2</div>
+          <div class="pan">
+            <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#award"/></svg><span class="grow">Faculty of Engineering Scholarship 2027</span><span class="d">drafting</span></div>
+            <div class="row" style="padding:7px 12px"><svg class="i" style="color:var(--m-faint)"><use href="#c-briefcase"/></svg><span class="grow">Summer internship, structural team</span><span class="d">submitted</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <ul class="decisions">
+      <li>Three things can be typeset: the CV, a cover letter, or both in one PDF. These are the three files you keep today.</li>
+      <li>A style is a template folder. Yours come from Spectrum's templates in the "cv" category; one plain style is built in. Each row says whether it is LaTeX or Typst, so there is no separate format switch.</li>
+      <li>The template is copied once and is yours to edit in Spectrum. Exporting again rewrites only the data file, and the sheet says so.</li>
+      <li>The line above the button counts what will be written, so nothing is exported by surprise.</li>
+      <li>A letter belongs to a referee, who is a saved person. Its status is one of three words: to ask, asked, received.</li>
+      <li>A letter with no file is valid. Many referees send theirs straight to the organisation; the dates are still worth keeping.</li>
+      <li>"Used in" lists every application the letter serves.</li>
+    </ul>
+  </div>
+
+  <!-- 9 LINK + ICON PICKER -->
+  <div class="render">
+    <header><h3>9. Linking a Spectrum project, and choosing a course icon</h3><p class="muted small">Two small sheets.</p></header>
+    <div class="stage pair">
+      <div class="win mini"><div class="tb"><span class="t">Link a folder to "Truss analysis report"</span><span class="sp"></span><span class="btn ghost">Cancel</span></div>
+        <div class="main" style="padding:14px 16px;gap:10px">
+          <div class="h"><span class="seg"><span class="on">Spectrum projects</span><span>Choose folder</span><span>Choose file</span></span></div>
+          <span class="field"><svg class="i" style="color:var(--m-faint)"><use href="#search"/></svg>truss</span>
+          <div class="pan">
+            <div class="row sel"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Truss analysis report</div><div class="d">~/Documents/Spectrum/truss-analysis-report · edited 40 min ago</div></div><span class="btn">Link</span></div>
+            <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Truss lab write-up</div><div class="d">~/Documents/Spectrum/truss-lab · edited 23 Oct</div></div><span class="tag n">Linked to Lab report 1</span></div>
+            <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Structural Analysis notes</div><div class="d">~/Documents/Spectrum/civl2101-notes · tagged "truss"</div></div><span class="tag n">Linked to CIVL2101</span></div>
+          </div>
+          <div class="d" style="display:flex;gap:6px;align-items:center;margin-top:auto"><svg class="i"><use href="#info"/></svg>35 projects read from Spectrum's list. uniToolkit never changes that list.</div>
+        </div>
+      </div>
+      <div class="win mini"><div class="tb"><span class="t">Icon and colour for CIVL2101</span><span class="sp"></span><span class="btn">Done</span></div>
+        <div class="main hu-teal" style="padding:14px 16px;gap:10px">
+          <span class="field"><svg class="i" style="color:var(--m-faint)"><use href="#search"/></svg><span class="ph">Search 110 icons, e.g. "soil" or "circuit"</span></span>
+          <div class="lab">Suggested from the course name</div>
+          <div class="pick">
+            <span class="on"><svg class="i"><use href="#c-truss"/></svg></span><span><svg class="i"><use href="#c-beam"/></svg></span><span><svg class="i"><use href="#c-bridge"/></svg></span><span><svg class="i"><use href="#c-ibeam"/></svg></span><span><svg class="i"><use href="#c-rc"/></svg></span><span><svg class="i"><use href="#c-soil"/></svg></span><span><svg class="i"><use href="#c-hydraulics"/></svg></span><span><svg class="i"><use href="#c-survey"/></svg></span>
+            <span><svg class="i"><use href="#c-road"/></svg></span><span><svg class="i"><use href="#c-crane"/></svg></span><span><svg class="i"><use href="#c-bricks"/></svg></span><span><svg class="i"><use href="#c-compass"/></svg></span><span><svg class="i"><use href="#c-sigma"/></svg></span><span><svg class="i"><use href="#c-integral"/></svg></span><span><svg class="i"><use href="#c-matrix"/></svg></span><span><svg class="i"><use href="#c-bell"/></svg></span>
+            <span><svg class="i"><use href="#c-atom"/></svg></span><span><svg class="i"><use href="#c-flask"/></svg></span><span><svg class="i"><use href="#c-code"/></svg></span><span><svg class="i"><use href="#c-speech"/></svg></span><span><svg class="i"><use href="#c-tube"/></svg></span><span><svg class="i"><use href="#c-hardhat"/></svg></span><span><svg class="i"><use href="#c-flag"/></svg></span><span><svg class="i"><use href="#c-briefcase"/></svg></span>
+          </div>
+          <div class="lab">Colour</div>
+          <div class="swatches"><i class="hu-red"></i><i class="hu-orange"></i><i class="hu-amber"></i><i class="hu-olive"></i><i class="hu-green"></i><i class="hu-emerald"></i><i class="hu-teal on"></i><i class="hu-cyan"></i><i class="hu-blue"></i><i class="hu-purple"></i><i class="hu-magenta"></i><i class="hu-grey"></i></div>
+          <div class="h" style="margin-top:auto"><span class="ci lg"><svg class="i"><use href="#c-truss"/></svg></span><div><div class="t">Structural Analysis</div><div class="d">Preview, as it appears in lists</div></div></div>
+        </div>
+      </div>
+    </div>
+    <ul class="decisions">
+      <li>The link sheet opens on Spectrum's projects, filtered by the assessment's title, so the likely match is first.</li>
+      <li>A project already linked elsewhere says so. One project may be linked to several assessments.</li>
+      <li>"Choose folder" and "Choose file" use the system file dialog. Nothing is copied.</li>
+      <li>The icon picker suggests icons from the course name with a keyword list per icon ("structur" suggests the truss). The same technique as the Python categoriser, no model involved.</li>
+      <li>Icon and colour are separate choices. The twelve colours are Spectrum's twelve hues, so a course keeps a colour that is readable in both themes.</li>
+      <li>The preview shows the pair exactly as lists draw it.</li>
+    </ul>
+  </div>
+
+  <!-- 10 SETTINGS -->
+  <div class="render">
+    <header><h3>10. Settings</h3><p class="muted small">Grouped cards, searchable, same title bar as everywhere else.</p></header>
+    <div class="stage"><div class="win" data-nav="settings" data-crumb="Settings" style="height:830px"><div class="main" style="padding:0;gap:0;flex-direction:row">
+      <div style="width:210px;flex:none;border-right:1px solid var(--m-line);padding:14px 10px;display:flex;flex-direction:column;gap:2px">
+        <span class="field ph" style="margin-bottom:8px"><svg class="i"><use href="#search"/></svg>Search settings</span>
+        <div class="nav"><svg class="i"><use href="#sliders"/></svg>General</div>
+        <div class="nav on"><svg class="i"><use href="#sun"/></svg>Appearance</div>
+        <div class="nav"><svg class="i"><use href="#courses"/></svg>Courses and grades</div>
+        <div class="nav"><svg class="i"><use href="#spectrum"/></svg>Spectrum</div>
+        <div class="nav"><svg class="i"><use href="#lock"/></svg>Security</div>
+        <div class="nav"><svg class="i"><use href="#folder"/></svg>Backup</div>
+        <div class="nav"><svg class="i"><use href="#info"/></svg>About</div>
+      </div>
+      <div class="grow" style="padding:16px 20px;display:flex;flex-direction:column;gap:10px">
+        <div class="lab">Appearance</div>
+        <div class="pan">
+          <div class="row"><div class="grow"><div class="t">Theme</div><div class="d">System follows your computer's light or dark setting.</div></div><span class="seg"><span class="on">System</span><span>Light</span><span>Dark</span></span></div>
+          <div class="row"><div class="grow"><div class="t">Colour style</div><div class="d">Colour gives each course and area its own hue. Simple keeps everything neutral.</div></div><span class="seg"><span class="on">Colour</span><span>Simple</span></span></div>
+          <div class="row"><div class="grow"><div class="t">Error messages</div><div class="d">Plain explains the problem and the fix. Original shows the raw message.</div></div><span class="seg"><span class="on">Plain</span><span>Original</span></span></div>
+        </div>
+        <div class="lab">Spectrum</div>
+        <div class="pan">
+          <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><div class="grow"><div class="t">Spectrum 3.0.8 found</div><div class="d">35 projects in its list. Linked folders open there.</div></div><span class="tag hu-emerald">Connected</span></div>
+          <div class="row"><div class="grow" style="padding-left:34px"><div class="t">Suggest a project when adding an assessment</div><div class="d">Offers Spectrum projects with a similar name. Nothing is linked until you choose.</div></div><span class="seg"><span class="on">On</span><span>Off</span></span></div>
+        </div>
+        <div class="lab">Security</div>
+        <div class="pan">
+          <div class="row"><span class="ci hu-red"><svg class="i"><use href="#lock"/></svg></span><div class="grow"><div class="t">Lock when the app opens</div><div class="d">Asks for your password before anything is shown. Stays on while encryption is on.</div></div><span class="btn ghost">Change password</span><span class="seg"><span class="on">On</span><span>Off</span></span></div>
+          <div class="row"><div class="grow" style="padding-left:34px"><div class="t">Unlock with Touch ID</div><div class="d">A shortcut. Your password always works too.</div></div><span class="seg"><span class="on">On</span><span>Off</span></span></div>
+          <div class="row"><div class="grow" style="padding-left:34px"><div class="t">Lock again when idle</div><div class="d">Also locks when the computer sleeps.</div></div><span class="field">15 minutes<svg class="i" style="color:var(--m-faint)"><use href="#chd"/></svg></span></div>
+          <div class="row"><span class="ci hu-red"><svg class="i"><use href="#key"/></svg></span><div class="grow"><div class="t">Encrypt the data file</div><div class="d">Needs the lock. The file cannot be read without your password, in backups and cloud folders too.</div></div><span class="btn ghost">Save recovery key</span><span class="seg"><span class="on">On</span><span>Off</span></span></div>
+        </div>
+        <div class="lab">Backup</div>
+        <div class="pan"><div class="row"><span class="ci hu-grey"><svg class="i"><use href="#folder"/></svg></span><div class="grow"><div class="t">Back up to folder</div><div class="d">Last backup 7 Dec 2026, 21:30 to OneDrive/uniToolkit</div></div><span class="btn">Back up now</span><span class="btn ghost">Change folder</span></div></div>
+      </div>
+    </div></div></div>
+    <ul class="decisions">
+      <li>Settings opens inside the main window with the same title bar, Home button and palette field in the same positions.</li>
+      <li>The search field matches pane names and individual options, and scrolls to the hit.</li>
+      <li>Options are grouped into cards. Every pane has a line icon in the same stroke as the sidebar. Spectrum is shown with its own mark, drawn as a line icon.</li>
+      <li>Theme: System, Light, Dark. Colour style: Colour or Simple. Both switches above demonstrate them.</li>
+      <li>Each option carries one sentence saying what it does, and where it matters, what it needs.</li>
+      <li>The lock and encryption are two switches. Turning encryption on turns the lock on, and the lock cannot be turned off while encryption is on. The lock on its own is allowed. Both are off on a new install.</li>
+      <li>The fingerprint row is named for the computer: Touch ID on a Mac, Windows Hello on Windows. It is hidden where there is no sensor.</li>
+      <li>"Save recovery key" appears only while encryption is on. It writes the key to a file or a printout. Without it, a forgotten password means the data cannot be recovered.</li>
+      <li>"Courses and grades" holds the GPA scale, so the app is not tied to one university's grading. Terms and their dates are edited on the Courses page.</li>
+      <li>Fonts are the system UI font on each platform, with PingFang HK and Microsoft JhengHei named first for Traditional Chinese.</li>
+    </ul>
+  </div>
+
+  <!-- 11 PALETTE + LOCK -->
+  <div class="render">
+    <header><h3>11. Command palette and lock screen</h3><p class="muted small">Two small surfaces that complete the set.</p></header>
+    <div class="stage pair">
+      <div class="win mini"><div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="btn ghost"><svg class="i"><use href="#home"/></svg>Home</span></div>
+        <div class="grow"></div><div class="scrim"></div>
+        <div class="palette">
+          <div class="row"><svg class="i" style="color:var(--m-faint)"><use href="#search"/></svg><span class="grow">truss</span><span class="d">Esc to close</span></div>
+          <div class="row sel"><span class="ci hu-teal"><svg class="i"><use href="#c-assignment"/></svg></span><span class="grow t">Truss analysis report</span><span class="d">Assessment · CIVL2101</span></div>
+          <div class="row"><span class="ci hu-orange"><svg class="i"><use href="#spectrum"/></svg></span><span class="grow">Open "Truss analysis report" in Spectrum</span><span class="d">Command</span></div>
+          <div class="row"><span class="ci hu-purple"><svg class="i"><use href="#c-book"/></svg></span><span class="grow">Structural Analysis</span><span class="d">Library · tagged trusses</span></div>
+          <div class="row"><span class="ci hu-emerald"><svg class="i"><use href="#award"/></svg></span><span class="grow">Bridge design competition</span><span class="d">CV · "model truss bridge"</span></div>
+          <div class="row"><span class="ci hu-grey"><svg class="i"><use href="#plus"/></svg></span><span class="grow">Add assessment</span><span class="d">Command</span></div>
+        </div>
+      </div>
+      <div class="win mini"><div class="tb"><span class="lights"><i></i><i></i><i></i></span></div>
+        <div class="grow" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:11px">
+          <svg class="logo"><use href="#logo"/></svg>
+          <div class="t" style="font-size:15px">uniToolkit is locked</div>
+          <span class="btn"><svg class="i"><use href="#finger"/></svg>Unlock with Touch ID</span>
+          <div class="d">or type your password</div>
+          <div class="h"><span class="field err" style="width:210px">••••••••••</span><span class="btn">Unlock</span></div>
+          <div class="errbox" style="width:300px"><svg class="i"><use href="#alert"/></svg><div class="grow"><div class="t">That password didn't work.</div><div class="d">Check Caps Lock and try again. Your data is unchanged.</div></div></div>
+        </div>
+      </div>
+    </div>
+    <ul class="decisions">
+      <li>The palette searches commands and records together and labels each result with its area. "Open in Spectrum" is a command, so the tex folder is two keystrokes away from anywhere.</li>
+      <li>While the palette is open a scrim covers the window and swallows clicks.</li>
+      <li>The lock screen appears only if the lock is on. By default the app opens straight to Today.</li>
+      <li>With the fingerprint shortcut on, the system prompt appears as the app opens. The password field is always underneath it.</li>
+      <li>Nothing from the database is drawn behind the lock screen: no sidebar, no window title, no counts.</li>
+      <li>The logo is a placeholder: four tiles in four of the hues. Review it before the icon, installer and updater are built around it.</li>
+      <li>Custom title-bar buttons are registered as non-drag regions, so a click on Home is never taken as a window drag on Windows or Linux.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Course icons</h2>
+  <div class="col" style="display:flex;flex-direction:column;gap:12px">
+    <p>A first set of <span id="iconcount">about 110</span> line icons for course types, grouped by degree. Civil, electrical and electronic engineering and cyber security have a dozen or more each. First-year foundations are shared by all four. The remaining groups are a starting row for other degrees. Click any icon to copy its SVG.</p>
+    <p class="small muted" id="copied" role="status"></p>
+    <ul class="plain small">
+      <li><b>Same drawing rules as Spectrum's 106 icons:</b> 24 × 24 grid, 1.8 stroke, round caps and joins, no fills, <code>currentColor</code>. GPUI draws an SVG as a mask, so one colour per icon is a requirement, not a preference.</li>
+      <li><b>Two icons are Spectrum's own geometry</b>, so the same idea looks the same in both apps: the beam on supports (Spectrum's Structures composer) and the resistor (its Circuits composer).</li>
+      <li><b>Each icon shows the subject's own diagram or object</b>, not a generic book or hat: a truss, a transformer symbol, an op-amp, a firewall.</li>
+      <li><b>The small copy in each tile's corner is 16 px</b>, the size used in the sidebar. An icon that does not read there should be simplified before it ships.</li>
+      <li><b>Not yet drawn:</b> chemical, biomedical and aerospace engineering in depth, nursing specialities, law specialities, languages by name. Add them in the same grid when a user needs them.</li>
+    </ul>
+  </div>
+  <div id="iconsets" style="display:flex;flex-direction:column;gap:26px"></div>
+</section>
+
+<section>
+  <h2>Roadmap</h2>
+  <p class="col muted">Durations are rough, part-time, one person. Each phase ends with something you use yourself. The prompt that starts the build is in <code>docs/build-prompt.md</code>.</p>
+  <div class="phases">
+    <div class="phase"><div><h3>0 · Decide and spike</h3><div class="when">about 1 week</div></div><div>
+      <ul><li>Ask the five teammates; agree credit and a licence.</li>
+      <li>New workspace on Spectrum's exact GPUI pins, with <code>spectrum-theme</code> and <code>spectrum-ui</code> as shared dependencies. Empty window on macOS and Windows.</li>
+      <li>Type Traditional Chinese into a text field on Windows. This is the known weak spot.</li>
+      <li>Spectrum link: read its project list and open one folder from a test button, on macOS and Windows.</li>
+      <li>Build with SQLCipher through CI on Windows, and convert one file from plain to encrypted and back.</li>
+      <li>Show the system fingerprint prompt from a test button: Touch ID on macOS, Windows Hello on Windows.</li>
+      <li>Measure what <code>spectrum-ui</code> brings with it: it depends on <code>spectrum-core</code> and <code>spectrum-i18n</code>.</li></ul>
+      <div class="exit"><b>Done when</b> every item has a yes or a written no.</div></div></div>
+    <div class="phase"><div><h3>1 · Core and Courses</h3><div class="when">2 to 3 weeks</div></div><div>
+      <ul><li>Schema, migrations, importer for the existing <code>data/*.json</code> into one term.</li>
+      <li>Years and terms: the term switcher, the Courses page, term GPA and cumulative GPA.</li>
+      <li>Assessments of every kind, with update, marks, percentage so far, banked marks, mark needed, what-if scores, GPA, priority.</li>
+      <li>Paste an assessment table from a course outline and confirm it.</li>
+      <li>Today, Courses, Course and Assessment screens. Course icon and colour picker with the four focus sets and foundations.</li>
+      <li>The README's test cases ported as Rust tests against an in-memory database.</li></ul>
+      <div class="exit"><b>Done when</b> you run your own semester from it and stop using the CLI.</div></div></div>
+    <div class="phase"><div><h3>2 · Working files and Library</h3><div class="when">2 to 3 weeks</div></div><div>
+      <ul><li>Link folders and files to assessments and courses. Spectrum project picker. Open in Spectrum. "Continue working".</li>
+      <li>Library items, their kinds, and links to courses and assessments in both directions.</li>
+      <li>Search and the command palette.</li></ul>
+      <div class="exit"><b>Done when</b> one real assignment is written start to finish with its folder and references linked.</div></div></div>
+    <div class="phase"><div><h3>3 · CV</h3><div class="when">3 to 4 weeks</div></div><div>
+      <ul><li>Profile, sections, records with stacked roles, skills and languages. Files attached to records.</li>
+      <li>People, reference letters, and applications with their deadlines on Today.</li>
+      <li>The three-tier match from the Python module, run against an application's advert.</li>
+      <li>Export to Spectrum. Turn your <code>cv.tex</code>, <code>cover_letter.tex</code> and <code>LetterCV.tex</code> into one style that reads the data file: LaTeX first, with escaping tests, then the built-in Typst style.</li>
+      <li>"Save as CV record" from a graded assessment. Import from .docx, .txt and .md.</li></ul>
+      <div class="exit"><b>Done when</b> your current CV, typed in and exported, gives the same page as <code>cv.tex</code> does today, and one real application has gone out.</div></div></div>
+    <div class="phase"><div><h3>4 · Settings and safety</h3><div class="when">2 to 3 weeks</div></div><div>
+      <ul><li>Settings with search, themes, Simple style, plain or original errors, GPA scale.</li>
+      <li>The lock: password, Touch ID, Windows Hello, lock when idle.</li>
+      <li>Encryption as a switch: convert both ways, the recovery key, the rule that it needs the lock.</li>
+      <li>Back up to folder and restore from backup.</li></ul>
+      <div class="exit"><b>Done when</b> a backup restores on a second machine, once plain and once encrypted.</div></div></div>
+    <div class="phase"><div><h3>5 · Ship</h3><div class="when">1 to 2 weeks</div></div><div>
+      <ul><li>Final logo and icon. Installers and updater through Spectrum's packaging tool. Signing and notarisation.</li>
+      <li>Hand it to a few classmates and watch them use it.</li></ul>
+      <div class="exit"><b>Done when</b> someone who isn't you installs it without help.</div></div></div>
+    <div class="phase"><div><h3>Later</h3><div class="when">only if asked for</div></div><div>
+      <ul id="later"><li>First after version 1: deadline import from the Moodle or Canvas calendar feed, then "best N of M" grading rules.</li>
+      <li>Mail, once you decide what it should do.</li>
+      <li>Timetable, then the time cushion that depends on it.</li>
+      <li>The reverse link: Spectrum showing the deadline of the project that is open. This needs a change in Spectrum.</li>
+      <li>More icon sets, Traditional Chinese interface, screen-reader support.</li>
+      <li>Keys held by the fingerprint hardware itself (Secure Enclave, Windows Hello keys) instead of the keychain.</li></ul></div></div>
+  </div>
+</section>
+
+<section class="col">
+  <h2>Decisions that are yours</h2>
+  <p class="muted">Settled since revision 2: Rust and GPUI; encryption is a switch that needs the lock; the Library; mail parked.</p>
+  <ul class="plain">
+    <li><b>Lecturers as saved people.</b> I read "to lecturers" as wanting lecturer and referee details kept. That became the People tab and the lecturer on a course. If you meant something else, those are the only two things to change.</li>
+    <li><b>Copied or linked attachments.</b> Certificates, letters and your photo are copied into the database, so they cannot go missing and encryption covers them. Working folders and Library files stay linked. Say if you want everything linked instead.</li>
+    <li><b>Who holds the cover letter.</b> The plan has you write the body in Spectrum, with uniToolkit supplying the letterhead, recipient, date and subject. The alternative is a text box in uniToolkit.</li>
+    <li><b>Where the build lives.</b> The build prompt starts in a new, empty folder, so the coursework repository stays as your team left it.</li>
+    <li><b>Audience.</b> Engineering and cyber security students first is now the plan. Decide whether the first public version is for your university only (one GPA scale built in) or any (scale set in Settings).</li>
+    <li><b>Open source or not.</b> Spectrum is MIT. Sharing its theme and UI crates is simplest if uniToolkit carries a compatible licence. This also settles what you ask of your teammates.</li>
+    <li><b>Pay for signing?</b> Without it the app still runs, but every new user clicks past a warning. The same question is open for Spectrum.</li>
+    <li><b>The name.</b> "uniToolkit" was the coursework title. Check it is free before the icon is designed around it.</li>
+  </ul>
+</section>
+
+</main>
+
+<script>
+(function(){
+  /* ---- course icons: [id, label, inner SVG] on a 24 grid, 1.8 stroke ---- */
+  var p=function(d){return '<path d="'+d+'"/>'},
+      c=function(x,y,r){return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'"/>'},
+      r=function(x,y,w,h,rx){return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+(rx||0)+'"/>'},
+      e=function(rx,ry,rot){return '<ellipse cx="12" cy="12" rx="'+rx+'" ry="'+ry+'"'+(rot?' transform="rotate('+rot+' 12 12)"':'')+'/>'},
+      W='c1.5-1.5 3-1.5 4.5 0s3 1.5 4.5 0 3-1.5 4.5 0 3 1.5 4.5 0';
+  var SETS=[
+  ['Civil engineering','teal',[
+    ['truss','Structural analysis',p('M3 17h18M7.5 8h9M3 17l4.5-9 4.5 9 4.5-9 4.5 9')],
+    ['beam','Statics and mechanics',p('M3 10h18M6 10l-2.5 6h5zM3 18.5h18')+c(18,13.5,2.5)],
+    ['ibeam','Steel design',p('M5 4h14v3h-5v10h5v3H5v-3h5V7H5z')],
+    ['rc','Concrete design',r(4,5,16,14,1.5)+c(8,15,1)+c(12,15,1)+c(16,15,1)+c(8,9,1)+c(16,9,1)],
+    ['soil','Geotechnics',p('M3 8h18M9 8V4h6v4M3 13'+W+'M3 18'+W)],
+    ['hydraulics','Hydraulics',p('M12 3c2.6 3.2 4.2 5.4 4.2 7.6a4.2 4.2 0 0 1-8.4 0C7.8 8.4 9.4 6.2 12 3zM3 19'+W)],
+    ['survey','Surveying',r(8,4,8,6,1.5)+c(12,7,1.2)+p('M12 10v8M12 12l-5 9M12 12l5 9')],
+    ['road','Highways and transport',p('M8 3L4 21M16 3l4 18M12 4v3M12 10.5v3M12 17v3')],
+    ['crane','Construction management',p('M7 21V3M3 7h18M7 3L3 7M7 3l8 4M17 7v5M4 21h6M17 12a1.7 1.7 0 1 1-1.7 1.7')],
+    ['bridge','Bridge engineering',p('M2 15h20M4 15a8 8 0 0 1 16 0M8 15V8.1M12 15V7M16 15V8.1M5 15v5M19 15v5')],
+    ['bricks','Construction materials',p('M3 6h18v12H3zM3 12h18M9 6v6M15 6v6M6 12v6M12 12v6M18 12v6')],
+    ['compass','Engineering drawing',c(12,5,1.8)+p('M11.2 6.6L6 20M12.8 6.6L18 20M8.6 13.5h6.8')]
+  ]],
+  ['Electrical engineering','amber',[
+    ['resistor','Circuit theory',p('M2 12h4l2-5 3 10 3-10 3 10 2-5h3')],
+    ['pylon','Power systems',p('M9 21l3-18 3 18M5 8h14M7 13h10M5 8v2.5M19 8v2.5M7 13v2M17 13v2M10.2 17h3.6')],
+    ['motor','Electrical machines',r(4,7,13,10,2)+p('M17 12h4M8.3 7v10M12.7 7v10M6.5 17v2.5M14.5 17v2.5')],
+    ['transformer','Transformers',p('M7 4a2 2 0 0 1 0 4 2 2 0 0 1 0 4 2 2 0 0 1 0 4 2 2 0 0 1 0 4M17 4a2 2 0 0 0 0 4 2 2 0 0 0 0 4 2 2 0 0 0 0 4 2 2 0 0 0 0 4M12 4v16M7 4H3M7 20H3M17 4h4M17 20h4')],
+    ['control','Control systems',c(5,9,2)+r(10,6,6,6,1)+p('M7 9h3M16 9h6M19 9v8H5v-6')],
+    ['magnet','Electromagnetics',p('M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4')],
+    ['scr','Power electronics',p('M3 12h6M15 12h6M9 7v10l6-5zM15 7v10M15 14.5l3.5 4')],
+    ['turbine','Renewable energy',c(12,9,1.3)+p('M12 10.3V21M9 21h6M12 7.7V2.5M13.1 9.7l4.6 2.6M10.9 9.7l-4.6 2.6')],
+    ['bolt','High voltage',p('M13 2L5 13.5h6L10 22l9-12h-6z')],
+    ['signal','Signals and systems',p('M3 4v16h18M5.5 12c1.2-5 2.6-5 3.8 0s2.6 5 3.8 0 2.6-5 3.8 0 2.6 5 3.8 0')],
+    ['plug','Electrical installation',p('M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v4')],
+    ['battery','Energy storage',r(3,8,16,9,2)+p('M21.5 11v3M7 12.5h3M8.5 11v3M13 12.5h3')],
+    ['gauge','Measurement',p('M3.5 17a8.5 8.5 0 0 1 17 0zM12 17l3.5-5.5M12 8.5V10M6.6 11.6l1.2 1M17.4 11.6l-1.2 1')]
+  ]],
+  ['Electronic engineering','emerald',[
+    ['opamp','Analogue circuits',p('M6 4v16l13-8zM2 8.5h4M2 15.5h4M19 12h3M8.2 8.5h2.2M8.2 15.5h2.2M9.3 14.4v2.2')],
+    ['bjt','Semiconductor devices',c(12,12,9)+p('M3 12h6M9 7.5v9M9 10l5.5-3.5V3.6M9 14l5.5 3.5v2.9')],
+    ['gate','Logic design',p('M7 5h5a7 7 0 0 1 0 14H7zM3 9h4M3 15h4M19 12h3')],
+    ['square','Digital systems',p('M3 16h3V8h4v8h4V8h4v8h3')],
+    ['chip','Microprocessors',r(7,7,10,10,1.5)+p('M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4')],
+    ['pcb','PCB design',c(5,6,1.8)+c(19,18,1.8)+c(5,18,1.8)+c(15.3,14.7,1.1)+p('M6.8 6H10l9 9v1.2M6.8 18H12l2.5-2.5')],
+    ['antenna','Communications',c(12,8,1.5)+p('M12 9.5V21M8.5 21h7M8.4 11.6a5 5 0 0 1 0-7.2M15.6 4.4a5 5 0 0 1 0 7.2M6.1 13.9a8.4 8.4 0 0 1 0-11.8M17.9 2.1a8.4 8.4 0 0 1 0 11.8')],
+    ['dsp','Signal processing',p('M3 19h18M6 19v-4.3M10 19V7.7M14 19v-7.3M18 19v-3.3')+c(6,13.5,1.2)+c(10,6.5,1.2)+c(14,10.5,1.2)+c(18,14.5,1.2)],
+    ['scope','Instrumentation',r(3,5,18,14,2)+p('M6 12c.8-3.4 1.7-3.4 2.5 0s1.7 3.4 2.5 0 1.7-3.4 2.5 0')+c(17.5,9.5,1)+c(17.5,14.5,1)],
+    ['led','Optoelectronics',p('M8 13V9a4 4 0 0 1 8 0v4M6 13h12M10 13v8M14 13v6M12 1.5V3M5.6 3.6l1 1M18.4 3.6l-1 1')],
+    ['layers','IC design',p('M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5')],
+    ['thermo','Sensors',p('M10 4a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0zM12 9v7')],
+    ['cap','Passive components',p('M2 12h8M14 12h8M10 6v12M14 6v12')]
+  ]],
+  ['Cyber security','red',[
+    ['shield','Security fundamentals',p('M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6zM8.5 12l2.5 2.5 4.5-5')],
+    ['key','Cryptography',c(8,15,4)+p('M10.9 12.1L20 3M17 6l3 3M14 9l2.5 2.5')],
+    ['firewall','Network security',p('M3 10h18v10H3zM3 15h18M9 10v5M15 10v5M6 15v5M12 15v5M18 15v5M12 7.5c-1.7-1-1.6-2.9 0-5 .4 1.5 2 2.1 1.7 3.6-.2.7-.8 1.2-1.7 1.4z')],
+    ['network','Computer networks',c(12,5,2)+c(5,18,2)+c(19,18,2)+p('M11 6.8L6 16.2M13 6.8l5 9.4M7 18h10')],
+    ['terminal','Ethical hacking',r(3,4,18,16,2)+p('M7 9l3 3-3 3M12.5 15H17')],
+    ['bug','Malware analysis',p('M8 9a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0zM12 10v8M8 12H4M16 12h4M8.6 16.5l-3.1 3M15.4 16.5l3.1 3M9.5 5.8l-2-2.3M14.5 5.8l2-2.3')],
+    ['fingerprint','Digital forensics',p('M5.5 14.5v-2a6.5 6.5 0 0 1 13 0v3M8.5 19c.4-1.4.5-3 .5-6.5a3 3 0 0 1 6 0c0 3.4-.3 5.9-1 8M12 12.5c0 3.5-.4 6-1.2 8.5M18.3 18.5c-.1.9-.3 1.7-.6 2.5')],
+    ['idcard','Identity and access',r(3,5,18,14,2)+c(8.5,11,2)+p('M5.6 16c.6-1.5 1.6-2.2 2.9-2.2s2.3.7 2.9 2.2M14.5 10h4M14.5 14h4')],
+    ['password','Authentication',r(2.5,8,19,8,2)+p('M7 10.6v2.8M5.8 11.3l2.4 1.4M8.2 11.3l-2.4 1.4M12 10.6v2.8M10.8 11.3l2.4 1.4M13.2 11.3l-2.4 1.4M16.2 14h2.6')],
+    ['weblock','Web security',r(3,4,18,16,2)+p('M3 9h18M10.6 14v-1a1.4 1.4 0 0 1 2.8 0v1')+r(9.5,14,5,3.5,.8)],
+    ['cloudlock','Cloud security',p('M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 9.5 4.25 4.25 0 0 1 17.5 18zM12 14.2V16')+c(12,13,1.2)],
+    ['eye','Security monitoring',p('M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z')+c(12,12,3)],
+    ['scales','Cyber law and governance',p('M12 4v16M7.5 20h9M5.5 7h13M5.5 7L3 13a2.5 2.5 0 0 0 5 0zM18.5 7L16 13a2.5 2.5 0 0 0 5 0z')]
+  ]],
+  ['First-year foundations','blue',[
+    ['integral','Calculus',p('M16 5.2c-1.6-1.2-3.2-.4-3.4 2l-1.2 9.6c-.2 2.4-1.8 3.2-3.4 2')],
+    ['matrix','Linear algebra',p('M7 4H4v16h3M17 4h3v16h-3M9.5 9.5h.01M14.5 9.5h.01M9.5 14.5h.01M14.5 14.5h.01')],
+    ['sigma','Engineering mathematics',p('M17 6V5H7l6 7-6 7h10v-1')],
+    ['bell','Statistics',p('M3 19h18M4 16.5c4 0 4.5-11 8-11s4 11 8 11')],
+    ['atom','Physics',c(12,12,1.3)+e(9.5,3.8)+e(9.5,3.8,60)+e(9.5,3.8,120)],
+    ['flask','Chemistry',p('M9.5 3h5M10.5 3v6L5 18.5a1.7 1.7 0 0 0 1.5 2.5h11a1.7 1.7 0 0 0 1.5-2.5L13.5 9V3M7.6 14.5h8.8')],
+    ['code','Programming',p('M8.5 7l-5 5 5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15')],
+    ['speech','Academic English',p('M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7.5 9.5h9M7.5 13h6')],
+    ['globe','General education',c(12,12,9)+p('M3 12h18M12 3c2.8 2.6 4 5.6 4 9s-1.2 6.4-4 9c-2.8-2.6-4-5.6-4-9s1.2-6.4 4-9z')],
+    ['tube','Laboratory',p('M9 3h6M10 3v14.5a2 2 0 0 0 4 0V3M10 11h4')],
+    ['hardhat','Professional practice',p('M2.5 17h19M5 17v-2a7 7 0 0 1 14 0v2M10 8.4V12M14 8.4V12')],
+    ['flag','Final-year project',p('M5 21V4M5 4h13l-3 4.5 3 4.5H5')],
+    ['briefcase','Internship',r(3,7,18,13,2)+p('M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 13h18')]
+  ]],
+  ['Computing','purple',[
+    ['tree','Data structures',c(12,5,2)+c(6.5,12.5,2)+c(17.5,12.5,2)+c(4,20,1.5)+c(9,20,1.5)+p('M10.7 6.5l-3 4.4M13.3 6.5l3 4.4M5.9 14.4l-1.4 4.2M7.1 14.4l1.4 4.2')],
+    ['flow','Algorithms',r(8,3,8,4.5,1)+p('M12 7.5V11M12 11l4 3.5-4 3.5-4-3.5zM12 18v3M16 14.5h4')],
+    ['db','Databases','<ellipse cx="12" cy="6" rx="7" ry="3"/>'+p('M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3')],
+    ['window','Operating systems',r(3,4,18,16,2)+p('M3 9h18M6.5 6.5h.01M9.5 6.5h.01')],
+    ['neural','Artificial intelligence',c(5,8,1.8)+c(5,16,1.8)+c(12,8,1.8)+c(12,16,1.8)+c(19,12,1.8)+p('M6.8 8h3.4M6.8 16h3.4M6.5 9.2l4 5.6M6.5 14.8l4-5.6M13.6 8.9l3.8 2.2M13.6 15.1l3.8-2.2')],
+    ['branch','Software engineering',c(7,5,2)+c(7,19,2)+c(17,9,2)+p('M7 7v10M17 11c0 4-10 2-10 6')],
+    ['cube','Computer graphics',p('M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5')],
+    ['cursor','Human-computer interaction',p('M5 4l5 15 2.5-6.5L19 10z')]
+  ]],
+  ['Mechanical engineering','orange',[
+    ['gear','Machine design',c(12,12,3)+c(12,12,6.5)+p('M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1')],
+    ['flame','Thermodynamics',p('M12 3c1 3.5 5 5.5 5 10.5a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.5 1 2.3 2 2.5-.5-3 .2-6 1-8.5z')],
+    ['spring','Vibrations',p('M6 3h12M6 21h12M12 3v2l5 2-10 3 10 3-10 3 5 2v3')],
+    ['robot','Robotics',p('M4 21h9M8.5 21v-4M9.8 13.4l3.9-4.8M17 7h2.5M19.5 4.5v5M19.5 4.5H22M19.5 9.5H22')+c(8.5,15,2)+c(15,7,2)],
+    ['factory','Manufacturing',p('M3 21V10l6 4v-4l6 4V5h4v16zM7 17.5h2M12 17.5h2')],
+    ['plane','Aerodynamics',p('M12 3c1 0 1.5 1.5 1.5 3v4l7 4v2l-7-2v4l2 1.5V21l-3.5-1L8.5 21v-1.5l2-1.5v-4l-7 2v-2l7-4V6c0-1.5.5-3 1.5-3z')]
+  ]],
+  ['Business','olive',[
+    ['calc','Accounting',r(5,3,14,18,2)+p('M8 7h8M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01')],
+    ['chart','Finance',p('M3 20h18M4 16l5-5 4 3 7-8M15.5 6H20v4.5')],
+    ['curves','Economics',p('M4 4v16h16M7 7c2 6 6 9 11 10M7 17c5-1 9-4 11-10')],
+    ['megaphone','Marketing',p('M4 10v4a1 1 0 0 0 1 1h3l8 4V5L8 9H5a1 1 0 0 0-1 1zM19 9.5a4 4 0 0 1 0 5M8 15v4a1 1 0 0 0 1 1h1.5a1 1 0 0 0 1-1v-2.6')],
+    ['org','Management',r(9,3,6,5,1)+r(3,16,6,5,1)+r(15,16,6,5,1)+p('M12 8v4M6 16v-4h12v4')],
+    ['bulb','Entrepreneurship',p('M10 20.5h4M8.5 14.5a6 6 0 1 1 7 0c-.6.5-1 1.3-1 3h-5c0-1.7-.4-2.5-1-3z')]
+  ]],
+  ['Health and life sciences','magenta',[
+    ['heart','Anatomy and physiology',p('M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z')],
+    ['cross','Nursing',p('M9 3h6v6h6v6h-6v6H9v-6H3V9h6z')],
+    ['pill','Pharmacy','<rect x="2.5" y="8" width="19" height="8" rx="4" transform="rotate(-45 12 12)"/>'+p('M9.2 9.2l5.6 5.6')],
+    ['dna','Genetics',p('M7 3c0 5 10 4 10 9s-10 4-10 9M17 3c0 5-10 4-10 9s10 4 10 9M8.6 6h6.8M8.6 18h6.8')],
+    ['hex','Biochemistry',p('M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 6.6l4.7 2.7M16.7 14.7L12 17.4M7.3 14.7V9.3')],
+    ['microscope','Biology',p('M9 3h4v8H9zM11 11v2M7 15h7M6 21h13M13 6.5a7.5 7.5 0 0 1 2.5 14.5')],
+    ['psi','Psychology',p('M12 4v16M9 20h6M6 5c0 6 2 9 6 9s6-3 6-9')],
+    ['leaf','Environmental science',p('M5 19C5 10 10 5 19 5c0 9-5 14-14 14zM5 19l8-8')]
+  ]],
+  ['Arts, humanities and social sciences','cyan',[
+    ['pillars','Law and government',p('M3 9l9-5 9 5zM6 9v8M10 9v8M14 9v8M18 9v8M3 20h18M4.5 17h15')],
+    ['hourglass','History',p('M6 3h12M6 21h12M7.5 3v3c0 3 4.5 4 4.5 6s-4.5 3-4.5 6v3M16.5 3v3c0 3-4.5 4-4.5 6s4.5 3 4.5 6v3')],
+    ['bubbles','Languages',p('M3 4h11v8H8l-3 3v-3H3zM10 15.5V17h6l3 3v-3h2V9h-3.5')],
+    ['book','Literature',p('M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14')],
+    ['gradcap','Education',p('M2 9l10-5 10 5-10 5zM6 11.2V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.8M22 9v6')],
+    ['people','Sociology',c(12,8,3)+c(5,10,2)+c(19,10,2)+p('M6 20c0-3.5 2.5-6 6-6s6 2.5 6 6M2 18c0-2 1-3.6 3-4M22 18c0-2-1-3.6-3-4')],
+    ['camera','Media and film',r(3,6,13,12,2)+p('M16 10.5l5-3v9l-5-3')],
+    ['palette','Art and design',p('M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-.5-1.5-.5-2.5 1-2 2.5-2H18a3 3 0 0 0 3-3c0-5-4-8.5-9-8.5zM7.5 12h.01M9.5 8h.01M14 7.5h.01')],
+    ['house','Architecture',p('M3 21h18M5 21V10l7-6 7 6v11M10 21v-6h4v6')],
+    ['note','Music',c(6.5,18,2.5)+c(17.5,16,2.5)+p('M9 18V5l11-2v13')],
+    ['map','Geography',p('M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14')],
+    ['dumbbell','Sport science',p('M3 9.5v5M6.5 6.5v11M17.5 6.5v11M21 9.5v5M6.5 12h11')]
+  ]],
+  ['Assessment kinds','grey',[
+    ['assignment','Assignment',p('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4')],
+    ['quiz','Quiz',p('M4 6.5L5.5 8 8 5.5M4 12.5L5.5 14 8 11.5M4 18.5L5.5 20 8 17.5M11.5 7H20M11.5 13H20M11.5 19H20')],
+    ['test','Test',p('M9 4h6v3H9zM9 5.5H6.5A1.5 1.5 0 0 0 5 7v12.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V7a1.5 1.5 0 0 0-1.5-1.5H15M9 12h6M9 16h4')],
+    ['exam','Exam',c(12,13.5,7.5)+p('M12 9.5v4l2.5 2M9.5 2.5h5M12 2.5V6')],
+    ['presentation','Presentation',r(3,4,18,12,1.5)+p('M12 16v4M8 20h8M7.5 12.5l3-3 2.5 2 3.5-4')]
+  ]]];
+
+  var svgOpen='<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
+  var symbols='', html='', count=0, byId={};
+  SETS.forEach(function(s){
+    html+='<div class="iconset hu-'+s[1]+'"><h3>'+s[0]+' <span class="muted small">'+s[2].length+' icons'+(s[0]==='Assessment kinds'?' · Lab and Project reuse the test tube and the flag':'')+'</span></h3><div class="icongrid">';
+    s[2].forEach(function(ic){
+      count++; byId[ic[0]]=ic[2];
+      symbols+='<symbol id="c-'+ic[0]+'" viewBox="0 0 24 24">'+ic[2]+'</symbol>';
+      html+='<button type="button" class="ico" data-id="'+ic[0]+'" title="Copy '+ic[0]+'.svg"><svg class="ln mini" viewBox="0 0 24 24">'+ic[2]+'</svg><span class="sw"><svg class="ln" viewBox="0 0 24 24">'+ic[2]+'</svg></span><span>'+ic[1]+'</span></button>';
+    });
+    html+='</div></div>';
+  });
+  document.body.insertAdjacentHTML('afterbegin','<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'+symbols+'</defs></svg>');
+  var sets=document.getElementById('iconsets'); sets.innerHTML=html;
+  document.getElementById('iconcount').textContent=count;
+  var copied=document.getElementById('copied');
+  sets.addEventListener('click',function(ev){
+    var b=ev.target.closest('.ico'); if(!b) return;
+    var text=svgOpen+byId[b.dataset.id]+'</svg>';
+    try{navigator.clipboard.writeText(text).then(function(){copied.textContent='Copied '+b.dataset.id+'.svg';},function(){copied.textContent='Copying is blocked here. Open the page in a browser tab to copy.';});}
+    catch(err){copied.textContent='Copying is blocked here. Open the page in a browser tab to copy.';}
+  });
+
+  /* ---- window chrome for the renders ---- */
+  var ic=function(n){return '<svg class="i"><use href="#'+n+'"/></svg>'};
+  var nav=[['today','home','Today','blue',''],['courses','courses','Courses','blue','5'],['library','library','Library','purple','9'],['cv','award','CV','emerald','']];
+  var courses=[['CIVL2101','truss','teal'],['CIVL2203','soil','amber'],['CIVL2305','hydraulics','blue'],['MATH2011','sigma','purple'],['COMP1080ABC','code','green']];
+  document.querySelectorAll('.win[data-nav]').forEach(function(w){
+    var on=w.dataset.nav, sub=w.dataset.sub, main=w.firstElementChild;
+    var side=nav.map(function(n){
+      var s='<div class="nav hu-'+n[3]+(n[0]===on&&sub===undefined?' on':'')+'">'+ic(n[1])+n[2]+(n[4]?'<span class="n">'+n[4]+'</span>':'')+'</div>';
+      if(n[0]==='courses') s+='<div class="term">Year 2 · Term 1'+ic('chd')+'</div>'+courses.map(function(c,i){return '<div class="sub hu-'+c[2]+(sub==i?' on':'')+'">'+ic('c-'+c[1])+c[0]+'</div>'}).join('');
+      return s;}).join('');
+    side+='<div class="gap"></div><div class="sep"></div><div class="nav'+(on==='settings'?' on':'')+'">'+ic('sliders')+'Settings</div><div class="nav">'+ic('lock')+'Lock now</div>';
+    var body=document.createElement('div'); body.className='body';
+    body.innerHTML='<div class="side">'+side+'</div>'; body.appendChild(main);
+    w.insertAdjacentHTML('afterbegin','<div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="btn ghost">'+ic('home')+'Home</span><span class="crumb">'+w.dataset.crumb+'</span><span class="cmd">'+ic('search')+'Search or run a command<kbd>⌘K</kbd></span><span class="btn ghost">'+ic('panel')+'</span></div>');
+    w.appendChild(body);
+    w.insertAdjacentHTML('beforeend','<div class="sb"><span>'+ic('lock')+'Lock on · encrypted</span><span>'+ic('spectrum')+'Spectrum connected</span><span class="r">187 records · sample data</span></div>');
+  });
+
+  /* ---- theme switches ---- */
+  var R=document.getElementById('renders'), bs=R.querySelectorAll('.switch button');
+  function set(k,v){R.dataset[k]=v;bs.forEach(function(b){if(b.dataset.k===k)b.setAttribute('aria-pressed',b.dataset.v===v)})}
+  bs.forEach(function(b){b.addEventListener('click',function(){set(b.dataset.k,b.dataset.v)})});
+  var t=document.documentElement.dataset.theme;
+  if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme:dark)').matches)) set('mock','dark');
+})();
+</script>
+</body>
+</html>
