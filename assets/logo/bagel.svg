@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Placeholder logo, awaiting the owner's review: the lock screen's four tiles (blue, emerald,
+       amber, purple from theme.rs, text colour as stroke, pastel fill) on the paper surface, drawn
+       on the macOS icon grid (an 824 px plate inside 1024). -->
+  <rect x="102" y="102" width="820" height="820" rx="184" fill="#fffefb" stroke="#000" stroke-opacity="0.1" stroke-width="4"/>
+  <g stroke-width="24">
+    <rect x="270" y="270" width="210" height="210" rx="60" fill="#e3eefe" stroke="#406aa9"/>
+    <rect x="544" y="270" width="210" height="210" rx="60" fill="#def3e8" stroke="#35765b"/>
+    <rect x="270" y="544" width="210" height="210" rx="60" fill="#f8ebd5" stroke="#876416"/>
+    <rect x="544" y="544" width="210" height="210" rx="60" fill="#f0e9ff" stroke="#755d9d"/>
+  </g>
+</svg>
