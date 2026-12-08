@@ -5,6 +5,7 @@ pub mod courses;
 pub mod dates;
 pub mod db;
 pub mod grades;
+pub mod import;
 pub mod latex;
 pub mod next;
 pub mod search;

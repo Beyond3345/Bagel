@@ -8,14 +8,13 @@ End of each phase: cargo fmt --check, clippy -D warnings, cargo test --workspace
 Phase 1 · Core and Courses
 
 ## Done
+- 1.2+1.3 core import.rs: legacy JSON importer, paste-table parser, kind_from_title.
 - 1.1 core courses.rs (terms/courses/assessments, rules, README TC1) + next.rs (Do next).
 
 ## Current step
-1.2 legacy importer (core/import.rs).
+1.4 app: icon assets via build.rs (course icons in assets/icons/course; UI line icons = <symbol>s in plan defs ~lines 210-250, extract to assets/icons/ui), AssetSource, shell (title bar 36px, sidebar 200px, status bar 26px), DB at data dir.
 
 ## Next steps (Phase 1)
-1.2 legacy importer for uniToolkit data/*.json ({version,next_id,records}; course id=code, name, credits, target; assignment course_id, title, weight, due, score, max_score, status) into one term
-1.3 paste-table parser (course outline rows -> AssessmentInput, confirm)
 1.4 app: assets (course + UI icons via build.rs), shell (title bar, sidebar, status bar), DB at data dir
 1.5 screens: Today, Courses (term switcher), Course, Assessment; icon + hue picker
 1.6 phase check, build-log
