@@ -30,6 +30,11 @@ chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["
 getrandom = "0.3.4"
 zeroize = "1.9.2"
 security-framework = "3.7.0"
+# The updater (Phase 5): a signed latest.json, checked and downloaded over one blocking HTTPS client.
+ureq = "3.5.2"
+ed25519-dalek = "3.0.0"
+sha2 = "0.11.3"
+base64 = "0.22.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
