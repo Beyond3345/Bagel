@@ -5,15 +5,14 @@ Owner said (2026-12-09): build Phases 1-5 without stopping; skip the "Later" lis
 End of each phase: cargo fmt --check, clippy -D warnings, cargo test --workspace, launch target/debug/Bagel.app (see manual-checklist bundle one-liner), compare with renders, AND audit spacing/overflow at 860x520 and 1600x1000 (owner asked 9 Dec), add a summary to docs/build-log.md.
 
 ## Current phase
-Phase 2 · Working files and Library
+Phase 3 · CV
 
 ## Done
-- Phase 1 complete (build-log has the summary). Screens: Today, Courses, Course (+picker), Assessment.
+- Phases 1 and 2 complete (build-log has the summaries). Screens: Today, Courses, Course (+picker), Assessment.
 - Visual checks: /private/tmp/claude-501/s/017059481194/scratchpad/run.sh [BAGEL_OPEN] relaunches Bagel.app on scratch sample data (BAGEL_DATA_DIR). BAGEL_OPEN = courses | course:N | assessment:N | palette; 2nd arg = size, e.g. 860x520. wtbuild.sh builds the app against HEAD's core while an agent edits core.
 
 ## Current step
-Phase 2 code complete (Library merged f5407d6, References card d5ea83b, Course Library tab cd804f0). Phase 2 launch check PENDING: computer use held by another session since ~1 h; owner granted full computer use (9 Dec, afk). Retry app_screenshot com.beyond3345.bagel; then check assessment:4, course:1 (3 tabs), Today, library, references, palette, at 860x520 and 1600x1000; then the Phase 2 build-log entry.
-Meanwhile: Phase 3 (CV) started.
+3.1 CV core: an Opus agent works in worktree scratchpad/cvwt on branch cv-core (all of core for Phase 3). When it reports: merge refs/heads/cv-core, then build the CV screens (renders 7, 8, 9) on its API.
 
 ## Next steps
 3.1 core: CV profile, sections, records, skills, people, letters, applications, match 60/20, export LaTeX then Typst, import docx/txt/md
