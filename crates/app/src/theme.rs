@@ -47,7 +47,6 @@ impl Hue {
         ][self as usize]
     }
 
-    #[allow(dead_code)] // read when a course's hue loads (Phase 1)
     pub fn from_slot(slot: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|h| h.slot() == slot)
     }

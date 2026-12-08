@@ -1,5 +1,6 @@
 //! The system fingerprint prompt (Touch ID, Windows Hello) through `robius-authentication`.
 //! Bagel only gets yes or no back. Linux uses the password only, so it never asks.
+#![allow(dead_code)] // the lock screen uses it (Phase 4)
 
 use std::sync::mpsc;
 

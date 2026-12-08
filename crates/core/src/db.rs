@@ -10,7 +10,10 @@ use crate::{Error, Result};
 pub type Key = [u8; 32];
 
 /// Ordered migrations; index + 1 is the `user_version` each one leaves behind.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/001_schema.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/001_schema.sql"),
+    include_str!("migrations/002_steps.sql"),
+];
 
 pub fn open(path: &Path, key: Option<&Key>) -> Result<Connection> {
     let conn = Connection::open(path)?;
@@ -167,7 +170,7 @@ mod tests {
         let version: i64 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, i64::try_from(MIGRATIONS.len()).unwrap());
     }
 
     #[test]

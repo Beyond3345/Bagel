@@ -5,11 +5,37 @@ pub mod courses;
 pub mod dates;
 pub mod db;
 pub mod grades;
+pub mod icons;
 pub mod import;
 pub mod latex;
 pub mod next;
 pub mod search;
 pub mod spectrum;
+pub mod steps;
+pub mod study;
+
+use std::path::PathBuf;
+
+pub use rusqlite;
+
+/// An app's data folder: `~/Library/Application Support/<id>`, `%APPDATA%\\<id>`, or
+/// `$XDG_DATA_HOME/<id>` (falling back to `~/.local/share/<id>`).
+pub fn app_dir(id: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(id))
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| {
+            PathBuf::from(h)
+                .join("Library/Application Support")
+                .join(id)
+        })
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .map(|d| d.join(id))
+    }
+}
 
 /// Every failure `core` reports. `Display` is the plain-language text; `original` keeps the
 /// underlying message for the "Original" error toggle.

@@ -27,22 +27,9 @@ pub struct Project {
     pub archived: bool,
 }
 
-/// Spectrum's data folder: `~/Library/Application Support/<id>` or `%APPDATA%\<id>`.
+/// Spectrum's data folder.
 pub fn data_dir() -> Option<PathBuf> {
-    if cfg!(windows) {
-        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(BUNDLE_ID))
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| {
-            PathBuf::from(h)
-                .join("Library/Application Support")
-                .join(BUNDLE_ID)
-        })
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .map(|d| d.join(BUNDLE_ID))
-    }
+    crate::app_dir(BUNDLE_ID)
 }
 
 /// Reads `registry.json`. Anything but version 1 is refused, so the caller falls back to the
