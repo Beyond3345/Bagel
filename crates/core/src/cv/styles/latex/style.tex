@@ -1,0 +1,43 @@
+% Bagel's plain style: one column, the side column printed after the main one.
+% Compile with XeLaTeX or Tectonic. cv-data.tex is rewritten on every export; this file is yours.
+\usepackage[margin=18mm]{geometry}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\IfFontExistsTF{PingFang TC}{\setCJKmainfont{PingFang TC}}{%
+  \IfFontExistsTF{Microsoft JhengHei}{\setCJKmainfont{Microsoft JhengHei}}{%
+    \IfFontExistsTF{Noto Serif CJK TC}{\setCJKmainfont{Noto Serif CJK TC}}{}}}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlist[itemize]{leftmargin=1.2em, itemsep=1pt, topsep=2pt}
+\setlength{\parindent}{0pt}
+\pagestyle{empty}
+
+% The contract: the macros cv-data.tex calls.
+\newcommand{\cvsection}[1]{\par\bigskip{\large\bfseries #1}\par\smallskip}
+\newcommand{\monthyear}[2]{#1~#2}
+\newcommand{\daterange}[3]{#1~#2 -- #3}
+\newcommand{\entry}[3]{\par\medskip\textbf{#1}\hfill{\small #2}\par #3\par}
+\newcommand{\role}[2]{\item[] \textbf{#1}\hfill{\small #2}}
+\newcommand{\contact}[3]{\href{#3}{#2}\quad}
+\newcommand{\skill}[2]{#1\hfill #2/10\par}
+\newcommand{\cvlanguage}[2]{\textbf{#1}\quad #2\par}
+
+\input{cv-data}
+
+\newcommand{\letterhead}{%
+  \ifdefined\cvphoto
+    \hfill\raisebox{-\height}[0pt][0pt]{\includegraphics[height=24mm]{\cvphoto}}\par
+    \vspace{-\baselineskip}%
+  \fi
+  {\LARGE\bfseries \cvname}\quad{\Large \cvnamealt}\par
+  \cvheadline\par\smallskip
+  {\small \cvcontacts}\par\medskip
+  \cvsummary\par}
+\newcommand{\cvbody}{\letterhead\cvmain\cvside}
+\newcommand{\letterbody}{%
+  \letterhead\bigskip
+  \letterdate\par\medskip
+  \letterrecipient\par\medskip
+  \textbf{\lettersubject}\par\medskip
+  \input{letter-body}}

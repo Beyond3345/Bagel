@@ -1,0 +1,224 @@
+use super::*;
+use crate::cv::people::*;
+use crate::cv::{EntryInput, add_entry, add_section};
+use crate::{db, search};
+
+fn referee(c: &Connection, name: &str) -> i64 {
+    add_person(
+        c,
+        &PersonInput {
+            name: name.into(),
+            ..PersonInput::default()
+        },
+    )
+    .unwrap()
+}
+
+fn letter_from(c: &Connection, referee_id: i64, status: &str) -> i64 {
+    add_letter(
+        c,
+        &LetterInput {
+            referee_id,
+            status: status.into(),
+            ..LetterInput::default()
+        },
+    )
+    .unwrap()
+}
+
+fn input(title: &str, due: Option<&str>, status: &str) -> ApplicationInput {
+    ApplicationInput {
+        kind: "scholarship".into(),
+        title: title.into(),
+        due: due.map(Into::into),
+        status: status.into(),
+        ..ApplicationInput::default()
+    }
+}
+
+#[test]
+fn people_and_letters() {
+    let c = db::open_in_memory().unwrap();
+    assert!(add_person(&c, &PersonInput::default()).is_err());
+    let wong = add_person(
+        &c,
+        &PersonInput {
+            name: "Dr K. Y. Wong".into(),
+            role: Some("Lecturer, Structural Analysis".into()),
+            email: Some("kywong@example.edu".into()),
+            ..PersonInput::default()
+        },
+    )
+    .unwrap();
+    let lam = referee(&c, "Ms J. Lam");
+    assert_eq!(people(&c).unwrap()[0].id, wong);
+    update_person(
+        &c,
+        lam,
+        &PersonInput {
+            name: "Ms J. Lam".into(),
+            organisation: Some("Example Consultants".into()),
+            ..PersonInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(search::search(&c, "Consultants").unwrap()[0].row_id, lam);
+
+    let bad = |status: &str, asked_on: &str| LetterInput {
+        referee_id: wong,
+        status: status.into(),
+        asked_on: Some(asked_on.into()),
+        ..LetterInput::default()
+    };
+    assert!(add_letter(&c, &bad("sent", "2026-11-24")).is_err());
+    assert!(add_letter(&c, &bad("asked", "2026-11-31")).is_err());
+    assert!(
+        add_letter(
+            &c,
+            &LetterInput {
+                referee_id: 999,
+                ..bad("asked", "")
+            }
+        )
+        .is_err()
+    );
+    let received = add_letter(
+        &c,
+        &LetterInput {
+            received_on: Some("2026-12-02".into()),
+            ..bad("received", "2026-11-24")
+        },
+    )
+    .unwrap();
+    // A letter with no file and no dates is valid.
+    let asked = letter_from(&c, lam, "to_ask");
+    update_letter(
+        &c,
+        asked,
+        &LetterInput {
+            referee_id: lam,
+            ..bad("asked", "2026-11-28")
+        },
+    )
+    .unwrap();
+    let l = letter(&c, asked).unwrap();
+    assert_eq!(
+        (l.referee.as_str(), l.status.as_str()),
+        ("Ms J. Lam", "asked")
+    );
+    assert_eq!(letter(&c, received).unwrap().referee, "Dr K. Y. Wong");
+    assert_eq!(letters(&c).unwrap().len(), 2);
+
+    assert!(remove_person(&c, wong).is_err(), "still a referee");
+    remove_letter(&c, received).unwrap();
+    remove_person(&c, wong).unwrap();
+    assert!(person(&c, wong).is_err());
+}
+
+#[test]
+fn applications_and_deadlines_for_today() {
+    let c = db::open_in_memory().unwrap();
+    assert!(add_application(&c, &input("X", Some("2027-02-30"), "planning")).is_err());
+    let loan = ApplicationInput {
+        kind: "loan".into(),
+        ..input("X", None, "planning")
+    };
+    assert!(add_application(&c, &loan).is_err());
+    assert!(add_application(&c, &input("X", None, "waiting")).is_err());
+    assert!(add_application(&c, &input(" ", None, "planning")).is_err());
+
+    let title = "Faculty of Engineering Scholarship 2027";
+    let scholarship = add_application(&c, &input(title, Some("2027-01-15"), "drafting")).unwrap();
+    add_application(
+        &c,
+        &input("Summer internship", Some("2026-12-20"), "submitted"),
+    )
+    .unwrap();
+    let soon =
+        add_application(&c, &input("Exchange", Some("2026-12-12 17:00"), "planning")).unwrap();
+    add_application(&c, &input("Someday", None, "planning")).unwrap();
+    let a = application(&c, scholarship).unwrap();
+    assert_eq!(a.due.as_deref(), Some("2027-01-15T23:59"));
+    assert_eq!(a.due_date(), chrono::NaiveDate::from_ymd_opt(2027, 1, 15));
+    assert_eq!(a.subject_line(), format!("Application for {title}"));
+    assert_eq!(applications(&c).unwrap().last().unwrap().title, "Someday");
+
+    // Today: still being prepared, due within the window.
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let ids = |days| {
+        upcoming_deadlines(&c, today, days)
+            .unwrap()
+            .iter()
+            .map(|a| a.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(7), [soon]);
+    assert_eq!(ids(60), [soon, scholarship]);
+
+    let submitted = ApplicationInput {
+        subject: Some("Re: scholarship".into()),
+        ..input("Faculty scholarship", Some("2027-01-15"), "submitted")
+    };
+    update_application(&c, scholarship, &submitted).unwrap();
+    assert_eq!(
+        application(&c, scholarship).unwrap().subject_line(),
+        "Re: scholarship"
+    );
+    assert_eq!(ids(60), [soon], "submitted ones leave Today");
+    assert_eq!(
+        search::search(&c, "Faculty scholarship").unwrap()[0].area,
+        "application"
+    );
+    remove_application(&c, scholarship).unwrap();
+    assert!(application(&c, scholarship).is_err());
+    assert!(update_application(&c, scholarship, &submitted).is_err());
+}
+
+#[test]
+fn records_letters_and_folder_of_an_application() {
+    let c = db::open_in_memory().unwrap();
+    let app = add_application(&c, &input("Scholarship", None, "drafting")).unwrap();
+    let wong = referee(&c, "Dr K. Y. Wong");
+    let received = letter_from(&c, wong, "received");
+    let asked = letter_from(&c, wong, "asked");
+    let exp = add_section(&c, "Experience", "entries", false).unwrap();
+    let president = add_entry(
+        &c,
+        exp,
+        &EntryInput {
+            title: "President".into(),
+            ..EntryInput::default()
+        },
+    )
+    .unwrap();
+
+    include_entry(&c, app, president, true).unwrap();
+    include_entry(&c, app, president, true).unwrap();
+    include_letter(&c, app, received, true).unwrap();
+    include_letter(&c, app, asked, true).unwrap();
+    include_letter(&c, app, asked, false).unwrap();
+    assert!(include_entry(&c, app, 999, true).is_err());
+    assert_eq!(application_entries(&c, app).unwrap(), [president]);
+    assert_eq!(application_letters(&c, app).unwrap()[0].id, received);
+    assert_eq!(used_in(&c, president, false).unwrap()[0].id, app);
+    assert_eq!(used_in(&c, received, true).unwrap().len(), 1);
+    assert_eq!(used_in(&c, asked, true).unwrap().len(), 0);
+
+    let dir = std::env::temp_dir().join(format!("bagel-cv-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(application_folder(&c, app).unwrap(), None);
+    assert!(set_application_folder(&c, app, &dir.join("missing")).is_err());
+    set_application_folder(&c, app, &dir).unwrap();
+    set_application_folder(&c, app, &dir).unwrap();
+    assert_eq!(application_folder(&c, app).unwrap(), Some(dir.clone()));
+    // An application's folder stays out of the course and assessment lists.
+    assert!(crate::links::link(&c, 1).is_err());
+
+    remove_application(&c, app).unwrap();
+    assert_eq!(used_in(&c, president, false).unwrap().len(), 0);
+    let links: i64 = c
+        .query_row("SELECT count(*) FROM links", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(links, 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
