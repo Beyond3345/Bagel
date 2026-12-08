@@ -1,0 +1,38 @@
+# Phase 0 checks for the owner
+
+None of these has been run. Tick each one and note what you saw.
+
+## Build (Windows, x86_64-pc-windows-msvc)
+
+- [ ] `cargo build` in this repo succeeds. SQLCipher's vendored OpenSSL needs Perl on Windows (Strawberry Perl), plus the MSVC build tools.
+- [ ] `cargo test -p bagel-core` passes. This includes the plain → encrypted → plain test.
+- [ ] Note the time for a clean build. robius-authentication pulls in a third copy of the `windows` crate (0.56, alongside 0.58 and 0.62).
+
+## Window and title bar (Windows)
+
+- [ ] `cargo run` opens one window with the title bar: Home, "Today", the palette field and the sidebar toggle.
+- [ ] Dragging the empty part of the title bar moves the window.
+- [ ] Clicking Home, the palette field and the sidebar toggle does **not** move the window, and the status line shows the click.
+- [ ] Double-clicking the empty bar maximises the window. The window buttons work.
+
+## Traditional Chinese input
+
+- [ ] Windows, Microsoft Cangjie or Quick, or Cantonese IME: type 功課 and 期末考試 into the field. The candidates appear beside the caret.
+- [ ] Windows: start a composition, then click Home before committing it. The composition must be cancelled, not left half-typed (the known kit bug).
+- [ ] macOS: the same two checks with a real input method. Only text pasted in through accessibility was checked here, which does not exercise composition.
+
+## Spectrum link
+
+- [ ] macOS, Spectrum **running**: click "Open a project in Spectrum". The running copy brings that project forward and no second Spectrum starts. This is the `instance.sock` handover, which was not clicked here.
+- [ ] Windows, Spectrum not running and then running: the same button. It uses the `spectrum` command and then the named pipe.
+
+## Fingerprint prompt
+
+- [ ] macOS: run `target/debug/Bagel.app` (see below) and click "Test Touch ID". The system prompt appears. Accept it, then cancel it on a second try, and check the status line both times.
+- [ ] Windows: "Test Windows Hello" shows the Hello prompt, with the same two outcomes.
+
+To make the test bundle on macOS after `cargo build`, run this one-liner:
+
+```bash
+mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist target/debug/Bagel.app/Contents/ && cp target/debug/bagel target/debug/Bagel.app/Contents/MacOS/bagel && codesign -s - --force target/debug/Bagel.app && open target/debug/Bagel.app
+```
