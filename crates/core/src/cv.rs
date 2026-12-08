@@ -14,6 +14,7 @@ mod applications;
 mod entries;
 mod export;
 mod files;
+mod import;
 mod matching;
 mod people;
 
@@ -33,6 +34,7 @@ pub use export::{
 pub use files::{
     Attachment, FileOwner, attach_file, attachments, remove_attachment, write_attachment,
 };
+pub use import::{ImportReport, Imported, ImportedRecord, add_imported, parse_file, parse_text};
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,

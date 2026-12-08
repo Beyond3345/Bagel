@@ -562,6 +562,7 @@ name = "bagel-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "miniz_oxide 0.8.9",
  "rusqlite",
  "serde",
  "serde_json",
