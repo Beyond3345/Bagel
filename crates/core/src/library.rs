@@ -215,6 +215,18 @@ pub fn update_item(conn: &Connection, id: i64, i: &ItemInput) -> Result<()> {
     reindex(conn, id)
 }
 
+/// "Your notes": saves the notes alone, so an item whose linked file has gone can still be annotated.
+pub fn set_notes(conn: &Connection, id: i64, notes: &str) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE library_items SET notes = ?2 WHERE id = ?1",
+        params![id, opt(Some(notes))],
+    )?;
+    if n == 0 {
+        return Err(Error::Rule("That Library item no longer exists.".into()));
+    }
+    reindex(conn, id)
+}
+
 /// Deletes an item and its uses. Refused while its entry is still in a project's `.bib`.
 pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
     let it = item(conn, id)?;

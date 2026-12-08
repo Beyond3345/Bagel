@@ -1,0 +1,289 @@
+//! The selected item: its tags, "Used in", "Where to find it" and "Your notes".
+
+use std::path::PathBuf;
+
+use bagel_core::library::Item;
+use gpui_kit::component::input::Textarea;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use super::{LibraryPage, Mode, UsedIn, course_chip, kind_icon, kind_name};
+use crate::assets;
+use crate::screens::short_date;
+use crate::shell::{Nav, Route, db};
+use crate::theme::{BagelTheme, Hue};
+use crate::ui;
+
+fn id_of(n: i64) -> u64 {
+    u64::try_from(n).unwrap_or_default()
+}
+
+/// "70" or "72.5".
+fn num(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{v:.0}")
+    } else {
+        format!("{v}")
+    }
+}
+
+/// "CIVL2101 · due Fri 11 Dec · pending", "CIVL2101 · graded 70 / 100".
+fn use_detail(u: &UsedIn) -> String {
+    let mut parts: Vec<String> = u.at.course_code.iter().cloned().collect();
+    if let Some(a) = &u.assessment {
+        if let Some(s) = a.score {
+            parts.push(format!("graded {} / {}", num(s), num(a.max_score)));
+        } else {
+            if let Some(d) = a.due_at() {
+                parts.push(format!("due {}", short_date(d.date())));
+            }
+            parts.push(a.status.clone());
+        }
+    }
+    if let (Some(file), false) = (&u.at.bib_file, u.at.in_bib) {
+        parts.push(format!("removed from {file} · kept in Library"));
+    }
+    parts.join(" · ")
+}
+
+impl LibraryPage {
+    pub(super) fn detail(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let sub = [it.creators.clone(), it.year.map(|y| y.to_string())]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let edit = Mode::Edit(it.id);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 36., t))
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(it.title.clone()),
+                    )
+                    .child(ui::muted(sub, t).truncate()),
+            )
+            .child(
+                ui::ghost("edit", None, "Edit", t)
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_form(edit, w, cx))),
+            );
+        let mut seen = Vec::new();
+        let chips = self
+            .used_in
+            .iter()
+            .filter_map(|u| u.at.course_id)
+            .filter(|c| {
+                let new = !seen.contains(c);
+                seen.push(*c);
+                new
+            })
+            .filter_map(|c| self.courses.get(&c))
+            .map(|c| course_chip(c, t));
+        let tags = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .child(ui::tag(kind_name(&it.kind), Some(Hue::Purple), t))
+            .children(chips)
+            .children(it.keywords.iter().map(|k| ui::tag(k.clone(), None, t)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(11.))
+            .child(head)
+            .child(tags)
+            .child(ui::label("Used in", t))
+            .child(self.used_panel(t, cx))
+            .child(ui::label("Where to find it", t))
+            .child(Self::where_panel(it, t, cx))
+            .child(ui::label("Your notes", t))
+            .child(
+                ui::panel(t).p(px(4.)).child(
+                    div()
+                        .h(px(110.))
+                        .child(Textarea::new(&self.notes).appearance(false).h_full()),
+                ),
+            )
+    }
+
+    fn used_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        if self.used_in.is_empty() {
+            return ui::panel(t).child(ui::row(t, true).child(ui::muted(
+                "Not used in any work yet. Add it from an assessment's References.",
+                t,
+            )));
+        }
+        let n = self.used_in.len();
+        let (orange, _) = t.hue(Hue::Orange);
+        ui::panel(t).children(self.used_in.iter().enumerate().map(|(i, u)| {
+            let (glyph, title, to) = match (&u.assessment, u.at.course_id) {
+                (Some(a), _) => (
+                    ui::kind_icon(&a.kind).to_owned(),
+                    a.title.clone(),
+                    Some(Route::Assessment(a.id)),
+                ),
+                (None, Some(c)) => (
+                    "book".to_owned(),
+                    self.courses
+                        .get(&c)
+                        .map_or_else(|| "Course".to_owned(), |c| c.name.clone()),
+                    Some(Route::Course(c)),
+                ),
+                (None, None) => ("book".to_owned(), "Unknown work".to_owned(), None),
+            };
+            let key = id_of(i64::try_from(i).unwrap_or_default());
+            let spectrum: Option<PathBuf> = u.spectrum.clone();
+            ui::row(t, i + 1 == n)
+                .child(ui::icon(assets::course_icon(&glyph), 15., t.faint))
+                .child(
+                    div()
+                        .id(("use", key))
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .cursor_pointer()
+                        .child(ui::title_detail(title, use_detail(u), t))
+                        .when_some(to, |d, to| {
+                            d.on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(to))))
+                        }),
+                )
+                .when_some(spectrum, |r, path| {
+                    r.child(
+                        ui::button(("spectrum", key), None, "", t)
+                            .child(ui::ui_icon("spectrum", 14., orange))
+                            .child("Open in Spectrum")
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                Self::open_in_spectrum(path.clone(), cx);
+                            })),
+                    )
+                })
+                .child(ui::ui_icon("chr", 15., t.faint))
+        }))
+    }
+
+    fn where_panel(it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let mut rows: Vec<Div> = Vec::new();
+        if let Some(url) = it.url.clone() {
+            let open = url.clone();
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(ui::ui_icon("link", 15., t.faint))
+                    .child(div().flex_grow(1.).min_w_0().truncate().child(url))
+                    .child(
+                        ui::ghost("open-url", Some("ext"), "Open link", t)
+                            .on_click(move |_, _, cx| cx.open_url(&open)),
+                    ),
+            );
+        }
+        if let Some(path) = it.file.clone() {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let folder = path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            let (red, _) = t.hue(Hue::Red);
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(ui::ui_icon(
+                    "file",
+                    15.,
+                    if it.file_missing { red } else { t.faint },
+                ))
+                .child(ui::title_detail(
+                    name,
+                    if it.file_missing {
+                        format!("File not found · was in {folder}")
+                    } else {
+                        folder
+                    },
+                    t,
+                ));
+            if it.file_missing {
+                row = row.child(
+                    ui::button("relink", Some("link"), "Relink", t)
+                        .on_click(cx.listener(|this, _, w, cx| this.relink(w, cx))),
+                );
+            } else {
+                let (a, b) = (path.clone(), path);
+                row = row
+                    .child(
+                        ui::ghost("open-file", None, "Open", t)
+                            .on_click(move |_, _, cx| cx.open_with_system(&a)),
+                    )
+                    .child(
+                        ui::ghost("reveal-file", Some("folder"), "Show", t)
+                            .on_click(move |_, _, cx| cx.reveal_path(&b)),
+                    );
+            }
+            rows.push(row);
+        }
+        if rows.is_empty() {
+            rows.push(div().child(ui::muted(
+                "No link or file yet. Add one with Edit; files stay where they are.",
+                t,
+            )));
+        }
+        let n = rows.len();
+        ui::panel(t).children(
+            rows.into_iter()
+                .enumerate()
+                .map(|(i, r)| ui::row(t, i + 1 == n).child(r.flex_grow(1.).min_w_0())),
+        )
+    }
+
+    fn open_in_spectrum(path: PathBuf, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async move { bagel_core::spectrum::open_folder(&path) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |this, cx| match r {
+                Ok(()) => cx.emit(Nav::Say("Opened the project in Spectrum.".into())),
+                Err(e) => {
+                    this.problem = Some(e.into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Points a missing file at its new place.
+    fn relink(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        let Some(it) = self.selected.clone() else {
+            return;
+        };
+        Self::pick_file(window, cx, move |this, path, window, cx| {
+            let mut input = super::form::input_of(&it);
+            input.file = Some(path);
+            match bagel_core::library::update_item(&db(cx), it.id, &input) {
+                Ok(()) => this.select(it.id, window, cx),
+                Err(e) => {
+                    this.problem = Some(e.into());
+                    cx.notify();
+                }
+            }
+        });
+    }
+}

@@ -70,6 +70,18 @@ fn items_validate_and_refuse_unknown_kinds() {
     assert_eq!(it.keywords, ["Steel", "design"]);
     update_item(&c, id, &input("slides", "Week 7: joints")).unwrap();
     assert_eq!(item(&c, id).unwrap().kind, "slides");
+    set_notes(&c, id, "  zero-force members  ").unwrap();
+    assert_eq!(
+        item(&c, id).unwrap().notes.as_deref(),
+        Some("zero-force members")
+    );
+    assert_eq!(references(&c, Filter::All, "zero-force").unwrap().len(), 0);
+    assert!(
+        search::search(&c, "zero-force")
+            .unwrap()
+            .iter()
+            .any(|h| h.row_id == id)
+    );
     remove_item(&c, id).unwrap();
     assert!(item(&c, id).is_err());
 }
