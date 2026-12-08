@@ -1,0 +1,101 @@
+//! Release packaging for Bagel, run as `cargo xtask <command>`. Outputs go to `dist/`.
+//!
+//! - `package-mac`: `Bagel.app`, code signed, in a DMG, notarised when a profile is set.
+//! - `package-win`: the Inno Setup script and, on Windows, the setup program.
+//! - `package-linux`: a `.tar.gz` and, when `dpkg-deb` is present, a `.deb`.
+//! - `make-manifest`, `sign-manifest`, `update-key`: the updater's `latest.json` and its signature.
+
+mod manifest;
+mod package_linux;
+#[cfg(target_os = "macos")]
+mod package_mac;
+mod package_win;
+mod sign;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use anyhow::{Context as _, ensure};
+
+const USAGE: &str = "usage: cargo xtask package-mac | package-win | package-linux
+       | make-manifest --version <v> --out <latest.json> [--notes <file>] [--mac <dmg>] [--win <exe>] [--linux <file>]
+       | sign-manifest <latest.json> | update-key new|public";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        #[cfg(target_os = "macos")]
+        ["package-mac"] => package_mac::package(),
+        #[cfg(not(target_os = "macos"))]
+        ["package-mac"] => Err(anyhow::anyhow!("package-mac runs on macOS")),
+        ["package-win"] => package_win::package(),
+        ["package-linux"] => package_linux::package(),
+        ["make-manifest", ..] => manifest::run_cli(&args[1..]),
+        ["sign-manifest", file] => sign::sign_manifest(Path::new(file)),
+        ["update-key", "new"] => sign::new_key(),
+        ["update-key", "public"] => sign::print_public_key(),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The workspace root.
+fn root() -> PathBuf {
+    let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
+    xtask.ancestors().nth(2).unwrap_or(xtask).to_path_buf()
+}
+
+/// The version every package carries: the workspace's.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// `dist/`, created if missing.
+fn dist() -> anyhow::Result<PathBuf> {
+    let dir = root().join("dist");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Runs a command, echoing it, and fails when it does.
+fn run(cmd: &mut Command) -> anyhow::Result<()> {
+    eprintln!("$ {cmd:?}");
+    let status = cmd
+        .status()
+        .with_context(|| format!("can't start {}", cmd.get_program().display()))?;
+    ensure!(
+        status.success(),
+        "{} failed ({status})",
+        cmd.get_program().display()
+    );
+    Ok(())
+}
+
+/// Whether a program is on the PATH.
+fn found(program: &str) -> bool {
+    Command::new(program).arg("--version").output().is_ok()
+}
+
+/// `cargo build --release -p bagel` for the host; returns the binary.
+fn build_release() -> anyhow::Result<PathBuf> {
+    run(Command::new(env!("CARGO"))
+        .args(["build", "--release", "-p", "bagel"])
+        .current_dir(root()))?;
+    let exe = root()
+        .join("target/release")
+        .join(format!("bagel{}", std::env::consts::EXE_SUFFIX));
+    ensure!(exe.is_file(), "{} wasn't built", exe.display());
+    Ok(exe)
+}
