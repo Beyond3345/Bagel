@@ -42,3 +42,9 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Rename a link (pen icon), then search its new nickname in the palette (Cmd-K) and open it from there.
 - [ ] "Open in Spectrum" on a linked project opens it in Spectrum; Open on a Word/Excel file opens its app; the folder icon reveals it in Finder.
 - [ ] With a Spectrum project linked to an assessment, add a reference from the Library: the entry appears at the end of the project's .bib and nothing else in the file changes. Delete it in Spectrum, Sync now: the row turns amber.
+
+## Phase 4 (safety core)
+- [ ] Turn on "Unlock with Touch ID": macOS may ask to allow Bagel into the login keychain; the fingerprint prompt appears at the next launch and unlocks.
+- [ ] Time the unlock with the full Argon2id cost (64 MiB, 3 passes) in a release build; note it here.
+- [ ] Back up to a folder, then restore that backup on a second Mac: once with encryption off, once with it on (the password then is the one in use when the backup was made).
+- [ ] Turn encryption on, quit, copy bagel.db elsewhere and open it with sqlite3: it must not read.
