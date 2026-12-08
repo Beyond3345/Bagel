@@ -1,0 +1,656 @@
+[
+ {
+  "id": "truss",
+  "label": "Structural analysis",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "beam",
+  "label": "Statics and mechanics",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "ibeam",
+  "label": "Steel design",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "rc",
+  "label": "Concrete design",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "soil",
+  "label": "Geotechnics",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "hydraulics",
+  "label": "Hydraulics",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "survey",
+  "label": "Surveying",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "road",
+  "label": "Highways and transport",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "crane",
+  "label": "Construction management",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "bridge",
+  "label": "Bridge engineering",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "bricks",
+  "label": "Construction materials",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "compass",
+  "label": "Engineering drawing",
+  "group": "Civil engineering",
+  "hue": "teal"
+ },
+ {
+  "id": "resistor",
+  "label": "Circuit theory",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "pylon",
+  "label": "Power systems",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "motor",
+  "label": "Electrical machines",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "transformer",
+  "label": "Transformers",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "control",
+  "label": "Control systems",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "magnet",
+  "label": "Electromagnetics",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "scr",
+  "label": "Power electronics",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "turbine",
+  "label": "Renewable energy",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "bolt",
+  "label": "High voltage",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "signal",
+  "label": "Signals and systems",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "plug",
+  "label": "Electrical installation",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "battery",
+  "label": "Energy storage",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "gauge",
+  "label": "Measurement",
+  "group": "Electrical engineering",
+  "hue": "amber"
+ },
+ {
+  "id": "opamp",
+  "label": "Analogue circuits",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "bjt",
+  "label": "Semiconductor devices",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "gate",
+  "label": "Logic design",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "square",
+  "label": "Digital systems",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "chip",
+  "label": "Microprocessors",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "pcb",
+  "label": "PCB design",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "antenna",
+  "label": "Communications",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "dsp",
+  "label": "Signal processing",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "scope",
+  "label": "Instrumentation",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "led",
+  "label": "Optoelectronics",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "layers",
+  "label": "IC design",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "thermo",
+  "label": "Sensors",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "cap",
+  "label": "Passive components",
+  "group": "Electronic engineering",
+  "hue": "emerald"
+ },
+ {
+  "id": "shield",
+  "label": "Security fundamentals",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "key",
+  "label": "Cryptography",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "firewall",
+  "label": "Network security",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "network",
+  "label": "Computer networks",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "terminal",
+  "label": "Ethical hacking",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "bug",
+  "label": "Malware analysis",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "fingerprint",
+  "label": "Digital forensics",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "idcard",
+  "label": "Identity and access",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "password",
+  "label": "Authentication",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "weblock",
+  "label": "Web security",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "cloudlock",
+  "label": "Cloud security",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "eye",
+  "label": "Security monitoring",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "scales",
+  "label": "Cyber law and governance",
+  "group": "Cyber security",
+  "hue": "red"
+ },
+ {
+  "id": "integral",
+  "label": "Calculus",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "matrix",
+  "label": "Linear algebra",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "sigma",
+  "label": "Engineering mathematics",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "bell",
+  "label": "Statistics",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "atom",
+  "label": "Physics",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "flask",
+  "label": "Chemistry",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "code",
+  "label": "Programming",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "speech",
+  "label": "Academic English",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "globe",
+  "label": "General education",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "tube",
+  "label": "Laboratory",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "hardhat",
+  "label": "Professional practice",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "flag",
+  "label": "Final-year project",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "briefcase",
+  "label": "Internship",
+  "group": "First-year foundations",
+  "hue": "blue"
+ },
+ {
+  "id": "tree",
+  "label": "Data structures",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "flow",
+  "label": "Algorithms",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "db",
+  "label": "Databases",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "window",
+  "label": "Operating systems",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "neural",
+  "label": "Artificial intelligence",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "branch",
+  "label": "Software engineering",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "cube",
+  "label": "Computer graphics",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "cursor",
+  "label": "Human-computer interaction",
+  "group": "Computing",
+  "hue": "purple"
+ },
+ {
+  "id": "gear",
+  "label": "Machine design",
+  "group": "Mechanical engineering",
+  "hue": "orange"
+ },
+ {
+  "id": "flame",
+  "label": "Thermodynamics",
+  "group": "Mechanical engineering",
+  "hue": "orange"
+ },
+ {
+  "id": "spring",
+  "label": "Vibrations",
+  "group": "Mechanical engineering",
+  "hue": "orange"
+ },
+ {
+  "id": "robot",
+  "label": "Robotics",
+  "group": "Mechanical engineering",
+  "hue": "orange"
+ },
+ {
+  "id": "factory",
+  "label": "Manufacturing",
+  "group": "Mechanical engineering",
+  "hue": "orange"
+ },
+ {
+  "id": "plane",
+  "label": "Aerodynamics",
+  "group": "Mechanical engineering",
+  "hue": "orange"
+ },
+ {
+  "id": "calc",
+  "label": "Accounting",
+  "group": "Business",
+  "hue": "olive"
+ },
+ {
+  "id": "chart",
+  "label": "Finance",
+  "group": "Business",
+  "hue": "olive"
+ },
+ {
+  "id": "curves",
+  "label": "Economics",
+  "group": "Business",
+  "hue": "olive"
+ },
+ {
+  "id": "megaphone",
+  "label": "Marketing",
+  "group": "Business",
+  "hue": "olive"
+ },
+ {
+  "id": "org",
+  "label": "Management",
+  "group": "Business",
+  "hue": "olive"
+ },
+ {
+  "id": "bulb",
+  "label": "Entrepreneurship",
+  "group": "Business",
+  "hue": "olive"
+ },
+ {
+  "id": "heart",
+  "label": "Anatomy and physiology",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "cross",
+  "label": "Nursing",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "pill",
+  "label": "Pharmacy",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "dna",
+  "label": "Genetics",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "hex",
+  "label": "Biochemistry",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "microscope",
+  "label": "Biology",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "psi",
+  "label": "Psychology",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "leaf",
+  "label": "Environmental science",
+  "group": "Health and life sciences",
+  "hue": "magenta"
+ },
+ {
+  "id": "pillars",
+  "label": "Law and government",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "hourglass",
+  "label": "History",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "bubbles",
+  "label": "Languages",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "book",
+  "label": "Literature",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "gradcap",
+  "label": "Education",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "people",
+  "label": "Sociology",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "camera",
+  "label": "Media and film",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "palette",
+  "label": "Art and design",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "house",
+  "label": "Architecture",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "note",
+  "label": "Music",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "map",
+  "label": "Geography",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "dumbbell",
+  "label": "Sport science",
+  "group": "Arts, humanities and social sciences",
+  "hue": "cyan"
+ },
+ {
+  "id": "assignment",
+  "label": "Assignment",
+  "group": "Assessment kinds",
+  "hue": "grey"
+ },
+ {
+  "id": "quiz",
+  "label": "Quiz",
+  "group": "Assessment kinds",
+  "hue": "grey"
+ },
+ {
+  "id": "test",
+  "label": "Test",
+  "group": "Assessment kinds",
+  "hue": "grey"
+ },
+ {
+  "id": "exam",
+  "label": "Exam",
+  "group": "Assessment kinds",
+  "hue": "grey"
+ },
+ {
+  "id": "presentation",
+  "label": "Presentation",
+  "group": "Assessment kinds",
+  "hue": "grey"
+ }
+]
