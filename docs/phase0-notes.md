@@ -67,3 +67,14 @@
   Running instance: mac unix socket DATA_DIR/instance.sock; win pipe \\.\pipe\com.beyond3345.spectrum.<USERNAME alnum-_>; write "abs path\n", empty = front. Not running: `open -b com.beyond3345.spectrum <folder>` / `spectrum <folder>`.
 - main.rs pattern: gpui_kit::Application::with_platform(gpui_kit::platform::current_platform(false)).with_assets(..).run(|cx| { spectrum_theme::init(cx); SpectrumTheme::apply(..); gpui_kit::open_window(WindowOptions{titlebar: TitlebarOptions{appears_transparent:true, traffic_light_position: point(12,11)}, app_owns_titlebar_drag: true, ..}, cx, |w,cx| cx.new(..)) })
 - No Touch ID or SQLCipher code in Spectrum.
+
+## Do-next audit (owner asked, 2026-12-08)
+Plan line 739 only: "weight × gap to target ÷ days left". Gap is never defined. Problems:
+1. Gap is per course, so it can't order work within a course, and courses with no target (nullable) get no score.
+2. Course on or above target: gap <= 0 -> a 40% exam due tomorrow scores 0 or negative and sinks to the bottom. Missing it still costs 40 marks.
+3. Days left 0 (due today) divides by zero; overdue gives negative days and flips the sign.
+4. Whole days are too coarse: due 09:00 and 23:59 today rank the same.
+5. Submitted/graded items must be excluded; formula doesn't say.
+Recommendation: overdue first (own group); then rank pending by weight ÷ max(hours_left/24, 0.5);
+course risk only as a boost >= 1: × (1 + max(0, needed − target)/100), so being ahead never hides work.
+Print the formula in the header as before. Needs owner OK -> plan change before Phase 1 (do-next is not Phase 0).
