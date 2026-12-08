@@ -7,6 +7,10 @@ use crate::Result;
 /// The folder links are stored relative to (for example a `OneDrive` folder), so they still work on a
 /// second computer.
 pub const BASE_FOLDER: &str = "links.base_folder";
+/// When the last backup was made, local time as `2026-12-07T21:30`.
+pub const LAST_BACKUP: &str = "backup.last";
+/// The folder the last backup went to.
+pub const BACKUP_FOLDER: &str = "backup.folder";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn

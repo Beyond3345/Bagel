@@ -1,5 +1,6 @@
 //! Bagel's data and rules. No GPUI here: everything builds and tests headless.
 
+pub mod backup;
 pub mod bibtex;
 pub mod calendar;
 pub mod courses;
@@ -12,6 +13,7 @@ pub mod import;
 pub mod latex;
 pub mod library;
 pub mod links;
+pub mod lock;
 pub mod next;
 pub mod search;
 pub mod settings;
