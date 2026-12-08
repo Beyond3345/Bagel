@@ -15,6 +15,7 @@ mod screens;
 mod shell;
 mod theme;
 mod ui;
+mod update;
 
 use theme::{Appearance, BagelTheme, ColourStyle};
 

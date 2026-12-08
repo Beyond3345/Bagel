@@ -66,7 +66,10 @@ impl EventEmitter<Nav> for SettingsPage {}
 impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
-        let subs = vec![cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())];
+        let subs = vec![
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.observe(&crate::update::updates(cx), |_, _, cx| cx.notify()),
+        ];
         let mut me = Self {
             pane: 0,
             search,
@@ -208,6 +211,7 @@ impl SettingsPage {
                 ),
                 div(),
             ),
+            Self::updates(t, cx),
             opt(
                 "Data folder",
                 short_path(&dir),
@@ -215,6 +219,45 @@ impl SettingsPage {
                     .on_click(move |_, _, cx| cx.reveal_path(&dir)),
             ),
         ]
+    }
+
+    fn updates(t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        use crate::update::State;
+        use bagel_core::update::{CURRENT, RELEASES, available};
+        let u = crate::update::updates(cx);
+        let page = |label| {
+            ui::button("update", Some("ext"), label, t)
+                .on_click(|_, _, cx| cx.open_url(RELEASES))
+                .into_any_element()
+        };
+        let act = |label| {
+            let u = u.clone();
+            ui::button("update", Some("sync"), label, t)
+                .on_click(move |_, _, cx| u.update(cx, crate::update::Updates::act))
+                .into_any_element()
+        };
+        let (about, control) = match &u.read(cx).state {
+            _ if !available() => (
+                "This build can't check for updates. New versions are on the release page.".into(),
+                page("Release page"),
+            ),
+            State::Idle | State::Checking => ("Checking for a new version…".into(), div().into_any_element()),
+            State::UpToDate => (format!("Bagel {CURRENT} is the latest version."), act("Check now")),
+            State::Available(r) => (
+                format!("Bagel {} is available. You have {CURRENT}.", r.version),
+                act("Download"),
+            ),
+            State::Downloading(..) => (
+                u.read(cx).notice().unwrap_or_default().to_string(),
+                div().into_any_element(),
+            ),
+            State::Ready(_) => (
+                "Downloaded and checked. Open the installer to finish; your data stays where it is.".into(),
+                act("Open installer"),
+            ),
+            State::Failed(e) => (e.clone(), act("Check again")),
+        };
+        opt("Updates", about, control)
     }
 
     fn options(&self, pane: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {

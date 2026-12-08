@@ -73,6 +73,7 @@ pub struct Root {
 impl Root {
     pub fn new(dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(DataDir(dir.clone()));
+        crate::update::start(cx);
         let mut me = Self {
             dir,
             shell: None,
@@ -115,6 +116,12 @@ impl Root {
                     if let Some(note) = note {
                         shell.update(cx, |s, cx| s.say(note, cx));
                     }
+                    // the status bar shows the updater's notice
+                    let s = shell.clone();
+                    cx.observe(&crate::update::updates(cx), move |_, _, cx| {
+                        s.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
                     self.shell = Some(shell);
                 }
                 Err(e) => {

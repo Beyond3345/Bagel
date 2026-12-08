@@ -133,6 +133,7 @@ impl Shell {
         t: &BagelTheme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let update = crate::update::updates(cx);
         let spectrum = bagel_core::spectrum::data_dir()
             .map(|d| d.join("registry.json"))
             .is_some_and(|f| bagel_core::spectrum::read_registry(&f).is_ok());
@@ -173,11 +174,23 @@ impl Shell {
                         .child(self.status.clone()),
                 )
             })
-            .child(
-                div()
-                    .ml_auto()
-                    .child(SharedString::from(format!("{} records", self.records))),
-            )
+            .child(div().ml_auto())
+            .when_some(update.read(cx).notice(), |s, notice| {
+                s.child(
+                    div()
+                        .id("update")
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_color(t.mute)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(t.text))
+                        .child(ui::ui_icon("sync", 13., t.faint))
+                        .child(notice)
+                        .on_click(move |_, _, cx| update.update(cx, crate::update::Updates::act)),
+                )
+            })
+            .child(SharedString::from(format!("{} records", self.records)))
     }
 }
 

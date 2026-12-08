@@ -73,6 +73,12 @@ fn agent() -> ureq::Agent {
 }
 
 fn offline(e: &ureq::Error) -> Error {
+    if matches!(e, ureq::Error::StatusCode(404)) {
+        return Error::Rule(
+            "The latest release has no update file yet. New versions are on the release page."
+                .into(),
+        );
+    }
     Error::Rule(format!(
         "Bagel couldn't reach GitHub to check for updates ({e}). Check your connection and try again later."
     ))
@@ -223,5 +229,55 @@ mod tests {
         let other = STANDARD.encode(SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes());
         assert!(verify(manifest, sig.as_bytes(), &other).is_err());
         assert!(verify(manifest, b"not base64", &public).is_err());
+    }
+
+    /// Serves `body` once over plain HTTP on localhost and returns its address.
+    fn serve(body: &'static [u8]) -> String {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            s.write_all(head.as_bytes()).unwrap();
+            s.write_all(body).unwrap();
+        });
+        format!("http://{addr}/Bagel-9.0.0.dmg")
+    }
+
+    #[test]
+    fn a_download_is_kept_only_when_its_hash_matches() {
+        let body: &[u8] = b"installer bytes";
+        let sha = Sha256::digest(body).iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+        let dir = std::env::temp_dir().join(format!("bagel-update-test-{}", std::process::id()));
+        let good = Asset {
+            url: serve(b"installer bytes"),
+            sha256: sha.clone(),
+            size: 15,
+        };
+        let path = download(&good, &dir, |_| {}).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        let bad = Asset {
+            url: serve(b"installer BYTES"),
+            sha256: sha,
+            size: 15,
+        };
+        let other = dir.join("again");
+        assert!(download(&bad, &other, |_| {}).is_err());
+        assert!(
+            !other.join("Bagel-9.0.0.dmg").exists() && !other.join("Bagel-9.0.0.dmg.part").exists()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
