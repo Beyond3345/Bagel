@@ -8,17 +8,19 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use bagel_core::links::{self, FileTime, Link};
+use bagel_core::links::{self, FileTime, Link, Owner};
 use bagel_core::spectrum;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, PathPromptOptions,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, PathPromptOptions, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
-use crate::shell::db;
+use crate::shell::{Nav, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
+use sheet::{LinkSheet, SheetClosed};
 
 /// Reloads the owning screen after a relink, rename or removal.
 pub type Refresh = Rc<dyn Fn(&mut App)>;
@@ -122,7 +124,8 @@ pub fn short_path(p: &Path) -> String {
 /// The detail line: what it is and how fresh, e.g. "Spectrum project · main.tex edited 40 min ago · PDF built 38 min ago".
 fn detail(l: &Link) -> String {
     let what = match (l.kind.as_str(), &l.from_course) {
-        (_, Some(code)) => format!("Course notes, linked from {code}"),
+        ("notes", Some(code)) => format!("Course notes, linked from {code}"),
+        (_, Some(code)) => format!("Linked from {code}"),
         ("spectrum", _) => "Spectrum project".into(),
         ("notes", _) => "Course notes".into(),
         ("folder", _) => "Linked folder".into(),
@@ -306,4 +309,77 @@ pub fn add_row(text: &'static str, t: &BagelTheme) -> gpui_kit::Stateful<Div> {
                 .child(ui::ui_icon("plus", 15., t.faint))
                 .child(div().text_color(t.faint).child(text)),
         )
+}
+
+/// A screen that lists working files and hosts the link sheet (Assessment, Course).
+pub trait HasFiles: EventEmitter<Nav> + Sized + 'static {
+    /// Who new links belong to and the name the sheet matches projects against.
+    fn owner(&self) -> Option<(Owner, String)>;
+    fn sheet(&mut self) -> &mut Option<(Entity<LinkSheet>, Subscription)>;
+    /// Reload after a link changed.
+    fn reload(&mut self, cx: &mut Context<Self>);
+}
+
+/// Opens the link sheet over the screen: a new link, or the naming step for `editing`.
+pub fn open_sheet<V: HasFiles>(
+    v: &mut V,
+    editing: Option<&Link>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let Some((owner, title)) = v.owner() else {
+        return;
+    };
+    let sheet = cx.new(|cx| {
+        let s = LinkSheet::new(owner, &title, window, cx);
+        match editing {
+            Some(l) => s.editing(l, window, cx),
+            None => s,
+        }
+    });
+    let sub = cx.subscribe(&sheet, |this: &mut V, _, e: &SheetClosed, cx| {
+        *this.sheet() = None;
+        if e.0 {
+            this.reload(cx);
+        }
+        cx.notify();
+    });
+    *v.sheet() = Some((sheet, sub));
+    cx.notify();
+}
+
+/// The working-files card: one row per link, then the add row.
+pub fn card<V: HasFiles>(
+    list: &[Link],
+    add: &'static str,
+    t: &BagelTheme,
+    cx: &mut Context<V>,
+) -> Div {
+    let me = cx.entity();
+    let refresh: Refresh = {
+        let me = me.clone();
+        Rc::new(move |cx| me.update(cx, HasFiles::reload))
+    };
+    let say: Say = {
+        let me = me.clone();
+        Rc::new(move |text, cx| me.update(cx, |_, cx| cx.emit(Nav::Say(text.into()))))
+    };
+    let edit: EditLink = Rc::new(move |l, window, cx| {
+        me.update(cx, |this, cx| open_sheet(this, Some(l), window, cx));
+    });
+    let mut p = ui::panel(t);
+    for l in list {
+        p = p.child(link_row(
+            l,
+            false,
+            t,
+            refresh.clone(),
+            say.clone(),
+            edit.clone(),
+        ));
+    }
+    p.child(
+        add_row(add, t)
+            .on_click(cx.listener(|this, _, window, cx| open_sheet(this, None, window, cx))),
+    )
 }

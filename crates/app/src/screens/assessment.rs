@@ -4,8 +4,6 @@
 mod edit;
 mod mark;
 
-use std::rc::Rc;
-
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::steps::{self, Step};
@@ -17,8 +15,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 
-use super::files::sheet::{LinkSheet, SheetClosed};
-use super::files::{EditLink, Refresh, Say, add_row, link_row};
+use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{days_left, main_column, percent};
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -39,6 +36,20 @@ pub struct AssessmentPage {
 }
 
 impl EventEmitter<Nav> for AssessmentPage {}
+
+impl HasFiles for AssessmentPage {
+    fn owner(&self) -> Option<(Owner, String)> {
+        self.a
+            .as_ref()
+            .map(|a| (Owner::Assessment(a.id), a.title.clone()))
+    }
+    fn sheet(&mut self) -> &mut Option<(Entity<LinkSheet>, gpui_kit::Subscription)> {
+        &mut self.sheet
+    }
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.done(Ok(()), cx);
+    }
+}
 
 impl AssessmentPage {
     pub fn new(id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -134,58 +145,6 @@ impl AssessmentPage {
                 cx.notify();
             }
         }
-    }
-
-    /// Opens the link sheet: a new link, or the naming step for `editing`.
-    fn open_sheet(&mut self, editing: Option<&Link>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(a) = &self.a else { return };
-        let (owner, title) = (Owner::Assessment(a.id), a.title.clone());
-        let sheet = cx.new(|cx| {
-            let s = LinkSheet::new(owner, &title, window, cx);
-            match editing {
-                Some(l) => s.editing(l, window, cx),
-                None => s,
-            }
-        });
-        let sub = cx.subscribe(&sheet, |this, _, e: &SheetClosed, cx| {
-            this.sheet = None;
-            if e.0 {
-                this.done(Ok(()), cx);
-            }
-            cx.notify();
-        });
-        self.sheet = Some((sheet, sub));
-        cx.notify();
-    }
-
-    fn files_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let me = cx.entity();
-        let refresh: Refresh = {
-            let me = me.clone();
-            Rc::new(move |cx| me.update(cx, |this, cx| this.done(Ok(()), cx)))
-        };
-        let say: Say = {
-            let me = me.clone();
-            Rc::new(move |text, cx| me.update(cx, |_, cx| cx.emit(Nav::Say(text.into()))))
-        };
-        let edit: EditLink = Rc::new(move |l, window, cx| {
-            me.update(cx, |this, cx| this.open_sheet(Some(l), window, cx));
-        });
-        let mut p = ui::panel(t);
-        for l in &self.links {
-            p = p.child(link_row(
-                l,
-                false,
-                t,
-                refresh.clone(),
-                say.clone(),
-                edit.clone(),
-            ));
-        }
-        p.child(
-            add_row("+ Link a Spectrum project, folder or file", t)
-                .on_click(cx.listener(|this, _, window, cx| this.open_sheet(None, window, cx))),
-        )
     }
 
     fn steps_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
@@ -352,7 +311,12 @@ impl Render for AssessmentPage {
                 format!("Working files · {}", self.links.len()),
                 &t,
             ))
-            .child(self.files_panel(&t, cx))
+            .child(files::card(
+                &self.links,
+                "+ Link a Spectrum project, folder or file",
+                &t,
+                cx,
+            ))
             .child(ui::label(
                 format!("Steps · {done} of {} done", self.steps.len()),
                 &t,

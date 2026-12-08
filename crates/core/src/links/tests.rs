@@ -160,11 +160,14 @@ fn freshness_and_continue_working() {
     let empty = root.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     add_link(&c, Owner::Course(course), "folder", &empty, None).unwrap();
+    let sheet = root.join("loads.xlsx");
+    touch(&sheet, 600);
+    add_link(&c, Owner::Assessment(task), "file", &sheet, None).unwrap();
     let order: Vec<PathBuf> = continue_working(&c, term)
         .unwrap()
         .into_iter()
         .map(|(l, _)| l.path)
         .collect();
-    assert_eq!(order, [notes, report, empty]);
+    assert_eq!(order, [notes, sheet, report, empty]);
     std::fs::remove_dir_all(root).unwrap();
 }

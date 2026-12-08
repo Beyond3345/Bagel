@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use bagel_core::courses::{self, Assessment, Course, Term};
+use bagel_core::links::{self, Link, Owner};
 use bagel_core::next::{self, DoNext};
 use bagel_core::study;
 use chrono::{Duration, NaiveDateTime};
@@ -12,6 +13,7 @@ use gpui_kit::{
     Render, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
 };
 
+use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -24,6 +26,8 @@ pub struct Today {
     week: Vec<Assessment>,
     grades: Vec<(Course, Option<f64>)>,
     gpa: Option<(String, String)>,
+    /// Continue working: a link, where it belongs, and "main.tex edited 40 min ago".
+    working: Vec<(Link, String, String)>,
     now: NaiveDateTime,
     problem: Option<Problem>,
     original: bool,
@@ -40,6 +44,7 @@ impl Today {
             week: Vec::new(),
             grades: Vec::new(),
             gpa: None,
+            working: Vec::new(),
             now: chrono::Local::now().naive_local(),
             problem: None,
             original: false,
@@ -86,6 +91,31 @@ impl Today {
                 value,
             )
         });
+        self.working = links::continue_working(&conn, term_id)?
+            .into_iter()
+            .take(5)
+            .map(|(l, newest)| {
+                let place = match l.owner {
+                    Owner::Course(id) => list.iter().find(|c| c.id == id).map(|c| c.code.clone()),
+                    Owner::Assessment(id) => courses::assessment(&conn, id).ok().map(|a| a.title),
+                }
+                .unwrap_or_default();
+                let fresh = match (&newest, l.missing) {
+                    (_, true) => "not found".to_owned(),
+                    (Some(f), _) if l.kind == "file" => format!("edited {}", ago(f.modified)),
+                    (Some(f), _) => format!(
+                        "{} edited {}",
+                        f.path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        ago(f.modified)
+                    ),
+                    (None, _) => "empty".to_owned(),
+                };
+                (l, place, fresh)
+            })
+            .collect();
         self.courses = list.into_iter().map(|c| (c.id, c)).collect();
         Ok(())
     }
@@ -98,6 +128,62 @@ impl Today {
         }
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    fn continue_working(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut p = ui::panel(t);
+        if self.working.is_empty() {
+            return p.child(ui::row(t, true).child(ui::muted(
+                "Link a folder or file to an assessment and it shows here.",
+                t,
+            )));
+        }
+        let me = cx.entity();
+        let n = self.working.len();
+        for (i, (l, place, fresh)) in self.working.iter().enumerate() {
+            let (glyph, hue) = files::glyph(&l.kind, &l.path);
+            let (k, fill) = t.hue(hue);
+            let path = l.path.clone();
+            let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
+            let me = me.clone();
+            p = p.child(
+                div()
+                    .id(("work", i))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.subtle))
+                    .child(
+                        ui::row(t, i + 1 == n)
+                            .child(
+                                div()
+                                    .size(px(24.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(7.))
+                                    .bg(fill)
+                                    .child(ui::ui_icon(glyph, 14., k)),
+                            )
+                            .child(ui::title_detail(
+                                files::link_name(l),
+                                format!("{place} · {fresh}"),
+                                t,
+                            )),
+                    )
+                    .on_click(move |_, _, cx| {
+                        if spectrum {
+                            let me = me.clone();
+                            let say: files::Say = std::rc::Rc::new(move |text, cx| {
+                                me.update(cx, |_, cx| cx.emit(Nav::Say(text.into())));
+                            });
+                            files::open_in_spectrum(path.clone(), say, cx);
+                        } else {
+                            cx.open_with_system(&path);
+                        }
+                    }),
+            );
+        }
+        p
     }
 
     fn identity(&self, course_id: i64) -> (String, String, Hue) {
@@ -380,10 +466,7 @@ impl Render for Today {
             .flex_col()
             .gap(px(12.))
             .child(ui::label("Continue working", &t))
-            .child(ui::panel(&t).child(ui::row(&t, true).child(ui::muted(
-                "Link a folder to an assessment and it shows here.",
-                &t,
-            ))))
+            .child(self.continue_working(&t, cx))
             .child(ui::label("Grades so far · the line marks your target", &t))
             .child(self.grades(&t));
         let me = cx.entity();

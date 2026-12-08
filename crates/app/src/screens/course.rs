@@ -7,6 +7,7 @@ mod table;
 
 use bagel_core::courses::{self, Assessment, Course, CourseInput};
 use bagel_core::grades::{self, Standing};
+use bagel_core::links::{self, Link, Owner};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -15,6 +16,7 @@ use gpui_kit::{
     px,
 };
 
+use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{main_column, percent};
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -41,12 +43,30 @@ pub struct CoursePage {
     trial: Option<i64>,
     trial_input: Entity<InputState>,
     picker: Option<Entity<Picker>>,
+    /// 0 Assessments, 1 Notes and folders.
+    tab: usize,
+    links: Vec<Link>,
+    sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     problem: Option<Problem>,
     original: bool,
     subs: Vec<gpui_kit::Subscription>,
 }
 
 impl EventEmitter<Nav> for CoursePage {}
+
+impl HasFiles for CoursePage {
+    fn owner(&self) -> Option<(Owner, String)> {
+        self.course
+            .as_ref()
+            .map(|c| (Owner::Course(c.id), format!("{} {}", c.code, c.name)))
+    }
+    fn sheet(&mut self) -> &mut Option<(Entity<LinkSheet>, gpui_kit::Subscription)> {
+        &mut self.sheet
+    }
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.done(Ok(()), cx);
+    }
+}
 
 impl CoursePage {
     pub fn new(id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -82,6 +102,9 @@ impl CoursePage {
             trial: None,
             trial_input,
             picker: None,
+            tab: 0,
+            links: Vec::new(),
+            sheet: None,
             problem: None,
             original: false,
             subs,
@@ -100,6 +123,7 @@ impl CoursePage {
             self.course = Some(courses::course(&conn, id)?);
             self.list = courses::assessments(&conn, id)?;
             self.standing = Some(courses::standing(&conn, id)?);
+            self.links = links::links(&conn, Owner::Course(id))?;
             Ok(())
         })();
         if let Err(e) = r {
@@ -251,6 +275,7 @@ fn tile(label: &str, value: String, detail: &str, t: &BagelTheme) -> Div {
 }
 
 impl Render for CoursePage {
+    #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < px(1000.);
         let t = ui::theme(cx);
@@ -320,6 +345,7 @@ impl Render for CoursePage {
                 cx.notify();
             });
         };
+        let tab_me = cx.entity();
         let paste = ui::panel(&t)
             .p(px(12.))
             .gap(px(8.))
@@ -346,8 +372,37 @@ impl Render for CoursePage {
             })
             .when(self.panel == Panel::Paste, |m| m.child(paste))
             .child(self.tiles(&t, cx))
-            .child(self.table(narrow, &t, cx))
-            .child(self.add_row(&t, cx))
+            .child(ui::seg(
+                "course-tab",
+                &[
+                    "Assessments",
+                    &format!("Notes and folders · {}", self.links.len()),
+                ],
+                self.tab,
+                &t,
+                move |i, _, cx| {
+                    tab_me.update(cx, |this, cx| {
+                        this.tab = i;
+                        cx.notify();
+                    });
+                },
+            ))
+            .when(self.tab == 0, |m| {
+                m.child(self.table(narrow, &t, cx))
+                    .child(self.add_row(&t, cx))
+            })
+            .when(self.tab == 1, |m| {
+                m.child(files::card(
+                    &self.links,
+                    "+ Link notes, a folder or a file",
+                    &t,
+                    cx,
+                ))
+                .child(ui::muted(
+                    "Everything linked here also shows on each assessment of this course.",
+                    &t,
+                ))
+            })
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("course-err", p, self.original, &t, toggle))
             });
@@ -356,6 +411,10 @@ impl Render for CoursePage {
             .relative()
             .child(page)
             .when_some(self.picker.clone(), ParentElement::child)
+            .when_some(
+                self.sheet.as_ref().map(|(s, _)| s.clone()),
+                ParentElement::child,
+            )
             .into_any_element()
     }
 }

@@ -369,8 +369,8 @@ pub fn freshness(path: &Path) -> Freshness {
     }
 }
 
-/// "Continue working": the linked folders (not single files) of a term's courses and assessments, the
-/// most recently changed first; empty or missing folders last.
+/// "Continue working": everything linked to a term's courses and assessments, folders and files,
+/// the most recently changed first; empty or missing ones last.
 pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Option<FileTime>)>> {
     let links = load(
         conn,
@@ -379,7 +379,7 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
                LEFT JOIN courses c ON c.id = l.course_id
                LEFT JOIN assessments a ON a.id = l.assessment_id
                LEFT JOIN courses ac ON ac.id = a.course_id
-             WHERE l.kind <> 'file' AND (c.term_id = ?1 OR ac.term_id = ?1) ORDER BY l.id"
+             WHERE c.term_id = ?1 OR ac.term_id = ?1 ORDER BY l.id"
         ),
         term_id,
     )?;
@@ -388,6 +388,12 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
         .map(|l| {
             let newest = if l.missing {
                 None
+            } else if l.kind == "file" {
+                let modified = std::fs::metadata(&l.path).and_then(|m| m.modified()).ok();
+                modified.map(|modified| FileTime {
+                    path: l.path.clone(),
+                    modified,
+                })
             } else {
                 freshness(&l.path).newest
             };
