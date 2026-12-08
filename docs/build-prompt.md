@@ -23,7 +23,7 @@ Everything outside this repository is read-only. Never edit Spectrum, its data f
 - Bagel is separate from Spectrum's crates (owner decision, 8 December 2026, after Phase 0): no path dependency on `spectrum-theme`, `spectrum-ui` or any other Spectrum crate. Bagel builds its controls on `gpui-kit` directly and keeps its own theme in `crates/app/src/theme.rs`. Spectrum stays the reference for the coding standard, the GPUI pins and how its project list and single-instance handover work.
 - Storage: one SQLite file through `rusqlite` with `bundled-sqlcipher-vendored-openssl`, the rusqlite version Spectrum uses. Foreign keys on, default journal mode, migrations by `PRAGMA user_version`, one FTS5 trigram table with a `LIKE` fallback for queries under three characters.
 - The lock and encryption are separate and both off by default. Encryption requires the lock; the lock does not require encryption. The plan's "How the lock and encryption work" section is the design.
-- No network calls in version 1. No mail module.
+- No network calls in version 1 except the updater, which checks for and downloads a new version and comes with packaging in the release phase. No mail module.
 - Linked folders and files are opened, never edited, moved or copied. Two exceptions: attachments on CV records, letters and applications are stored inside the database, and adding a reference to an assessment appends its BibTeX entry to the linked Spectrum project's `.bib`, leaving every existing byte as it was. Bagel never edits or deletes a `.bib` entry.
 - The CV is recorded here and typeset in Spectrum. An export writes a data file beside a template and opens the folder in Spectrum. This app renders no pages.
 
