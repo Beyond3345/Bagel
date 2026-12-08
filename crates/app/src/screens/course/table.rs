@@ -1,0 +1,140 @@
+//! The assessment table, one row per assessment.
+
+use gpui_kit::component::input::Input;
+use gpui_kit::{
+    Context, Div, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use super::{CoursePage, trim};
+use crate::shell::{Nav, Route};
+use crate::theme::{BagelTheme, Hue};
+use crate::ui;
+
+impl CoursePage {
+    #[allow(clippy::too_many_lines)] // the table, column by column
+    pub(super) fn table(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let th = |s: &'static str, w: f32| div().w(px(w)).flex_none().child(s);
+        let head = div()
+            .flex()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(7.))
+            .border_b_1()
+            .border_color(t.line)
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.faint)
+            .child(div().w(px(18.)).flex_none())
+            .child(div().flex_grow(1.).child("Assessment"))
+            .child(th("Kind", 86.))
+            .child(th("Weight", 62.))
+            .child(th("Due", 104.))
+            .child(th("Status", 86.))
+            .child(
+                div()
+                    .w(px(70.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child("Score"),
+            );
+        let n = self.list.len();
+        let now = chrono::Local::now().naive_local();
+        let mut p = ui::panel(t).child(head);
+        if n == 0 {
+            p = p.child(ui::row(t, true).child(ui::muted(
+                "No assessments yet. Add one below, or paste the table from the course outline.",
+                t,
+            )));
+        }
+        for (i, a) in self.list.iter().enumerate() {
+            let id = a.id;
+            let (status, hue) = match a.status.as_str() {
+                "graded" => ("Graded", Some(Hue::Emerald)),
+                "submitted" => ("Submitted", Some(Hue::Purple)),
+                _ if a.due_at().is_some_and(|d| d < now) => ("Overdue", Some(Hue::Red)),
+                _ if a.due_at().is_some_and(|d| (d - now).num_days() < 7) => {
+                    ("Pending", Some(Hue::Blue))
+                }
+                _ => ("Upcoming", None),
+            };
+            let due = a.due_at().map_or_else(
+                || a.due.clone(),
+                |d| {
+                    if d.format("%H:%M").to_string() == "23:59" {
+                        d.format("%-d %b").to_string()
+                    } else {
+                        d.format("%-d %b %H:%M").to_string()
+                    }
+                },
+            );
+            let score: gpui_kit::AnyElement = match a.score {
+                Some(s) => div()
+                    .child(format!("{} / {}", trim(s), trim(a.max_score)))
+                    .into_any_element(),
+                None if self.trial == Some(id) => div()
+                    .w(px(70.))
+                    .child(Input::new(&self.trial_input))
+                    .into_any_element(),
+                None => div()
+                    .id(("try", u64::try_from(id).unwrap_or_default()))
+                    .text_color(t.mute)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.accent))
+                    .child("not yet")
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.trial = Some(id);
+                        this.trial_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            };
+            p = p.child(
+                div()
+                    .id(("row", u64::try_from(id).unwrap_or_default()))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.subtle))
+                    .child(
+                        ui::row(t, i + 1 == n)
+                            .child(ui::icon(
+                                crate::assets::course_icon(ui::kind_icon(&a.kind)),
+                                15.,
+                                t.faint,
+                            ))
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(a.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(86.))
+                                    .flex_none()
+                                    .text_color(t.mute)
+                                    .child(ui::kind_word(&a.kind)),
+                            )
+                            .child(div().w(px(62.)).flex_none().child(format!("{}%", a.weight)))
+                            .child(div().w(px(104.)).flex_none().text_color(t.mute).child(due))
+                            .child(div().w(px(86.)).flex_none().child(ui::tag(status, hue, t)))
+                            .child(
+                                div()
+                                    .w(px(70.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_end()
+                                    .child(score),
+                            ),
+                    )
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Assessment(id)))),
+                    ),
+            );
+        }
+        p
+    }
+}

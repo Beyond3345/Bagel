@@ -1,0 +1,140 @@
+//! The mark panel and the score logic.
+
+use bagel_core::Error;
+use bagel_core::courses::{self, Assessment, Course};
+use bagel_core::grades;
+use gpui_kit::component::input::Input;
+use gpui_kit::{
+    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use super::{AssessmentPage, percent, trim};
+use crate::shell::db;
+use crate::theme::BagelTheme;
+use crate::ui;
+
+impl AssessmentPage {
+    fn typed_score(&self, cx: &Context<Self>) -> Option<Result<f64, Error>> {
+        let text = self.score.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return None;
+        }
+        let max = self.a.as_ref().map_or(100.0, |a| a.max_score);
+        Some(
+            text.parse::<f64>()
+                .ok()
+                .filter(|v| (0.0..=max).contains(v))
+                .ok_or_else(|| {
+                    Error::Rule(format!(
+                        "Enter the score as a number from 0 to {}.",
+                        trim(max)
+                    ))
+                }),
+        )
+    }
+
+    pub(super) fn save_score(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.a.as_ref().map(|a| a.id) else {
+            return;
+        };
+        let r = match self.typed_score(cx) {
+            None => return,
+            Some(Err(e)) => Err(e),
+            Some(Ok(v)) => courses::set_score(&db(cx), id, Some(v)),
+        };
+        self.done(r, cx);
+    }
+
+    #[allow(clippy::many_single_char_names)] // a, c, t, as in the rest of the screen
+    pub(super) fn mark_panel(
+        &self,
+        a: &Assessment,
+        c: &Course,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let conn = db(cx);
+        let list = courses::assessments(&conn, c.id).unwrap_or_default();
+        let standing = |score: Option<f64>| {
+            let marks: Vec<_> = list
+                .iter()
+                .map(|x| {
+                    if x.id == a.id {
+                        grades::Mark { score, ..x.mark() }
+                    } else {
+                        x.mark()
+                    }
+                })
+                .collect();
+            grades::standing(&marks, c.target)
+        };
+        let (title, detail) = match (a.score, self.typed_score(cx)) {
+            (_, Some(Ok(v))) => {
+                let s = standing(Some(v));
+                (
+                    format!(
+                        "{} / {} would be {}",
+                        trim(v),
+                        trim(a.max_score),
+                        percent(v / a.max_score * 100.0)
+                    ),
+                    format!(
+                        "{} would stand at {} so far, {} of 100 banked.{}",
+                        c.code,
+                        s.so_far.map_or("–".into(), percent),
+                        (s.banked * 10.0).round() / 10.0,
+                        s.needed
+                            .map(|n| format!(" You would need {} on the rest.", percent(n)))
+                            .unwrap_or_default()
+                    ),
+                )
+            }
+            (Some(v), _) => (
+                format!(
+                    "Marked {} / {} ({})",
+                    trim(v),
+                    trim(a.max_score),
+                    percent(v / a.max_score * 100.0)
+                ),
+                format!("Counts {}% toward {}.", a.weight, c.code),
+            ),
+            (None, _) => {
+                let s = standing(None);
+                (
+                    "Not marked yet".into(),
+                    format!(
+                        "Counts {}% toward {}.{}",
+                        a.weight,
+                        c.code,
+                        s.needed
+                            .map(|n| format!(" You need {} across what is left.", percent(n)))
+                            .unwrap_or_default()
+                    ),
+                )
+            }
+        };
+        let mut row = ui::row(t, true)
+            .child(ui::title_detail(title, detail, t))
+            .child(div().w(px(64.)).flex_none().child(Input::new(&self.score)))
+            .child(ui::muted(format!("/ {}", trim(a.max_score)), t))
+            .child(
+                ui::button("save-score", None, "Save", t)
+                    .on_click(cx.listener(|this, _, _, cx| this.save_score(cx))),
+            );
+        if a.score.is_some() {
+            row = row.child(
+                ui::ghost("clear-score", None, "Clear", t).on_click(cx.listener(
+                    |this, _, w, cx| {
+                        this.score.update(cx, |s, cx| s.set_value("", w, cx));
+                        let r = this
+                            .a
+                            .as_ref()
+                            .map_or(Ok(()), |a| courses::set_score(&db(cx), a.id, None));
+                        this.done(r, cx);
+                    },
+                )),
+            );
+        }
+        ui::panel(t).child(row)
+    }
+}
