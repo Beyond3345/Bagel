@@ -1,9 +1,20 @@
 CREATE TABLE terms (
   id     INTEGER PRIMARY KEY,
   year   TEXT NOT NULL,                  -- 'Year 2'
-  name   TEXT NOT NULL,                  -- 'Term 1'
-  starts TEXT, ends TEXT,                -- the term that contains today is the current one
+  name   TEXT NOT NULL,                  -- 'Semester 1', 'Trimester 2', 'Summer'
+  starts TEXT, ends TEXT,                -- current: contains today, else the latest started
   UNIQUE (year, name)
+);
+CREATE TABLE study (                     -- how this university counts; one row, set on first run
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  calendar   TEXT NOT NULL CHECK (calendar IN ('semester','trimester')),
+  year_start INTEGER NOT NULL CHECK (year_start IN (2, 9)),   -- Term 1 in February or September
+  scale      TEXT NOT NULL CHECK (scale IN ('4.0','4.3','7','wam'))
+);
+CREATE TABLE grade_bands (               -- the points scale's bands, edited to the handbook; none for WAM
+  grade        TEXT PRIMARY KEY,         -- 'A+'
+  from_percent REAL NOT NULL CHECK (from_percent BETWEEN 0 AND 100),
+  points       REAL NOT NULL CHECK (points >= 0)
 );
 CREATE TABLE people (                    -- lecturers and referees
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -35,12 +46,17 @@ CREATE TABLE assessments (
 );
 CREATE TABLE library_items (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
-  creators TEXT, year INTEGER, url TEXT, file_path TEXT, notes TEXT
+  creators TEXT, year INTEGER, url TEXT, file_path TEXT, notes TEXT,
+  bibtex   TEXT,                         -- the entry as written; NULL for material that is not cited
+  keywords TEXT                          -- yours, plus the entry's own keywords field
 );
-CREATE TABLE library_uses (              -- which work uses which reference
+CREATE TABLE library_uses (              -- which work uses which reference; none = unlinked
   item_id       INTEGER NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
   course_id     INTEGER REFERENCES courses(id)     ON DELETE CASCADE,
-  assessment_id INTEGER REFERENCES assessments(id) ON DELETE CASCADE
+  assessment_id INTEGER REFERENCES assessments(id) ON DELETE CASCADE,
+  cite_key TEXT,                         -- the key in that project, which may differ between projects
+  bib_file TEXT,                         -- 'references.bib' when the use came from a Spectrum project
+  in_bib   INTEGER NOT NULL DEFAULT 1    -- 0 once the entry has gone from that file
 );
 CREATE TABLE cv_profile (                -- the letterhead of every export; one row
   id INTEGER PRIMARY KEY CHECK (id = 1),

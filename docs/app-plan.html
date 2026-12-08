@@ -400,13 +400,24 @@ table.t .nw{white-space:nowrap}
   </div>
 
   <h3>The data model</h3>
-  <p class="col">Sixteen tables; references are Library items with a BibTeX entry, not a table of their own. Run in SQLite on this machine: valid rows go in, and these are refused: a second course with the same code in one term, a link with two owners, an attachment with none, deleting a term that still has courses, deleting a referee who still has a letter.</p>
+  <p class="col">Eighteen tables; references are Library items with a BibTeX entry, not a table of their own. Run in SQLite on this machine: valid rows go in, and these are refused: a second course with the same code in one term, a link with two owners, an attachment with none, deleting a term that still has courses, deleting a referee who still has a letter.</p>
 <pre><code>CREATE TABLE terms (
   id     INTEGER PRIMARY KEY,
   year   TEXT NOT NULL,                  -- 'Year 2'
-  name   TEXT NOT NULL,                  -- 'Term 1'
-  starts TEXT, ends TEXT,                -- the term that contains today is the current one
+  name   TEXT NOT NULL,                  -- 'Semester 1', 'Trimester 2', 'Summer'
+  starts TEXT, ends TEXT,                -- current: contains today, else the latest started
   UNIQUE (year, name)
+);
+CREATE TABLE study (                     -- how this university counts; one row, set on first run
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  calendar   TEXT NOT NULL CHECK (calendar IN ('semester','trimester')),
+  year_start INTEGER NOT NULL CHECK (year_start IN (2, 9)),   -- Term 1 in February or September
+  scale      TEXT NOT NULL CHECK (scale IN ('4.0','4.3','7','wam'))
+);
+CREATE TABLE grade_bands (               -- the points scale's bands, edited to the handbook; none for WAM
+  grade        TEXT PRIMARY KEY,         -- 'A+'
+  from_percent REAL NOT NULL CHECK (from_percent BETWEEN 0 AND 100),
+  points       REAL NOT NULL CHECK (points >= 0)
 );
 CREATE TABLE people (                    -- lecturers and referees
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -830,8 +841,8 @@ CREATE TABLE links (                     -- working files: linked, never copied
       </div>
     </div></div></div>
     <ul class="decisions">
-      <li>A course belongs to one term, and a term to one year. Both names are free text ("Year 2", "Term 1", "Summer"), so any university's calendar fits.</li>
-      <li>The current term is the one whose dates contain today. Today, the sidebar and the ranked list show that term only. The switcher above the sidebar's course list changes it.</li>
+      <li>A course belongs to one term, and a term to one year. Terms come from the calendar chosen on first run: semesters (two a year) or trimesters (three), with Term 1 starting in February or in September. Bagel fills in each year's names and dates (for example Semester 1, 1 Sep to 31 Jan); you edit them to your university's, and add a Summer term or any other by hand.</li>
+      <li>The current term is the one whose dates contain today; in a break between terms it is the one that started last. Today, the sidebar and the ranked list show that term only. The switcher above the sidebar's course list changes it.</li>
       <li>The newest year is open. Older years show one row per term with its GPA; click a term to unfold its courses.</li>
       <li>A finished course takes a final grade. Term GPA and cumulative GPA use final grades where they exist and projected grades where they do not, and the label says which.</li>
       <li>A new term never touches an old one. The same course code in a later term is a separate course, which is how a retake is recorded.</li>
@@ -1237,7 +1248,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
       <li>The lock and encryption are two switches. Turning encryption on turns the lock on, and the lock cannot be turned off while encryption is on. The lock on its own is allowed. Both are off on a new install.</li>
       <li>The fingerprint row is named for the computer: Touch ID on a Mac, Windows Hello on Windows. It is hidden where there is no sensor.</li>
       <li>"Save recovery key" appears only while encryption is on. It writes the key to a file or a printout. Without it, a forgotten password means the data cannot be recovered.</li>
-      <li>"Courses and grades" holds the GPA scale, so the app is not tied to one university's grading. Terms and their dates are edited on the Courses page.</li>
+      <li>"Courses and grades" holds the calendar (semesters or trimesters, Term 1 in February or September) and the grading system: 4.0 (A = 4.0), 4.3 (A+ = 4.3), the 7-point GPA (HD = 7) or WAM, the credit-weighted average of percentage marks. A points scale starts from common bands that you edit to your university's handbook (each grade's lowest percentage and its points); WAM needs none. Changing system recalculates every GPA, with a confirmation first. Terms and their dates are edited on the Courses page.</li>
       <li>Fonts are the system UI font on each platform, with PingFang HK and Microsoft JhengHei named first for Traditional Chinese.</li>
     </ul>
   </div>
@@ -1360,7 +1371,7 @@ CREATE TABLE links (                     -- working files: linked, never copied
     <li><b>Copied or linked attachments.</b> Certificates, letters and your photo are copied into the database, so they cannot go missing and encryption covers them. Working folders and Library files stay linked. Say if you want everything linked instead.</li>
     <li><b>Who holds the cover letter.</b> The plan has you write the body in Spectrum, with Bagel supplying the letterhead, recipient, date and subject. The alternative is a text box in Bagel.</li>
     <li><b>Where the build lives.</b> The build prompt starts in a new, empty folder, so the coursework repository stays as your team left it.</li>
-    <li><b>Audience.</b> Engineering and cyber security students first is now the plan. Decide whether the first public version is for your university only (one GPA scale built in) or any (scale set in Settings).</li>
+    <li><b>Audience.</b> Engineering and cyber security students first is now the plan. Settled for grading: any university, with the 4.0, 4.3, 7-point and WAM systems and semester or trimester calendars in Settings (decided 9 December 2026).</li>
     <li><b>Open source or not.</b> Spectrum is MIT. Bagel no longer shares Spectrum's crates, so its licence is a free choice. It still settles what you ask of your teammates.</li>
     <li><b>Pay for signing?</b> Without it the app still runs, but every new user clicks past a warning. The same question is open for Spectrum.</li>
     <li><b>The name.</b> The app is now Bagel; "uniToolkit" stays the name of the coursework it came from. Check Bagel is free as an app name and a bundle identifier before the icon is designed around it.</li>

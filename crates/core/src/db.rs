@@ -155,6 +155,15 @@ mod tests {
         refused("INSERT INTO attachments (name, bytes, added) VALUES ('a', x'00', '2026-12-08')");
         refused("DELETE FROM terms WHERE id = 1");
         refused("DELETE FROM people WHERE id = 1");
+        refused("INSERT INTO study (calendar, year_start, scale) VALUES ('quarter', 9, '4.3')");
+        refused("INSERT INTO study (calendar, year_start, scale) VALUES ('semester', 1, '4.3')");
+        refused(
+            "INSERT INTO study (id, calendar, year_start, scale) VALUES (2, 'semester', 9, 'wam')",
+        );
+        c.execute_batch(
+            "INSERT INTO study (calendar, year_start, scale) VALUES ('trimester', 2, 'wam')",
+        )
+        .unwrap();
         let version: i64 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();

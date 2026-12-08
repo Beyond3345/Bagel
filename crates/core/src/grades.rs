@@ -103,6 +103,112 @@ pub fn gpa(courses: &[GpaCourse], scale: &[Band]) -> Option<Gpa> {
     })
 }
 
+/// The grading systems Bagel knows. The points scales start from common bands the user edits to
+/// match their university; WAM averages the marks themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    /// A = 4.0 (most of North America).
+    Four,
+    /// A+ = 4.3 (Hong Kong and others).
+    FourThree,
+    /// HD = 7 (Australia's 7-point GPA).
+    Seven,
+    /// Weighted average mark: the credit-weighted mean of percentage marks.
+    Wam,
+}
+
+impl Scale {
+    pub const ALL: [Self; 4] = [Self::Four, Self::FourThree, Self::Seven, Self::Wam];
+
+    /// The value stored in the database.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Four => "4.0",
+            Self::FourThree => "4.3",
+            Self::Seven => "7",
+            Self::Wam => "wam",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// Starting bands, highest first. Empty for WAM, which has none.
+    pub fn preset_bands(self) -> Vec<Band> {
+        let rows: &[(&str, f64, f64)] = match self {
+            Self::Four => &[
+                ("A", 93.0, 4.0),
+                ("A-", 90.0, 3.7),
+                ("B+", 87.0, 3.3),
+                ("B", 83.0, 3.0),
+                ("B-", 80.0, 2.7),
+                ("C+", 77.0, 2.3),
+                ("C", 73.0, 2.0),
+                ("C-", 70.0, 1.7),
+                ("D+", 67.0, 1.3),
+                ("D", 63.0, 1.0),
+                ("D-", 60.0, 0.7),
+                ("F", 0.0, 0.0),
+            ],
+            Self::FourThree => &[
+                ("A+", 90.0, 4.3),
+                ("A", 85.0, 4.0),
+                ("A-", 80.0, 3.7),
+                ("B+", 75.0, 3.3),
+                ("B", 70.0, 3.0),
+                ("B-", 65.0, 2.7),
+                ("C+", 60.0, 2.3),
+                ("C", 55.0, 2.0),
+                ("C-", 50.0, 1.7),
+                ("D+", 45.0, 1.3),
+                ("D", 40.0, 1.0),
+                ("F", 0.0, 0.0),
+            ],
+            Self::Seven => &[
+                ("HD", 85.0, 7.0),
+                ("D", 75.0, 6.0),
+                ("C", 65.0, 5.0),
+                ("P", 50.0, 4.0),
+                ("F", 0.0, 0.0),
+            ],
+            Self::Wam => &[],
+        };
+        rows.iter()
+            .map(|&(g, from, points)| Band {
+                grade: g.into(),
+                from,
+                points,
+            })
+            .collect()
+    }
+}
+
+/// Weighted average mark over courses with a final mark (`final_grade` holds the number, e.g.
+/// "78") or else a projected percentage.
+pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
+    let (mut sum, mut credits, mut projected) = (0.0, 0u32, false);
+    for c in courses {
+        let mark = match (
+            c.final_grade.and_then(|g| g.trim().parse::<f64>().ok()),
+            c.projected,
+        ) {
+            (Some(m), _) => m,
+            (None, Some(p)) => {
+                projected = true;
+                p
+            }
+            (None, None) => continue,
+        };
+        sum += mark * f64::from(c.credits);
+        credits += c.credits;
+    }
+    (credits > 0).then(|| Gpa {
+        value: sum / f64::from(credits),
+        projected,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +324,78 @@ mod tests {
         assert!((g.value - 3.5).abs() < 1e-9);
         assert!(g.projected);
         assert_eq!(gpa(&[], &scale), None);
+    }
+
+    #[test]
+    fn preset_scales() {
+        for scale in Scale::ALL {
+            assert_eq!(Scale::from_key(scale.key()), Some(scale));
+            let bands = scale.preset_bands();
+            assert!(
+                bands
+                    .windows(2)
+                    .all(|w| w[0].from > w[1].from && w[0].points >= w[1].points)
+            );
+            assert!(
+                bands.last().is_none_or(|b| b.from == 0.0),
+                "{scale:?} must cover 0%"
+            );
+        }
+        let courses = [
+            GpaCourse {
+                credits: 3,
+                final_grade: Some("A+"),
+                projected: None,
+            },
+            GpaCourse {
+                credits: 3,
+                final_grade: None,
+                projected: Some(71.0),
+            },
+        ];
+        let g = gpa(&courses, &Scale::FourThree.preset_bands()).unwrap();
+        assert!((g.value - 3.65).abs() < 1e-9);
+        let g = gpa(
+            &[GpaCourse {
+                credits: 6,
+                final_grade: None,
+                projected: Some(80.0),
+            }],
+            &Scale::Seven.preset_bands(),
+        );
+        assert!((g.unwrap().value - 6.0).abs() < 1e-9);
+        assert!(
+            (gpa(&courses[1..], &Scale::Four.preset_bands())
+                .unwrap()
+                .value
+                - 1.7)
+                .abs()
+                < 1e-9
+        );
+    }
+
+    #[test]
+    fn weighted_average_mark() {
+        let courses = [
+            GpaCourse {
+                credits: 3,
+                final_grade: Some("78"),
+                projected: None,
+            },
+            GpaCourse {
+                credits: 6,
+                final_grade: None,
+                projected: Some(70.0),
+            },
+            GpaCourse {
+                credits: 3,
+                final_grade: None,
+                projected: None,
+            },
+        ];
+        let w = wam(&courses).unwrap();
+        assert!((w.value - 72.666_666).abs() < 1e-5);
+        assert!(w.projected);
+        assert_eq!(wam(&courses[2..]), None);
     }
 }
