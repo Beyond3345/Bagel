@@ -1,7 +1,7 @@
 # Sync plan: two PCs now, phones and tablets later
 
 Status: planned (9 December 2026), not built. Researched with a Fable subagent; claims about this
-repo were checked against the code. Open decisions for the owner are at the end.
+repo were checked against the code. The owner's decisions are in section 11.
 
 ## Recommendation
 
@@ -20,8 +20,8 @@ picks**, merged field by field (the newest edit wins, ordered by a hybrid logica
 | Backend | Win / mac / Linux | iOS / Android | Sign-in | Cost | Conflicts and offline | Verdict |
 |---|---|---|---|---|---|---|
 | Any synced folder | Yes (Linux: Syncthing, rclone, Synology Drive) | iOS: the folder picker allows only iCloud Drive and On My iPhone; third-party providers are greyed out (Apple DTS). Android: SAF gives `content://` URIs, not paths | None (the vendor's client) | Free | The vendor keeps both copies on a conflict (OneDrive appends the PC name); on-demand placeholders download when read | **Phase A** |
-| WebDAV (Synology WebDAV Server, Nextcloud) | Yes | Yes, plain HTTPS | URL, user, app password | Free on your own NAS | A write-once upload can't conflict | **Phase B** |
-| OneDrive Graph API | Yes | Yes | OAuth public client (device code works for personal accounts); `Files.ReadWrite.AppFolder` limits Bagel to `Apps/Bagel` | Free; needs a free Entra app registration | Honour 429 `Retry-After` | **Phase C** |
+| WebDAV (Synology WebDAV Server, Nextcloud) | Yes | Yes, plain HTTPS | URL, user, app password | Free on your own NAS | A write-once upload can't conflict | **Phase B; after the OneDrive API for mobile** |
+| OneDrive Graph API | Yes | Yes | OAuth public client (device code works for personal accounts); `Files.ReadWrite.AppFolder` limits Bagel to `Apps/Bagel` | Free; needs a free Entra app registration | Honour 429 `Retry-After` | **Phase C; first for mobile** |
 | Synology SMB share | LAN or VPN only | Poor | NAS login | Free | Real file locks, but offline away from home | Works through Phase A |
 | Syncthing | Yes | Android yes; iOS only through third-party apps | Device pairing | Free | `.sync-conflict` copies; peer to peer | Works through Phase A |
 | iCloud CloudKit | Apple only | iOS only | Apple ID | Free | — | Rejected |
@@ -185,7 +185,7 @@ the second backend.
 - Phase A: none (`getrandom`, `chacha20poly1305`, `sha2`, `serde_json`, `chrono` are already
   used).
 - Phase B: none (`ureq` is already used by the updater).
-- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 5).
+- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 6).
 - A QR-code crate only once a mobile app exists.
 
 **When it runs:** at launch, 5 seconds after the last write, every 60 seconds on a background
@@ -224,10 +224,11 @@ copies files between them)
 - **The core needs:**
   - the data folder passed in (`app_dir` has no mobile case);
   - `sync::run` callable from a background task;
-  - the storage functions behind the Phase B trait;
+  - the storage functions behind the storage trait (it arrives with the OneDrive API);
   - no desktop paths in synced fields (covered by the link rules);
   - a check that the bundled SQLCipher with vendored OpenSSL cross-compiles for iOS and Android.
-- **Backends:** WebDAV or the OneDrive API; the iCloud Drive folder works on iOS only.
+- **Backends:** the OneDrive API first (owner's decision), WebDAV later; the iCloud Drive folder
+  works on iOS only.
 
 ## 9. Build order (each a commit)
 
@@ -244,7 +245,8 @@ copies files between them)
 11. Settings › Sync and the status bar.
 12. The conflict list and Restore.
 13. A manual run on two real PCs over OneDrive, checked at 860×520 and 1600×1000.
-14. Later: WebDAV (brings the trait), then the OneDrive API, then UniFFI.
+14. Later, with the mobile apps: the OneDrive API first (brings the storage trait), then
+    WebDAV for the Synology NAS, then UniFFI.
 
 ## 10. Risks
 
@@ -257,20 +259,26 @@ copies files between them)
 - A device whose clock is far ahead wins simultaneous edits.
 - "Delete wins" can surprise; the Restore list covers it.
 
-## 11. Open decisions for the owner
+## 11. Decisions
 
-1. When a second PC that already has data joins, must it **merge**, or is "replace, after a
-   backup" enough? Merging needs a one-off renumbering of ids.
-2. Should theme and colour style follow you across devices or stay per device?
-3. Is a generated sync code fine, or do you want a passphrase you choose (adds Argon2id and a
-   guessable secret in the folder)?
-4. For mobile, which first: Synology WebDAV or the OneDrive API? The OneDrive API needs a free
-   Entra app registration.
-5. Where should the OneDrive refresh token live on Windows: a `keyring` dependency, or sealed
-   inside the database?
-6. Is 30 days right for Restore and for keeping old log files?
-7. Should a locked Bagel keep syncing in the background, or only while unlocked? (With database
-   encryption on, it has to be unlocked.)
+Decided by the owner (9 December 2026):
+
+1. **Sync all the time.** Bagel syncs at launch and keeps syncing while open (5 seconds after
+   the last edit, every 60 seconds, and on quit), so conflicts should be rare.
+2. **Joining replaces.** A second device that already has data replaces it with the synced data,
+   after a backup. No merge of two separate histories, so no id renumbering.
+3. **A generated sync code**, not a passphrase. No Argon2id step.
+4. **Phones and tablets use an API first, not a synced folder:** the OneDrive API (Phase C)
+   comes before WebDAV for mobile. Not being built yet; noted for when the apps start.
+
+Still open (defaults used until decided):
+
+5. Theme and colour style: stay per device (default).
+6. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
+   (default; decide in Phase C).
+7. 30 days for Restore and for keeping old log files (default).
+8. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
+   database is encrypted).
 
 ## 12. Out of scope
 
