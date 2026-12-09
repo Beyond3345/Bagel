@@ -13,6 +13,7 @@ mod palette;
 mod root;
 mod screens;
 mod shell;
+mod sync;
 mod theme;
 mod ui;
 mod update;

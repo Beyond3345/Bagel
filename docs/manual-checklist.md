@@ -81,3 +81,12 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] On Windows: the same University folder synced by OneDrive opens with every folder name intact (AUX101 fine; a course called AUX gets AUX_).
 - [ ] Remove a course whose folder has files: the folder is in the Trash (macOS) / Recycle Bin (Windows) and can be put back; a file linked from outside the University folder is untouched.
 - [ ] On a OneDrive folder set to "online only", Move to Trash still works (OneDrive may ask to delete the cloud copy too).
+
+## Sync
+- [ ] Two computers, one OneDrive folder with a Chinese path: Turn on on the first, Add a device, Join on the second with the code. The second's old data is in its Backups folder.
+- [ ] Edit the same course's target on both while one is offline; after both sync, the later edit is on both and the other is under Conflicts.
+- [ ] Delete an assessment on one computer; on the other it shows under "Changed by sync" and Restore brings it back on both.
+- [ ] Quit right after an edit: the change reaches the other computer (sync on quit).
+- [ ] With "Files On-Demand" on, the `.bagelSync` folder keeps working when files are online-only.
+- [ ] A Windows computer joins the Mac's folder.
+- [ ] Remove device on a computer that is no longer used; its old batches are then deleted.

@@ -5,6 +5,7 @@ mod backup;
 mod folders;
 mod grades;
 mod safety;
+mod syncing;
 
 use bagel_core::grades::{Band, Scale};
 use bagel_core::settings;
@@ -22,10 +23,11 @@ use crate::shell::{Nav, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
 use crate::ui::{self, Problem};
 
-const PANES: [(&str, &str); 7] = [
+const PANES: [(&str, &str); 8] = [
     ("Appearance", "sun"),
     ("Courses and grades", "courses"),
     ("Files", "folder"),
+    ("Sync", "sync"),
     ("Spectrum", "spectrum"),
     ("Security", "lock"),
     ("Backup", "sync"),
@@ -58,6 +60,7 @@ pub struct SettingsPage {
     /// A grading system picked but not yet confirmed.
     scale_pending: Option<Scale>,
     safety: safety::Safety,
+    sync: syncing::SyncFields,
     problem: Option<Problem>,
     original: bool,
     subs: Vec<Subscription>,
@@ -71,13 +74,20 @@ impl SettingsPage {
         let subs = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe(&crate::update::updates(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::sync::syncer(cx), |_, _, cx| cx.notify()),
         ];
+        let sync = syncing::SyncFields::new(window, cx);
+        let pane = std::env::var("BAGEL_OPEN")
+            .ok()
+            .and_then(|v| v.strip_prefix("settings:")?.parse().ok())
+            .unwrap_or(0);
         let mut me = Self {
-            pane: 0,
+            pane,
             search,
             bands: Vec::new(),
             scale_pending: None,
             safety: safety::Safety::default(),
+            sync,
             problem: None,
             original: false,
             subs,
@@ -248,9 +258,10 @@ impl SettingsPage {
             0 => Self::appearance(t, cx),
             1 => self.grades(t, cx),
             2 => Self::folders(t, cx),
-            3 => Self::spectrum(t),
-            4 => Self::security(t, cx),
-            5 => Self::backup(t, cx),
+            3 => self.syncing(t, cx),
+            4 => Self::spectrum(t),
+            5 => Self::security(t, cx),
+            6 => Self::backup(t, cx),
             _ => Self::about(t, cx),
         }
     }
@@ -282,7 +293,12 @@ fn card(title: &str, opts: Vec<Opt>, narrow: bool, t: &BagelTheme) -> Div {
                     .when(narrow || o.stack, |r| r.flex_col().items_start())
                     .py(px(10.))
                     .child(text)
-                    .child(div().flex_none().child(o.control))
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(o.stack, gpui_kit::Styled::w_full)
+                            .child(o.control),
+                    )
             })),
         )
 }

@@ -135,7 +135,10 @@ pub fn add_device(conn: &Connection) -> Result<Zeroizing<String>> {
     run(conn)?;
     let mut covers: BTreeMap<String, u64> = peers(conn)?;
     covers.insert(m.id.clone(), seq(conn)?);
-    let fallback = state(conn, HLC)?.unwrap_or_default();
+    // rows never edited since sync was turned on carry this snapshot's own stamp
+    let stamp = hlc::next(&state(conn, HLC)?.unwrap_or_default(), now_ms(), &m.id);
+    set_state(conn, HLC, &stamp)?;
+    let fallback = stamp.clone();
     let mut ops = Vec::new();
     for (t, pk) in capture::TABLES {
         let cols: Vec<String> = capture::columns(conn, t)?
@@ -194,7 +197,6 @@ pub fn add_device(conn: &Connection) -> Result<Zeroizing<String>> {
         seq: 0,
         covers,
     };
-    let stamp = hlc::next(&fallback, now_ms(), &m.id);
     let name = format!(
         "snap/{}-{}.snap",
         stamp.split('-').take(2).collect::<Vec<_>>().join("-"),
@@ -380,6 +382,11 @@ pub fn devices(conn: &Connection) -> Result<Vec<Device>> {
         return Ok(Vec::new());
     };
     Ok(vault::devices(&m.root, &m.key))
+}
+
+/// The folder `.bagelSync` is in, on this device.
+pub fn state_folder(conn: &Connection) -> Result<Option<String>> {
+    state(conn, FOLDER)
 }
 
 pub fn this_device(conn: &Connection) -> Result<Option<String>> {

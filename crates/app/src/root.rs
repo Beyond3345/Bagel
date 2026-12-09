@@ -22,6 +22,14 @@ gpui_kit::actions!(bagel, [LockNow]);
 /// The folder of `bagel.db` and the lock file, for screens that read the lock's state.
 pub struct DataDir(pub PathBuf);
 
+/// Set while the lock screen shows: nothing syncs then (it catches up after unlocking).
+struct Locked(bool);
+impl gpui_kit::Global for Locked {}
+
+pub fn is_locked(cx: &gpui_kit::App) -> bool {
+    cx.try_global::<Locked>().is_some_and(|l| l.0)
+}
+
 impl gpui_kit::Global for DataDir {}
 
 /// A change that needs the database closed, written by Settings before Bagel quits and done at
@@ -103,6 +111,7 @@ impl Root {
     /// Opens the database (first unlock only) and shows the shell.
     fn open(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
         self.lock = None;
+        cx.set_global(Locked(false));
         self.last_input = Instant::now();
         if self.shell.is_none() {
             let note = finish_pending(&self.dir, key.as_ref());
@@ -112,6 +121,7 @@ impl Root {
                 Ok(conn) => {
                     crate::theme::BagelTheme::apply_saved(&conn, cx);
                     cx.set_global(Db(Rc::new(conn)));
+                    crate::sync::start(cx);
                     let shell = cx.new(|cx| Shell::new(window, cx));
                     if let Some(note) = note {
                         shell.update(cx, |s, cx| s.say(note, cx));
@@ -122,7 +132,23 @@ impl Root {
                         s.update(cx, |_, cx| cx.notify());
                     })
                     .detach();
-                    self.shell = Some(shell);
+                    self.shell = Some(shell.clone());
+                    // changes from another device: reload the sidebar and the open screen
+                    let seen = std::cell::Cell::new(0);
+                    cx.observe_in(
+                        &crate::sync::syncer(cx),
+                        window,
+                        move |_, syncer, window, cx| {
+                            let arrived = syncer.read(cx).arrived;
+                            shell.update(cx, |s, cx| {
+                                if arrived != seen.replace(arrived) {
+                                    s.refresh(window, cx);
+                                }
+                                cx.notify();
+                            });
+                        },
+                    )
+                    .detach();
                 }
                 Err(e) => {
                     tracing::error!(%e, "can't open the database");
@@ -141,6 +167,7 @@ impl Root {
             this.open(Some(key.clone()), window, cx);
         });
         self.lock = Some((screen, sub));
+        cx.set_global(Locked(true));
         cx.notify();
     }
 

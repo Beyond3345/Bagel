@@ -15,6 +15,16 @@ use crate::ui::{self, non_drag};
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
 impl Shell {
+    /// Another device changed data: reload, and rebuild the open screen from the new data unless
+    /// a field there is being typed in (it shows the new data when next opened).
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload(cx);
+        let typing = window.focused(cx).is_some_and(|f| f != self.focus);
+        if let Some(route) = self.route.filter(|_| !typing) {
+            self.go(route, window, cx);
+        }
+    }
+
     pub(super) fn crumb(&self, cx: &App) -> SharedString {
         let conn = db(cx);
         match self.route {
@@ -166,6 +176,20 @@ impl Shell {
                 },
                 t,
             ))
+            .when_some(crate::sync::notice(cx), |s, n| {
+                s.child(
+                    div()
+                        .id("sync")
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(t.text))
+                        .child(ui::ui_icon("sync", 13., t.faint))
+                        .child(n)
+                        .on_click(|_, _, cx| crate::sync::now(cx)),
+                )
+            })
             .when(!self.status.is_empty(), |s| {
                 s.child(
                     div()
@@ -205,7 +229,7 @@ fn item(glyph: &str, text: &'static str, t: &BagelTheme) -> gpui_kit::Div {
 
 /// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `library`, `library:2`, `references`,
 /// `cv`, `cv:profile`, `record:4`, `section:2`, `letters`, `letter:1`, `applications`, `people`,
-/// `application:1`, `export:1`, `import`, `settings`, `palette`) opens a screen at launch: for visual
+/// `application:1`, `export:1`, `import`, `settings`, `settings:3`, `palette`) opens a screen at launch: for visual
 /// checks, where the window may not repaint after a click.
 pub(super) fn start_route() -> Route {
     let v = std::env::var("BAGEL_OPEN").unwrap_or_default();

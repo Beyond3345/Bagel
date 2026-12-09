@@ -42,7 +42,7 @@ pub fn clear_conflicts(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Rows another device removed in the last 30 days: (id, table, what it was, when).
+/// Rows another device removed in the last 30 days: (id, table, its name, when).
 pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> {
     conn.execute(
         "DELETE FROM sync_removed WHERE at < ?1",
@@ -52,8 +52,21 @@ pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> 
     )?;
     let mut st = conn.prepare("SELECT id, tbl, data, at FROM sync_removed ORDER BY id DESC")?;
     Ok(st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([], |r| {
+            let data: String = r.get(2)?;
+            Ok((r.get(0)?, r.get(1)?, label(&data), r.get(3)?))
+        })?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The row's own name, for the list: its title, name, code, text or label field.
+fn label(data: &str) -> String {
+    let v: Map<String, Json> = serde_json::from_str(data).unwrap_or_default();
+    ["title", "name", "code", "text", "label"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(Json::as_str))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Restore: puts a removed row back as a new row (a new id, since every device keeps the old id

@@ -132,7 +132,7 @@ impl Shell {
     }
 
     /// Reloads terms, the chosen term's courses and the record count.
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let conn = db(cx);
         self.terms = courses::terms(&conn).unwrap_or_default();
         if self
@@ -181,6 +181,7 @@ impl Shell {
             Nav::Go(route) => this.go(*route, window, cx),
             Nav::Changed => {
                 this.reload(cx);
+                crate::sync::soon(cx);
             }
             Nav::Say(text) => {
                 this.status = text.clone();
