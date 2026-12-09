@@ -1,6 +1,6 @@
 # Files and sync plan: an organised University folder, and Bagel on two PCs now, phones later
 
-Status: planned (9 December 2026), not built. Researched with a Fable subagent; claims about this
+Status: steps 1–16 of section 9 built (9 December 2026; see `docs/build-log.md`), step 17 (phones) not started. Researched with a Fable subagent; claims about this
 repo were checked against the code. The owner's decisions are in section 11; revised the same day
 with the organised folder (section 4), deletion once every device has read a file, and paths in
 other languages (section 4b).

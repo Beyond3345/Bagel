@@ -1,6 +1,6 @@
 # Manual checks for the owner
 
-None of these has been run. Tick each one and note what you saw.
+Checks that need a person, a second computer or another operating system. Tick each one and note what you saw.
 
 ## Build (Windows, x86_64-pc-windows-msvc)
 

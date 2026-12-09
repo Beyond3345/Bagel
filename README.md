@@ -1,6 +1,56 @@
 # Bagel
 
-Bagel: a native Rust and GPUI app for university students. Not built yet.
+A desktop app for university students: courses and grades, the files and references you use for
+each assessment, and your CV, in one native window. Built in Rust with
+[GPUI](https://www.gpui.rs) through gpui-kit. Your data stays on your computer, in a SQLite
+database you can encrypt.
 
-- `docs/app-plan.html`: the plan, UI renders and roadmap. Open it in a browser.
-- `docs/build-prompt.md`: the prompt that starts the build.
+**Status:** 1.0.0 beta. Feedback is welcome in Issues.
+
+## What it does
+
+- **Courses and grades.** Terms (semesters, trimesters or your own), courses, weighted assessments,
+  what you've banked so far and what you need on the rest to reach a target (as a percentage,
+  a GPA or a grade). 4.0, 4.3, 7-point and WAM scales. Today shows what to do next, upcoming
+  exams and today's classes from an imported `.ics` timetable.
+- **Files.** Link files and folders to courses and assessments, or let Bagel keep an organised
+  University folder (`Y1T1/COMP1080/Lectures…`, in English or 中文).
+- **Library.** References and reading, with BibTeX paste and a project `.bib` that stays in step.
+  A reference removed from a `.bib` is never removed from Bagel.
+- **CV.** Records, applications and letters, exported through LaTeX or Typst styles.
+- **Safety.** A password lock with a recovery key, optional database encryption (SQLCipher),
+  Touch ID on macOS, and backups.
+- **Sync (beta).** Two or more computers through a folder your sync drive already carries
+  (OneDrive, Dropbox, Synology Drive). Everything Bagel writes there is encrypted.
+
+## Download
+
+Installers for macOS (Apple silicon), Windows (64-bit) and Linux (x86_64) are on the
+[Releases](https://github.com/Beyond3345/Bagel/releases) page. The beta isn't notarised or
+code-signed yet; the release notes say how to open it.
+
+## Build from source
+
+You need the Rust toolchain named in `rust-toolchain.toml`. On Windows also the MSVC build tools
+and Perl (Strawberry Perl), for SQLCipher's bundled OpenSSL; on Linux the usual GPUI libraries
+(see `.github/workflows/release.yml`).
+
+```bash
+cargo run -p bagel          # run
+cargo test --workspace      # tests
+cargo xtask package-mac     # or package-win / package-linux: installers in dist/
+```
+
+## The code
+
+- `crates/core`: everything that isn't drawing: the database and migrations, grades, files,
+  the Library, CV export, the lock, backups, the updater and sync. No GPUI.
+- `crates/app`: the window and screens.
+- `crates/xtask`: packaging and release signing.
+
+## Docs
+
+- [`docs/sync-plan.md`](docs/sync-plan.md): the organised folder and sync design, and the plan for phones.
+- [`docs/build-log.md`](docs/build-log.md): what each phase built and how it was checked.
+- [`docs/manual-checklist.md`](docs/manual-checklist.md): checks a person still has to run.
+- [`docs/release-notes.md`](docs/release-notes.md): notes for the current release.
