@@ -153,3 +153,25 @@ fn do_next_lists() {
         ["Quiz 4", "Final"]
     );
 }
+
+#[test]
+fn terms_are_re_dated_with_an_exam_period_inside() {
+    let c = db::open_in_memory().unwrap();
+    let d = |m, day| NaiveDate::from_ymd_opt(2027, m, day);
+    let id = add_term(&c, "Year 1", "Term 1", d(2, 22), d(6, 18)).unwrap();
+    let mut t = TermInput {
+        year: "Year 1".into(),
+        name: "Spring".into(),
+        starts: d(2, 22),
+        ends: d(6, 18),
+        exams: d(6, 1).zip(d(6, 20)),
+    };
+    assert!(
+        update_term(&c, id, &t).is_err(),
+        "exams past the term's end"
+    );
+    t.exams = d(6, 1).zip(d(6, 18));
+    update_term(&c, id, &t).unwrap();
+    let got = &terms(&c).unwrap()[0];
+    assert_eq!((got.name.as_str(), got.exams), ("Spring", t.exams));
+}

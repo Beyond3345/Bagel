@@ -1,69 +1,46 @@
-//! Academic calendars: semesters or trimesters, with Term 1 in February or September.
-//! The generated names and dates are a starting point; the user edits them on the Courses page.
+//! Academic calendars: the first-run term rows, the current term and the exam notice.
+//! Every name and date is the user's; `default_terms` only fills the rows to start from.
 
-use chrono::NaiveDate;
+use chrono::{Days, NaiveDate};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Calendar {
-    Semester,
-    Trimester,
-}
+/// Weeks of teaching in a year, shared out between the terms; each break is two weeks.
+const TEACHING_WEEKS: u64 = 42;
+const BREAK_WEEKS: u64 = 2;
 
-/// The month Term 1 starts: February (Australia and much of the south) or September (Hong Kong,
-/// the UK, North America).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum YearStart {
-    February,
-    September,
-}
-
-/// A date as (years after Term 1's year, month, day).
-type Day = (i32, u32, u32);
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct TermSeed {
-    pub name: String,
-    pub starts: NaiveDate,
-    pub ends: NaiveDate,
-}
-
-/// The terms of one academic year whose Term 1 starts in `first_year`.
-pub fn year_terms(calendar: Calendar, start: YearStart, first_year: i32) -> Vec<TermSeed> {
-    // (year offset, month, day) for each start and end
-    let spans: &[(Day, Day)] = match (calendar, start) {
-        (Calendar::Semester, YearStart::February) => {
-            &[((0, 2, 1), (0, 6, 30)), ((0, 7, 1), (0, 11, 30))]
-        }
-        (Calendar::Semester, YearStart::September) => {
-            &[((0, 9, 1), (1, 1, 31)), ((1, 2, 1), (1, 6, 30))]
-        }
-        (Calendar::Trimester, YearStart::February) => &[
-            ((0, 2, 1), (0, 5, 31)),
-            ((0, 6, 1), (0, 8, 31)),
-            ((0, 9, 1), (0, 12, 31)),
-        ],
-        (Calendar::Trimester, YearStart::September) => &[
-            ((0, 9, 1), (0, 12, 31)),
-            ((1, 1, 1), (1, 3, 31)),
-            ((1, 4, 1), (1, 6, 30)),
-        ],
-    };
-    let word = match calendar {
-        Calendar::Semester => "Semester",
-        Calendar::Trimester => "Trimester",
-    };
-    let date = |(dy, m, d): Day| NaiveDate::from_ymd_opt(first_year + dy, m, d);
-    spans
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &(s, e))| {
-            Some(TermSeed {
-                name: format!("{word} {}", i + 1),
-                starts: date(s)?,
-                ends: date(e)?,
-            })
+/// `count` terms named `{word} 1`..., back to back with two-week breaks, the first starting on
+/// `first`. A starting point for the first-run rows, which the user edits.
+pub fn default_terms(
+    word: &str,
+    count: u32,
+    first: NaiveDate,
+) -> Vec<(String, NaiveDate, NaiveDate)> {
+    let count = count.clamp(1, 6);
+    let weeks = TEACHING_WEEKS / u64::from(count);
+    let mut start = first;
+    (1..=count)
+        .map(|i| {
+            let end = start + Days::new(weeks * 7 - 1);
+            let term = (format!("{word} {i}"), start, end);
+            start = end + Days::new(BREAK_WEEKS * 7 + 1);
+            term
         })
         .collect()
+}
+
+/// The line Today shows about a term's exam period: from four weeks before it to its last day.
+pub fn exam_note(exams: Option<(NaiveDate, NaiveDate)>, today: NaiveDate) -> Option<String> {
+    let (from, to) = exams?;
+    if today > to {
+        return None;
+    }
+    if today >= from {
+        return Some(format!("Exam period until {}", to.format("%a %-d %b")));
+    }
+    match (from - today).num_days() {
+        1 => Some("Exams start tomorrow".into()),
+        n @ 2..=28 => Some(format!("Exams start in {n} days")),
+        _ => None,
+    }
 }
 
 /// The current term: the one whose dates contain `today`; in a break, the latest one that has
@@ -94,38 +71,38 @@ mod tests {
     }
 
     #[test]
-    fn four_calendars() {
-        let s = year_terms(Calendar::Semester, YearStart::September, 2026);
-        assert_eq!(s.len(), 2);
-        assert_eq!(
-            (s[0].name.as_str(), s[0].starts, s[1].ends),
-            ("Semester 1", d(2026, 9, 1), d(2027, 6, 30))
-        );
-        let s = year_terms(Calendar::Semester, YearStart::February, 2027);
-        assert_eq!((s[0].starts, s[1].ends), (d(2027, 2, 1), d(2027, 11, 30)));
-        let t = year_terms(Calendar::Trimester, YearStart::February, 2027);
-        assert_eq!(
-            t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["Trimester 1", "Trimester 2", "Trimester 3"]
-        );
-        assert_eq!(t[2].ends, d(2027, 12, 31));
-        let t = year_terms(Calendar::Trimester, YearStart::September, 2026);
-        assert_eq!(
-            (t[0].starts, t[1].starts, t[2].ends),
-            (d(2026, 9, 1), d(2027, 1, 1), d(2027, 6, 30))
-        );
-        for (cal, start) in [
-            (Calendar::Semester, YearStart::February),
-            (Calendar::Semester, YearStart::September),
-            (Calendar::Trimester, YearStart::February),
-            (Calendar::Trimester, YearStart::September),
-        ] {
-            let terms = year_terms(cal, start, 2027);
-            assert!(
-                terms.windows(2).all(|w| w[0].ends < w[1].starts),
-                "{cal:?} {start:?} overlap"
-            );
+    fn default_terms_never_overlap() {
+        for n in 1..=6 {
+            let t = default_terms("Term", n, d(2027, 2, 22));
+            assert_eq!(t.len(), n as usize);
+            assert_eq!(t[0].1, d(2027, 2, 22));
+            assert!(t.windows(2).all(|w| w[0].2 < w[1].1), "{n} terms overlap");
+            assert!(t.iter().all(|x| x.1 < x.2));
         }
+        assert_eq!(
+            default_terms("Semester", 2, d(2026, 9, 1))[1].0,
+            "Semester 2"
+        );
+    }
+
+    #[test]
+    fn exam_note_before_during_after() {
+        let exams = Some((d(2026, 12, 7), d(2026, 12, 18)));
+        assert_eq!(exam_note(exams, d(2026, 11, 1)), None);
+        assert_eq!(
+            exam_note(exams, d(2026, 11, 27)).unwrap(),
+            "Exams start in 10 days"
+        );
+        assert_eq!(
+            exam_note(exams, d(2026, 12, 6)).unwrap(),
+            "Exams start tomorrow"
+        );
+        assert_eq!(
+            exam_note(exams, d(2026, 12, 9)).unwrap(),
+            "Exam period until Fri 18 Dec"
+        );
+        assert_eq!(exam_note(exams, d(2026, 12, 19)), None);
+        assert_eq!(exam_note(None, d(2026, 12, 9)), None);
     }
 
     #[test]

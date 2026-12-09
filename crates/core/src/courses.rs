@@ -7,6 +7,9 @@ use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
 use crate::{Error, Result, dates, library, search};
 
+mod terms;
+pub use terms::*;
+
 pub const KINDS: [&str; 7] = [
     "assignment",
     "quiz",
@@ -16,15 +19,6 @@ pub const KINDS: [&str; 7] = [
     "project",
     "presentation",
 ];
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Term {
-    pub id: i64,
-    pub year: String,
-    pub name: String,
-    pub starts: Option<NaiveDate>,
-    pub ends: Option<NaiveDate>,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Course {
@@ -92,16 +86,6 @@ fn date(s: Option<String>) -> Option<NaiveDate> {
     s.and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok())
 }
 
-fn term_row(r: &Row) -> rusqlite::Result<Term> {
-    Ok(Term {
-        id: r.get(0)?,
-        year: r.get(1)?,
-        name: r.get(2)?,
-        starts: date(r.get(3)?),
-        ends: date(r.get(4)?),
-    })
-}
-
 fn course_row(r: &Row) -> rusqlite::Result<Course> {
     Ok(Course {
         id: r.get(0)?,
@@ -132,61 +116,6 @@ fn assessment_row(r: &Row) -> rusqlite::Result<Assessment> {
 
 const COURSE_COLS: &str = "id, term_id, code, name, credits, target, grade, icon, hue";
 const ASSESSMENT_COLS: &str = "id, course_id, kind, title, weight, due, score, max_score, status";
-
-// ---- terms
-
-pub fn add_term(
-    conn: &Connection,
-    year: &str,
-    name: &str,
-    starts: Option<NaiveDate>,
-    ends: Option<NaiveDate>,
-) -> Result<i64> {
-    let (year, name) = (year.trim(), name.trim());
-    if year.is_empty() || name.is_empty() {
-        return Err(Error::Rule(
-            "A term needs a year and a name, for example Year 2 and Semester 1.".into(),
-        ));
-    }
-    if let (Some(s), Some(e)) = (starts, ends)
-        && e < s
-    {
-        return Err(Error::Rule(
-            "The term ends before it starts. Check the two dates.".into(),
-        ));
-    }
-    let fmt = |d: Option<NaiveDate>| d.map(|d| d.format("%Y-%m-%d").to_string());
-    conn.execute(
-        "INSERT INTO terms (year, name, starts, ends) VALUES (?1, ?2, ?3, ?4)",
-        params![year, name, fmt(starts), fmt(ends)],
-    )
-    .map_err(|e| unique(e, &format!("{year} already has a term called {name}.")))?;
-    Ok(conn.last_insert_rowid())
-}
-
-pub fn terms(conn: &Connection) -> Result<Vec<Term>> {
-    let mut st = conn.prepare(
-        "SELECT id, year, name, starts, ends FROM terms ORDER BY starts IS NULL, starts, id",
-    )?;
-    Ok(st
-        .query_map([], term_row)?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
-    let n: i64 = conn.query_row(
-        "SELECT count(*) FROM courses WHERE term_id = ?1",
-        [id],
-        |r| r.get(0),
-    )?;
-    if n > 0 {
-        return Err(Error::Rule(format!(
-            "This term still has {n} course(s). Move or remove them first."
-        )));
-    }
-    conn.execute("DELETE FROM terms WHERE id = ?1", [id])?;
-    Ok(())
-}
 
 /// Maps a UNIQUE failure to the plain message; other errors pass through.
 pub(crate) fn unique(e: rusqlite::Error, message: &str) -> Error {

@@ -1,0 +1,140 @@
+//! Terms: a year's semesters, trimesters or the user's own, each with dates and an exam period.
+
+use chrono::NaiveDate;
+use rusqlite::{Connection, Row, params};
+
+use super::{date, unique};
+use crate::{Error, Result};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Term {
+    pub id: i64,
+    pub year: String,
+    pub name: String,
+    pub starts: Option<NaiveDate>,
+    pub ends: Option<NaiveDate>,
+    /// The exam period, inside the term.
+    pub exams: Option<(NaiveDate, NaiveDate)>,
+}
+
+/// What the term form and the first run send.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TermInput {
+    pub year: String,
+    pub name: String,
+    pub starts: Option<NaiveDate>,
+    pub ends: Option<NaiveDate>,
+    pub exams: Option<(NaiveDate, NaiveDate)>,
+}
+
+pub(super) fn term_row(r: &Row) -> rusqlite::Result<Term> {
+    Ok(Term {
+        id: r.get(0)?,
+        year: r.get(1)?,
+        name: r.get(2)?,
+        starts: date(r.get(3)?),
+        ends: date(r.get(4)?),
+        exams: date(r.get(5)?).zip(date(r.get(6)?)),
+    })
+}
+
+/// A new term without an exam period (`update_term` adds one).
+pub fn add_term(
+    conn: &Connection,
+    year: &str,
+    name: &str,
+    starts: Option<NaiveDate>,
+    ends: Option<NaiveDate>,
+) -> Result<i64> {
+    let t = TermInput {
+        year: year.into(),
+        name: name.into(),
+        starts,
+        ends,
+        exams: None,
+    };
+    let (year, name) = check(&t)?;
+    conn.execute(
+        "INSERT INTO terms (year, name, starts, ends) VALUES (?1, ?2, ?3, ?4)",
+        params![year, name, fmt(starts), fmt(ends)],
+    )
+    .map_err(|e| unique(e, &format!("{year} already has a term called {name}.")))?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn terms(conn: &Connection) -> Result<Vec<Term>> {
+    let mut st = conn.prepare(
+        "SELECT id, year, name, starts, ends, exam_starts, exam_ends FROM terms ORDER BY starts IS NULL, starts, id",
+    )?;
+    Ok(st
+        .query_map([], term_row)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
+    let n: i64 = conn.query_row(
+        "SELECT count(*) FROM courses WHERE term_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    if n > 0 {
+        return Err(Error::Rule(format!(
+            "This term still has {n} course(s). Move or remove them first."
+        )));
+    }
+    conn.execute("DELETE FROM terms WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// A term renamed or re-dated, with its exam period (which must fall inside the term).
+pub fn update_term(conn: &Connection, id: i64, t: &TermInput) -> Result<()> {
+    let (year, name) = check(t)?;
+    conn.execute(
+        "UPDATE terms SET year = ?2, name = ?3, starts = ?4, ends = ?5, exam_starts = ?6, exam_ends = ?7 WHERE id = ?1",
+        params![
+            id,
+            year,
+            name,
+            fmt(t.starts),
+            fmt(t.ends),
+            fmt(t.exams.map(|e| e.0)),
+            fmt(t.exams.map(|e| e.1))
+        ],
+    )
+    .map_err(|e| unique(e, &format!("{year} already has a term called {name}.")))?;
+    Ok(())
+}
+
+fn fmt(d: Option<NaiveDate>) -> Option<String> {
+    d.map(|d| d.format("%Y-%m-%d").to_string())
+}
+
+/// The rules every term write goes through; returns the trimmed year and name.
+fn check(t: &TermInput) -> Result<(&str, &str)> {
+    let (year, name) = (t.year.trim(), t.name.trim());
+    if year.is_empty() || name.is_empty() {
+        return Err(Error::Rule(
+            "A term needs a year and a name, for example Year 2 and Semester 1.".into(),
+        ));
+    }
+    if let (Some(s), Some(e)) = (t.starts, t.ends)
+        && e < s
+    {
+        return Err(Error::Rule(format!(
+            "{name} ends before it starts. Check the two dates."
+        )));
+    }
+    if let Some((from, to)) = t.exams {
+        if to < from {
+            return Err(Error::Rule(format!(
+                "{name}'s exam period ends before it starts."
+            )));
+        }
+        if t.starts.is_some_and(|s| from < s) || t.ends.is_some_and(|e| to > e) {
+            return Err(Error::Rule(format!(
+                "{name}'s exam period must fall inside the term."
+            )));
+        }
+    }
+    Ok((year, name))
+}

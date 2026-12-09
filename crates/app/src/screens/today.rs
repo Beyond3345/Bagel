@@ -33,6 +33,7 @@ pub struct Today {
     gpa: Option<(String, String)>,
     /// Continue working: a link, where it belongs, and "main.tex edited 40 min ago".
     working: Vec<(Link, String, String)>,
+    classes: Vec<bagel_core::timetable::Class>,
     now: NaiveDateTime,
     problem: Option<Problem>,
     original: bool,
@@ -51,6 +52,7 @@ impl Today {
             deadlines: Vec::new(),
             gpa: None,
             working: Vec::new(),
+            classes: Vec::new(),
             now: chrono::Local::now().naive_local(),
             problem: None,
             original: false,
@@ -122,6 +124,7 @@ impl Today {
                 (l, place, fresh)
             })
             .collect();
+        self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
         self.deadlines = bagel_core::cv::upcoming_deadlines(&conn, self.now.date(), 30)?;
         self.courses = list.into_iter().map(|c| (c.id, c)).collect();
         Ok(())
@@ -362,11 +365,22 @@ impl Render for Today {
                 None => format!("{} · {}", term.year, term.name),
             }
         });
-        let head = heading(self.now.format("%A %-d %B").to_string(), detail, &t).child(
-            ui::button("add", Some("plus"), "Add assessment", &t)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses)))),
-        );
+        let exams = self
+            .term
+            .as_ref()
+            .and_then(|term| bagel_core::calendar::exam_note(term.exams, self.now.date()));
+        let head = heading(self.now.format("%A %-d %B").to_string(), detail, &t)
+            .when_some(exams, |h, n| h.child(ui::tag(n, Some(Hue::Amber), &t)))
+            .child(
+                ui::button("add", Some("plus"), "Add assessment", &t)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses)))),
+            );
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.));
+        if !self.classes.is_empty() {
+            left = left
+                .child(ui::label("Classes today", &t))
+                .child(self.classes(&t));
+        }
         if !self.list.overdue.is_empty() {
             left = left
                 .child(ui::label(

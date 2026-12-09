@@ -17,6 +17,37 @@ use gpui_kit::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, d
 
 use crate::theme::BagelTheme;
 
+/// A typed `YYYY-MM-DD`, or `None` when left empty.
+pub fn parse_date(s: &str) -> bagel_core::Result<Option<NaiveDate>> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    bagel_core::dates::parse_due(s).map(|d| NaiveDate::parse_from_str(&d[..10], "%Y-%m-%d").ok())
+}
+
+/// A term as typed in `[name, starts, ends, exams from, exams to]`: both exam dates or neither.
+pub fn term_input(year: &str, v: &[String]) -> bagel_core::Result<bagel_core::courses::TermInput> {
+    let field = |i: usize| v.get(i).map_or("", String::as_str);
+    let name = field(0).trim();
+    let exams = match (parse_date(field(3))?, parse_date(field(4))?) {
+        (Some(a), Some(b)) => Some((a, b)),
+        (None, None) => None,
+        _ => {
+            return Err(bagel_core::Error::Rule(format!(
+                "Give both exam dates for {name}, or leave both empty."
+            )));
+        }
+    };
+    Ok(bagel_core::courses::TermInput {
+        year: year.into(),
+        name: name.into(),
+        starts: parse_date(field(1))?,
+        ends: parse_date(field(2))?,
+        exams,
+    })
+}
+
 /// "Wed 9 Dec"
 pub fn short_date(d: NaiveDate) -> String {
     d.format("%a %-d %b").to_string()
@@ -49,6 +80,8 @@ pub fn heading(
         )
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .text_size(px(11.5))
                 .text_color(t.mute)
                 .child(detail.into()),

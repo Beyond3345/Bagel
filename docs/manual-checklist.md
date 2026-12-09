@@ -68,4 +68,8 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Release key (once, your decision): `cargo xtask update-key new` prints the seed once and writes `assets/update-key.pub`. Put the seed in the Keychain and in the `BAGEL_UPDATE_KEY` Actions secret (`gh secret set BAGEL_UPDATE_KEY -R Beyond3345/Bagel`), commit the .pub, never the seed.
 - [ ] Release: `cargo xtask make-manifest --version <v> --out dist/latest.json --mac … --win … --linux …`, then `BAGEL_UPDATE_KEY=… cargo xtask sign-manifest dist/latest.json`; upload the assets, latest.json and latest.json.sig to the `v<v>` release.
 - [ ] Updater end to end: build 0.1.0 with the key, publish a signed 0.1.1 release, open 0.1.0: the status bar says "Bagel 0.1.1 is available"; Download fills in, the installer opens, and Settings › About agrees. Then a corrupted asset on a test release is refused.
+## Terms and timetable
+- [ ] Import your university's real .ics timetable (Courses › Import timetable): classes land on the right days and times and are linked to the right courses; anything left out is counted.
+- [ ] If your timetable is in another time zone from your computer, check the class times (the reader takes the file's times as local).
+
 - [ ] Hand Bagel to a few classmates and watch one install it without help (the plan's "done when").

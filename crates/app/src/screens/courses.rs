@@ -24,6 +24,7 @@ enum Form {
     None,
     Course(i64),
     Term,
+    EditTerm(i64),
 }
 
 pub struct CoursesPage {
@@ -32,7 +33,7 @@ pub struct CoursesPage {
     so_far: std::collections::HashMap<i64, Option<f64>>,
     open: HashSet<i64>,
     form: Form,
-    inputs: [Entity<InputState>; 4],
+    inputs: [Entity<InputState>; 6],
     problem: Option<Problem>,
     original: bool,
 }
@@ -41,7 +42,7 @@ impl EventEmitter<Nav> for CoursesPage {}
 
 impl CoursesPage {
     pub fn new(current: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let inputs = [0, 1, 2, 3].map(|_| cx.new(|cx| InputState::new(window, cx)));
+        let inputs = [0; 6].map(|_| cx.new(|cx| InputState::new(window, cx)));
         let mut me = Self {
             current,
             terms: Vec::new(),
@@ -107,8 +108,8 @@ impl CoursesPage {
         };
         let cumulative = study::gpa(&conn, &all).ok().flatten();
         let projected = cumulative.as_ref().is_some_and(|(_, g)| g.projected);
-        let word = match study::study(&conn).ok().flatten() {
-            Some(s) if s.scale == bagel_core::grades::Scale::Wam => "WAM",
+        let word = match study::scale(&conn).ok().flatten() {
+            Some(bagel_core::grades::Scale::Wam) => "WAM",
             _ => "GPA",
         };
         div()
@@ -216,6 +217,9 @@ impl CoursesPage {
             (Some(s), Some(e)) => format!("{} to {} · ", s.format("%-d %b"), e.format("%-d %b %Y")),
             _ => String::new(),
         };
+        let exams = term.exams.map_or_else(String::new, |(a, b)| {
+            format!("exams {} to {} · ", a.format("%-d %b"), b.format("%-d %b"))
+        });
         let count = if list.is_empty() {
             "no courses yet".into()
         } else {
@@ -233,8 +237,17 @@ impl CoursesPage {
             .when(Some(id) == self.current, |h| {
                 h.child(ui::tag("Current", Some(crate::theme::Hue::Blue), t))
             })
-            .child(ui::muted(format!("{dates}{count}"), t))
+            .child(ui::muted(format!("{dates}{exams}{count}"), t))
             .child(div().flex_grow(1.))
+            .child(
+                ui::ghost(
+                    ("edit-term", u64::try_from(id).unwrap_or_default()),
+                    Some("pen"),
+                    "Edit",
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, w, cx| this.edit_term(id, w, cx))),
+            )
             .child(
                 ui::ghost(
                     ("add-in", u64::try_from(id).unwrap_or_default()),
@@ -245,7 +258,7 @@ impl CoursesPage {
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.open_form(
                         Form::Course(id),
-                        ["CIVL2101", "Structural Analysis", "3", "80"],
+                        ["CIVL2101", "Structural Analysis", "3", "80", "", ""],
                         w,
                         cx,
                     );
@@ -330,16 +343,28 @@ impl Render for CoursesPage {
         let t = ui::theme(cx);
         let current = self.current;
         let head = heading("Courses", "", &t)
+            .flex_wrap()
             .child(
                 ui::ghost("import", Some("folder"), "Import from the old app", &t)
                     .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+            )
+            .child(
+                ui::ghost("timetable", Some("cal"), "Import timetable", &t)
+                    .on_click(cx.listener(|_, _, _, cx| Self::import_timetable(cx))),
             )
             .child(
                 ui::ghost("add-term", Some("plus"), "Add term", &t).on_click(cx.listener(
                     |this, _, w, cx| {
                         this.open_form(
                             Form::Term,
-                            ["Year 2", "Semester 1", "2026-09-01", "2026-12-22"],
+                            [
+                                "Year 2",
+                                "Semester 1",
+                                "2026-09-01",
+                                "2026-12-22",
+                                "optional",
+                                "optional",
+                            ],
                             w,
                             cx,
                         );
@@ -352,7 +377,7 @@ impl Render for CoursesPage {
                         move |this, _, w, cx| {
                             this.open_form(
                                 Form::Course(term),
-                                ["CIVL2101", "Structural Analysis", "3", "80"],
+                                ["CIVL2101", "Structural Analysis", "3", "80", "", ""],
                                 w,
                                 cx,
                             );

@@ -112,7 +112,7 @@ impl Shell {
             subscriptions: vec![follow],
         };
         window.focus(&shell.focus, cx);
-        if matches!(study::study(&db(cx)), Ok(Some(_))) {
+        if matches!(study::scale(&db(cx)), Ok(Some(_))) {
             shell.reload(cx);
             shell.go(chrome::start_route(), window, cx);
             if std::env::var("BAGEL_OPEN").is_ok_and(|v| v == "palette") {

@@ -20,6 +20,7 @@ pub mod settings;
 pub mod spectrum;
 pub mod steps;
 pub mod study;
+pub mod timetable;
 pub mod update;
 
 use std::path::PathBuf;

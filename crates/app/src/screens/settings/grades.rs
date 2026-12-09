@@ -1,7 +1,6 @@
-//! Settings › Courses and grades: the calendar, the grading system (with a confirmation, since
+//! Settings › Courses and grades: where terms are edited, the grading system (with a confirmation, since
 //! every GPA is worked out again) and the bands, edited to the university's handbook.
 
-use bagel_core::calendar::{Calendar, YearStart};
 use bagel_core::grades::Scale;
 use bagel_core::study;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -56,48 +55,15 @@ impl SettingsPage {
     }
 
     pub(super) fn grades(&self, t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
-        let Ok(Some(s)) = study::study(&db(cx)) else {
-            return vec![opt("Calendar", "Finish the first-run setup first.", div())];
+        let Ok(Some(scale)) = study::scale(&db(cx)) else {
+            return vec![opt("Terms", "Finish the first-run setup first.", div())];
         };
-        let scale_i = Scale::ALL.iter().position(|x| *x == s.scale).unwrap_or(0);
+        let scale_i = Scale::ALL.iter().position(|x| *x == scale).unwrap_or(0);
         let mut out = vec![
             opt(
-                "Calendar",
-                "Two semesters or three trimesters a year. Terms you already have stay as they are.",
-                ui::seg(
-                    "calendar",
-                    &["Semesters", "Trimesters"],
-                    usize::from(s.calendar == Calendar::Trimester),
-                    t,
-                    Self::pick(cx, move |this, i, _, cx| {
-                        let c = if i == 1 {
-                            Calendar::Trimester
-                        } else {
-                            Calendar::Semester
-                        };
-                        let r = study::set_calendar(&db(cx), c, s.year_start);
-                        this.done(r, cx);
-                    }),
-                ),
-            ),
-            opt(
-                "Term 1 starts in",
-                "The month your academic year begins.",
-                ui::seg(
-                    "year-start",
-                    &["February", "September"],
-                    usize::from(s.year_start == YearStart::September),
-                    t,
-                    Self::pick(cx, move |this, i, _, cx| {
-                        let y = if i == 1 {
-                            YearStart::September
-                        } else {
-                            YearStart::February
-                        };
-                        let r = study::set_calendar(&db(cx), s.calendar, y);
-                        this.done(r, cx);
-                    }),
-                ),
+                "Terms",
+                "Add, rename or re-date terms and their exam periods on the Courses page.",
+                div(),
             ),
             opt(
                 "Grading system",
@@ -109,7 +75,7 @@ impl SettingsPage {
                     t,
                     Self::pick(cx, move |this, i, _, cx| {
                         let pick = Scale::ALL[i];
-                        this.scale_pending = (pick != s.scale).then_some(pick);
+                        this.scale_pending = (pick != scale).then_some(pick);
                         cx.notify();
                     }),
                 ),

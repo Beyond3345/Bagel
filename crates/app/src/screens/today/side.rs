@@ -1,4 +1,4 @@
-//! Today's side column: application deadlines coming up, and grades so far.
+//! Today's smaller panels: today's classes, application deadlines coming up, and grades so far.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -13,6 +13,40 @@ use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, hue_of};
 
 impl Today {
+    /// The classes on today's timetable: time, title and room, in the course's colour.
+    pub(super) fn classes(&self, t: &BagelTheme) -> Div {
+        let n = self.classes.len();
+        ui::panel(t).children(self.classes.iter().enumerate().map(|(i, c)| {
+            let (_, icon, hue) = c.course_id.map_or_else(
+                || (String::new(), "cal".to_owned(), Hue::Blue),
+                |id| self.identity(id),
+            );
+            let badge = if c.course_id.is_some() {
+                ui::badge(&icon, hue, 24., t)
+            } else {
+                ui::badge_at(assets::ui_icon("cal"), hue, 24., t)
+            };
+            let time = format!("{}–{}", c.starts.format("%H:%M"), c.ends.format("%H:%M"));
+            let past = c.ends < self.now;
+            ui::row(t, i + 1 == n)
+                .when(past, |r| r.opacity(0.55))
+                .child(
+                    div()
+                        .w(px(84.))
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(t.mute)
+                        .child(time),
+                )
+                .child(badge)
+                .child(ui::title_detail(
+                    c.title.clone(),
+                    c.location.clone().unwrap_or_default(),
+                    t,
+                ))
+        }))
+    }
+
     /// Applications still being prepared that are due in the next 30 days.
     pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.deadlines.len();

@@ -1,8 +1,7 @@
-//! The new course and new term form, its save logic, and the legacy import.
+//! The course and term forms, their save logic, and the legacy and timetable imports.
 
 use bagel_core::courses::{self, CourseInput};
-use bagel_core::{Error, import};
-use chrono::NaiveDate;
+use bagel_core::{Error, import, timetable};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
@@ -10,6 +9,7 @@ use gpui_kit::{
 };
 
 use super::{CoursesPage, Form};
+use crate::screens::term_input;
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -18,7 +18,7 @@ impl CoursesPage {
     pub(super) fn open_form(
         &mut self,
         form: Form,
-        placeholders: [&'static str; 4],
+        placeholders: [&'static str; 6],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -33,7 +33,38 @@ impl CoursesPage {
         cx.notify();
     }
 
-    fn values(&self, cx: &Context<Self>) -> [String; 4] {
+    /// The term form, filled with the term's current values.
+    pub(super) fn edit_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((term, _)) = self.terms.iter().find(|(t, _)| t.id == id) else {
+            return;
+        };
+        let day = |d: Option<chrono::NaiveDate>| {
+            d.map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or_default()
+        };
+        let values = [
+            term.year.clone(),
+            term.name.clone(),
+            day(term.starts),
+            day(term.ends),
+            day(term.exams.map(|e| e.0)),
+            day(term.exams.map(|e| e.1)),
+        ];
+        let ph = [
+            "Year",
+            "Name",
+            "YYYY-MM-DD",
+            "YYYY-MM-DD",
+            "optional",
+            "optional",
+        ];
+        self.open_form(Form::EditTerm(id), ph, window, cx);
+        for (input, v) in self.inputs.iter().zip(values) {
+            input.update(cx, |s, cx| s.set_value(v, window, cx));
+        }
+    }
+
+    fn values(&self, cx: &Context<Self>) -> [String; 6] {
         self.inputs
             .clone()
             .map(|i| i.read(cx).value().trim().to_owned())
@@ -47,10 +78,15 @@ impl CoursesPage {
             Form::Course(term) => course_input(&v[0], &v[1], &v[2], &v[3])
                 .and_then(|input| courses::add_course(&conn, term, &input))
                 .map(|_| ()),
-            Form::Term => date(&v[2])
-                .and_then(|s| Ok((s, date(&v[3])?)))
-                .and_then(|(s, e)| courses::add_term(&conn, &v[0], &v[1], s, e))
-                .map(|_| ()),
+            Form::Term => term_input(&v[0], &v[1..]).and_then(|t| {
+                let tx = conn.unchecked_transaction()?;
+                let id = courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?;
+                courses::update_term(&tx, id, &t)?;
+                Ok(tx.commit()?)
+            }),
+            Form::EditTerm(id) => {
+                term_input(&v[0], &v[1..]).and_then(|t| courses::update_term(&conn, id, &t))
+            }
         };
         match result {
             Ok(()) => {
@@ -108,8 +144,47 @@ impl CoursesPage {
         .detach();
     }
 
+    /// Replaces the class timetable with the classes in an .ics file.
+    pub(super) fn import_timetable(cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(files))) = paths.await else {
+                return;
+            };
+            let Some(file) = files.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let today = chrono::Local::now().date_naive();
+                let r = std::fs::read_to_string(&file)
+                    .map_err(Error::from)
+                    .and_then(|text| timetable::import(&db(cx), &text, today));
+                match r {
+                    Ok((n, skipped)) => {
+                        let more = if skipped > 0 {
+                            format!("; left out {skipped} other events")
+                        } else {
+                            String::new()
+                        };
+                        cx.emit(Nav::Say(format!("Imported {n} classes{more}.").into()));
+                        cx.emit(Nav::Changed);
+                    }
+                    Err(e) => this.problem = Some(e.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn form_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let (title, names): (String, [&str; 4]) = match self.form {
+        let (title, names): (String, &[&str]) = match self.form {
             Form::None => return div(),
             Form::Course(term) => {
                 let name = self
@@ -120,15 +195,20 @@ impl CoursesPage {
                     .unwrap_or_default();
                 (
                     format!("New course in {name}"),
-                    ["Code", "Name", "Credits", "Target %"],
+                    &["Code", "Name", "Credits", "Target %"],
                 )
             }
-            Form::Term => (
-                "New term".into(),
-                ["Year", "Name", "Starts (YYYY-MM-DD)", "Ends (YYYY-MM-DD)"],
+            Form::Term | Form::EditTerm(_) => (
+                if self.form == Form::Term {
+                    "New term"
+                } else {
+                    "Edit term"
+                }
+                .into(),
+                &["Year", "Name", "Starts", "Ends", "Exams from", "Exams to"],
             ),
         };
-        let widths = [120., 0., 90., 90.];
+        let widths = [100., 0., 100., 100., 100., 100.];
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
@@ -137,6 +217,7 @@ impl CoursesPage {
                 div()
                     .flex()
                     .gap(px(8.))
+                    .flex_wrap()
                     .items_end()
                     .children(self.inputs.iter().zip(names).zip(widths).map(
                         |((input, name), w)| {
@@ -144,13 +225,22 @@ impl CoursesPage {
                             if w > 0. {
                                 f.w(px(w)).flex_none()
                             } else {
-                                f.flex_grow(1.)
+                                f.flex_grow(1.).min_w(px(160.))
                             }
                         },
                     ))
                     .child(
-                        ui::button("save", None, "Add", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                        ui::button(
+                            "save",
+                            None,
+                            if matches!(self.form, Form::EditTerm(_)) {
+                                "Save"
+                            } else {
+                                "Add"
+                            },
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     )
                     .child(ui::ghost("cancel", None, "Cancel", t).on_click(cx.listener(
                         |this, _, _, cx| {
@@ -161,13 +251,6 @@ impl CoursesPage {
                     ))),
             )
     }
-}
-
-fn date(s: &str) -> bagel_core::Result<Option<NaiveDate>> {
-    if s.is_empty() {
-        return Ok(None);
-    }
-    bagel_core::dates::parse_due(s).map(|d| NaiveDate::parse_from_str(&d[..10], "%Y-%m-%d").ok())
 }
 
 fn course_input(

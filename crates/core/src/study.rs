@@ -1,114 +1,43 @@
-//! How the user's university counts, set on first run: the calendar, the month Term 1 starts,
-//! and the grading system with its bands.
+//! How the user's university counts, set on first run: the terms and the grading system with
+//! its bands.
 
-use chrono::Datelike;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::calendar::{self, Calendar, YearStart};
-use crate::courses::{self, Course};
+use crate::courses::{self, Course, TermInput};
 use crate::grades::{self, Band, Gpa, GpaCourse, Scale};
 use crate::{Error, Result};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Study {
-    pub calendar: Calendar,
-    pub year_start: YearStart,
-    pub scale: Scale,
-}
-
-pub fn study(conn: &Connection) -> Result<Option<Study>> {
-    let row: Option<(String, i64, String)> = conn
-        .query_row(
-            "SELECT calendar, year_start, scale FROM study WHERE id = 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
+/// The grading system, or `None` before the first run.
+pub fn scale(conn: &Connection) -> Result<Option<Scale>> {
+    let key: Option<String> = conn
+        .query_row("SELECT scale FROM study WHERE id = 1", [], |r| r.get(0))
         .optional()?;
-    Ok(row.and_then(|(c, y, s)| {
-        Some(Study {
-            calendar: if c == "trimester" {
-                Calendar::Trimester
-            } else {
-                Calendar::Semester
-            },
-            year_start: if y == 9 {
-                YearStart::September
-            } else {
-                YearStart::February
-            },
-            scale: Scale::from_key(&s)?,
-        })
-    }))
+    Ok(key.and_then(|k| Scale::from_key(&k)))
 }
 
-/// First run: stores the choices, the scale's starting bands, and the terms of the academic
-/// year that contains `today`, named under `year` (for example "Year 2").
-pub fn first_run(conn: &Connection, s: Study, year: &str, today: chrono::NaiveDate) -> Result<()> {
-    let year = year.trim();
-    if year.is_empty() {
-        return Err(Error::Rule(
-            "Name your current year, for example Year 1.".into(),
-        ));
+/// First run: stores the grading system with its starting bands, and the user's terms with
+/// their dates and exam periods. Nothing is stored if any term breaks a rule.
+pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result<()> {
+    if terms.is_empty() {
+        return Err(Error::Rule("Add at least one term.".into()));
     }
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT OR REPLACE INTO study (id, calendar, year_start, scale) VALUES (1, ?1, ?2, ?3)",
-        params![
-            match s.calendar {
-                Calendar::Semester => "semester",
-                Calendar::Trimester => "trimester",
-            },
-            match s.year_start {
-                YearStart::February => 2,
-                YearStart::September => 9,
-            },
-            s.scale.key()
-        ],
+        "INSERT OR REPLACE INTO study (id, scale) VALUES (1, ?1)",
+        [scale.key()],
     )?;
     tx.execute("DELETE FROM grade_bands", [])?;
-    for b in s.scale.preset_bands() {
+    for b in scale.preset_bands() {
         tx.execute(
             "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
             params![b.grade, b.from, b.points],
         )?;
     }
-    let start_month = match s.year_start {
-        YearStart::February => 2,
-        YearStart::September => 9,
-    };
-    let first = if today.month() >= start_month {
-        today.year()
-    } else {
-        today.year() - 1
-    };
-    for t in calendar::year_terms(s.calendar, s.year_start, first) {
-        crate::courses::add_term(&tx, year, &t.name, Some(t.starts), Some(t.ends))?;
+    for t in terms {
+        let id = courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?;
+        courses::update_term(&tx, id, t)?;
     }
     tx.commit()?;
-    Ok(())
-}
-
-/// Settings: the calendar and the month Term 1 starts. Terms already made are left as they are
-/// (they are edited on the Courses page); new years use the new choice.
-pub fn set_calendar(conn: &Connection, calendar: Calendar, year_start: YearStart) -> Result<()> {
-    let n = conn.execute(
-        "UPDATE study SET calendar = ?1, year_start = ?2 WHERE id = 1",
-        params![
-            match calendar {
-                Calendar::Semester => "semester",
-                Calendar::Trimester => "trimester",
-            },
-            match year_start {
-                YearStart::February => 2,
-                YearStart::September => 9,
-            }
-        ],
-    )?;
-    if n == 0 {
-        return Err(Error::Rule(
-            "Finish the first-run setup before changing the calendar.".into(),
-        ));
-    }
     Ok(())
 }
 
@@ -170,7 +99,7 @@ pub fn bands(conn: &Connection) -> Result<Vec<Band>> {
 /// GPA (or WAM) over `list`: final grades where entered, otherwise the mark so far, which
 /// makes the result "projected". `None` before anything is marked or set up.
 pub fn gpa(conn: &Connection, list: &[Course]) -> Result<Option<(Scale, Gpa)>> {
-    let Some(s) = study(conn)? else {
+    let Some(scale) = scale(conn)? else {
         return Ok(None);
     };
     let mut so_far = Vec::with_capacity(list.len());
@@ -186,12 +115,12 @@ pub fn gpa(conn: &Connection, list: &[Course]) -> Result<Option<(Scale, Gpa)>> {
             projected: *p,
         })
         .collect();
-    let g = if s.scale == Scale::Wam {
+    let g = if scale == Scale::Wam {
         grades::wam(&input)
     } else {
         grades::gpa(&input, &bands(conn)?)
     };
-    Ok(g.map(|g| (s.scale, g)))
+    Ok(g.map(|g| (scale, g)))
 }
 
 #[cfg(test)]
@@ -200,60 +129,48 @@ mod tests {
     use chrono::NaiveDate;
 
     #[test]
-    fn first_run_fills_the_year() {
+    fn first_run_stores_the_users_terms() {
         let conn = crate::db::open_in_memory().unwrap();
-        assert_eq!(study(&conn).unwrap(), None);
-        let s = Study {
-            calendar: Calendar::Trimester,
-            year_start: YearStart::September,
-            scale: Scale::FourThree,
+        assert_eq!(scale(&conn).unwrap(), None);
+        let d = |m, day| NaiveDate::from_ymd_opt(2027, m, day);
+        let term = |name: &str, s, e, exams| TermInput {
+            year: "Year 1".into(),
+            name: name.into(),
+            starts: s,
+            ends: e,
+            exams,
         };
-        // January belongs to the academic year that started the September before.
-        first_run(
-            &conn,
-            s,
-            "Year 1",
-            NaiveDate::from_ymd_opt(2027, 1, 10).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(study(&conn).unwrap(), Some(s));
-        let terms = crate::courses::terms(&conn).unwrap();
-        assert_eq!(terms.len(), 3);
-        assert_eq!(terms[0].starts, NaiveDate::from_ymd_opt(2026, 9, 1));
+        let terms = [
+            term("Term 1", d(1, 11), d(3, 26), None),
+            term("Term 2", d(4, 12), d(6, 25), d(6, 14).zip(d(6, 25))),
+            term("Term 3", d(9, 6), d(11, 26), None),
+        ];
+        assert!(first_run(&conn, Scale::Four, &[]).is_err());
+        let mut bad = terms.clone();
+        bad[2].exams = d(12, 1).zip(d(12, 5));
+        assert!(first_run(&conn, Scale::Four, &bad).is_err());
+        assert_eq!(scale(&conn).unwrap(), None, "nothing kept after a refusal");
+        first_run(&conn, Scale::FourThree, &terms).unwrap();
+        assert_eq!(scale(&conn).unwrap(), Some(Scale::FourThree));
+        let got = crate::courses::terms(&conn).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!((got[0].starts, got[1].exams), (d(1, 11), terms[1].exams));
         assert_eq!(bands(&conn).unwrap()[0].grade, "A+");
-        let step = crate::steps::add_step(&conn, 1, "x");
-        assert!(step.is_err(), "steps need an assessment");
         assert_eq!(gpa(&conn, &[]).unwrap(), None);
     }
 
     #[test]
-    fn settings_change_the_calendar_scale_and_bands() {
+    fn settings_change_the_scale_and_bands() {
         let conn = crate::db::open_in_memory().unwrap();
         assert!(set_scale(&conn, Scale::Wam).is_err(), "needs setup first");
-        let s = Study {
-            calendar: Calendar::Semester,
-            year_start: YearStart::February,
-            scale: Scale::Four,
+        let t = TermInput {
+            year: "Year 1".into(),
+            name: "Semester 1".into(),
+            ..TermInput::default()
         };
-        first_run(
-            &conn,
-            s,
-            "Year 1",
-            NaiveDate::from_ymd_opt(2027, 3, 1).unwrap(),
-        )
-        .unwrap();
-        set_calendar(&conn, Calendar::Trimester, YearStart::September).unwrap();
+        first_run(&conn, Scale::Four, &[t]).unwrap();
         set_scale(&conn, Scale::Seven).unwrap();
-        let now = study(&conn).unwrap().unwrap();
-        assert_eq!(
-            (now.calendar, now.scale),
-            (Calendar::Trimester, Scale::Seven)
-        );
-        assert_eq!(
-            crate::courses::terms(&conn).unwrap().len(),
-            2,
-            "existing terms are kept"
-        );
+        assert_eq!(scale(&conn).unwrap(), Some(Scale::Seven));
         let top = bands(&conn).unwrap()[0].clone();
         set_band(&conn, &top.grade, 84.5, 7.0).unwrap();
         assert!((bands(&conn).unwrap()[0].from - 84.5).abs() < 1e-9);
