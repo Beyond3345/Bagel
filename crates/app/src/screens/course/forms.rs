@@ -175,6 +175,15 @@ impl CoursePage {
     pub(super) fn edit_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let names = ["Code", "Name", "Credits", "Target %", "Final grade"];
         let widths = [110., 0., 70., 80., 90.];
+        let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
+            .ok()
+            .flatten()
+            .is_some_and(|d| d.is_dir());
+        let remove_label = if has_folder {
+            "Remove course, folder to Trash"
+        } else {
+            "Remove course"
+        };
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
@@ -195,7 +204,7 @@ impl CoursePage {
                         cx.notify();
                     })))
                     .child(div().flex_grow(1.))
-                    .child(ui::ghost("remove-c", None, "Remove course", t).on_click(cx.listener(|this, _, _, cx| this.remove(cx)))),
+                    .child(ui::ghost("remove-c", None, remove_label, t).on_click(cx.listener(|this, _, _, cx| this.remove(cx)))),
             )
     }
 }

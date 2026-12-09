@@ -1,6 +1,8 @@
 //! The organised University folder: `<base>/<term>/<course>/<subfolder>`, plain files any computer
 //! or phone can open through the user's own sync drive. Bagel makes folders and, only when asked,
-//! copies or moves a file into one; it never deletes a folder or renames a file on its own.
+//! copies or moves a file into one. Deleting a course, term, link or Library item in Bagel moves
+//! what it had inside the organised folder to the Trash (`clean`), so the folder stays tidy;
+//! nothing outside the course folders is ever touched.
 //! Every name it makes passes `folder_name`, so a folder made on a Mac works on Windows, OneDrive,
 //! Dropbox and Synology Drive (rules: docs/sync-plan.md section 4d).
 
@@ -394,6 +396,9 @@ pub fn place(
     }
     Ok(dest)
 }
+
+mod clean;
+pub use clean::*;
 
 #[cfg(test)]
 mod tests;

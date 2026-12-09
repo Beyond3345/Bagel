@@ -37,6 +37,9 @@ sha2 = "0.11.3"
 base64 = "0.22.1"
 # The organised folder: one Unicode form (NFC) for paths, since macOS can hand back decomposed names.
 unicode-normalization = "0.1.26"
+# Deleting a course or file in Bagel clears it from the organised folder into the system Trash /
+# Recycle Bin (recoverable), not a permanent delete.
+trash = "5.4.0"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

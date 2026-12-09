@@ -196,7 +196,11 @@ University/                          chosen by the user, anywhere in a synced dr
 - `terms.folder` and `courses.folder` (new columns) hold each folder's name and sync with the
   data. The subfolder set is a synced setting.
 - Bagel creates a term's and a course's folders when they are added (create if missing, never
-  overwrite), and never deletes folders. Removing a course leaves its files alone.
+  overwrite). Deleting in Bagel keeps the folder tidy (owner, 9 Dec): removing a course moves its
+  folder to the Trash / Recycle Bin, an emptied term's folder goes too, and removing a link or
+  Library item whose file sits inside a course folder moves that file to the Trash. The button
+  says so ("Move to Trash"). Nothing outside the course folders is ever touched, and it's always
+  the Trash, never a permanent delete.
 - **Renames:** folder names stay fixed once created. Renaming a course or term offers "Rename the
   folder too", which renames only when the folder exists and the new name is free.
 - **Files:** a course page gets Open folder, and "Add file" saves into the right subfolder.
@@ -355,7 +359,7 @@ the second backend.
 - Phase A sync: none (`getrandom`, `chacha20poly1305`, `sha2`, `serde_json`, `chrono` are
   already used).
 - Phase B: none (`ureq` is already used by the updater).
-- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 13).
+- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 14).
 - A QR-code crate only once a mobile app exists.
 
 **When it runs:** at launch, 5 seconds after the last write, every 60 seconds on a background
@@ -481,17 +485,20 @@ Decided by the owner (9 December 2026):
     use as no longer in the file. A reference leaves Bagel only when the user deletes it in Bagel.
     (Already how `library::bib` works, with tests.) Sync carries these marks like any other field;
     a `.bib` change on one computer never deletes a reference on another.
+12. **Deleting in Bagel clears the organised folder**, into the Trash, only inside course
+    folders (section 4). On another device, sync applies the delete to Bagel's data; the folder
+    change reaches it through the sync drive itself.
 
 Still open (defaults used until decided):
 
-12. Theme and colour style: stay per device (default).
-13. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
+13. Theme and colour style: stay per device (default).
+14. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
     (default; decide in Phase C).
-14. Restore for rows removed by sync: 30 days (default).
-15. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
+15. Restore for rows removed by sync: 30 days (default).
+16. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
     database is encrypted).
-16. A device not seen for 60 days is flagged for removal (default).
-17. Default subfolder names: Lectures, Tutorials, Assignments, Labs, or 講義, 習題課, 作業, 實驗
+17. A device not seen for 60 days is flagged for removal (default).
+18. Default subfolder names: Lectures, Tutorials, Assignments, Labs, or 講義, 習題課, 作業, 實驗
     (default, editable); and whether each assessment gets its own folder under Assignments (default
     no).
 

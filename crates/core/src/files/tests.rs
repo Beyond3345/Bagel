@@ -1,6 +1,6 @@
 use super::*;
 use crate::courses::{self, CourseInput};
-use crate::db;
+use crate::{db, links};
 
 #[test]
 fn names_safe_on_every_os_and_sync_drive() {
@@ -97,4 +97,55 @@ fn organised_folders_are_made_named_and_renamed() {
         Some(dir.join("大一下").join("Programming- 1"))
     );
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+#[test]
+fn deleting_clears_only_inside_course_folders() {
+    let c = db::open_in_memory().unwrap();
+    let dir = std::env::temp_dir().join(format!("bagel-clean-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let uni = dir.join("大學");
+    std::fs::create_dir_all(&uni).unwrap();
+    let t = courses::add_term(&c, "Year 1", "Term 1", None, None).unwrap();
+    let input = CourseInput {
+        code: "COMP1080ABC".into(),
+        name: "Course".into(),
+        credits: 3,
+        ..Default::default()
+    };
+    let comp = courses::add_course(&c, t, &input).unwrap();
+    turn_on(&c, &uni, &ENGLISH.map(String::from)).unwrap();
+    let inside = uni
+        .join("Y1T1")
+        .join("COMP1080ABC")
+        .join("Lectures")
+        .join("w1.pdf");
+    let outside = dir.join("w1.pdf");
+    for f in [&inside, &outside] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    assert!(in_course_folder(&c, &inside).unwrap());
+    assert!(
+        !in_course_folder(&c, &outside).unwrap(),
+        "never outside the organised folder"
+    );
+    assert!(
+        !in_course_folder(&c, &uni.join("Y1T1").join("notes.pdf")).unwrap(),
+        "term level isn't a course"
+    );
+
+    // an outside file is only unlinked
+    let l = links::add_link(&c, links::Owner::Course(comp), "file", &outside, None).unwrap();
+    assert!(!link_takes_file(&c, &links::link(&c, l).unwrap()));
+    remove_link(&c, l).unwrap();
+    assert!(outside.is_file());
+    let l = links::add_link(&c, links::Owner::Course(comp), "file", &inside, None).unwrap();
+    assert!(link_takes_file(&c, &links::link(&c, l).unwrap()));
+
+    // a term folder with a file left in it is kept; .DS_Store doesn't count
+    assert!(has_files(&uni.join("Y1T1")));
+    std::fs::remove_file(&inside).unwrap();
+    std::fs::write(uni.join("Y1T1").join(".DS_Store"), b"").unwrap();
+    assert!(!has_files(&uni.join("Y1T1")));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -79,3 +79,5 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Course › Notes and folders › Add file: pick a PDF, choose a subfolder, Copy in (original stays) and Move in (original gone); the file is linked and opens.
 - [ ] Change a course code, then "Rename folder to …" moves the folder with its files.
 - [ ] On Windows: the same University folder synced by OneDrive opens with every folder name intact (AUX101 fine; a course called AUX gets AUX_).
+- [ ] Remove a course whose folder has files: the folder is in the Trash (macOS) / Recycle Bin (Windows) and can be put back; a file linked from outside the University folder is untouched.
+- [ ] On a OneDrive folder set to "online only", Move to Trash still works (OneDrive may ask to delete the cloud copy too).

@@ -68,7 +68,7 @@ pub fn store_path(conn: &Connection, path: &Path) -> Result<String> {
 }
 
 /// The components of `path` after `base`, in NFC, or `None` when `path` isn't inside `base`.
-fn strip_base(base: &Path, path: &Path) -> Option<Vec<String>> {
+pub(crate) fn strip_base(base: &Path, path: &Path) -> Option<Vec<String>> {
     let same = |a: &str, b: &str| {
         if cfg!(any(windows, target_os = "macos")) {
             nfc(a).to_lowercase() == nfc(b).to_lowercase()

@@ -157,7 +157,7 @@ impl CoursePage {
     }
 
     fn remove(&mut self, cx: &mut Context<Self>) {
-        match courses::remove_course(&db(cx), self.id()) {
+        match bagel_core::files::remove_course(&db(cx), self.id()) {
             Ok(()) => {
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Courses));

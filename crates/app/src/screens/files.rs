@@ -175,6 +175,7 @@ pub fn link_row(
     refresh: Refresh,
     say: Say,
     edit: EditLink,
+    takes: bool,
 ) -> Div {
     let id = u64::try_from(l.id).unwrap_or_default();
     let (path, link_id) = (l.path.clone(), l.id);
@@ -238,6 +239,7 @@ pub fn link_row(
                 id,
                 link_id,
                 l.from_course.is_some(),
+                takes,
                 t,
                 refresh,
             ));
@@ -278,6 +280,7 @@ pub fn link_row(
             id,
             link_id,
             l.from_course.is_some(),
+            takes,
             t,
             refresh,
         ))
@@ -311,12 +314,21 @@ fn name_and_detail(l: &Link, t: &BagelTheme) -> Div {
         .child(ui::muted(detail(l), t).truncate())
 }
 
-/// Unlinks (never deletes anything on disk). A course link shown on an assessment is removed on the course.
-fn remove_button(id: u64, link_id: i64, inherited: bool, t: &BagelTheme, refresh: Refresh) -> Div {
+/// Unlinks. A file inside an organised course folder goes to the Trash with it (the button says so);
+/// anything else on disk is never touched. A course link shown on an assessment is removed on the course.
+fn remove_button(
+    id: u64,
+    link_id: i64,
+    inherited: bool,
+    takes: bool,
+    t: &BagelTheme,
+    refresh: Refresh,
+) -> Div {
     div().when(!inherited, |d| {
+        let label = if takes { "Move to Trash" } else { "Unlink" };
         d.child(
-            ui::ghost(("unlink", id), None, "Unlink", t).on_click(move |_, _, cx| {
-                let _ = links::remove_link(&db(cx), link_id);
+            ui::ghost(("unlink", id), None, label, t).on_click(move |_, _, cx| {
+                let _ = bagel_core::files::remove_link(&db(cx), link_id);
                 refresh(cx);
             }),
         )
@@ -393,6 +405,7 @@ pub fn card<V: HasFiles>(
         me.update(cx, |this, cx| open_sheet(this, Some(l), window, cx));
     });
     let mut p = ui::panel(t);
+    let conn = db(cx);
     for l in list {
         p = p.child(link_row(
             l,
@@ -401,6 +414,7 @@ pub fn card<V: HasFiles>(
             refresh.clone(),
             say.clone(),
             edit.clone(),
+            bagel_core::files::link_takes_file(&conn, l),
         ));
     }
     p.child(

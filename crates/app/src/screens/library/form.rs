@@ -115,7 +115,7 @@ impl LibraryPage {
     }
 
     fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
-        match library::remove_item(&db(cx), id) {
+        match bagel_core::files::remove_item(&db(cx), id) {
             Ok(()) => {
                 let title = self.selected.take().map(|i| i.title).unwrap_or_default();
                 self.used_in.clear();
