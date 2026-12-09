@@ -1,9 +1,9 @@
 //! First run: the user's terms with their own dates and exam periods, and the grading system.
-//! Asked once; terms are edited later on the Courses page, the grading system in Settings.
+//! Asked once; terms are edited later on the Courses page, the grading system and files in Settings.
 
 use bagel_core::calendar::default_terms;
 use bagel_core::grades::Scale;
-use bagel_core::{Error, study};
+use bagel_core::{Error, files, study};
 use chrono::{Datelike, NaiveDate};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,6 +29,9 @@ pub struct Setup {
     count: usize,
     rows: Vec<Row>,
     scale: usize,
+    /// Files organised in a University folder (this one), or linked where they are.
+    organise: bool,
+    folder: Option<std::path::PathBuf>,
     year: Entity<InputState>,
     problem: Option<Problem>,
     original: bool,
@@ -50,6 +53,8 @@ impl Setup {
             count: 4,
             rows,
             scale: 0,
+            organise: false,
+            folder: None,
             year,
             problem: None,
             original: false,
@@ -87,23 +92,54 @@ impl Setup {
         cx.notify();
     }
 
+    fn choose_folder(window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(p))) = paths.await else { return };
+            this.update(cx, |this, cx| {
+                this.folder = p.into_iter().next();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn start(&mut self, cx: &mut Context<Self>) {
         let year = self.year.read(cx).value().trim().to_string();
-        let result = self.rows[..self.terms()]
-            .iter()
-            .map(|row| {
-                let v = row.clone().map(|i| i.read(cx).value().to_string());
-                let t = term_input(&year, &v)?;
-                if t.starts.is_none() || t.ends.is_none() {
-                    return Err(Error::Rule(format!(
-                        "Give {} a start and an end date.",
-                        t.name
-                    )));
-                }
-                Ok(t)
-            })
-            .collect::<bagel_core::Result<Vec<_>>>()
-            .and_then(|terms| study::first_run(&db(cx), Scale::ALL[self.scale], &terms));
+        let folder = match (self.organise, &self.folder) {
+            (false, _) => Ok(None),
+            (true, Some(f)) => Ok(Some(f.clone())),
+            (true, None) => Err(Error::Rule(
+                "Choose the University folder, or keep files linked where they are.".into(),
+            )),
+        };
+        let result = folder.and_then(|folder| {
+            self.rows[..self.terms()]
+                .iter()
+                .map(|row| {
+                    let v = row.clone().map(|i| i.read(cx).value().to_string());
+                    let t = term_input(&year, &v)?;
+                    if t.starts.is_none() || t.ends.is_none() {
+                        return Err(Error::Rule(format!(
+                            "Give {} a start and an end date.",
+                            t.name
+                        )));
+                    }
+                    Ok(t)
+                })
+                .collect::<bagel_core::Result<Vec<_>>>()
+                .and_then(|terms| study::first_run(&db(cx), Scale::ALL[self.scale], &terms))
+                .and_then(|()| match folder {
+                    Some(f) => files::turn_on(&db(cx), &f, &files::ENGLISH.map(String::from)),
+                    None => Ok(()),
+                })
+        });
         match result {
             Ok(()) => cx.emit(Nav::Go(Route::Today)),
             Err(e) => {
@@ -111,6 +147,39 @@ impl Setup {
                 cx.notify();
             }
         }
+    }
+
+    fn files_field(&self, t: &BagelTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let me = cx.entity();
+        div().flex().flex_col().gap(px(8.)).child(ui::field(
+                "Your files",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(ui::seg("organise", &["Linked where they are", "Organised in a University folder"], usize::from(self.organise), t, move |i, _, cx| me.update(cx, |s, cx| { s.organise = i == 1; cx.notify(); })))
+                    .when(self.organise, |d| {
+                        d.child(
+                            ui::ghost("uni-folder", Some("folder"), "Choose folder", t)
+                                .on_click(cx.listener(|_, _, w, cx| Self::choose_folder(w, cx))),
+                        )
+                        .child(ui::muted(
+                            self.folder.as_deref().map_or_else(
+                                || "Pick a folder inside OneDrive or another sync drive.".to_owned(),
+                                crate::screens::files::short_path,
+                            ),
+                            t,
+                        ))
+                    }),
+                t,
+            ))
+            .when(self.organise, |c| {
+                c.child(ui::muted(
+                    "Bagel makes a folder per term and course (Y1T2 › COMP1080ABC › Lectures, Tutorials, Assignments, Labs). Plain files any computer can open; your grades stay in Bagel's encrypted data.",
+                    t,
+                ))
+            })
     }
 
     fn term_rows(&self, t: &BagelTheme) -> gpui_kit::Div {
@@ -241,6 +310,7 @@ impl Render for Setup {
                 div().flex().child(ui::seg("scale", &["4.0 GPA", "4.3 GPA", "7-point GPA", "WAM"], self.scale, &t, pick(|s, i, _, _| s.scale = i))),
                 &t,
             ))
+            .child(self.files_field(&t, cx))
             .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("setup-err", p, self.original, &t, toggle)))
             .child(
                 div().flex().justify_end().child(

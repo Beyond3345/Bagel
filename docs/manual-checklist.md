@@ -73,3 +73,9 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] If your timetable is in another time zone from your computer, check the class times (the reader takes the file's times as local).
 
 - [ ] Hand Bagel to a few classmates and watch one install it without help (the plan's "done when").
+
+## Organised University folder
+- [ ] First run › Your files › Organised › Choose folder: pick a folder inside OneDrive whose path has Chinese characters (e.g. `OneDrive - 個人/大學`); Start makes `Y1T1/<course>/Lectures…`.
+- [ ] Course › Notes and folders › Add file: pick a PDF, choose a subfolder, Copy in (original stays) and Move in (original gone); the file is linked and opens.
+- [ ] Change a course code, then "Rename folder to …" moves the folder with its files.
+- [ ] On Windows: the same University folder synced by OneDrive opens with every folder name intact (AUX101 fine; a course called AUX gets AUX_).

@@ -88,6 +88,8 @@ impl CoursesPage {
                 term_input(&v[0], &v[1..]).and_then(|t| courses::update_term(&conn, id, &t))
             }
         };
+        // the organised folder gets the new term's or course's folders (no-op when not organising)
+        let result = result.and_then(|()| bagel_core::files::ensure_all(&conn).map(|_| ()));
         match result {
             Ok(()) => {
                 self.form = Form::None;

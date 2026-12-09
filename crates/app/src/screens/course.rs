@@ -1,6 +1,7 @@
 //! One course: its standing, every assessment in one table, the add row, a pasted-table import,
 //! and the icon and colour picker.
 
+mod folder;
 mod forms;
 mod picker;
 mod table;
@@ -48,6 +49,9 @@ pub struct CoursePage {
     links: Vec<Link>,
     material: Vec<bagel_core::library::Item>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
+    /// A file chosen with Add file, waiting for its subfolder.
+    pending_file: Option<std::path::PathBuf>,
+    sub: usize,
     problem: Option<Problem>,
     original: bool,
     subs: Vec<gpui_kit::Subscription>,
@@ -107,6 +111,8 @@ impl CoursePage {
             links: Vec::new(),
             material: Vec::new(),
             sheet: None,
+            pending_file: None,
+            sub: 0,
             problem: None,
             original: false,
             subs,
@@ -440,16 +446,17 @@ impl Render for CoursePage {
             })
             .when(self.tab == 2, |m| m.child(self.material_panel(&t, cx)))
             .when(self.tab == 1, |m| {
-                m.child(files::card(
-                    &self.links,
-                    "Link notes, a folder or a file",
-                    &t,
-                    cx,
-                ))
-                .child(ui::muted(
-                    "Everything linked here also shows on each assessment of this course.",
-                    &t,
-                ))
+                m.child(self.folder_bar(&t, cx))
+                    .child(files::card(
+                        &self.links,
+                        "Link notes, a folder or a file",
+                        &t,
+                        cx,
+                    ))
+                    .child(ui::muted(
+                        "Everything linked here also shows on each assessment of this course.",
+                        &t,
+                    ))
             })
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("course-err", p, self.original, &t, toggle))

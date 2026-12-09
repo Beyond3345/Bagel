@@ -2,6 +2,7 @@
 //! matches options across every pane. Each option carries one sentence saying what it does.
 
 mod backup;
+mod folders;
 mod grades;
 mod safety;
 
@@ -21,9 +22,10 @@ use crate::shell::{Nav, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
 use crate::ui::{self, Problem};
 
-const PANES: [(&str, &str); 6] = [
+const PANES: [(&str, &str); 7] = [
     ("Appearance", "sun"),
     ("Courses and grades", "courses"),
+    ("Files", "folder"),
     ("Spectrum", "spectrum"),
     ("Security", "lock"),
     ("Backup", "sync"),
@@ -162,42 +164,23 @@ impl SettingsPage {
         ]
     }
 
-    fn spectrum(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
+    fn spectrum(t: &BagelTheme) -> Vec<Opt> {
         let projects = registry().len();
         let found =
             bagel_core::spectrum::data_dir().is_some_and(|d| d.join("registry.json").is_file());
-        let base = settings::get(&db(cx), settings::BASE_FOLDER).ok().flatten();
-        vec![
-            opt(
-                "Spectrum",
-                if found {
-                    format!("Found {projects} projects in Spectrum's list. Linked folders open there.")
-                } else {
-                    "Spectrum was not found on this computer. Folders and files still link and open with their own apps.".into()
-                },
-                ui::tag(if found { "Connected" } else { "Not found" }, found.then_some(crate::theme::Hue::Emerald), t),
+        vec![opt(
+            "Spectrum",
+            if found {
+                format!("Found {projects} projects in Spectrum's list. Linked folders open there.")
+            } else {
+                "Spectrum was not found on this computer. Folders and files still link and open with their own apps.".into()
+            },
+            ui::tag(
+                if found { "Connected" } else { "Not found" },
+                found.then_some(crate::theme::Hue::Emerald),
+                t,
             ),
-            opt(
-                "Base folder for links",
-                base.as_deref().map_or_else(
-                    || "Links are stored as full paths. Choose the folder your university work lives in, so links survive moving it to another computer.".to_owned(),
-                    |b| format!("Links inside {} are stored relative to it.", short_path(std::path::Path::new(b))),
-                ),
-                ui::button("base", Some("folder"), "Choose folder", t).on_click(cx.listener(|_, _, window, cx| {
-                    let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) });
-                    cx.spawn_in(window, async move |this, cx| {
-                        let Ok(Ok(Some(p))) = paths.await else { return };
-                        let Some(p) = p.into_iter().next() else { return };
-                        this.update(cx, |this, cx| {
-                            let r = settings::set(&db(cx), settings::BASE_FOLDER, Some(&p.to_string_lossy()));
-                            this.done(r, cx);
-                        })
-                        .ok();
-                    })
-                    .detach();
-                })),
-            ),
-        ]
+        )]
     }
 
     fn about(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
@@ -264,9 +247,10 @@ impl SettingsPage {
         match pane {
             0 => Self::appearance(t, cx),
             1 => self.grades(t, cx),
-            2 => Self::spectrum(t, cx),
-            3 => Self::security(t, cx),
-            4 => Self::backup(t, cx),
+            2 => Self::folders(t, cx),
+            3 => Self::spectrum(t),
+            4 => Self::security(t, cx),
+            5 => Self::backup(t, cx),
             _ => Self::about(t, cx),
         }
     }
