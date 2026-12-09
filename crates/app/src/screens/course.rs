@@ -3,13 +3,14 @@
 
 mod folder;
 mod forms;
+mod material;
 mod picker;
 mod table;
 
 use bagel_core::courses::{self, Assessment, Course, CourseInput};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
@@ -245,172 +246,6 @@ impl CoursePage {
             }
             None => self.standing.as_ref().map(|s| (Standing { ..*s }, false)),
         }
-    }
-
-    pub(super) fn open_library_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.all_library = bagel_core::library::items(&db(cx)).unwrap_or_default();
-        self.lib_search
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        self.tab = 2;
-        self.pick_library = true;
-        cx.notify();
-    }
-
-    /// Library items used in this course or its assessments; a click opens the item in the Library.
-    fn material_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let mut p = ui::panel(t);
-        if self.material.is_empty() {
-            p = p.child(ui::row(t, false).child(ui::muted(
-                "Nothing from the Library is linked to this course yet.",
-                t,
-            )));
-        }
-        let cid = self.id();
-        for (i, it) in self.material.iter().enumerate() {
-            let id = it.id;
-            let detail = [
-                it.creators.clone(),
-                it.year.map(|y| y.to_string()),
-                Some(super::library::kind_name(&it.kind)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-            p =
-                p.child(
-                    ui::row(t, false)
-                        .child(
-                            div()
-                                .id(("material", i))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .flex_grow(1.)
-                                .min_w_0()
-                                .cursor_pointer()
-                                .child(ui::icon(super::library::kind_icon(&it.kind), 15., t.faint))
-                                .child(ui::title_detail(it.title.clone(), detail, t))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.emit(Nav::Go(Route::Library(Some(id))));
-                                })),
-                        )
-                        .child(ui::ghost(("unlink-mat", i), None, "Unlink", t).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                let r = bagel_core::library::remove_use(
-                                    &db(cx),
-                                    id,
-                                    Owner::Course(cid),
-                                );
-                                this.done(r, cx);
-                            }),
-                        )),
-                );
-        }
-        p = p.child(
-            div()
-                .id("course-add-lib")
-                .cursor_pointer()
-                .hover(|s| s.bg(t.subtle))
-                .child(
-                    ui::row(t, true)
-                        .child(ui::ui_icon("plus", 15., t.faint))
-                        .child(div().text_color(t.faint).child("Add from Library")),
-                )
-                .on_click(cx.listener(|this, _, w, cx| this.open_library_picker(w, cx))),
-        );
-        if !self.pick_library {
-            return p;
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(p)
-            .child(self.library_picker(cid, t, cx))
-    }
-
-    fn library_picker(&self, cid: i64, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let query = self.lib_search.read(cx).value().trim().to_lowercase();
-        let linked: std::collections::HashSet<i64> = self.material.iter().map(|i| i.id).collect();
-        let choices: Vec<&bagel_core::library::Item> = self
-            .all_library
-            .iter()
-            .filter(|it| !linked.contains(&it.id))
-            .filter(|it| {
-                query.is_empty()
-                    || it.title.to_lowercase().contains(&query)
-                    || it
-                        .creators
-                        .as_deref()
-                        .is_some_and(|c| c.to_lowercase().contains(&query))
-                    || it
-                        .keywords
-                        .iter()
-                        .any(|k| k.to_lowercase().contains(&query))
-            })
-            .take(12)
-            .collect();
-        let picker = ui::panel(t).p(px(12.)).gap(px(8.)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().flex_grow(1.).child(Input::new(&self.lib_search)))
-                .child(
-                    ui::ghost("close-lib-pick", None, "Close", t).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.pick_library = false;
-                            cx.notify();
-                        },
-                    )),
-                ),
-        );
-        if choices.is_empty() {
-            return picker.child(ui::muted(
-                if self.all_library.is_empty() {
-                    "Your Library is empty. Add an item in Library first."
-                } else if query.is_empty() {
-                    "Every Library item is already linked to this course."
-                } else {
-                    "No unlinked Library item matches that search."
-                },
-                t,
-            ));
-        }
-        let count = choices.len();
-        let mut list = ui::panel(t);
-        for (idx, it) in choices.into_iter().enumerate() {
-            let item_id = it.id;
-            let sub = [
-                it.creators.clone(),
-                it.year.map(|y| y.to_string()),
-                Some(super::library::kind_name(&it.kind)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-            list = list.child(
-                ui::row(t, idx + 1 == count)
-                    .child(ui::icon(super::library::kind_icon(&it.kind), 15., t.faint))
-                    .child(ui::title_detail(it.title.clone(), sub, t))
-                    .child(
-                        ui::button(("pick-lib-it", idx), Some("plus"), "Add", t).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                let res = bagel_core::library::add_use(
-                                    &db(cx),
-                                    item_id,
-                                    Owner::Course(cid),
-                                    None,
-                                );
-                                this.done(res, cx);
-                            }),
-                        ),
-                    ),
-            );
-        }
-        picker.child(list)
     }
 
     fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
