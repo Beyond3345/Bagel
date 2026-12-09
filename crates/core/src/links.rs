@@ -163,11 +163,12 @@ pub fn add_link(
             "This is already linked here. Nothing was added.".into(),
         ));
     }
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO links (course_id, assessment_id, kind, path, spectrum_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![course, assessment, kind, stored, spectrum_id],
+        "INSERT INTO links (id, course_id, assessment_id, kind, path, spectrum_id) VALUES (?6, ?1, ?2, ?3, ?4, ?5)",
+        params![course, assessment, kind, stored, spectrum_id, new_id],
     )?;
-    let id = conn.last_insert_rowid();
+    let id = new_id;
     crate::search::index(conn, "link", id, file_name(&stored))?;
     Ok(id)
 }

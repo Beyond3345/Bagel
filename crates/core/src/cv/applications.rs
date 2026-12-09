@@ -130,12 +130,14 @@ fn index_app(conn: &Connection, id: i64, v: &[Option<String>; 8]) -> Result<()> 
 
 pub fn add_application(conn: &Connection, a: &ApplicationInput) -> Result<i64> {
     let v = app_params(a)?;
+    let id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO applications (kind, title, organisation, due, description, recipient, subject, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        &format!(
+            "INSERT INTO applications (id, kind, title, organisation, due, description, recipient, subject, status)
+             VALUES ({id}, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+        ),
         rusqlite::params_from_iter(&v),
     )?;
-    let id = conn.last_insert_rowid();
     index_app(conn, id, &v)?;
     Ok(id)
 }
@@ -257,8 +259,10 @@ fn include(conn: &Connection, application_id: i64, column: &str, id: i64, on: bo
     )?;
     if on {
         conn.execute(
-            &format!("INSERT INTO application_items (application_id, {column}) VALUES (?1, ?2)"),
-            [application_id, id],
+            &format!(
+                "INSERT INTO application_items (id, application_id, {column}) VALUES (?3, ?1, ?2)"
+            ),
+            [application_id, id, crate::db::new_id()],
         )
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
@@ -321,8 +325,8 @@ pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &P
         [application_id],
     )?;
     conn.execute(
-        "INSERT INTO links (application_id, kind, path) VALUES (?1, 'spectrum', ?2)",
-        params![application_id, stored],
+        "INSERT INTO links (id, application_id, kind, path) VALUES (?3, ?1, 'spectrum', ?2)",
+        params![application_id, stored, crate::db::new_id()],
     )?;
     Ok(())
 }

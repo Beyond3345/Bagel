@@ -31,12 +31,13 @@ pub fn add_step(conn: &Connection, assessment_id: i64, text: &str) -> Result<i64
     if text.is_empty() {
         return Err(Error::Rule("Type the step first, then add it.".into()));
     }
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO steps (assessment_id, text, position)
-         VALUES (?1, ?2, (SELECT coalesce(max(position), 0) + 1 FROM steps WHERE assessment_id = ?1))",
-        params![assessment_id, text],
+        "INSERT INTO steps (id, assessment_id, text, position)
+         VALUES (?3, ?1, ?2, (SELECT coalesce(max(position), 0) + 1 FROM steps WHERE assessment_id = ?1))",
+        params![assessment_id, text, new_id],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(new_id)
 }
 
 pub fn set_done(conn: &Connection, id: i64, done: bool) -> Result<()> {

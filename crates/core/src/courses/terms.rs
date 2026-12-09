@@ -54,12 +54,13 @@ pub fn add_term(
         exams: None,
     };
     let (year, name) = check(&t)?;
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO terms (year, name, starts, ends) VALUES (?1, ?2, ?3, ?4)",
-        params![year, name, fmt(starts), fmt(ends)],
+        "INSERT INTO terms (id, year, name, starts, ends) VALUES (?5, ?1, ?2, ?3, ?4)",
+        params![year, name, fmt(starts), fmt(ends), new_id],
     )
     .map_err(|e| unique(e, &format!("{year} already has a term called {name}.")))?;
-    Ok(conn.last_insert_rowid())
+    Ok(new_id)
 }
 
 pub fn terms(conn: &Connection) -> Result<Vec<Term>> {

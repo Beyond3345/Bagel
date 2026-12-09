@@ -47,13 +47,14 @@ pub fn import(conn: &Connection, text: &str, today: NaiveDate) -> Result<(usize,
         let title = normalise_code(&c.title);
         let course = codes.iter().find(|(_, code)| title.contains(code.as_str()));
         tx.execute(
-            "INSERT INTO classes (course_id, title, location, starts, ends) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO classes (id, course_id, title, location, starts, ends) VALUES (?6, ?1, ?2, ?3, ?4, ?5)",
             params![
                 course.map(|c| c.0),
                 c.title,
                 c.location,
                 c.starts.format(STORED).to_string(),
-                c.ends.format(STORED).to_string()
+                c.ends.format(STORED).to_string(),
+                crate::db::new_id()
             ],
         )?;
     }

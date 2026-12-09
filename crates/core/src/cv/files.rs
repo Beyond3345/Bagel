@@ -48,8 +48,11 @@ pub fn attach_file(conn: &Connection, owner: FileOwner, file: &Path) -> Result<i
         .file_name()
         .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
     let (column, id) = owner.column();
+    let new_id = crate::db::new_id();
     conn.execute(
-        &format!("INSERT INTO attachments ({column}, name, bytes, added) VALUES (?1, ?2, ?3, ?4)"),
+        &format!(
+            "INSERT INTO attachments (id, {column}, name, bytes, added) VALUES (?5, ?1, ?2, ?3, ?4)"
+        ),
         params![
             id,
             name,
@@ -57,7 +60,8 @@ pub fn attach_file(conn: &Connection, owner: FileOwner, file: &Path) -> Result<i
             chrono::Local::now()
                 .date_naive()
                 .format("%Y-%m-%d")
-                .to_string()
+                .to_string(),
+            new_id
         ],
     )
     .map_err(|e| match e {

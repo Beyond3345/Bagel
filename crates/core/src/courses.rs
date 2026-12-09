@@ -158,12 +158,13 @@ fn check_course(c: &CourseInput) -> Result<String> {
 
 pub fn add_course(conn: &Connection, term_id: i64, c: &CourseInput) -> Result<i64> {
     let code = check_course(c)?;
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO courses (term_id, code, name, credits, target, icon, hue) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![term_id, code, c.name.trim(), c.credits, c.target, c.icon, c.hue],
+        "INSERT INTO courses (id, term_id, code, name, credits, target, icon, hue) VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![term_id, code, c.name.trim(), c.credits, c.target, c.icon, c.hue, new_id],
     )
     .map_err(|e| unique(e, &format!("Course '{code}' already exists in this term.")))?;
-    let id = conn.last_insert_rowid();
+    let id = new_id;
     search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
     Ok(id)
 }
@@ -259,19 +260,21 @@ pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) ->
     course(conn, course_id)?;
     let due = check_assessment(a)?;
     grades::check_weight(&other_weights(conn, course_id, None)?, a.weight)?;
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO assessments (course_id, kind, title, weight, due, max_score, status) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
+        "INSERT INTO assessments (id, course_id, kind, title, weight, due, max_score, status) \
+         VALUES (?7, ?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
         params![
             course_id,
             a.kind,
             a.title.trim(),
             a.weight,
             due,
-            a.max_score.unwrap_or(100.0)
+            a.max_score.unwrap_or(100.0),
+            new_id
         ],
     )?;
-    let id = conn.last_insert_rowid();
+    let id = new_id;
     search::index(conn, "assessment", id, a.title.trim())?;
     Ok(id)
 }

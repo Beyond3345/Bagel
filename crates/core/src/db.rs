@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/005_cv.sql"),
     include_str!("migrations/006_terms.sql"),
     include_str!("migrations/007_folders.sql"),
+    include_str!("migrations/008_sync.sql"),
 ];
 
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
@@ -93,6 +94,29 @@ pub(crate) fn check_readable(path: &Path, key: Option<&Key>) -> Result<()> {
 fn user_version(conn: &Connection) -> Result<usize> {
     let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     Ok(usize::try_from(v).unwrap_or(usize::MAX))
+}
+
+/// A new row's id, unique across devices and still in the order rows were added: 37 bits of
+/// centiseconds since 2025 (until about 2068) then 16 random bits, so it sits in [2^32, 2^53)
+/// (exact as a JSON number, far above the small ids rows had before sync). Never repeats or goes
+/// backwards within this run, even for many rows in one centisecond.
+pub fn new_id() -> i64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    const EPOCH_MS: i64 = 1_735_689_600_000; // 2025-01-01T00:00Z
+    let cs = (chrono::Utc::now().timestamp_millis() - EPOCH_MS).max(1) / 10;
+    let mut b = [0u8; 2];
+    // ponytail: a failed random source leaves 0; the per-run counter below still keeps ids unique here
+    let _ = getrandom::fill(&mut b);
+    let fresh = ((cs & ((1 << 37) - 1)) << 16) | i64::from(u16::from_le_bytes(b));
+    let mut last = LAST.load(Ordering::Relaxed);
+    loop {
+        let id = fresh.max(last + 1);
+        match LAST.compare_exchange(last, id, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return id,
+            Err(seen) => last = seen,
+        }
+    }
 }
 
 pub fn open_in_memory() -> Result<Connection> {
@@ -220,6 +244,13 @@ pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_ids_are_ordered_unique_and_json_safe() {
+        let ids: Vec<i64> = (0..10_000).map(|_| new_id()).collect();
+        assert!(ids.windows(2).all(|w| w[0] < w[1]));
+        assert!(ids.iter().all(|&i| (1 << 32..1 << 53).contains(&i)));
+    }
 
     #[test]
     fn schema_refuses_what_the_plan_says() {

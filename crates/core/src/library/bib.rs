@@ -23,10 +23,11 @@ fn record_bib_use(
         params![item_id, assessment_id, file, key],
     )?;
     if n == 0 {
+        let new_id = crate::db::new_id();
         conn.execute(
-            "INSERT INTO library_uses (item_id, assessment_id, cite_key, bib_file, in_bib) \
-             VALUES (?1, ?2, ?3, ?4, 1)",
-            params![item_id, assessment_id, key, file],
+            "INSERT INTO library_uses (id, item_id, assessment_id, cite_key, bib_file, in_bib) \
+             VALUES (?5, ?1, ?2, ?3, ?4, 1)",
+            params![item_id, assessment_id, key, file, new_id],
         )?;
     }
     Ok(())
@@ -69,9 +70,10 @@ fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64
     let year: Option<i32> = bibtex::identity(e).year.parse().ok();
     let url = opt(Some(e.get("url")));
     let Some(id) = existing else {
+        let new_id = crate::db::new_id();
         conn.execute(
-            "INSERT INTO library_items (kind, title, creators, year, url, bibtex, keywords) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO library_items (id, kind, title, creators, year, url, bibtex, keywords) \
+             VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 kind_of(e),
                 title,
@@ -79,10 +81,11 @@ fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64
                 year,
                 url,
                 e.raw,
-                join_keywords(&merge_keywords([e.get("keywords")]))
+                join_keywords(&merge_keywords([e.get("keywords")])),
+                new_id
             ],
         )?;
-        return Ok(conn.last_insert_rowid());
+        return Ok(new_id);
     };
     let mine: Option<String> = conn.query_row(
         "SELECT keywords FROM library_items WHERE id = ?1",

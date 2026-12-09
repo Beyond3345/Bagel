@@ -63,11 +63,11 @@ fn index_person(conn: &Connection, id: i64, p: &[Option<String>; 5]) -> Result<(
 
 pub fn add_person(conn: &Connection, p: &PersonInput) -> Result<i64> {
     let v = person_params(p)?;
+    let id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO people (name, role, organisation, email, notes) VALUES (?1, ?2, ?3, ?4, ?5)",
+        &format!("INSERT INTO people (id, name, role, organisation, email, notes) VALUES ({id}, ?1, ?2, ?3, ?4, ?5)"),
         rusqlite::params_from_iter(&v),
     )?;
-    let id = conn.last_insert_rowid();
     index_person(conn, id, &v)?;
     Ok(id)
 }
@@ -175,19 +175,20 @@ fn check_letter(l: &LetterInput) -> Result<()> {
 pub fn add_letter(conn: &Connection, l: &LetterInput) -> Result<i64> {
     check_letter(l)?;
     let referee = person(conn, l.referee_id)?;
+    let id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO letters (referee_id, purpose, asked_on, received_on, notes, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO letters (id, referee_id, purpose, asked_on, received_on, notes, status)
+         VALUES (?7, ?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             l.referee_id,
             opt(l.purpose.as_deref()),
             opt(l.asked_on.as_deref()),
             opt(l.received_on.as_deref()),
             opt(l.notes.as_deref()),
-            l.status
+            l.status,
+            id
         ],
     )?;
-    let id = conn.last_insert_rowid();
     index_letter(conn, id, &referee.name, l)?;
     Ok(id)
 }

@@ -181,14 +181,14 @@ fn insert(
     e: &EntryInput,
 ) -> Result<i64> {
     let (title, place, starts, ends, bullets, links) = check(e)?;
+    let id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO cv_entries (section_id, parent_id, title, place, starts, ends, bullets, links)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO cv_entries (id, section_id, parent_id, title, place, starts, ends, bullets, links)
+         VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
-            section_id, parent_id, title, place, starts, ends, bullets, links
+            section_id, parent_id, title, place, starts, ends, bullets, links, id
         ],
     )?;
-    let id = conn.last_insert_rowid();
     reindex(conn, id)?;
     Ok(id)
 }

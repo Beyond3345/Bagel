@@ -172,9 +172,10 @@ fn check_item(conn: &Connection, i: &ItemInput) -> Result<Option<String>> {
 
 pub fn add_item(conn: &Connection, i: &ItemInput) -> Result<i64> {
     let file = check_item(conn, i)?;
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO library_items (kind, title, creators, year, url, file_path, notes, keywords) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO library_items (id, kind, title, creators, year, url, file_path, notes, keywords) \
+         VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             i.kind,
             i.title.trim(),
@@ -183,10 +184,9 @@ pub fn add_item(conn: &Connection, i: &ItemInput) -> Result<i64> {
             opt(i.url.as_deref()),
             file,
             opt(i.notes.as_deref()),
-            join_keywords(&merge_keywords(i.keywords.iter().map(String::as_str)))
-        ],
+            join_keywords(&merge_keywords(i.keywords.iter().map(String::as_str))), new_id],
     )?;
-    let id = conn.last_insert_rowid();
+    let id = new_id;
     reindex(conn, id)?;
     Ok(id)
 }
@@ -315,9 +315,10 @@ pub fn add_use(
             "This item is already linked there. Nothing was added.".into(),
         ));
     }
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO library_uses (item_id, course_id, assessment_id, cite_key) VALUES (?1, ?2, ?3, ?4)",
-        params![item_id, course, assessment, opt(cite_key)],
+        "INSERT INTO library_uses (id, item_id, course_id, assessment_id, cite_key) VALUES (?5, ?1, ?2, ?3, ?4)",
+        params![item_id, course, assessment, opt(cite_key), new_id],
     )?;
     reindex(conn, item_id)
 }

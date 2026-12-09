@@ -187,12 +187,13 @@ fn check_contact(kind: &str, label: &str) -> Result<()> {
 
 pub fn add_contact(conn: &Connection, kind: &str, label: &str, url: Option<&str>) -> Result<i64> {
     check_contact(kind, label)?;
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO cv_contacts (kind, label, url, sort)
-         VALUES (?1, ?2, ?3, (SELECT coalesce(max(sort), 0) + 1 FROM cv_contacts))",
-        params![kind, label.trim(), opt(url)],
+        "INSERT INTO cv_contacts (id, kind, label, url, sort)
+         VALUES (?4, ?1, ?2, ?3, (SELECT coalesce(max(sort), 0) + 1 FROM cv_contacts))",
+        params![kind, label.trim(), opt(url), new_id],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(new_id)
 }
 
 pub fn update_contact(
@@ -256,13 +257,14 @@ pub fn add_section(conn: &Connection, title: &str, kind: &str, side: bool) -> Re
             "'{kind}' is not a kind of section. Choose records or skills."
         )));
     }
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO cv_sections (title, kind, side, sort)
-         VALUES (?1, ?2, ?3, (SELECT coalesce(max(sort), 0) + 1 FROM cv_sections))",
-        params![title, kind, side],
+        "INSERT INTO cv_sections (id, title, kind, side, sort)
+         VALUES (?4, ?1, ?2, ?3, (SELECT coalesce(max(sort), 0) + 1 FROM cv_sections))",
+        params![title, kind, side, new_id],
     )
     .map_err(|e| unique(e, &format!("There is already a section called {title}.")))?;
-    Ok(conn.last_insert_rowid())
+    Ok(new_id)
 }
 
 /// Renames a section or moves it between the main and side column. Its kind stays.
@@ -357,12 +359,13 @@ pub fn add_skill(
     note: Option<&str>,
 ) -> Result<i64> {
     let name = check_skill(conn, section_id, name, rating)?;
+    let new_id = crate::db::new_id();
     conn.execute(
-        "INSERT INTO cv_skills (section_id, name, rating, note, sort)
-         VALUES (?1, ?2, ?3, ?4, (SELECT coalesce(max(sort), 0) + 1 FROM cv_skills))",
-        params![section_id, name, rating, opt(note)],
+        "INSERT INTO cv_skills (id, section_id, name, rating, note, sort)
+         VALUES (?5, ?1, ?2, ?3, ?4, (SELECT coalesce(max(sort), 0) + 1 FROM cv_skills))",
+        params![section_id, name, rating, opt(note), new_id],
     )?;
-    let id = conn.last_insert_rowid();
+    let id = new_id;
     crate::search::index(conn, "cv_skill", id, name)?;
     Ok(id)
 }
