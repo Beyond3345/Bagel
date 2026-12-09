@@ -1,12 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Placeholder logo, awaiting the owner's review: the lock screen's four tiles (blue, emerald,
-       amber, purple from theme.rs, text colour as stroke, pastel fill) on the paper surface, drawn
-       on the macOS icon grid (an 824 px plate inside 1024). -->
-  <rect x="102" y="102" width="820" height="820" rx="184" fill="#fffefb" stroke="#000" stroke-opacity="0.1" stroke-width="4"/>
-  <g stroke-width="24">
-    <rect x="270" y="270" width="210" height="210" rx="60" fill="#e3eefe" stroke="#406aa9"/>
-    <rect x="544" y="270" width="210" height="210" rx="60" fill="#def3e8" stroke="#35765b"/>
-    <rect x="270" y="544" width="210" height="210" rx="60" fill="#f8ebd5" stroke="#876416"/>
-    <rect x="544" y="544" width="210" height="210" rx="60" fill="#f0e9ff" stroke="#755d9d"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bagel-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3f0fb"/>
+      <stop offset="100%" stop-color="#cce3f9"/>
+    </linearGradient>
+    <linearGradient id="bagel-ring" x1="0.1" y1="0.1" x2="0.9" y2="0.9">
+      <stop offset="0%" stop-color="#0073df"/>
+      <stop offset="100%" stop-color="#005aae"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bagel-bg)" stroke="#b3d5f5" stroke-width="2"/>
+  <path d="M 88 40 A 34 34 0 1 1 64 30" fill="none" stroke="url(#bagel-ring)" stroke-width="20" stroke-linecap="round"/>
+  <path d="M 74 21 L 96 21 L 96 54 L 85 45 L 74 54 Z" fill="#067fa1" stroke="#dbebfb" stroke-width="3.2" stroke-linejoin="round"/>
 </svg>

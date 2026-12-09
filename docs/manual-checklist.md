@@ -59,7 +59,7 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] With an idle time set, leave Bagel untouched that long: it locks; unlocking returns to the same screen.
 
 ## Phase 5 (ship)
-- [ ] Review the placeholder logo (`assets/logo/bagel.svg`); after changing it, `sh assets/logo/make-icons.sh` and commit the icon files.
+- [x] Final logo in (`assets/logo/bagel.svg`, mark in `bagel-mark.svg`); after changing it, `sh assets/logo/make-icons.sh` and commit the icon files.
 - [ ] Developer ID: `security find-identity -v -p codesigning`, then `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
 - [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …` (app-specific password), then run package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes; the DMG opens on a second Mac without a Gatekeeper warning.
 - [ ] Windows: install Rust and Inno Setup 6, `cargo xtask package-win`; install `dist\Bagel-<v>-setup.exe` without admin rights, open Bagel from Start, uninstall from Settings > Apps.

@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div, img, px,
 };
 
 use crate::fingerprint;
@@ -129,12 +129,7 @@ impl Render for LockScreen {
         } else {
             ("or type your password", "Forgot it? Use the recovery key")
         };
-        let logo = div().flex().gap(px(4.)).children(
-            [Hue::Blue, Hue::Emerald, Hue::Amber, Hue::Purple].map(|h| {
-                let (stroke, _) = t.hue(h);
-                div().size(px(14.)).rounded(px(4.)).bg(stroke)
-            }),
-        );
+        let logo = img(crate::assets::LOGO).size(px(56.));
         let card = div()
             .w(px(340.))
             .flex()
