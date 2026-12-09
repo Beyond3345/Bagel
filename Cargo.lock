@@ -591,11 +591,12 @@ dependencies = [
 
 [[package]]
 name = "bagel"
-version = "0.1.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "anyhow",
  "bagel-core",
  "chrono",
+ "embed-resource",
  "gpui-kit",
  "robius-authentication",
  "tracing",
@@ -604,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "bagel-core"
-version = "0.1.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -9094,7 +9095,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

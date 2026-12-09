@@ -1,2 +1,6 @@
 [alias]
 xtask = "run -p xtask --"
+
+# Windows: the C runtime is linked in, so bagel.exe needs no Visual C++ redistributable
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

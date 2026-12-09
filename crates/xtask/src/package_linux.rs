@@ -65,11 +65,13 @@ pub fn package() -> Result<()> {
     )?;
     std::fs::write(deb.join("usr/share/applications/bagel.desktop"), DESKTOP)?;
     // ponytail: Depends is GPUI's usual runtime libraries, not computed; dpkg-shlibdeps if one is missed.
+    // Debian sorts 1.0.0-beta.1 after 1.0.0; 1.0.0~beta.1 sorts before it
+    let deb_version = VERSION.replacen('-', "~", 1);
     std::fs::write(
         deb.join("DEBIAN/control"),
         format!(
             "Package: bagel
-Version: {VERSION}
+Version: {deb_version}
 Architecture: amd64
 Maintainer: Beyond3345
 Homepage: https://github.com/Beyond3345/Bagel

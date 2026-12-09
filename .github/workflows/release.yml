@@ -1,0 +1,89 @@
+# Builds and tests Bagel on macOS, Windows and Linux for a `v*` tag, then makes a DRAFT release
+# with the three installers and the signed `latest.json`. Publishing the draft is done by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            package: package-mac
+            files: dist/*.dmg
+          - os: windows-latest
+            package: package-win
+            files: dist/*-setup.exe
+          # 22.04: an older glibc, so the binary also runs on older distributions
+          - os: ubuntu-22.04
+            package: package-linux
+            files: |
+              dist/*.deb
+              dist/*.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev \
+            libasound2-dev libzstd-dev clang cmake
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Test
+        run: cargo test --workspace
+      - name: Package
+        run: cargo xtask ${{ matrix.package }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    # a manual run only builds and tests; a tag also makes the draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Signed latest.json
+        env:
+          BAGEL_UPDATE_KEY: ${{ secrets.BAGEL_UPDATE_KEY }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          cargo xtask make-manifest --version "$v" --out dist/latest.json --notes docs/release-notes.md \
+            --mac dist/Bagel-$v.dmg --win dist/Bagel-$v-setup.exe --linux dist/bagel_${v}_amd64.deb
+          cargo xtask sign-manifest dist/latest.json
+          ls -la dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --title "Bagel ${GITHUB_REF_NAME#v}" \
+            --notes-file docs/release-notes.md dist/*

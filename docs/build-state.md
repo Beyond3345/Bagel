@@ -8,7 +8,7 @@ End of each phase: cargo fmt --check, clippy -D warnings, cargo test --workspace
 Done: Phases 1 to 5 built (9 December 2026); custom terms/exams/.ics timetable added.
 Now (owner, 9 Dec): build docs/sync-plan.md section 9 steps 1-16 (step 16 = manual checklist, 17 = later).
 Owner allows pushing: commit per step AND push after each milestone and at the end.
-Progress: sync plan steps 1-16 built (16 = manual checklist); step 17 (mobile) not started.
+Progress: sync plan steps 1-16 built; 1.0.0-beta.1 release workflow added (draft release from CI); step 17 (mobile) not started.
 
 ## Where things are
 - Build log per phase: docs/build-log.md. Packaging: `cargo xtask package-mac|package-win|package-linux|make-manifest|sign-manifest|update-key`.

@@ -90,3 +90,8 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] With "Files On-Demand" on, the `.bagelSync` folder keeps working when files are online-only.
 - [ ] A Windows computer joins the Mac's folder.
 - [ ] Remove device on a computer that is no longer used; its old batches are then deleted.
+
+## 1.0.0-beta.1 on Windows
+- [ ] The setup runs without admin rights and without a console window; Bagel's icon shows in Start, the taskbar and the window corner.
+- [ ] Run the setup again while Bagel is open: it asks to close Bagel, then replaces it. Opening the installer twice shows only one setup.
+- [ ] Bagel opens on a PC without the Visual C++ redistributable installed (a fresh Windows Sandbox).

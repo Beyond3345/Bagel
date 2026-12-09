@@ -62,6 +62,11 @@ fn root() -> PathBuf {
 /// The version every package carries: the workspace's.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// `1.0.0` for `1.0.0-beta.1`: macOS's `CFBundleVersion` and Windows' file version take numbers only.
+fn numeric_version() -> &'static str {
+    VERSION.split('-').next().unwrap_or(VERSION)
+}
+
 /// `dist/`, created if missing.
 fn dist() -> anyhow::Result<PathBuf> {
     let dir = root().join("dist");

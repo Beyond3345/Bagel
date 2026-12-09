@@ -110,7 +110,8 @@ fn info_plist() -> Result<String> {
         path.display()
     );
     let version = format!(
-        "<key>CFBundleShortVersionString</key><string>{VERSION}</string>\n<key>CFBundleVersion</key><string>{VERSION}</string>\n</dict>"
+        "<key>CFBundleShortVersionString</key><string>{VERSION}</string>\n<key>CFBundleVersion</key><string>{}</string>\n</dict>",
+        crate::numeric_version()
     );
     Ok(text.replacen("</dict>", &version, 1))
 }

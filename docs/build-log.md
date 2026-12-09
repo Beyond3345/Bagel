@@ -69,3 +69,10 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 - The release update key is in `assets/update-key.pub` (commit 7780ebe).
 - Afterwards: the course's Library tab and picker moved to `screens/course/material.rs` to keep `course.rs` under 500 lines; no behaviour change.
 - Checked: fmt, clippy -D warnings, workspace tests (including `parse_target_accepts_percent_gpa_and_grade`); the course page launched at 860×520 after the split.
+
+## 1.0.0-beta.1 release setup (9 December 2026)
+- Windows, checked against the list of problems Spectrum hit: release builds open no console window (`windows_subsystem`); Settings › Sync reads the computer name from `COMPUTERNAME` instead of running `hostname`; the C runtime is linked statically (no Visual C++ redistributable needed); the icon is embedded in `bagel.exe` as resource 1, which GPUI uses for the window and taskbar (`embed-resource`, Windows build only); the installer closes a running Bagel before replacing it and refuses a second copy of itself (`SetupMutex`), and the Windows file version is numeric. Already fine: no `canonicalize` (so no `\\?\` paths), title-bar controls and overlays occlude and stop propagation, Microsoft JhengHei UI for Traditional Chinese, data in `%APPDATA%` apart from the install folder.
+- Linux: the .deb version uses `~` (`1.0.0~beta.1`) so 1.0.0 upgrades it. macOS: `CFBundleVersion` is the numeric part.
+- `.github/workflows/release.yml`: on a `v*` tag, tests and packages on macOS 14, Windows and Ubuntu 22.04, then signs `latest.json` with the `BAGEL_UPDATE_KEY` secret and makes a draft pre-release with `docs/release-notes.md`.
+- Checked: fmt, clippy, tests; `package-mac` made a 15.5 MB DMG whose app opened showing 1.0.0-beta.1. Windows and Linux are built and tested only in CI.
+- Known: the repository is private, so the downloads and the updater's `latest.json` aren't reachable by others until it (or a releases-only repository) is public. The updater reads `releases/latest`, which skips pre-releases: beta users are offered 1.0.0, not later betas.

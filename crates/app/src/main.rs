@@ -1,5 +1,8 @@
 //! Bagel: courses, working files, a reference library and a CV, in one native window.
 
+// a release build on Windows opens no console window beside Bagel's own
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use anyhow::Context as _;
 use gpui_kit::{
     App, AppContext as _, Bounds, KeyBinding, TitlebarOptions, WindowBackgroundAppearance,

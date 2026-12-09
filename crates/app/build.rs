@@ -4,6 +4,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
+    // GPUI's Windows backend loads icon resource 1 as the window icon
+    #[cfg(windows)]
+    {
+        println!("cargo:rerun-if-changed=app.rc");
+        println!("cargo:rerun-if-changed=../../assets/logo/bagel.ico");
+        embed_resource::compile("app.rc", embed_resource::NONE)
+            .manifest_optional()
+            .unwrap_or_else(|e| panic!("can't put the icon into bagel.exe: {e}"));
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut table = String::from("pub static ICONS: &[(&str, &[u8])] = &[\n");

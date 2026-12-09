@@ -16,3 +16,7 @@ robius-authentication.workspace = true
 
 [lints]
 workspace = true
+
+# puts the icon into bagel.exe (Explorer, the taskbar and the window corner read it from there)
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"

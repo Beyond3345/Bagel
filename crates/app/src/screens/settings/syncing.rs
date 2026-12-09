@@ -27,10 +27,15 @@ pub struct SyncFields {
 
 impl SyncFields {
     pub fn new(window: &mut Window, cx: &mut Context<SettingsPage>) -> Self {
-        let host = std::process::Command::new("hostname")
-            .output()
+        // Windows names the computer in an environment variable (no `hostname` console flash)
+        let host = std::env::var("COMPUTERNAME")
             .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .or_else(|| {
+                std::process::Command::new("hostname")
+                    .output()
+                    .ok()
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+            })
             .map(|h| h.trim().split('.').next().unwrap_or_default().to_owned())
             .unwrap_or_default();
         Self {
