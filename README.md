@@ -54,3 +54,11 @@ cargo xtask package-mac     # or package-win / package-linux: installers in dist
 - [`docs/build-log.md`](docs/build-log.md): what each phase built and how it was checked.
 - [`docs/manual-checklist.md`](docs/manual-checklist.md): checks a person still has to run.
 - [`docs/release-notes.md`](docs/release-notes.md): notes for the current release.
+
+## Licence
+
+Copyright © 2026 Beyond3345.
+
+Bagel is free software under the [GNU General Public License, version 3 or any later
+version](LICENSE). You may use, study, change and share it. If you distribute Bagel or anything
+built from its code, you must do so under the same licence and make the source available.
