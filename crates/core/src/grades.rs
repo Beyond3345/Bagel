@@ -209,6 +209,67 @@ pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
     })
 }
 
+/// Parses a course target entered as a percentage (`80`, `80%`), a target GPA (`4.0`, `3.7`),
+/// or a grade letter (`A`, `B+`) into the stored percentage (`0..=100`).
+pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if let Some(pct) = s.strip_suffix('%') {
+        return pct
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|t| *t <= 100)
+            .map(Some)
+            .ok_or_else(|| {
+                Error::Rule("The target is a percentage from 0 to 100, or leave it empty.".into())
+            });
+    }
+    if let Some(b) = bands.iter().find(|b| b.grade.eq_ignore_ascii_case(s)) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let pct = b.from.clamp(0.0, 100.0).round() as u32;
+        return Ok(Some(pct));
+    }
+    if !bands.is_empty()
+        && let Ok(v) = s.parse::<f64>()
+        && v.is_finite()
+        && v >= 0.0
+    {
+        let max_pts = bands.iter().map(|b| b.points).fold(0.0_f64, f64::max);
+        let looks_like_gpa = s.contains('.') || (v > 0.0 && v <= max_pts);
+        if looks_like_gpa {
+            if v > max_pts + 1e-6 {
+                return Err(Error::Rule(format!(
+                    "Target GPA {s} is above this scale's highest grade ({max_pts:.1}). Enter a GPA up to {max_pts:.1} or add % for a percentage."
+                )));
+            }
+            if let Some(b) = bands.iter().rev().find(|b| b.points + 1e-6 >= v) {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let pct = b.from.clamp(0.0, 100.0).round() as u32;
+                return Ok(Some(pct));
+            }
+        }
+    }
+    s.parse::<u32>().ok().filter(|t| *t <= 100).map(Some).ok_or_else(|| {
+        Error::Rule(if bands.is_empty() {
+            "The target is a percentage from 0 to 100, or leave it empty.".into()
+        } else {
+            "Enter a target percentage (e.g. 80), a target GPA (e.g. 4.0), or a grade (e.g. A), or leave it empty.".into()
+        })
+    })
+}
+
+/// Formats a stored target percentage alongside its matching grade and GPA when a scale is active.
+pub fn target_label(target: u32, bands: &[Band]) -> String {
+    if let Some(b) = bands.iter().find(|b| f64::from(target) >= b.from) {
+        format!("{target}% ({} · {:.1})", b.grade, b.points)
+    } else {
+        format!("{target}%")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,5 +458,23 @@ mod tests {
         assert!((w.value - 72.666_666).abs() < 1e-5);
         assert!(w.projected);
         assert_eq!(wam(&courses[2..]), None);
+    }
+
+    #[test]
+    fn parse_target_accepts_percent_gpa_and_grade() {
+        let bands = Scale::FourThree.preset_bands();
+        assert_eq!(parse_target("", &bands).unwrap(), None);
+        assert_eq!(parse_target("80", &bands).unwrap(), Some(80));
+        assert_eq!(parse_target("80%", &bands).unwrap(), Some(80));
+        assert_eq!(parse_target("4.0", &bands).unwrap(), Some(85));
+        assert_eq!(parse_target("4.3", &bands).unwrap(), Some(90));
+        assert_eq!(parse_target("3.7", &bands).unwrap(), Some(80));
+        assert_eq!(parse_target("3.5", &bands).unwrap(), Some(80));
+        assert_eq!(parse_target("a-", &bands).unwrap(), Some(80));
+        assert_eq!(parse_target("4%", &bands).unwrap(), Some(4));
+        assert!(parse_target("4.5", &bands).is_err());
+        assert!(parse_target("105", &bands).is_err());
+        assert_eq!(target_label(85, &bands), "85% (A · 4.0)");
+        assert_eq!(target_label(85, &[]), "85%");
     }
 }

@@ -1,0 +1,195 @@
+//! A compact `chrono::NaiveDate` month-grid calendar picker for due dates.
+
+use chrono::{Datelike as _, Local, NaiveDate};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+
+use crate::theme::{BagelTheme, Hue};
+use crate::ui;
+
+const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct CalendarState {
+    pub year: i32,
+    pub month: u32,
+}
+
+impl CalendarState {
+    /// Opens on the month of `text` when it starts with a valid `YYYY-MM-DD`, else today's month.
+    pub fn for_text(text: &str) -> Self {
+        let base = parse_date_prefix(text).unwrap_or_else(|| Local::now().date_naive());
+        Self {
+            year: base.year(),
+            month: base.month(),
+        }
+    }
+
+    pub fn shift(&mut self, delta: i32) {
+        let total = self.year * 12 + i32::try_from(self.month - 1).unwrap_or(0) + delta;
+        self.year = total.div_euclid(12);
+        self.month = u32::try_from(total.rem_euclid(12)).unwrap_or(0) + 1;
+    }
+}
+
+pub fn parse_date_prefix(text: &str) -> Option<NaiveDate> {
+    let s = text.trim();
+    let head = s.get(..10)?;
+    NaiveDate::parse_from_str(head, "%Y-%m-%d").ok()
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
+        return 30;
+    };
+    let Some(next) = NaiveDate::from_ymd_opt(ny, nm, 1) else {
+        return 30;
+    };
+    u32::try_from((next - first).num_days()).unwrap_or(30)
+}
+
+/// Renders a compact month calendar card.
+pub fn view(
+    id_prefix: &'static str,
+    state: CalendarState,
+    selected: Option<NaiveDate>,
+    t: &BagelTheme,
+    on_shift: impl Fn(i32, &mut Window, &mut App) + 'static + Clone,
+    on_pick: impl Fn(NaiveDate, &mut Window, &mut App) + 'static + Clone,
+) -> Div {
+    let today = Local::now().date_naive();
+    let (blue, blue_fill) = t.hue(Hue::Blue);
+    let first = NaiveDate::from_ymd_opt(state.year, state.month, 1).unwrap_or(today);
+    let offset = first.weekday().num_days_from_monday();
+    let total_days = days_in_month(state.year, state.month);
+
+    let prev = on_shift.clone();
+    let next = on_shift;
+    let pick_today = on_pick.clone();
+    let month_label = format!(
+        "{} {}",
+        MONTHS[usize::try_from(state.month - 1).unwrap_or(0)],
+        state.year
+    );
+
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            ui::ghost((id_prefix, 1001_u64), None, "‹", t)
+                .px(px(7.))
+                .on_click(move |_, w, cx| prev(-1, w, cx)),
+        )
+        .child(
+            div()
+                .flex_grow(1.)
+                .text_center()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(month_label),
+        )
+        .child(
+            ui::ghost((id_prefix, 1002_u64), None, "›", t)
+                .px(px(7.))
+                .on_click(move |_, w, cx| next(1, w, cx)),
+        )
+        .child(
+            ui::ghost((id_prefix, 1003_u64), None, "Today", t)
+                .px(px(7.))
+                .on_click(move |_, w, cx| pick_today(today, w, cx)),
+        );
+
+    let weekday_row = div().flex().gap(px(2.)).children(WEEKDAYS.iter().map(|d| {
+        div()
+            .w(px(30.))
+            .text_center()
+            .text_size(px(11.))
+            .text_color(t.faint)
+            .child(*d)
+    }));
+
+    let mut weeks = div().flex().flex_col().gap(px(2.));
+    let cells = offset + total_days;
+    let rows = cells.div_ceil(7);
+    for r in 0..rows {
+        let mut row = div().flex().gap(px(2.));
+        for c in 0..7 {
+            let idx = r * 7 + c;
+            if idx < offset || idx >= offset + total_days {
+                row = row.child(div().w(px(30.)).h(px(26.)));
+                continue;
+            }
+            let day = idx - offset + 1;
+            let Some(date) = NaiveDate::from_ymd_opt(state.year, state.month, day) else {
+                continue;
+            };
+            let is_selected = selected == Some(date);
+            let is_today = date == today;
+            let pick = on_pick.clone();
+            row = row.child(
+                div()
+                    .id((id_prefix, u64::from(day)))
+                    .w(px(30.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .when(is_selected, |d| {
+                        d.bg(blue_fill)
+                            .border_color(blue)
+                            .text_color(blue)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!is_selected && is_today, |d| {
+                        d.border_color(t.line_strong)
+                            .text_color(t.text)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .hover(|s| s.bg(t.subtle))
+                    })
+                    .when(!is_selected && !is_today, |d| {
+                        d.border_color(gpui_kit::transparent_black())
+                            .text_color(t.text)
+                            .hover(|s| s.bg(t.subtle))
+                    })
+                    .child(day.to_string())
+                    .on_click(move |_, w, cx| pick(date, w, cx)),
+            );
+        }
+        weeks = weeks.child(row);
+    }
+
+    ui::panel(t)
+        .w(px(244.))
+        .p(px(10.))
+        .gap(px(6.))
+        .child(header)
+        .child(weekday_row)
+        .child(weeks)
+}

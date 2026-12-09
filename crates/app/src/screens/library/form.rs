@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use bagel_core::Error;
+use bagel_core::files;
 use bagel_core::library::{self, Item, ItemInput, KINDS};
+use bagel_core::links::Owner;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -64,6 +66,16 @@ impl LibraryPage {
             .and_then(|i| KINDS.iter().position(|k| *k == i.kind))
             .unwrap_or(0);
         self.file = it.and_then(|i| i.file);
+        self.form_course = match mode {
+            Mode::Edit(_) => self
+                .used_in
+                .iter()
+                .find(|u| u.at.assessment_id.is_none())
+                .and_then(|u| u.at.course_id),
+            _ => None,
+        };
+        self.file_action = 0;
+        self.file_sub = 0;
         self.mode = mode;
         self.problem = None;
         cx.notify();
@@ -75,6 +87,17 @@ impl LibraryPage {
             .clone()
             .map(|i| i.read(cx).value().trim().to_owned());
         let conn = db(cx);
+        let target_course = self.form_course;
+        let file_action = self.file_action;
+        let file_sub = self.file_sub;
+        let prev_course = match self.mode {
+            Mode::Edit(_) => self
+                .used_in
+                .iter()
+                .find(|u| u.at.assessment_id.is_none())
+                .and_then(|u| u.at.course_id),
+            _ => None,
+        };
         let r = (|| -> bagel_core::Result<i64> {
             let year = if year.is_empty() {
                 None
@@ -86,20 +109,56 @@ impl LibraryPage {
                     )
                 })?)
             };
+            let mut placed: Option<(PathBuf, PathBuf, bool)> = None;
+            let final_file = match (&self.file, target_course) {
+                (Some(src), Some(cid)) if file_action > 0 && src.is_file() => {
+                    let move_it = file_action == 2;
+                    let subs = files::subfolders(&conn)?;
+                    let sub = subs.get(file_sub).cloned().unwrap_or_default();
+                    let dest = files::place(&conn, src, cid, &sub, move_it)?;
+                    if dest != *src {
+                        placed = Some((src.clone(), dest.clone(), move_it));
+                    }
+                    Some(dest)
+                }
+                (f, _) => f.clone(),
+            };
             let input = ItemInput {
                 kind: KINDS[self.kind].into(),
                 title,
                 creators: Some(creators),
                 year,
                 url: Some(url),
-                file: self.file.clone(),
+                file: final_file,
                 notes: Some(self.form_notes.read(cx).value().to_string()),
                 keywords: vec![keywords],
             };
-            match self.mode {
+            let saved = match self.mode {
                 Mode::Edit(id) => library::update_item(&conn, id, &input).map(|()| id),
                 _ => library::add_item(&conn, &input),
+            };
+            let id = match saved {
+                Ok(id) => id,
+                Err(e) => {
+                    if let Some((src, dest, move_it)) = placed {
+                        let _ = if move_it {
+                            std::fs::rename(&dest, &src)
+                        } else {
+                            std::fs::remove_file(&dest)
+                        };
+                    }
+                    return Err(e);
+                }
+            };
+            if prev_course != target_course {
+                if let Some(old) = prev_course {
+                    let _ = library::remove_use(&conn, id, Owner::Course(old));
+                }
+                if let Some(cid) = target_course {
+                    let _ = library::add_use(&conn, id, Owner::Course(cid), None);
+                }
             }
+            Ok(id)
         })();
         match r {
             Ok(id) => {
@@ -199,6 +258,125 @@ impl LibraryPage {
             }))
     }
 
+    fn course_picker(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let mut row = div().flex().flex_wrap().gap(px(6.));
+        let none_on = self.form_course.is_none();
+        row = row.child(
+            div()
+                .id("course-none")
+                .px(px(9.))
+                .py(px(2.))
+                .rounded(px(99.))
+                .border_1()
+                .text_size(px(11.5))
+                .cursor_pointer()
+                .when(none_on, |s| {
+                    s.bg(t.subtle)
+                        .border_color(t.line_strong)
+                        .text_color(t.text)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!none_on, |s| {
+                    s.border_color(t.line)
+                        .text_color(t.mute)
+                        .hover(|s| s.bg(t.subtle))
+                })
+                .child("No course")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.form_course = None;
+                    this.file_action = 0;
+                    cx.notify();
+                })),
+        );
+        for c in &self.all_courses {
+            let cid = c.id;
+            let on = self.form_course == Some(cid);
+            let (k, fill) = t.hue(ui::hue_of(c.hue.as_deref()));
+            row = row.child(
+                div()
+                    .id(("course-pick", u64::try_from(cid).unwrap_or_default()))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .px(px(9.))
+                    .py(px(2.))
+                    .rounded(px(99.))
+                    .border_1()
+                    .text_size(px(11.5))
+                    .cursor_pointer()
+                    .when(on, |s| {
+                        s.bg(fill)
+                            .border_color(k)
+                            .text_color(k)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!on, |s| {
+                        s.border_color(t.line)
+                            .text_color(t.mute)
+                            .hover(|s| s.bg(t.subtle))
+                    })
+                    .child(ui::icon(
+                        crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
+                        12.,
+                        if on { k } else { t.mute },
+                    ))
+                    .child(c.code.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.form_course = Some(cid);
+                        cx.notify();
+                    })),
+            );
+        }
+        row
+    }
+
+    fn file_placement(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let cid = self.form_course?;
+        let file = self.file.as_ref()?;
+        let conn = db(cx);
+        let dir = files::course_dir(&conn, cid).ok()??;
+        if file.starts_with(&dir) {
+            return None;
+        }
+        let subs = files::subfolders(&conn).unwrap_or_default();
+        let me_act = cx.entity();
+        let me_sub = cx.entity();
+        let mut box_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(ui::seg(
+                "lib-file-act",
+                &["Link without moving", "Copy to folder", "Move to folder"],
+                self.file_action,
+                t,
+                move |i, _, cx| {
+                    me_act.update(cx, |this, cx| {
+                        this.file_action = i;
+                        cx.notify();
+                    });
+                },
+            ));
+        if self.file_action > 0 && !subs.is_empty() {
+            let names: Vec<&str> = subs.iter().map(String::as_str).collect();
+            let chosen = self.file_sub.min(subs.len().saturating_sub(1));
+            box_row = box_row.child(ui::muted("into", t)).child(ui::seg(
+                "lib-file-sub",
+                &names,
+                chosen,
+                t,
+                move |i, _, cx| {
+                    me_sub.update(cx, |this, cx| {
+                        this.file_sub = i;
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        Some(box_row)
+    }
+
     pub(super) fn form(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let editing = match self.mode {
             Mode::Edit(id) => Some(id),
@@ -248,6 +426,9 @@ impl LibraryPage {
                     }),
             )
             .child(ui::field("Kind", self.kinds(t, cx), t))
+            .when(!self.all_courses.is_empty(), |f| {
+                f.child(ui::field("Course", self.course_picker(t, cx), t))
+            })
             .child(ui::field("Title", Input::new(title), t))
             .child(
                 div()
@@ -266,6 +447,9 @@ impl LibraryPage {
             )
             .child(ui::field("Link", Input::new(url), t))
             .child(ui::field("File", file_row, t))
+            .when_some(self.file_placement(t, cx), |f, p| {
+                f.child(ui::field("Course folder", p, t))
+            })
             .child(ui::field("Keywords", Input::new(keywords), t))
             .child(ui::field(
                 "Notes",

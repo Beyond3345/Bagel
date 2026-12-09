@@ -125,7 +125,7 @@ impl LibraryPage {
     fn used_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         if self.used_in.is_empty() {
             return ui::panel(t).child(ui::row(t, true).child(ui::muted(
-                "Not used in any work yet. Add it from an assessment's References.",
+                "Not used in any work yet. Pick a course with Edit, or add it from a course's Library tab.",
                 t,
             )));
         }

@@ -8,16 +8,24 @@ use gpui_kit::{
 };
 
 use super::{CoursePage, Panel};
+use crate::calendar::{self, CalendarState};
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
+use gpui_kit::prelude::FluentBuilder as _;
 
 impl CoursePage {
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let [title, weight, due] = self
+        let [title, weight, date, time] = self
             .add
             .clone()
             .map(|i| i.read(cx).value().trim().to_owned());
+        let due = if date.is_empty() || date.contains(' ') || date.contains('T') || time.is_empty()
+        {
+            date
+        } else {
+            format!("{date} {time}")
+        };
         let kind = self
             .kind
             .map_or_else(|| import::kind_from_title(&title), |k| KINDS[k]);
@@ -33,9 +41,11 @@ impl CoursePage {
         self.done(r, cx);
         if ok {
             self.kind = None;
-            for i in &self.add {
+            self.due_cal = None;
+            for i in &self.add[..3] {
                 i.update(cx, |s, cx| s.set_value("", window, cx));
             }
+            self.add[3].update(cx, |s, cx| s.set_value("23:59", window, cx));
         }
     }
 
@@ -74,23 +84,8 @@ impl CoursePage {
                 .ok_or_else(|| {
                     Error::Rule("Credits must be a whole number above 0, for example 3.".into())
                 })?;
-            let target = if target.is_empty() {
-                None
-            } else {
-                Some(
-                    target
-                        .trim_end_matches('%')
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|t| *t <= 100)
-                        .ok_or_else(|| {
-                            Error::Rule(
-                                "The target is a percentage from 0 to 100, or leave it empty."
-                                    .into(),
-                            )
-                        })?,
-                )
-            };
+            let bands = bagel_core::study::bands(&conn).unwrap_or_default();
+            let target = bagel_core::grades::parse_target(&target, &bands)?;
             courses::update_course(
                 &conn,
                 c.id,
@@ -149,6 +144,10 @@ impl CoursePage {
             .unwrap_or_else(|| KINDS.iter().position(|k| *k == guess).unwrap_or(0));
         let words: Vec<String> = KINDS.iter().map(|k| ui::kind_word(k)).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let due_text = self.add[2].read(cx).value().to_string();
+        let selected_day = calendar::parse_date_prefix(&due_text);
+        let cal_shift = cx.entity();
+        let cal_pick = cx.entity();
         ui::panel(t)
             .p(px(10.))
             .gap(px(8.))
@@ -161,20 +160,66 @@ impl CoursePage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .items_center()
                     .gap(px(8.))
-                    .child(div().flex_grow(1.).child(Input::new(&self.add[0])))
-                    .child(div().w(px(80.)).child(Input::new(&self.add[1])))
-                    .child(div().w(px(150.)).child(Input::new(&self.add[2])))
+                    .child(
+                        div()
+                            .flex_grow(1.)
+                            .min_w(px(140.))
+                            .child(Input::new(&self.add[0])),
+                    )
+                    .child(div().w(px(76.)).child(Input::new(&self.add[1])))
+                    .child(div().w(px(128.)).child(Input::new(&self.add[2])))
+                    .child(
+                        ui::button("due-cal-btn", Some("cal"), "", t)
+                            .px(px(7.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.due_cal.is_some() {
+                                    this.due_cal = None;
+                                } else {
+                                    let text = this.add[2].read(cx).value().to_string();
+                                    this.due_cal = Some(CalendarState::for_text(&text));
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().w(px(68.)).child(Input::new(&self.add[3])))
                     .child(
                         ui::button("add-a", Some("plus"), "Add", t)
                             .on_click(cx.listener(|this, _, w, cx| this.add(w, cx))),
                     ),
             )
+            .when_some(self.due_cal, |p, cal| {
+                p.child(div().flex().justify_end().child(calendar::view(
+                    "add-cal",
+                    cal,
+                    selected_day,
+                    t,
+                    move |delta, _, cx| {
+                        cal_shift.update(cx, |this, cx| {
+                            if let Some(c) = this.due_cal.as_mut() {
+                                c.shift(delta);
+                                cx.notify();
+                            }
+                        });
+                    },
+                    move |date, window, cx| {
+                        cal_pick.update(cx, |this, cx| {
+                            this.add[2].update(cx, |s, cx| {
+                                s.set_value(date.format("%Y-%m-%d").to_string(), window, cx);
+                            });
+                            this.due_cal = None;
+                            cx.notify();
+                        });
+                    },
+                )))
+            })
     }
 
     pub(super) fn edit_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let names = ["Code", "Name", "Credits", "Target %", "Final grade"];
-        let widths = [110., 0., 70., 80., 90.];
+        let names = ["Code", "Name", "Credits", "Target (% / GPA)", "Final grade"];
+        let widths = [110., 0., 70., 115., 90.];
         let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
             .ok()
             .flatten()

@@ -9,7 +9,7 @@ mod table;
 use bagel_core::courses::{self, Assessment, Course, CourseInput};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
@@ -36,7 +36,8 @@ pub struct CoursePage {
     list: Vec<Assessment>,
     standing: Option<Standing>,
     kind: Option<usize>,
-    add: [Entity<InputState>; 3],
+    add: [Entity<InputState>; 4],
+    due_cal: Option<crate::calendar::CalendarState>,
     edit: [Entity<InputState>; 5],
     paste: Entity<TextareaState>,
     panel: Panel,
@@ -48,6 +49,9 @@ pub struct CoursePage {
     tab: usize,
     links: Vec<Link>,
     material: Vec<bagel_core::library::Item>,
+    pick_library: bool,
+    lib_search: Entity<InputState>,
+    all_library: Vec<bagel_core::library::Item>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     /// A file chosen with Add file, waiting for its subfolder.
     pending_file: Option<std::path::PathBuf>,
@@ -82,14 +86,26 @@ impl CoursePage {
             input("Title, e.g. Quiz 3", window, cx),
             input("Weight %", window, cx),
             input("Due YYYY-MM-DD", window, cx),
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("23:59")
+                    .default_value("23:59")
+            }),
         ];
         let edit =
-            ["Code", "Name", "Credits", "Target %", "Final grade"].map(|ph| input(ph, window, cx));
+            ["Code", "Name", "Credits", "80 or 4.0", "Final grade"].map(|ph| input(ph, window, cx));
         let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
         let trial_input = input("Score", window, cx);
+        let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![
             cx.subscribe(&trial_input, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe_in(&add[2], window, |this, _, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::PressEnter { .. }) {
+                    this.add(window, cx);
+                }
+            }),
+            cx.subscribe_in(&add[3], window, |this, _, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::PressEnter { .. }) {
                     this.add(window, cx);
                 }
@@ -101,6 +117,7 @@ impl CoursePage {
             standing: None,
             kind: None,
             add,
+            due_cal: None,
             edit,
             paste,
             panel: Panel::None,
@@ -110,6 +127,9 @@ impl CoursePage {
             tab: 0,
             links: Vec::new(),
             material: Vec::new(),
+            pick_library: false,
+            lib_search,
+            all_library: Vec::new(),
             sheet: None,
             pending_file: None,
             sub: 0,
@@ -227,16 +247,25 @@ impl CoursePage {
         }
     }
 
+    pub(super) fn open_library_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.all_library = bagel_core::library::items(&db(cx)).unwrap_or_default();
+        self.lib_search
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.tab = 2;
+        self.pick_library = true;
+        cx.notify();
+    }
+
     /// Library items used in this course or its assessments; a click opens the item in the Library.
     fn material_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut p = ui::panel(t);
         if self.material.is_empty() {
-            return p.child(ui::row(t, true).child(ui::muted(
-                "Nothing from the Library is used here yet. Add a reference on an assessment, or link an item to this course in the Library.",
+            p = p.child(ui::row(t, false).child(ui::muted(
+                "Nothing from the Library is linked to this course yet.",
                 t,
             )));
         }
-        let n = self.material.len();
+        let cid = self.id();
         for (i, it) in self.material.iter().enumerate() {
             let id = it.id;
             let detail = [
@@ -248,28 +277,147 @@ impl CoursePage {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-            p = p.child(
-                div()
-                    .id(("material", i))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.subtle))
+            p =
+                p.child(
+                    ui::row(t, false)
+                        .child(
+                            div()
+                                .id(("material", i))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .flex_grow(1.)
+                                .min_w_0()
+                                .cursor_pointer()
+                                .child(ui::icon(super::library::kind_icon(&it.kind), 15., t.faint))
+                                .child(ui::title_detail(it.title.clone(), detail, t))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(Nav::Go(Route::Library(Some(id))));
+                                })),
+                        )
+                        .child(ui::ghost(("unlink-mat", i), None, "Unlink", t).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let r = bagel_core::library::remove_use(
+                                    &db(cx),
+                                    id,
+                                    Owner::Course(cid),
+                                );
+                                this.done(r, cx);
+                            }),
+                        )),
+                );
+        }
+        p = p.child(
+            div()
+                .id("course-add-lib")
+                .cursor_pointer()
+                .hover(|s| s.bg(t.subtle))
+                .child(
+                    ui::row(t, true)
+                        .child(ui::ui_icon("plus", 15., t.faint))
+                        .child(div().text_color(t.faint).child("Add from Library")),
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.open_library_picker(w, cx))),
+        );
+        if !self.pick_library {
+            return p;
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(p)
+            .child(self.library_picker(cid, t, cx))
+    }
+
+    fn library_picker(&self, cid: i64, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let query = self.lib_search.read(cx).value().trim().to_lowercase();
+        let linked: std::collections::HashSet<i64> = self.material.iter().map(|i| i.id).collect();
+        let choices: Vec<&bagel_core::library::Item> = self
+            .all_library
+            .iter()
+            .filter(|it| !linked.contains(&it.id))
+            .filter(|it| {
+                query.is_empty()
+                    || it.title.to_lowercase().contains(&query)
+                    || it
+                        .creators
+                        .as_deref()
+                        .is_some_and(|c| c.to_lowercase().contains(&query))
+                    || it
+                        .keywords
+                        .iter()
+                        .any(|k| k.to_lowercase().contains(&query))
+            })
+            .take(12)
+            .collect();
+        let picker = ui::panel(t).p(px(12.)).gap(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_grow(1.).child(Input::new(&self.lib_search)))
+                .child(
+                    ui::ghost("close-lib-pick", None, "Close", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.pick_library = false;
+                            cx.notify();
+                        },
+                    )),
+                ),
+        );
+        if choices.is_empty() {
+            return picker.child(ui::muted(
+                if self.all_library.is_empty() {
+                    "Your Library is empty. Add an item in Library first."
+                } else if query.is_empty() {
+                    "Every Library item is already linked to this course."
+                } else {
+                    "No unlinked Library item matches that search."
+                },
+                t,
+            ));
+        }
+        let count = choices.len();
+        let mut list = ui::panel(t);
+        for (idx, it) in choices.into_iter().enumerate() {
+            let item_id = it.id;
+            let sub = [
+                it.creators.clone(),
+                it.year.map(|y| y.to_string()),
+                Some(super::library::kind_name(&it.kind)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            list = list.child(
+                ui::row(t, idx + 1 == count)
+                    .child(ui::icon(super::library::kind_icon(&it.kind), 15., t.faint))
+                    .child(ui::title_detail(it.title.clone(), sub, t))
                     .child(
-                        ui::row(t, i + 1 == n)
-                            .child(ui::icon(super::library::kind_icon(&it.kind), 15., t.faint))
-                            .child(ui::title_detail(it.title.clone(), detail, t)),
-                    )
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Library(Some(id))))),
+                        ui::button(("pick-lib-it", idx), Some("plus"), "Add", t).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let res = bagel_core::library::add_use(
+                                    &db(cx),
+                                    item_id,
+                                    Owner::Course(cid),
+                                    None,
+                                );
+                                this.done(res, cx);
+                            }),
+                        ),
                     ),
             );
         }
-        p
+        picker.child(list)
     }
 
     fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
         let Some((s, pretend)) = self.shown_standing(cx) else {
             return div();
         };
+        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
         let target = self.course.as_ref().and_then(|c| c.target);
         let marked = 100 - s.remaining;
         let note = if pretend {
@@ -290,7 +438,7 @@ impl CoursePage {
                 &format!("Needed on the remaining {}%", s.remaining),
                 s.needed.map_or("–".into(), percent),
                 &target.map_or("set a target to see this".into(), |tg| {
-                    format!("to finish on {tg}%")
+                    format!("to finish on {}", grades::target_label(tg, &bands))
                 }),
                 t,
             ))
@@ -336,10 +484,12 @@ impl Render for CoursePage {
                 .child(ui::muted("This course no longer exists.", &t))
                 .into_any_element();
         };
+        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
         let detail = [
             Some(c.code.clone()),
             Some(format!("{} credits", c.credits)),
-            c.target.map(|tg| format!("target {tg}%")),
+            c.target
+                .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
             c.grade.as_ref().map(|g| format!("final {g}")),
         ]
         .into_iter()

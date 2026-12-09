@@ -258,7 +258,7 @@ impl CoursesPage {
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.open_form(
                         Form::Course(id),
-                        ["CIVL2101", "Structural Analysis", "3", "80", "", ""],
+                        ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""],
                         w,
                         cx,
                     );
@@ -377,7 +377,7 @@ impl Render for CoursesPage {
                         move |this, _, w, cx| {
                             this.open_form(
                                 Form::Course(term),
-                                ["CIVL2101", "Structural Analysis", "3", "80", "", ""],
+                                ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""],
                                 w,
                                 cx,
                             );

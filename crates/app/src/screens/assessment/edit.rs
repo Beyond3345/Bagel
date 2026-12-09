@@ -4,12 +4,14 @@ use bagel_core::Error;
 use bagel_core::courses::{self, AssessmentInput};
 use bagel_core::cv;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Window, div, px,
 };
 
 use super::{AssessmentPage, trim};
+use crate::calendar::{self, CalendarState};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -52,15 +54,20 @@ impl AssessmentPage {
     pub(super) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = self.a.clone() else { return };
         if self.edit.take().is_some() {
+            self.edit_cal = None;
             return cx.notify();
         }
-        let values = [
-            a.title,
-            a.weight.to_string(),
-            a.due.replace('T', " "),
-            trim(a.max_score),
-        ];
+        let (date, time) = a
+            .due
+            .split_once('T')
+            .or_else(|| a.due.split_once(' '))
+            .map_or_else(
+                || (a.due.clone(), "23:59".to_owned()),
+                |(d, t)| (d.to_owned(), t.to_owned()),
+            );
+        let values = [a.title, a.weight.to_string(), date, time, trim(a.max_score)];
         self.edit = Some(values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v))));
+        self.edit_cal = None;
         cx.notify();
     }
 
@@ -68,7 +75,13 @@ impl AssessmentPage {
         let (Some(a), Some(edit)) = (self.a.clone(), self.edit.clone()) else {
             return;
         };
-        let [title, weight, due, max] = edit.map(|i| i.read(cx).value().trim().to_owned());
+        let [title, weight, date, time, max] = edit.map(|i| i.read(cx).value().trim().to_owned());
+        let due = if date.is_empty() || date.contains(' ') || date.contains('T') || time.is_empty()
+        {
+            date
+        } else {
+            format!("{date} {time}")
+        };
         let r = (|| -> bagel_core::Result<()> {
             let weight = weight.trim_end_matches('%').parse::<u32>().map_err(|_| {
                 Error::Rule("Enter the weight as a whole percentage, for example 15.".into())
@@ -96,30 +109,97 @@ impl AssessmentPage {
         })();
         if r.is_ok() {
             self.edit = None;
+            self.edit_cal = None;
         }
         self.done(r, cx);
     }
 
     pub(super) fn edit_panel(
-        edit: &[Entity<InputState>; 4],
+        &self,
+        edit: &[Entity<InputState>; 5],
         t: &BagelTheme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let names = ["Title", "Weight %", "Due (YYYY-MM-DD HH:MM)", "Out of"];
-        let widths = [0., 80., 170., 70.];
+        let due_text = edit[2].read(cx).value().to_string();
+        let selected_day = calendar::parse_date_prefix(&due_text);
+        let cal_shift = cx.entity();
+        let cal_pick = cx.entity();
+        let due_input = edit[2].clone();
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
-            .child(div().flex().gap(px(8.)).items_end().children(
-                edit.iter().zip(names).zip(widths).map(|((i, n), w)| {
-                    let f = ui::field(n, Input::new(i), t);
-                    if w > 0. {
-                        f.w(px(w)).flex_none()
-                    } else {
-                        f.flex_grow(1.)
-                    }
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .items_end()
+                    .child(
+                        ui::field("Title", Input::new(&edit[0]), t)
+                            .flex_grow(1.)
+                            .min_w(px(140.)),
+                    )
+                    .child(
+                        ui::field("Weight %", Input::new(&edit[1]), t)
+                            .w(px(76.))
+                            .flex_none(),
+                    )
+                    .child(
+                        ui::field("Due date", Input::new(&edit[2]), t)
+                            .w(px(124.))
+                            .flex_none(),
+                    )
+                    .child(
+                        ui::button("edit-cal-btn", Some("cal"), "", t)
+                            .px(px(7.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.edit_cal.is_some() {
+                                    this.edit_cal = None;
+                                } else {
+                                    let text = due_input.read(cx).value().to_string();
+                                    this.edit_cal = Some(CalendarState::for_text(&text));
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        ui::field("Time", Input::new(&edit[3]), t)
+                            .w(px(70.))
+                            .flex_none(),
+                    )
+                    .child(
+                        ui::field("Out of", Input::new(&edit[4]), t)
+                            .w(px(68.))
+                            .flex_none(),
+                    ),
+            )
+            .when_some(self.edit_cal, |p, cal| {
+                p.child(div().flex().justify_end().child(calendar::view(
+                    "edit-cal",
+                    cal,
+                    selected_day,
+                    t,
+                    move |delta, _, cx| {
+                        cal_shift.update(cx, |this, cx| {
+                            if let Some(c) = this.edit_cal.as_mut() {
+                                c.shift(delta);
+                                cx.notify();
+                            }
+                        });
+                    },
+                    move |date, window, cx| {
+                        cal_pick.update(cx, |this, cx| {
+                            if let Some(edit) = &this.edit {
+                                edit[2].update(cx, |s, cx| {
+                                    s.set_value(date.format("%Y-%m-%d").to_string(), window, cx);
+                                });
+                            }
+                            this.edit_cal = None;
+                            cx.notify();
+                        });
+                    },
+                )))
+            })
             .child(
                 div()
                     .flex()
@@ -132,6 +212,7 @@ impl AssessmentPage {
                         ui::ghost("cancel-a", None, "Cancel", t).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.edit = None;
+                                this.edit_cal = None;
                                 cx.notify();
                             },
                         )),

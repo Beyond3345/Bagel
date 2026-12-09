@@ -101,6 +101,10 @@ impl CoursePage {
                     )),
                 )
                 .child(
+                    ui::ghost("add-from-lib", Some("library"), "Add from Library", t)
+                        .on_click(cx.listener(|this, _, w, cx| this.open_library_picker(w, cx))),
+                )
+                .child(
                     ui::ghost("add-file", Some("plus"), "Add file", t)
                         .on_click(cx.listener(|_, _, w, cx| Self::pick_file(w, cx))),
                 ),

@@ -33,7 +33,8 @@ pub struct AssessmentPage {
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     new_step: Entity<InputState>,
     score: Entity<InputState>,
-    edit: Option<[Entity<InputState>; 4]>,
+    edit: Option<[Entity<InputState>; 5]>,
+    edit_cal: Option<crate::calendar::CalendarState>,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<gpui_kit::Subscription>,
@@ -95,6 +96,7 @@ impl AssessmentPage {
             new_step,
             score,
             edit: None,
+            edit_cal: None,
             problem: None,
             original: false,
             _subs: subs,
@@ -355,7 +357,7 @@ impl Render for AssessmentPage {
             .id("assessment")
             .overflow_y_scroll()
             .child(head)
-            .when_some(edit, |m, e| m.child(Self::edit_panel(&e, &t, cx)))
+            .when_some(edit, |m, e| m.child(self.edit_panel(&e, &t, cx)))
             .child(tags)
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("a-err", p, self.original, &t, toggle))

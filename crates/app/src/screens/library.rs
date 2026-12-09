@@ -40,6 +40,7 @@ enum Mode {
 pub struct LibraryPage {
     groups: Vec<CourseGroup>,
     courses: HashMap<i64, Course>,
+    all_courses: Vec<Course>,
     /// Open sections, by course; `None` is "No course".
     open: HashSet<Option<i64>>,
     /// Items matching the search, or `None` with an empty search.
@@ -52,6 +53,11 @@ pub struct LibraryPage {
     mode: Mode,
     kind: usize,
     file: Option<PathBuf>,
+    /// Course to link this item to straight from the Add/Edit form.
+    form_course: Option<i64>,
+    /// 0 = Link without moving, 1 = Copy to course folder, 2 = Move to course folder.
+    file_action: usize,
+    file_sub: usize,
     /// Title, creators, year, link, keywords.
     fields: [Entity<InputState>; 5],
     form_notes: Entity<TextareaState>,
@@ -93,6 +99,7 @@ impl LibraryPage {
         let mut me = Self {
             groups: Vec::new(),
             courses: HashMap::new(),
+            all_courses: Vec::new(),
             open: HashSet::new(),
             hits: None,
             selected: None,
@@ -103,6 +110,9 @@ impl LibraryPage {
             mode: Mode::View,
             kind: 0,
             file: None,
+            form_course: None,
+            file_action: 0,
+            file_sub: 0,
             fields,
             form_notes,
             problem: None,
@@ -123,8 +133,17 @@ impl LibraryPage {
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
             self.groups = library::by_course(&conn)?;
+            self.all_courses.clear();
+            for term in courses::terms(&conn)? {
+                for c in courses::courses(&conn, term.id)? {
+                    self.courses.insert(c.id, c.clone());
+                    self.all_courses.push(c);
+                }
+            }
             for id in self.groups.iter().filter_map(|g| g.course_id) {
-                self.courses.insert(id, courses::course(&conn, id)?);
+                if let std::collections::hash_map::Entry::Vacant(e) = self.courses.entry(id) {
+                    e.insert(courses::course(&conn, id)?);
+                }
             }
             self.refs = library::references(&conn, Filter::All, "")?.len();
             Ok(())

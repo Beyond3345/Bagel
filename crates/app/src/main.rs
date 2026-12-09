@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 
 mod assets;
+mod calendar;
 mod fingerprint;
 mod lock_screen;
 mod palette;

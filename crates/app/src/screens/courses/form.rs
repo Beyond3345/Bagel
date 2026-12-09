@@ -75,9 +75,12 @@ impl CoursesPage {
         let v = self.values(cx);
         let result = match self.form {
             Form::None => return,
-            Form::Course(term) => course_input(&v[0], &v[1], &v[2], &v[3])
-                .and_then(|input| courses::add_course(&conn, term, &input))
-                .map(|_| ()),
+            Form::Course(term) => {
+                let bands = bagel_core::study::bands(&conn).unwrap_or_default();
+                course_input(&v[0], &v[1], &v[2], &v[3], &bands)
+                    .and_then(|input| courses::add_course(&conn, term, &input))
+                    .map(|_| ())
+            }
             Form::Term => term_input(&v[0], &v[1..]).and_then(|t| {
                 let tx = conn.unchecked_transaction()?;
                 let id = courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?;
@@ -197,7 +200,7 @@ impl CoursesPage {
                     .unwrap_or_default();
                 (
                     format!("New course in {name}"),
-                    &["Code", "Name", "Credits", "Target %"],
+                    &["Code", "Name", "Credits", "Target (% / GPA)"],
                 )
             }
             Form::Term | Form::EditTerm(_) => (
@@ -210,7 +213,7 @@ impl CoursesPage {
                 &["Year", "Name", "Starts", "Ends", "Exams from", "Exams to"],
             ),
         };
-        let widths = [100., 0., 100., 100., 100., 100.];
+        let widths = [100., 0., 90., 120., 100., 100.];
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
@@ -260,6 +263,7 @@ fn course_input(
     name: &str,
     credits: &str,
     target: &str,
+    bands: &[bagel_core::grades::Band],
 ) -> bagel_core::Result<CourseInput> {
     let credits = credits
         .parse::<u32>()
@@ -268,22 +272,7 @@ fn course_input(
         .ok_or_else(|| {
             Error::Rule("Credits must be a whole number above 0, for example 3.".into())
         })?;
-    let target = if target.is_empty() {
-        None
-    } else {
-        Some(
-            target
-                .trim_end_matches('%')
-                .parse::<u32>()
-                .ok()
-                .filter(|t| *t <= 100)
-                .ok_or_else(|| {
-                    Error::Rule(
-                        "The target is a percentage from 0 to 100, or leave it empty.".into(),
-                    )
-                })?,
-        )
-    };
+    let target = bagel_core::grades::parse_target(target, bands)?;
     let icon = bagel_core::icons::suggest(name).into_iter().next();
     let hue = icon.as_deref().and_then(bagel_core::icons::hue_of);
     Ok(CourseInput {
