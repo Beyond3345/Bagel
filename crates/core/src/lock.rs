@@ -431,14 +431,14 @@ fn open_sealed(key: &Key, sealed: &str) -> Option<Zeroizing<Vec<u8>>> {
         .map(Zeroizing::new)
 }
 
-fn random(buf: &mut [u8]) -> Result<()> {
+pub(crate) fn random(buf: &mut [u8]) -> Result<()> {
     getrandom::fill(buf).map_err(|_| {
         Error::Rule("The system's random number source failed. Restart and try again.".into())
     })
 }
 
 /// Crockford base32: no I, L, O or U, so it reads aloud and copies by hand without mix-ups.
-const BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub(crate) const BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// 160 random bits as eight groups of four, `7K3M-...`.
 fn new_recovery() -> Result<Zeroizing<String>> {
@@ -460,7 +460,7 @@ fn new_recovery() -> Result<Zeroizing<String>> {
 }
 
 /// Capitals, no dashes or spaces, and the look-alikes I, L and O read as 1, 1 and 0.
-fn normalise(recovery: &str) -> Zeroizing<String> {
+pub(crate) fn normalise(recovery: &str) -> Zeroizing<String> {
     Zeroizing::new(
         recovery
             .chars()
