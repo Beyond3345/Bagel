@@ -1,0 +1,164 @@
+//! Two in-memory databases passing operations both ways (the vault and its courier come later).
+
+use rusqlite::Connection;
+
+use super::capture::{TABLES, columns, local_setting};
+use super::*;
+use crate::courses::{self, AssessmentInput, CourseInput};
+use crate::db;
+
+fn device(name: &str) -> Connection {
+    let c = db::open_in_memory().unwrap();
+    install(&c).unwrap();
+    let _ = name;
+    c
+}
+
+/// Everything that syncs, as text, for "both ended the same".
+fn dump(c: &Connection) -> String {
+    let mut out = String::new();
+    for (t, pk) in TABLES {
+        let cols = columns(c, t).unwrap();
+        let mut st = c
+            .prepare(&format!("SELECT * FROM {t} ORDER BY {pk}"))
+            .unwrap();
+        let mut rows = st.query([]).unwrap();
+        while let Some(r) = rows.next().unwrap() {
+            let vals: Vec<String> = (0..cols.len())
+                .map(|i| format!("{:?}", r.get::<_, rusqlite::types::Value>(i).unwrap()))
+                .collect();
+            if t == "settings" && local_setting(&r.get::<_, String>(0).unwrap()) {
+                continue;
+            }
+            out += &[t, " ", &vals.join("|"), "\n"].concat();
+        }
+    }
+    out
+}
+
+/// Sends what `from` changed to `to` (as a later file read would), at time `ms`.
+fn send(from: &Connection, from_id: &str, to: &Connection, to_id: &str, ms: u64) -> Vec<Conflict> {
+    let ops = flush(from, from_id, ms).unwrap();
+    apply(to, &ops, to_id).unwrap()
+}
+
+fn course(c: &Connection, term: i64, code: &str) -> i64 {
+    let input = CourseInput {
+        code: code.into(),
+        name: "Structures".into(),
+        credits: 3,
+        ..Default::default()
+    };
+    courses::add_course(c, term, &input).unwrap()
+}
+
+#[test]
+fn edits_on_two_devices_merge_per_field() {
+    let (a, b) = (device("a"), device("b"));
+    let term = courses::add_term(&a, "Year 1", "學期一", None, None).unwrap();
+    let id = course(&a, term, "CIVL2101");
+    send(&a, "aaaa", &b, "bbbb", 1_000);
+    assert_eq!(dump(&a), dump(&b), "the new device has the course");
+
+    // different fields of one row: both kept
+    a.execute("UPDATE courses SET target = 80 WHERE id = ?1", [id])
+        .unwrap();
+    b.execute(
+        "UPDATE courses SET name = 'Structural Analysis' WHERE id = ?1",
+        [id],
+    )
+    .unwrap();
+    assert_eq!(send(&a, "aaaa", &b, "bbbb", 2_000), vec![]);
+    assert_eq!(send(&b, "bbbb", &a, "aaaa", 2_100), vec![]);
+    assert_eq!(dump(&a), dump(&b));
+    assert_eq!(courses::course(&a, id).unwrap().target, Some(80));
+
+    // the same field: the newer edit wins on both, and each side lists the conflict
+    a.execute("UPDATE courses SET credits = 4 WHERE id = ?1", [id])
+        .unwrap();
+    b.execute("UPDATE courses SET credits = 6 WHERE id = ?1", [id])
+        .unwrap();
+    let ops_a = flush(&a, "aaaa", 3_000).unwrap();
+    let ops_b = flush(&b, "bbbb", 3_500).unwrap();
+    let on_b = apply(&b, &ops_a, "bbbb").unwrap();
+    let on_a = apply(&a, &ops_b, "aaaa").unwrap();
+    assert_eq!(dump(&a), dump(&b));
+    assert_eq!(courses::course(&a, id).unwrap().credits, 6, "b edited last");
+    assert_eq!((on_a.len(), on_b.len()), (1, 1));
+
+    // applying the same batch twice changes nothing
+    apply(&a, &ops_b, "aaaa").unwrap();
+    assert_eq!(dump(&a), dump(&b));
+}
+
+#[test]
+fn deletes_win_and_late_children_stay_restorable() {
+    let (a, b) = (device("a"), device("b"));
+    let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    let id = course(&a, term, "CIVL2101");
+    send(&a, "aaaa", &b, "bbbb", 1_000);
+
+    // a deletes the course while b adds an assessment to it
+    courses::remove_course(&a, id).unwrap();
+    let input = AssessmentInput {
+        kind: "quiz".into(),
+        title: "Quiz 1".into(),
+        weight: 10,
+        due: "2027-03-01".into(),
+        ..Default::default()
+    };
+    courses::add_assessment(&b, id, &input).unwrap();
+    send(&a, "aaaa", &b, "bbbb", 2_000);
+    send(&b, "bbbb", &a, "aaaa", 2_100);
+    assert_eq!(dump(&a), dump(&b), "both converge without the course");
+    let kept: i64 = b
+        .query_row(
+            "SELECT count(*) FROM sync_removed WHERE tbl = 'assessments'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 1, "b, which added it, can restore the assessment");
+}
+
+#[test]
+fn a_child_before_its_parent_waits_and_clashing_names_get_a_suffix() {
+    let (a, b) = (device("a"), device("b"));
+    let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    let id = course(&a, term, "CIVL2101");
+    let mut ops = flush(&a, "aaaa", 1_000).unwrap();
+    ops.reverse(); // the course arrives before its term
+    let (course_op, term_op): (Vec<_>, Vec<_>) = ops.into_iter().partition(|o| o.t == "courses");
+    apply(&b, &course_op, "bbbb").unwrap();
+    let waiting: i64 = b
+        .query_row("SELECT count(*) FROM sync_pending", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(waiting, 1);
+    apply(&b, &term_op, "bbbb").unwrap();
+    assert_eq!(
+        dump(&a),
+        dump(&b),
+        "the waiting course went in once its term arrived"
+    );
+    assert_eq!(courses::course(&b, id).unwrap().code, "CIVL2101");
+
+    // both add "Term 2" offline: the row with the larger id becomes "Term 2 (2)" on both
+    courses::add_term(&a, "Year 1", "Term 2", None, None).unwrap();
+    courses::add_term(&b, "Year 1", "Term 2", None, None).unwrap();
+    let (oa, ob) = (
+        flush(&a, "aaaa", 2_000).unwrap(),
+        flush(&b, "bbbb", 2_000).unwrap(),
+    );
+    apply(&a, &ob, "aaaa").unwrap();
+    apply(&b, &oa, "bbbb").unwrap();
+    assert_eq!(dump(&a), dump(&b));
+    let names: Vec<String> = courses::terms(&a)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert!(
+        names.contains(&"Term 2".into()) && names.contains(&"Term 2 (2)".into()),
+        "{names:?}"
+    );
+}

@@ -21,6 +21,7 @@ pub mod settings;
 pub mod spectrum;
 pub mod steps;
 pub mod study;
+pub mod sync;
 pub mod timetable;
 pub mod update;
 
