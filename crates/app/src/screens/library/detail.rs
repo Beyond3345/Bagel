@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use bagel_core::library::Item;
+use bagel_core::files;
+use bagel_core::library::{self, Item};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -110,7 +111,7 @@ impl LibraryPage {
             .child(ui::label("Used in", t))
             .child(self.used_panel(t, cx))
             .child(ui::label("Where to find it", t))
-            .child(Self::where_panel(it, t, cx))
+            .child(self.where_panel(it, t, cx))
             .child(ui::label("Your notes", t))
             .child(
                 ui::panel(t).p(px(4.)).child(
@@ -175,7 +176,7 @@ impl LibraryPage {
         }))
     }
 
-    fn where_panel(it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn where_panel(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut rows: Vec<Div> = Vec::new();
         if let Some(url) = it.url.clone() {
             let open = url.clone();
@@ -238,6 +239,11 @@ impl LibraryPage {
                     );
             }
             rows.push(row);
+            if !it.file_missing
+                && let Some(m) = self.move_row(it, t, cx)
+            {
+                rows.push(m);
+            }
         }
         if rows.is_empty() {
             rows.push(div().child(ui::muted(
@@ -267,6 +273,56 @@ impl LibraryPage {
             .ok();
         })
         .detach();
+    }
+
+    /// "Move into COMP1080ABC/Lectures" (or Tutorials) for an item used by a course whose
+    /// folder Bagel organises, when the file is not in that course's folder yet. Moves only on click.
+    fn move_row(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let file = it.file.clone()?;
+        let (course, code) = self
+            .used_in
+            .iter()
+            .find_map(|u| Some((u.at.course_id?, u.at.course_code.clone()?)))?;
+        let conn = db(cx);
+        let dir = files::course_dir(&conn, course).ok()??;
+        if file.starts_with(&dir) {
+            return None;
+        }
+        let subs = files::subfolders(&conn).ok()?;
+        let mut row = div().flex().flex_wrap().items_center().gap(px(8.)).child(
+            div()
+                .flex_grow(1.)
+                .child(ui::muted(format!("Keep it with {code}'s files:"), t)),
+        );
+        for (i, sub) in subs.into_iter().take(2).enumerate() {
+            let (id, file) = (it.id, file.clone());
+            let label = format!("Move into {code}/{sub}");
+            row = row.child(
+                ui::ghost(("move-into", i), Some("folder"), &label, t).on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        let conn = db(cx);
+                        let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
+                            let mut input = super::form::input_of(&library::item(&conn, id)?);
+                            input.file = Some(dest.clone());
+                            let saved = library::update_item(&conn, id, &input);
+                            if saved.is_err() {
+                                // keep the file where Bagel's record says it is
+                                let _ = std::fs::rename(&dest, &file);
+                            }
+                            saved
+                        });
+                        match r {
+                            Ok(()) => this.select(id, w, cx),
+                            Err(e) => {
+                                this.problem = Some(e.into());
+                                cx.notify();
+                            }
+                        }
+                    },
+                )),
+            );
+        }
+        Some(row)
     }
 
     /// Points a missing file at its new place.

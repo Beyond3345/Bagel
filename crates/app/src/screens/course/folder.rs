@@ -47,7 +47,16 @@ impl CoursePage {
         let r = files::subfolders(&conn).and_then(|subs| {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
             let dest = files::place(&conn, &file, id, &sub, move_it)?;
-            links::add_link(&conn, Owner::Course(id), "file", &dest, None).map(|_| ())
+            let linked = links::add_link(&conn, Owner::Course(id), "file", &dest, None);
+            if linked.is_err() && dest != file {
+                // undo: the file goes back, or the copy goes away
+                let _ = if move_it {
+                    std::fs::rename(&dest, &file)
+                } else {
+                    std::fs::remove_file(&dest)
+                };
+            }
+            linked.map(|_| ())
         });
         self.done(r, cx);
     }
