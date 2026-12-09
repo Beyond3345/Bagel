@@ -19,7 +19,7 @@ Two independent parts, both chosen at first run and changeable later:
    (the newest edit wins, ordered by a hybrid logical clock, HLC).
 
 - The change files need a place every device can reach, because there is no Bagel server. With
-  the organised folder they sit in `University/Bagel sync/`, so a new device finds both
+  the organised folder they sit in `University/.bagelSync/`, so a new device finds both
   with one folder choice. They are tiny, and deleted once every device has read them, so the
   folder is usually almost empty.
 - Phase A needs no server, no account and no network code; one new dependency
@@ -70,9 +70,10 @@ to the cloud.
 - **SQLite session changesets:** tied to column positions and schema version, with no timestamps.
 - **A central server:** privacy and hosting.
 
-**Folder layout** (`University/Bagel sync/` with the organised folder; otherwise
-`<chosen folder>/Bagel sync/`). Not a dot folder: some sync clients ignore or mishandle names
-starting with `.` (section 4d).
+**Folder layout** (`University/.bagelSync/` with the organised folder; otherwise
+`<chosen folder>/.bagelSync/`). A dot folder, hidden on macOS and Linux, as Spectrum's own
+folders are (owner's decision). It's a fixed name, so the cleaning rules in 4d, which drop a
+leading `.` from names Bagel makes out of what the user types, don't apply to it.
 
 ```
 bagel-sync.json                 plain: {format:1, vault_id, check}  (check = an empty message sealed with the key)
@@ -185,7 +186,7 @@ University/                          chosen by the user, anywhere in a synced dr
       Lectures/  Tutorials/          the subfolder set, editable in Settings
       Assignments/  Labs/
   Y1T3/ ...
-  Bagel sync/                        encrypted sync files, only when sync is on
+  .bagelSync/                        encrypted sync files, only when sync is on
 ```
 
 **How it works**
@@ -214,7 +215,7 @@ University/                          chosen by the user, anywhere in a synced dr
     subfolder names (English, Traditional Chinese, or typed).
   - **I'll link my own files:** today's behaviour.
 - First run also has **"Already using Bagel on another computer?"**: choose the University folder
-  on this computer (Bagel finds `Bagel sync` inside it), enter the sync code, and Bagel loads
+  on this computer (Bagel finds `.bagelSync` inside it), enter the sync code, and Bagel loads
   the snapshot and skips setup. The organised folder is handed over with the data: the same term
   and course folder names, resolved under this computer's path.
 
@@ -248,8 +249,8 @@ University/                          chosen by the user, anywhere in a synced dr
 
 ## 4d. Names Windows and sync drives refuse
 
-Every folder or file name Bagel creates (term, course, subfolder, the sync folder and its files)
-goes through one function, `files::folder_name`, with the same rules on every OS, so a folder
+Every folder or file name Bagel makes from what the user types (term, course, subfolder) goes
+through one function, `files::folder_name`, with the same rules on every OS, so a folder
 made on a Mac never breaks Windows, OneDrive, Dropbox or Synology Drive.
 
 | Rule | Why | What Bagel does |
@@ -354,7 +355,7 @@ the second backend.
 - Phase A sync: none (`getrandom`, `chacha20poly1305`, `sha2`, `serde_json`, `chrono` are
   already used).
 - Phase B: none (`ureq` is already used by the updater).
-- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 11).
+- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 13).
 - A QR-code crate only once a mobile app exists.
 
 **When it runs:** at launch, 5 seconds after the last write, every 60 seconds on a background
@@ -465,7 +466,7 @@ Decided by the owner (9 December 2026):
 
 5. **Organised folder and sync are separate.** Course files are plain files in the University
    folder; Bagel's data stays in its encrypted database and syncs through encrypted change files.
-   (The owner asked for no Bagel folder; `Bagel sync` holds only those change files,
+   (The owner asked for no Bagel folder; `.bagelSync` holds only those change files,
    because without a server they need a shared place, and it is usually almost empty.)
 6. **Change files are deleted once every linked device has read them**, not after 30 days.
 7. **A new device gets a fresh, complete snapshot** from an existing device, so it is up to date
@@ -473,17 +474,24 @@ Decided by the owner (9 December 2026):
 8. **The organised folder is handed over:** the new device asks where the University folder is on
    that computer and uses the same folder names.
 9. **Paths in any language**, including Traditional Chinese (Taiwan).
+10. **The sync folder is `.bagelSync`**, a dot folder like Spectrum's. Check on Windows with
+    OneDrive that it syncs (Windows shows dot folders; it doesn't hide them).
+11. **References always stay in Bagel.** Bagel never edits or deletes anything in a `.bib`; it
+    only appends. When an entry disappears from a `.bib`, Bagel keeps the reference and marks that
+    use as no longer in the file. A reference leaves Bagel only when the user deletes it in Bagel.
+    (Already how `library::bib` works, with tests.) Sync carries these marks like any other field;
+    a `.bib` change on one computer never deletes a reference on another.
 
 Still open (defaults used until decided):
 
-10. Theme and colour style: stay per device (default).
-11. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
+12. Theme and colour style: stay per device (default).
+13. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
     (default; decide in Phase C).
-12. Restore for rows removed by sync: 30 days (default).
-13. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
+14. Restore for rows removed by sync: 30 days (default).
+15. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
     database is encrypted).
-14. A device not seen for 60 days is flagged for removal (default).
-15. Default subfolder names: Lectures, Tutorials, Assignments, Labs, or 講義, 習題課, 作業, 實驗
+16. A device not seen for 60 days is flagged for removal (default).
+17. Default subfolder names: Lectures, Tutorials, Assignments, Labs, or 講義, 習題課, 作業, 實驗
     (default, editable); and whether each assessment gets its own folder under Assignments (default
     no).
 
