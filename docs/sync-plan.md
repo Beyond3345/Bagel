@@ -19,7 +19,7 @@ Two independent parts, both chosen at first run and changeable later:
    (the newest edit wins, ordered by a hybrid logical clock, HLC).
 
 - The change files need a place every device can reach, because there is no Bagel server. With
-  the organised folder they sit in a hidden `University/.bagel-sync/`, so a new device finds both
+  the organised folder they sit in `University/Bagel sync/`, so a new device finds both
   with one folder choice. They are tiny, and deleted once every device has read them, so the
   folder is usually almost empty.
 - Phase A needs no server, no account and no network code; one new dependency
@@ -70,8 +70,9 @@ to the cloud.
 - **SQLite session changesets:** tied to column positions and schema version, with no timestamps.
 - **A central server:** privacy and hosting.
 
-**Folder layout** (`University/.bagel-sync/` with the organised folder; otherwise
-`<chosen folder>/Bagel Sync/`)
+**Folder layout** (`University/Bagel sync/` with the organised folder; otherwise
+`<chosen folder>/Bagel sync/`). Not a dot folder: some sync clients ignore or mishandle names
+starting with `.` (section 4d).
 
 ```
 bagel-sync.json                 plain: {format:1, vault_id, check}  (check = an empty message sealed with the key)
@@ -184,7 +185,7 @@ University/                          chosen by the user, anywhere in a synced dr
       Lectures/  Tutorials/          the subfolder set, editable in Settings
       Assignments/  Labs/
   Y1T3/ ...
-  .bagel-sync/                       encrypted sync files, only when sync is on
+  Bagel sync/                        encrypted sync files, only when sync is on
 ```
 
 **How it works**
@@ -213,7 +214,7 @@ University/                          chosen by the user, anywhere in a synced dr
     subfolder names (English, Traditional Chinese, or typed).
   - **I'll link my own files:** today's behaviour.
 - First run also has **"Already using Bagel on another computer?"**: choose the University folder
-  on this computer (Bagel finds `.bagel-sync` inside it), enter the sync code, and Bagel loads
+  on this computer (Bagel finds `Bagel sync` inside it), enter the sync code, and Bagel loads
   the snapshot and skips setup. The organised folder is handed over with the data: the same term
   and course folder names, resolved under this computer's path.
 
@@ -226,10 +227,7 @@ University/                          chosen by the user, anywhere in a synced dr
   stored and compared in NFC. Most Traditional Chinese characters look the same either way (only
   the rare compatibility ideographs change), but accented, Japanese and Korean names do not.
   This needs `unicode-normalization` (Unicode tables, not a few lines): the one new dependency.
-- **Names valid on every OS:** a folder made on a Mac must open on Windows. Bagel replaces only
-  `< > : " / \ | ? *` and control characters with `-`, trims trailing spaces and dots, and avoids
-  Windows' reserved names (`CON`, `NUL`, `COM1`...). Full-width punctuation such as `：` `？` `／`
-  is valid and kept.
+- **Names valid on every OS and every sync drive:** see section 4d.
 - **Case:** Windows and macOS ignore case in paths, so the base-folder check in
   `links::store_path` (today a case-sensitive `strip_prefix`) compares case-insensitively there.
 - **Length:** Windows still has a 260-character path limit unless long paths are enabled.
@@ -247,6 +245,56 @@ University/                          chosen by the user, anywhere in a synced dr
   another device's `OneDrive - 個人/大學`); NFD and NFC forms match; cleaning keeps full-width
   punctuation; reserved names are avoided.
 - **Manual check:** a Traditional Chinese Windows with OneDrive, naming folders through the IME.
+
+## 4d. Names Windows and sync drives refuse
+
+Every folder or file name Bagel creates (term, course, subfolder, the sync folder and its files)
+goes through one function, `files::folder_name`, with the same rules on every OS, so a folder
+made on a Mac never breaks Windows, OneDrive, Dropbox or Synology Drive.
+
+| Rule | Why | What Bagel does |
+|---|---|---|
+| `" * : < > ? / \ \|` and control characters | Invalid on Windows and OneDrive; `/` and `\` on Dropbox | Replace with `-` |
+| Leading or trailing spaces, trailing `.` | Windows drops them; OneDrive refuses leading and trailing spaces | Trim |
+| `CON` `PRN` `AUX` `NUL` `COM0`–`COM9` `LPT0`–`LPT9` (and `COM¹²³` `LPT¹²³`), any case, with or without an extension (`aux.txt`, `Aux.md`) | Reserved device names on Windows; refused by OneDrive | Add `_` to the base name: `AUX_`, `aux_.txt` |
+| `_vti_` anywhere | Refused by OneDrive and SharePoint | Replace with `-vti-` |
+| `.lock`, `desktop.ini`, `thumbs.db`, `.ds_store`, `icon\r`, `.dropbox`, `.dropbox.attr` | Refused or ignored by OneDrive and Dropbox | Add `_` |
+| Starting with `~$`, `.~`, `~`, `.` or `@` | `~$` refused by OneDrive and ignored by Dropbox; `.~` ignored by Dropbox; `~` refused by older SharePoint; `.` hidden or skipped by some clients; `@eaDir`, `@tmp` are Synology system folders | Drop the leading characters |
+| `#recycle` | Synology's recycle bin | Add `_` |
+| Two names in one folder that differ only in case (`Labs`, `labs`) | Windows and macOS treat them as one | Treat as the same name |
+| An empty result | All of the above removed | Fall back to `Folder` |
+
+Kept, because they're valid everywhere: full-width punctuation (`：` `？` `／`), `#`, `%`, `&`,
+`'`, brackets, and every script, including Traditional Chinese.
+
+**Length**
+- Names are capped at 80 bytes of UTF-8 (about 26 Chinese characters), because a Synology
+  *encrypted* shared folder reportedly allows only 143 bytes per name, and long names push paths
+  over limits.
+- Bagel warns when a full path passes 240 characters (Windows' 260-character limit without long
+  paths) and refuses past 400 (OneDrive's total path limit).
+
+**Files Bagel doesn't name:** a user's own file moved into a course folder keeps its name. If
+the name breaks a rule above, Bagel says OneDrive or another drive may not sync it and offers
+"Rename" with the cleaned name; it never renames silently.
+
+**Tests:** a table of names and their cleaned form (`AUX` → `AUX_`, `com1.txt` → `com1_.txt`,
+`Lab 1: Beams?` → `Lab 1- Beams-`, ` notes. ` → `notes`, `~$draft` → `draft`, `.hidden` →
+`hidden`, `@eaDir` → `eaDir`, `_vti_x` → `-vti-x`, `desktop.ini` → `desktop.ini_`, `講義：第一週`
+unchanged, a 40-character Chinese name cut at 80 bytes without splitting a character), and
+case-only clashes.
+
+**Sources:** [OneDrive and SharePoint restrictions](https://support.microsoft.com/en-us/office/64883a5d-228e-48f5-b3d2-eb39e07630fa),
+[OneDrive renaming invalid characters](https://support.microsoft.com/en-gb/office/onedrive-can-rename-files-with-invalid-characters-99333564-c2ed-4e78-8936-7c773e958881),
+[University of Maine: names OneDrive refuses](https://tdx.maine.edu/TDClient/2624/Portal/KB/Article/134558/File-names-that-are-not-allowed-for-OneDrive-files),
+[Dropbox file names](https://help.dropbox.com/organize/file-names?fallback=true),
+[Dropbox ignored files (forum)](https://www.dropboxforum.com/discussions/101000014/uploading-ignored-files/302858),
+[Synology: files not syncing](https://www.synology.com/en-global/knowledgebase/DSM/tutorial/Collaboration/Why_are_files_not_synced_between_Synology_Drive_and_Drive_desktop_application),
+[Synology Drive spec](https://www.synology.com/en-global/dsm/7.4/software_spec/synology_drive).
+Not confirmed by the vendors themselves: OneDrive's full reserved-name list (a university page),
+Dropbox's ignored names (a forum quote of an older help page), Synology's 143-byte limit for
+encrypted folders, and how each client treats names starting with `.`. The rules above avoid all
+of them anyway.
 
 ## 4c. What syncs and what stays on each device
 
@@ -363,8 +411,8 @@ Organised folder first: it is smaller and useful on one computer.
 
 1. `links.rs`: cross-OS absolute-path detection, case-insensitive base-folder match on Windows
    and macOS, NFC, refuse non-Unicode paths.
-2. Migration 007 and `files.rs` (names, cleaning, ensure, rename too), with the Chinese-path
-   tests.
+2. Migration 007 and `files.rs` (names cleaned by the rules in 4d, ensure, rename too), with
+   the Chinese-path and blocked-name tests.
 3. First run's files question, Settings › Files, Open folder and Add file on the course page,
    Move into course folder.
 4. Library items placed in course subfolders.
@@ -417,7 +465,7 @@ Decided by the owner (9 December 2026):
 
 5. **Organised folder and sync are separate.** Course files are plain files in the University
    folder; Bagel's data stays in its encrypted database and syncs through encrypted change files.
-   (The owner asked for no Bagel folder; the hidden `.bagel-sync` holds only those change files,
+   (The owner asked for no Bagel folder; `Bagel sync` holds only those change files,
    because without a server they need a shared place, and it is usually almost empty.)
 6. **Change files are deleted once every linked device has read them**, not after 30 days.
 7. **A new device gets a fresh, complete snapshot** from an existing device, so it is up to date
