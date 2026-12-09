@@ -49,21 +49,69 @@ fn base(conn: &Connection) -> Result<Option<PathBuf>> {
     Ok(settings::get(conn, settings::BASE_FOLDER)?.map(PathBuf::from))
 }
 
-/// How a path is stored: relative to the base folder ('/'-separated) when inside it, else absolute.
+/// How a path is stored: relative to the base folder ('/'-separated, NFC) when inside it, else
+/// absolute. On Windows and macOS the base folder matches whatever the case. A path that isn't
+/// valid Unicode is refused rather than stored altered.
 pub fn store_path(conn: &Connection, path: &Path) -> Result<String> {
-    if let Some(rel) = base(conn)?.and_then(|b| path.strip_prefix(b).ok().map(Path::to_path_buf)) {
-        return Ok(rel
-            .iter()
-            .map(|c| c.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"));
+    let text = path.to_str().ok_or_else(|| {
+        Error::Rule(format!(
+            "Bagel can't store {} because its name has characters that aren't valid text. Rename it and try again.",
+            path.display()
+        ))
+    })?;
+    if let Some(base) = base(conn)?
+        && let Some(rest) = strip_base(&base, path)
+    {
+        return Ok(rest.join("/"));
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok(nfc(text))
+}
+
+/// The components of `path` after `base`, in NFC, or `None` when `path` isn't inside `base`.
+fn strip_base(base: &Path, path: &Path) -> Option<Vec<String>> {
+    let same = |a: &str, b: &str| {
+        if cfg!(any(windows, target_os = "macos")) {
+            nfc(a).to_lowercase() == nfc(b).to_lowercase()
+        } else {
+            nfc(a) == nfc(b)
+        }
+    };
+    let mut parts = path.components();
+    for b in base.components() {
+        let p = parts.next()?;
+        if !same(
+            &b.as_os_str().to_string_lossy(),
+            &p.as_os_str().to_string_lossy(),
+        ) {
+            return None;
+        }
+    }
+    let rest: Vec<String> = parts
+        .map(|c| nfc(&c.as_os_str().to_string_lossy()))
+        .collect();
+    Some(rest)
+}
+
+pub(crate) fn nfc(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization as _;
+    s.nfc().collect()
+}
+
+/// Whether a stored path is absolute on any OS: `/…`, `\\server\…` or `C:\…` / `C:/…`. A link
+/// made on Windows must not be read as relative on a Mac, and the other way round.
+pub fn is_absolute_anywhere(s: &str) -> bool {
+    let b = s.as_bytes();
+    s.starts_with('/')
+        || s.starts_with("\\\\")
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'\\' | b'/'))
 }
 
 /// A stored path made absolute again. A relative one with no base folder set stays relative (and missing).
 pub fn resolve(conn: &Connection, stored: &str) -> Result<PathBuf> {
-    if Path::new(stored).is_absolute() {
+    if is_absolute_anywhere(stored) {
         return Ok(PathBuf::from(stored));
     }
     let mut out = base(conn)?.unwrap_or_default();

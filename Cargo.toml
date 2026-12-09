@@ -35,6 +35,8 @@ ureq = "3.5.2"
 ed25519-dalek = "3.0.0"
 sha2 = "0.11.3"
 base64 = "0.22.1"
+# The organised folder: one Unicode form (NFC) for paths, since macOS can hand back decomposed names.
+unicode-normalization = "0.1.26"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

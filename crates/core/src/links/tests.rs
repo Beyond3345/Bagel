@@ -172,3 +172,39 @@ fn freshness_and_continue_working() {
     assert_eq!(order, [notes, sheet, report, empty]);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn paths_from_any_os_and_in_any_language() {
+    assert!(is_absolute_anywhere("C:\\Users\\sample\\OneDrive"));
+    assert!(is_absolute_anywhere("d:/notes"));
+    assert!(is_absolute_anywhere("\\\\nas\\share"));
+    assert!(is_absolute_anywhere("/Users/sample"));
+    assert!(!is_absolute_anywhere("Y1T2/COMP1080ABC/講義"));
+    let c = db::open_in_memory().unwrap();
+    settings::set(
+        &c,
+        settings::BASE_FOLDER,
+        Some("/Users/sample/OneDrive - 個人/大學"),
+    )
+    .unwrap();
+    // A decomposed name (as macOS can report it) is stored composed.
+    let decomposed = "/Users/sample/OneDrive - 個人/大學/Cafe\u{301}/講義";
+    assert_eq!(
+        store_path(&c, Path::new(decomposed)).unwrap(),
+        "Caf\u{e9}/講義"
+    );
+    if cfg!(any(windows, target_os = "macos")) {
+        let upper = "/USERS/sample/OneDrive - 個人/大學/Labs";
+        assert_eq!(store_path(&c, Path::new(upper)).unwrap(), "Labs");
+    }
+    assert_eq!(
+        resolve(&c, "C:\\Elsewhere\\file.pdf").unwrap(),
+        PathBuf::from("C:\\Elsewhere\\file.pdf")
+    );
+    assert_eq!(
+        resolve(&c, "Y1T2/講義").unwrap(),
+        Path::new("/Users/sample/OneDrive - 個人/大學")
+            .join("Y1T2")
+            .join("講義")
+    );
+}
