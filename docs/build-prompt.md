@@ -2,7 +2,7 @@
 
 You are building Bagel: a native Rust and GPUI app for university students. It tracks courses and assessments by year and term, opens the Spectrum project folder each piece of work is written in, keeps a library of academic reference material, and records a CV (experience, reference letters, applications) that Spectrum typesets from a template. Spectrum is the owner's own LaTeX and Typst editor, and this app is its sibling.
 
-You are working in the Bagel repository (`~/Documents/CodingProjects/Bagel`, private on GitHub as `Beyond3345/Bagel`). It holds only `docs/` so far. Build here.
+You are working in the Bagel repository (`~/Documents/CodingProjects/Bagel`, on GitHub as `Beyond3345/Bagel`). It holds only `docs/` so far. Build here.
 
 ## Read these before writing any code
 
