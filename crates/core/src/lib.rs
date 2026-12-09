@@ -7,6 +7,7 @@ pub mod courses;
 pub mod cv;
 pub mod dates;
 pub mod db;
+pub mod files;
 pub mod grades;
 pub mod icons;
 pub mod import;

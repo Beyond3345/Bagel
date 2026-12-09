@@ -11,6 +11,10 @@ pub const BASE_FOLDER: &str = "links.base_folder";
 pub const LAST_BACKUP: &str = "backup.last";
 /// The folder the last backup went to.
 pub const BACKUP_FOLDER: &str = "backup.folder";
+/// "1" when Bagel organises the base folder into term and course folders.
+pub const ORGANISE: &str = "files.organise";
+/// The subfolders made in every course folder, as a JSON list of names.
+pub const SUBFOLDERS: &str = "files.subfolders";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn

@@ -1,0 +1,399 @@
+//! The organised University folder: `<base>/<term>/<course>/<subfolder>`, plain files any computer
+//! or phone can open through the user's own sync drive. Bagel makes folders and, only when asked,
+//! copies or moves a file into one; it never deletes a folder or renames a file on its own.
+//! Every name it makes passes `folder_name`, so a folder made on a Mac works on Windows, OneDrive,
+//! Dropbox and Synology Drive (rules: docs/sync-plan.md section 4d).
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, params};
+
+use crate::links::nfc;
+use crate::{Error, Result, settings};
+
+pub const ENGLISH: [&str; 4] = ["Lectures", "Tutorials", "Assignments", "Labs"];
+pub const CHINESE: [&str; 4] = ["講義", "習題課", "作業", "實驗"];
+
+/// A Synology encrypted shared folder reportedly allows 143 bytes per name; 80 leaves room.
+const MAX_NAME_BYTES: usize = 80;
+/// Windows' 260-character limit (without long paths), less room for a file name.
+pub const WARN_PATH: usize = 240;
+/// OneDrive's limit for a whole path.
+pub const MAX_PATH: usize = 400;
+
+/// `name` made safe for every OS and sync drive: forbidden characters become `-`, Windows device
+/// names (`AUX`, `com1.txt`) get a `_`, names sync drives refuse or skip are changed, and the
+/// result is at most 80 bytes. Full-width punctuation and every script are kept.
+pub fn folder_name(raw: &str) -> String {
+    let mut s: String = nfc(raw)
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '"' | '*' | ':' | '<' | '>' | '?' | '/' | '\\' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    while let Some(i) = s.to_ascii_lowercase().find("_vti_") {
+        s.replace_range(i..i + 5, "-vti-");
+    }
+    let mut s = tidy(&s);
+    loop {
+        let rest = ["~$", "~", ".", "@"].iter().find_map(|p| s.strip_prefix(p));
+        match rest {
+            Some(r) => s = tidy(r),
+            None => break,
+        }
+    }
+    if s.len() > MAX_NAME_BYTES {
+        let mut end = MAX_NAME_BYTES;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s = tidy(&s[..end]);
+    }
+    let lower = s.to_lowercase();
+    let base_end = s.find('.').unwrap_or(s.len());
+    let base = lower[..base_end].trim_end();
+    let device = matches!(base, "con" | "prn" | "aux" | "nul")
+        || ((base.starts_with("com") || base.starts_with("lpt"))
+            && base.chars().count() == 4
+            && base
+                .chars()
+                .nth(3)
+                .is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+    if device {
+        s.insert(base_end, '_');
+    } else if matches!(
+        lower.as_str(),
+        "desktop.ini" | "thumbs.db" | "#recycle" | "lock"
+    ) {
+        s.push('_');
+    }
+    if s.is_empty() { "Folder".into() } else { s }
+}
+
+/// Trims spaces at both ends and dots at the end (Windows drops them; OneDrive refuses spaces).
+fn tidy(s: &str) -> String {
+    s.trim().trim_end_matches(['.', ' ']).trim().to_string()
+}
+
+/// The cleaned name when `name` would break a rule, for "Rename so it syncs everywhere?".
+pub fn name_problem(name: &str) -> Option<String> {
+    let clean = folder_name(name);
+    (clean != nfc(name)).then_some(clean)
+}
+
+/// A warning for a long path, or an error past OneDrive's limit.
+pub fn check_path(path: &Path) -> Result<Option<String>> {
+    let n = path.to_string_lossy().chars().count();
+    if n > MAX_PATH {
+        return Err(Error::Rule(format!(
+            "This path is {n} characters long; OneDrive allows {MAX_PATH}. Use shorter folder names."
+        )));
+    }
+    Ok((n > WARN_PATH).then(|| {
+        format!(
+            "This path is {n} characters long. Windows may not open it unless long paths are on."
+        )
+    }))
+}
+
+pub fn organising(conn: &Connection) -> Result<bool> {
+    Ok(settings::get(conn, settings::ORGANISE)?.as_deref() == Some("1"))
+}
+
+/// The University folder on this device, when Bagel organises it.
+pub fn root(conn: &Connection) -> Result<Option<PathBuf>> {
+    if !organising(conn)? {
+        return Ok(None);
+    }
+    Ok(settings::get(conn, settings::BASE_FOLDER)?.map(PathBuf::from))
+}
+
+pub fn subfolders(conn: &Connection) -> Result<Vec<String>> {
+    Ok(settings::get(conn, settings::SUBFOLDERS)?
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_else(|| ENGLISH.map(String::from).to_vec()))
+}
+
+/// The subfolders every course gets: cleaned, without empty names or case-only repeats.
+pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
+    let mut out: Vec<String> = Vec::new();
+    for n in names.iter().filter(|n| !n.trim().is_empty()) {
+        let n = folder_name(n);
+        if !out.iter().any(|o| o.to_lowercase() == n.to_lowercase()) {
+            out.push(n);
+        }
+    }
+    let json = serde_json::to_string(&out).unwrap_or_default();
+    settings::set(conn, settings::SUBFOLDERS, Some(&json))
+}
+
+/// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
+/// folders of every term and course there.
+pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
+    let text = folder.to_str().ok_or_else(|| {
+        Error::Rule(
+            "That folder's name has characters that aren't valid text. Choose another.".into(),
+        )
+    })?;
+    settings::set(conn, settings::BASE_FOLDER, Some(text))?;
+    settings::set(conn, settings::ORGANISE, Some("1"))?;
+    set_subfolders(conn, subfolders)?;
+    ensure_all(conn).map(|_| ())
+}
+
+pub fn turn_off(conn: &Connection) -> Result<()> {
+    settings::set(conn, settings::ORGANISE, None)
+}
+
+/// The term's folder name, chosen and stored the first time: `Y<year>T<term>`, where the year is
+/// the number in the year's name (else its position) and the term its place in the year by date.
+pub fn term_folder(conn: &Connection, term_id: i64) -> Result<String> {
+    let (year, stored): (String, Option<String>) = conn.query_row(
+        "SELECT year, folder FROM terms WHERE id = ?1",
+        [term_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if let Some(f) = stored {
+        return Ok(f);
+    }
+    let years: Vec<String> = {
+        let mut st = conn.prepare("SELECT year FROM terms GROUP BY year ORDER BY min(starts IS NULL), min(starts), min(id)")?;
+        st.query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let y = year
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|d| !d.is_empty())
+        .map_or_else(
+            || years.iter().position(|x| *x == year).unwrap_or(0) + 1,
+            |d| d.parse().unwrap_or(1),
+        );
+    let t: i64 = conn.query_row(
+        "SELECT count(*) FROM terms WHERE year = ?1 AND (starts < (SELECT starts FROM terms WHERE id = ?2)
+           OR (starts IS (SELECT starts FROM terms WHERE id = ?2) AND id < ?2))",
+        params![year, term_id],
+        |r| r.get(0),
+    )?;
+    let taken = names(
+        conn,
+        "SELECT folder FROM terms WHERE folder IS NOT NULL",
+        [],
+    )?;
+    let name = unique(&folder_name(&format!("Y{y}T{}", t + 1)), &taken);
+    conn.execute(
+        "UPDATE terms SET folder = ?2 WHERE id = ?1",
+        params![term_id, name],
+    )?;
+    Ok(name)
+}
+
+/// The course's folder name, chosen and stored the first time: its code.
+pub fn course_folder(conn: &Connection, course_id: i64) -> Result<(i64, String)> {
+    let (term, code, stored): (i64, String, Option<String>) = conn.query_row(
+        "SELECT term_id, code, folder FROM courses WHERE id = ?1",
+        [course_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if let Some(f) = stored {
+        return Ok((term, f));
+    }
+    let taken = names(
+        conn,
+        "SELECT folder FROM courses WHERE term_id = ?1 AND folder IS NOT NULL",
+        [term],
+    )?;
+    let name = unique(&folder_name(&code), &taken);
+    conn.execute(
+        "UPDATE courses SET folder = ?2 WHERE id = ?1",
+        params![course_id, name],
+    )?;
+    Ok((term, name))
+}
+
+fn names<P: rusqlite::Params>(conn: &Connection, sql: &str, p: P) -> Result<Vec<String>> {
+    let mut st = conn.prepare(sql)?;
+    Ok(st
+        .query_map(p, |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// `name`, or `name (2)`... when another folder already has it (case ignored).
+fn unique(name: &str, taken: &[String]) -> String {
+    let free = |n: &str| !taken.iter().any(|t| t.to_lowercase() == n.to_lowercase());
+    (1..10_000)
+        .map(|i| {
+            if i == 1 {
+                name.to_string()
+            } else {
+                format!("{name} ({i})")
+            }
+        })
+        .find(|n| free(n))
+        .unwrap_or_default()
+}
+
+/// Where a course's folder is (made or not), when Bagel organises.
+pub fn course_dir(conn: &Connection, course_id: i64) -> Result<Option<PathBuf>> {
+    let Some(root) = root(conn)? else {
+        return Ok(None);
+    };
+    let (term, course) = course_folder(conn, course_id)?;
+    Ok(Some(root.join(term_folder(conn, term)?).join(course)))
+}
+
+/// Makes a course's folder and its subfolders if missing; never touches what is already there.
+pub fn ensure_course(conn: &Connection, course_id: i64) -> Result<Option<PathBuf>> {
+    let Some(dir) = course_dir(conn, course_id)? else {
+        return Ok(None);
+    };
+    check_path(&dir)?;
+    for sub in subfolders(conn)? {
+        std::fs::create_dir_all(dir.join(sub))?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    Ok(Some(dir))
+}
+
+/// Makes every term's and course's folders; returns how many courses have one.
+pub fn ensure_all(conn: &Connection) -> Result<usize> {
+    let Some(root) = root(conn)? else {
+        return Ok(0);
+    };
+    for id in ids(conn, "SELECT id FROM terms")? {
+        std::fs::create_dir_all(root.join(term_folder(conn, id)?))?;
+    }
+    let courses = ids(conn, "SELECT id FROM courses")?;
+    for &id in &courses {
+        ensure_course(conn, id)?;
+    }
+    Ok(courses.len())
+}
+
+fn ids(conn: &Connection, sql: &str) -> Result<Vec<i64>> {
+    let mut st = conn.prepare(sql)?;
+    Ok(st
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// A term's or a course's folder, for "Rename the folder too".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    Term(i64),
+    Course(i64),
+}
+
+/// Renames the folder on disk (when it exists) and records the new name. Refused when another
+/// folder already has the name.
+pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<String> {
+    let new = folder_name(new);
+    let (old, parent, taken) = match which {
+        Folder::Term(id) => {
+            let old = term_folder(conn, id)?;
+            let taken = names(
+                conn,
+                "SELECT folder FROM terms WHERE folder IS NOT NULL AND id <> ?1",
+                [id],
+            )?;
+            (old, root(conn)?, taken)
+        }
+        Folder::Course(id) => {
+            let (term, old) = course_folder(conn, id)?;
+            let taken = names(
+                conn,
+                "SELECT folder FROM courses WHERE term_id = ?1 AND folder IS NOT NULL AND id <> ?2",
+                [term, id],
+            )?;
+            let parent = root(conn)?
+                .map(|r| term_folder(conn, term).map(|t| r.join(t)))
+                .transpose()?;
+            (old, parent, taken)
+        }
+    };
+    if new == old {
+        return Ok(new);
+    }
+    if taken.iter().any(|t| t.to_lowercase() == new.to_lowercase()) {
+        return Err(Error::Rule(format!(
+            "There is already a folder called {new}. Choose another name."
+        )));
+    }
+    if let Some(parent) = parent {
+        let (from, to) = (parent.join(&old), parent.join(&new));
+        let only_case = old.to_lowercase() == new.to_lowercase();
+        if to.exists() && !only_case {
+            return Err(Error::Rule(format!(
+                "{} already exists on this computer. Choose another name.",
+                to.display()
+            )));
+        }
+        if from.exists() {
+            std::fs::rename(&from, &to)?;
+        }
+    }
+    let sql = match which {
+        Folder::Term(_) => "UPDATE terms SET folder = ?2 WHERE id = ?1",
+        Folder::Course(_) => "UPDATE courses SET folder = ?2 WHERE id = ?1",
+    };
+    let (Folder::Term(id) | Folder::Course(id)) = which;
+    conn.execute(sql, params![id, new])?;
+    Ok(new)
+}
+
+/// Copies (or, when `move_it`, moves) a file into one of a course's subfolders, keeping its name
+/// (`name (2).pdf` when taken). Returns where it now is.
+pub fn place(
+    conn: &Connection,
+    file: &Path,
+    course_id: i64,
+    sub: &str,
+    move_it: bool,
+) -> Result<PathBuf> {
+    let Some(dir) = ensure_course(conn, course_id)? else {
+        return Err(Error::Rule(
+            "Bagel isn't organising a University folder. Turn it on in Settings › Files.".into(),
+        ));
+    };
+    let dir = dir.join(folder_name(sub));
+    std::fs::create_dir_all(&dir)?;
+    if file.parent() == Some(dir.as_path()) {
+        return Ok(file.to_path_buf());
+    }
+    let name = file
+        .file_name()
+        .ok_or_else(|| Error::Rule("Choose a file, not a folder.".into()))?
+        .to_string_lossy()
+        .into_owned();
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name.as_str(), ""),
+    };
+    let dest = (1..10_000)
+        .map(|i| {
+            dir.join(if i == 1 {
+                name.clone()
+            } else {
+                format!("{stem} ({i}){ext}")
+            })
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_default();
+    check_path(&dest)?;
+    if move_it {
+        if std::fs::rename(file, &dest).is_err() {
+            // another drive: copy, then remove the original only once the copy is whole
+            std::fs::copy(file, &dest)?;
+            std::fs::remove_file(file)?;
+        }
+    } else {
+        std::fs::copy(file, &dest)?;
+    }
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests;
