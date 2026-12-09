@@ -1,18 +1,33 @@
-# Sync plan: two PCs now, phones and tablets later
+# Files and sync plan: an organised University folder, and Bagel on two PCs now, phones later
 
 Status: planned (9 December 2026), not built. Researched with a Fable subagent; claims about this
-repo were checked against the code. The owner's decisions are in section 11.
+repo were checked against the code. The owner's decisions are in section 11; revised the same day
+with the organised folder (section 4), deletion once every device has read a file, and paths in
+other languages (section 4b).
 
 ## Recommendation
 
-Sync with **per-device, write-once, end-to-end encrypted change files in a folder the user
-picks**, merged field by field (the newest edit wins, ordered by a hybrid logical clock, HLC).
+Two independent parts, both chosen at first run and changeable later:
 
-- Phase A needs no server, no account, no network code and **no new dependency**.
+1. **An organised University folder** (section 4). Course files live as plain files in a folder
+   the user picks inside OneDrive, Synology Drive or any synced drive: `University/Y1T2/
+   COMP1080ABC/Lectures`... OneDrive or the NAS syncs them itself, and they open on any computer
+   or phone without Bagel. Not encrypted, by design: they must stay readable by other apps.
+2. **Encrypted sync of Bagel's own data** (sections 3, 5–7): grades, assessments, the CV and
+   everything else in `bagel.db`. The database stays on each device, encrypted if the user turns
+   that on. Devices exchange small, encrypted, write-once change files, merged field by field
+   (the newest edit wins, ordered by a hybrid logical clock, HLC).
+
+- The change files need a place every device can reach, because there is no Bagel server. With
+  the organised folder they sit in a hidden `University/.bagel-sync/`, so a new device finds both
+  with one folder choice. They are tiny, and deleted once every device has read them, so the
+  folder is usually almost empty.
+- Phase A needs no server, no account and no network code; one new dependency
+  (`unicode-normalization`, section 4b).
 - It works with any folder a desktop client already syncs: OneDrive, Synology Drive, Dropbox,
   iCloud Drive, Google Drive, Syncthing or an SMB share.
-- Mobile apps later read and write the same files over WebDAV (Synology, Nextcloud) or the
-  OneDrive API, because a phone app can't use those vendors' folders directly.
+- Mobile apps later reach the same files through the OneDrive API first, WebDAV later, because a
+  phone app can't use those vendors' folders directly.
 - `bagel.db` itself never goes into the cloud folder.
 
 ## 1. Backends
@@ -55,18 +70,23 @@ to the cloud.
 - **SQLite session changesets:** tied to column positions and schema version, with no timestamps.
 - **A central server:** privacy and hosting.
 
-**Folder layout** (`<chosen folder>/Bagel Sync/`)
+**Folder layout** (`University/.bagel-sync/` with the organised folder; otherwise
+`<chosen folder>/Bagel Sync/`)
 
 ```
 bagel-sync.json                 plain: {format:1, vault_id, check}  (check = an empty message sealed with the key)
+devices/<device>.json           sealed: name, joined, last seen, and how far it has read each peer {device: seq}
 log/<device>/<seq:08>.ops       one sealed batch per flush, never changed after writing
-snap/<hlc>-<device>.snap        sealed: every live field + deletions + {device: seq} covered
+snap/<hlc>-<device>.snap        sealed: the full data for a joining device + {device: seq} covered
 blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 ```
 
 - Write to `*.tmp`, then rename.
 - A device writes and deletes only names containing its own id, so vendor conflict copies can't
-  arise.
+  arise. The one exception is Remove device (below).
+- **How much is written:** the 60-second timer only reads. A batch is written only when
+  something changed, holds only the changed fields (a score edit is a few hundred bytes), and
+  keeps just the last value of a field edited several times before the batch is written.
 - Readers ignore `.tmp`, unknown names (`-DESKTOP-…`, ` (1)`) and files that fail to decrypt;
   those are retried next round.
 - For each peer, keep the highest gap-free sequence number applied; stop at a gap.
@@ -101,7 +121,7 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   explicitly at the INSERT sites (about 20).
 - No UUID crate and no rewrite of every `i64` id to a string; foreign keys travel unchanged.
 - Existing small ids stay: they belong to one line of history, because a joining device replaces
-  its data (see decision 1).
+  its data (see decision 2).
 - `library_uses` and `application_items` get a real `id INTEGER PRIMARY KEY`: they rely on hidden
   rowids today, which change on VACUUM and when encryption is turned on or off.
 
@@ -115,13 +135,29 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 **Attachments**
 - `attachments.bytes` and `cv_profile.photo` stay in the local database.
 - In the change files they're a reference to `blobs/…`, named `sha256(key ‖ bytes)`.
-- Unreferenced blobs older than 30 days are deleted during compaction.
+- Blobs follow the deletion rule above.
 
-**Snapshots and compaction**
-- A snapshot holds every live field with its stamp, so there is one merge path.
-- A device writes one when its log passes 200 files.
-- Each device deletes its own log files once a snapshot covers them and they're over 30 days old.
-- A new or long-offline device loads the newest snapshot, then the logs after it.
+**Deleting files once every device has read them** (owner's decision, replacing the 30-day rule)
+- Every linked device is registered in `devices/`, so the full set of readers is known.
+- Each device rewrites its own `devices/<device>.json` after applying, with how far it has read
+  each peer.
+- An author deletes its log file *N* as soon as every registered device has read past *N*. The
+  folder is then usually close to empty.
+- Blobs are deleted once every device has read the change that references them and no live row
+  uses them.
+- **A device that never comes back** would hold files forever. Settings › Sync lists devices with
+  when each was last seen, flags one not seen for 60 days, and offers **Remove device**, which
+  deletes its `devices/` entry. Never automatic. A removed device that returns must join again.
+- Separate from this, rows removed by sync stay in the local "Changed by sync" list with Restore
+  for 30 days; that list lives in each device's database, not in the shared folder.
+
+**Adding a device: a fresh snapshot** (owner's decision)
+- **Add a device** on an existing device writes a fresh snapshot of everything (with blobs) and
+  shows the sync code.
+- The new device loads it at once, records how far the snapshot covers each peer, then reads only
+  later logs. It is up to date in one step, with no replay.
+- The snapshot is deleted once the new device has read it, or after 7 days if nobody joins.
+- No periodic compaction is needed, because logs no longer pile up.
 
 **Encryption**
 - A random 32-byte sync key; every file sealed with XChaCha20-Poly1305 (already a dependency;
@@ -137,13 +173,89 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   keeps writing its own.
 - New rule: migrations on synced tables only add, or ship a function that maps old changes.
 
-## 4. What syncs and what stays on each device
+## 4. The organised University folder
 
-- **Syncs:** every data table, and settings not listed below.
-- **Stays on the device:** `ui.*`, `backup.*`, `links.base_folder`, `sync.*`,
-  `bagel-lock.json`, the password, Touch ID and database encryption.
-- **Links under the base folder** are already stored relative (`links::store_path`), so each
-  device resolves them against its own base folder with no change.
+**Layout** (names are examples; every name can be in any language, section 4b)
+
+```
+University/                          chosen by the user, anywhere in a synced drive
+  Y1T2/                              one per term: its folder name, editable, default "Y<year>T<term>"
+    COMP1080ABC/                     one per course: its code
+      Lectures/  Tutorials/          the subfolder set, editable in Settings
+      Assignments/  Labs/
+  Y1T3/ ...
+  .bagel-sync/                       encrypted sync files, only when sync is on
+```
+
+**How it works**
+- The University folder is the existing base folder (`links.base_folder`), stored per device.
+  Links inside it are already stored relative, so they work on any computer that points Bagel at
+  its own copy of the folder.
+- `terms.folder` and `courses.folder` (new columns) hold each folder's name and sync with the
+  data. The subfolder set is a synced setting.
+- Bagel creates a term's and a course's folders when they are added (create if missing, never
+  overwrite), and never deletes folders. Removing a course leaves its files alone.
+- **Renames:** folder names stay fixed once created. Renaming a course or term offers "Rename the
+  folder too", which renames only when the folder exists and the new name is free.
+- **Files:** a course page gets Open folder, and "Add file" saves into the right subfolder.
+  Library items for a course can be put in `Lectures` or `Tutorials`. A file elsewhere on disk is
+  linked where it is; Bagel offers "Move into COMP1080ABC/Lectures" and moves it only when the
+  user clicks.
+- **Privacy:** these files are plain. Grades, assessments and the CV are never written there. If
+  the user wants the files protected too, that has to come from the storage (OneDrive Personal
+  Vault, a Synology encrypted shared folder).
+- **Without sync:** another computer or phone still sees every course file through OneDrive or
+  the NAS; Bagel's own data needs sync or a backup restore.
+
+**First run**
+- After the terms and grades: "Where do your university files go?"
+  - **Let Bagel organise a folder:** choose or create e.g. `OneDrive/University`, and choose the
+    subfolder names (English, Traditional Chinese, or typed).
+  - **I'll link my own files:** today's behaviour.
+- First run also has **"Already using Bagel on another computer?"**: choose the University folder
+  on this computer (Bagel finds `.bagel-sync` inside it), enter the sync code, and Bagel loads
+  the snapshot and skips setup. The organised folder is handed over with the data: the same term
+  and course folder names, resolved under this computer's path.
+
+## 4b. Paths in other languages (e.g. Traditional Chinese, Taiwan)
+
+- **Unicode throughout:** Rust paths, SQLite (UTF-8) and the JSON change files carry any script.
+  Names like `大學/大一下/程式設計/講義` are ordinary.
+- **One form of each name:** macOS can hand back decomposed (NFD) forms where Windows uses
+  composed (NFC), so the same folder could look like two. Relative paths and folder names are
+  stored and compared in NFC. Most Traditional Chinese characters look the same either way (only
+  the rare compatibility ideographs change), but accented, Japanese and Korean names do not.
+  This needs `unicode-normalization` (Unicode tables, not a few lines): the one new dependency.
+- **Names valid on every OS:** a folder made on a Mac must open on Windows. Bagel replaces only
+  `< > : " / \ | ? *` and control characters with `-`, trims trailing spaces and dots, and avoids
+  Windows' reserved names (`CON`, `NUL`, `COM1`...). Full-width punctuation such as `：` `？` `／`
+  is valid and kept.
+- **Case:** Windows and macOS ignore case in paths, so the base-folder check in
+  `links::store_path` (today a case-sensitive `strip_prefix`) compares case-insensitively there.
+- **Length:** Windows still has a 260-character path limit unless long paths are enabled.
+  Chinese characters count one each; Bagel keeps folder names short and warns when a full path
+  passes 240.
+- **Never lossy:** `store_path` uses `to_string_lossy`. A path that isn't valid Unicode (possible
+  on Windows) is refused with a message rather than stored altered.
+- **Localised drive names:** OneDrive's root on a Traditional Chinese Windows can be
+  `OneDrive - 個人`, and Documents may appear as 文件. Bagel never guesses these; the user picks
+  the folder.
+- **Default subfolder names:** English (Lectures, Tutorials, Assignments, Labs) or Traditional
+  Chinese (講義, 習題課, 作業, 實驗), editable. The default term folder `Y1T2` can be renamed,
+  e.g. `大一下`. Bagel orders terms by date, never by folder name.
+- **Tests:** a Chinese University path round-trips (create, link, store relative, resolve under
+  another device's `OneDrive - 個人/大學`); NFD and NFC forms match; cleaning keeps full-width
+  punctuation; reserved names are avoided.
+- **Manual check:** a Traditional Chinese Windows with OneDrive, naming folders through the IME.
+
+## 4c. What syncs and what stays on each device
+
+- **Syncs:** every data table, term and course folder names, the subfolder set, and settings not
+  listed below.
+- **Stays on the device:** `ui.*`, `backup.*`, `links.base_folder` (the University folder's path
+  here), `sync.*`, `bagel-lock.json`, the password, Touch ID and database encryption.
+- **Links under the University folder** are stored relative, so each device resolves them under
+  its own path.
 - **Absolute links** sync as written. Other devices show "Not on this computer"; Relink there
   writes to a local `link_local_paths(link_id, path)`, so two devices don't overwrite each other.
 - **Fix first:** `links::resolve` uses `Path::is_absolute`, which reads `C:\…` as relative on a
@@ -167,25 +279,34 @@ the second backend.
 
 - `sync.rs`
   - `turn_on(conn, folder) -> SyncCode`
-  - `join(conn, folder, code)`: backs up with `backup::backup`, then replaces local data
+  - `add_device(conn) -> SyncCode`: writes the fresh snapshot
+  - `join(conn, folder, code)`: backs up with `backup::backup`, then replaces local data from the
+    snapshot
+  - `remove_device(conn, device)`
   - `run(conn) -> Report { sent, received, conflicts, waiting }`
   - `status(conn)`, `turn_off(conn)`
 - `sync/hlc.rs`: `Hlc::next(last, now_ms)`, `Hlc::observe`
 - `sync/capture.rs`: `install_triggers`, `flush(conn) -> Vec<Op>`
 - `sync/apply.rs`: `apply(conn, ops) -> Vec<Conflict>`
-- `sync/vault.rs`: `seal` / `open`, `write_batch`, `read_new`, `snapshot`, `compact`
+- `sync/vault.rs`: `seal` / `open`, `write_batch`, `read_new`, `snapshot`, `prune` (deletes
+  what every device has read)
+- `files.rs` (the organised folder, no sync needed): `folder_name(raw) -> String` (clean and
+  NFC), `ensure(conn, term_or_course)`, `rename_too(...)`, `place(conn, file, course, sub)`
 
-**Migration 007**
+**Migration 007 (organised folder):** `terms.folder`, `courses.folder`.
+
+**Migration 008 (sync)**
 - `sync_fields(tbl, id, col, hlc, was)`, with `col = '-'` marking a deletion
 - `sync_dirty`, `sync_peers(device, seq, name)`, `sync_pending(op)`, `sync_conflicts`,
   `link_local_paths`
 - Rebuild `library_uses` and `application_items` with an `id`
 
 **Dependencies**
-- Phase A: none (`getrandom`, `chacha20poly1305`, `sha2`, `serde_json`, `chrono` are already
-  used).
+- Organised folder: `unicode-normalization` (section 4b).
+- Phase A sync: none (`getrandom`, `chacha20poly1305`, `sha2`, `serde_json`, `chrono` are
+  already used).
 - Phase B: none (`ureq` is already used by the updater).
-- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 6).
+- Phase C: none, but the OneDrive refresh token needs a home on Windows (decision 11).
 - A QR-code crate only once a mobile app exists.
 
 **When it runs:** at launch, 5 seconds after the last write, every 60 seconds on a background
@@ -204,18 +325,24 @@ copies files between them)
 - An older schema skips a newer file.
 - An attachment arriving after its change.
 - Starting from a snapshot equals replaying the logs.
+- A log file is deleted only after every registered device has read it; a removed device stops
+  blocking deletion.
+- A joining device is up to date from the snapshot alone.
 - A wrong sync code is refused.
 
 ## 7. Interface
 
+- **Settings › Files:** the University folder, Organise on or off, the subfolder names, Open
+  folder.
 - **Settings › Sync, off:** "Keep Bagel the same on your other devices", with **Set up sync**
   and **Join from another device**.
-- **Set up:** choose a folder, then show the sync code once (copy, print). Hint: "Mark this
-  folder 'Always keep on this device'".
-- **Join:** choose the same folder, enter the code, then "This replaces the data on this
-  computer. A backup is made first."
-- **On:** the folder, last sync, devices with when each was last seen, Sync now, Show sync code
-  (behind the lock), Changed by sync, Turn off.
+- **Set up:** uses the University folder (or asks for a folder when files aren't organised), then
+  shows the sync code once (copy, print). Hint: "Mark this folder 'Always keep on this device'".
+- **Add a device:** writes the snapshot and shows the code.
+- **Join** (also on first run): choose the University folder on this computer, enter the code,
+  then "This replaces the data on this computer. A backup is made first."
+- **On:** the folder, last sync, devices with when each was last seen (Remove device on each),
+  Sync now, Show sync code (behind the lock), Changed by sync, Turn off.
 
 ## 8. Mobile path
 
@@ -232,20 +359,32 @@ copies files between them)
 
 ## 9. Build order (each a commit)
 
-1. Fix cross-OS absolute-path detection in `links.rs`.
-2. `db::new_id()` and explicit ids at the INSERT sites.
-3. Migration 007.
-4. `hlc.rs` with tests.
-5. `capture.rs`: triggers and flush.
-6. `apply.rs` with the two-database tests (no files yet).
-7. `vault.rs`: sealing, layout, cursors, courier tests.
-8. Attachments as blobs.
-9. Snapshot, compaction, join.
-10. The schema-version gate.
-11. Settings › Sync and the status bar.
-12. The conflict list and Restore.
-13. A manual run on two real PCs over OneDrive, checked at 860×520 and 1600×1000.
-14. Later, with the mobile apps: the OneDrive API first (brings the storage trait), then
+Organised folder first: it is smaller and useful on one computer.
+
+1. `links.rs`: cross-OS absolute-path detection, case-insensitive base-folder match on Windows
+   and macOS, NFC, refuse non-Unicode paths.
+2. Migration 007 and `files.rs` (names, cleaning, ensure, rename too), with the Chinese-path
+   tests.
+3. First run's files question, Settings › Files, Open folder and Add file on the course page,
+   Move into course folder.
+4. Library items placed in course subfolders.
+
+Then sync:
+
+5. `db::new_id()` and explicit ids at the INSERT sites.
+6. Migration 008.
+7. `hlc.rs` with tests.
+8. `capture.rs`: triggers and flush.
+9. `apply.rs` with the two-database tests (no files yet).
+10. `vault.rs`: sealing, layout, cursors, `devices/`, deletion once all have read, courier tests.
+11. Attachments as blobs.
+12. Add a device (snapshot), join, remove device; first run's "Already using Bagel".
+13. The schema-version gate.
+14. Settings › Sync and the status bar.
+15. The conflict list and Restore.
+16. A manual run on two real PCs over OneDrive, one with a Traditional Chinese folder path,
+    checked at 860×520 and 1600×1000.
+17. Later, with the mobile apps: the OneDrive API first (brings the storage trait), then
     WebDAV for the Synology NAS, then UniFFI.
 
 ## 10. Risks
@@ -258,6 +397,11 @@ copies files between them)
   unaffected.
 - A device whose clock is far ahead wins simultaneous edits.
 - "Delete wins" can surprise; the Restore list covers it.
+- A device left registered but unused blocks deletion; the 60-day flag and Remove device cover
+  it.
+- Organised-folder files are only as private as the drive they're in.
+- Two PCs creating the same course folder at the same moment can produce a vendor duplicate
+  (`COMP1080ABC-DESKTOP`); rare, because folders are made only when a course is added.
 
 ## 11. Decisions
 
@@ -271,20 +415,36 @@ Decided by the owner (9 December 2026):
 4. **Phones and tablets use an API first, not a synced folder:** the OneDrive API (Phase C)
    comes before WebDAV for mobile. Not being built yet; noted for when the apps start.
 
+5. **Organised folder and sync are separate.** Course files are plain files in the University
+   folder; Bagel's data stays in its encrypted database and syncs through encrypted change files.
+   (The owner asked for no Bagel folder; the hidden `.bagel-sync` holds only those change files,
+   because without a server they need a shared place, and it is usually almost empty.)
+6. **Change files are deleted once every linked device has read them**, not after 30 days.
+7. **A new device gets a fresh, complete snapshot** from an existing device, so it is up to date
+   at once.
+8. **The organised folder is handed over:** the new device asks where the University folder is on
+   that computer and uses the same folder names.
+9. **Paths in any language**, including Traditional Chinese (Taiwan).
+
 Still open (defaults used until decided):
 
-5. Theme and colour style: stay per device (default).
-6. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
-   (default; decide in Phase C).
-7. 30 days for Restore and for keeping old log files (default).
-8. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
-   database is encrypted).
+10. Theme and colour style: stay per device (default).
+11. The OneDrive refresh token on Windows: sealed inside the database, so no `keyring` dependency
+    (default; decide in Phase C).
+12. Restore for rows removed by sync: 30 days (default).
+13. A locked Bagel doesn't sync; it catches up after unlocking (default, and required when the
+    database is encrypted).
+14. A device not seen for 60 days is flagged for removal (default).
+15. Default subfolder names: Lectures, Tutorials, Assignments, Labs, or 講義, 習題課, 作業, 實驗
+    (default, editable); and whether each assessment gets its own folder under Assignments (default
+    no).
 
 ## 12. Out of scope
 
 - Real-time collaboration or sharing with other people.
 - Merging text within one field.
-- Syncing linked working files or Spectrum projects (links stay pointers).
+- Syncing course files through Bagel: OneDrive or the NAS does that. Linked working files and
+  Spectrum projects stay pointers.
 - A Bagel-run server.
 - A file-watcher.
 - CloudKit, Dropbox, Google Drive and S3 APIs.
