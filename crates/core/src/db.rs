@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/006_terms.sql"),
     include_str!("migrations/007_folders.sql"),
     include_str!("migrations/008_sync.sql"),
+    include_str!("migrations/009_projects.sql"),
 ];
 
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
@@ -149,9 +150,30 @@ fn migrate(conn: &Connection) -> Result<()> {
             "This database was made by a newer Bagel. Update Bagel to open it.".into(),
         ));
     }
+    if version == MIGRATIONS.len() {
+        return Ok(());
+    }
+    // A migration that rebuilds a parent table (009 rebuilds courses) must run with foreign keys
+    // off, or dropping the old table would trip every RESTRICT. Checked before each commit.
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let r = run_migrations(conn, version);
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    r
+}
+
+fn run_migrations(conn: &Connection, version: usize) -> Result<()> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;
+        let broken: i64 =
+            tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })?;
+        if broken > 0 {
+            return Err(Error::Rule(format!(
+                "Updating the data file broke {broken} links between records. Nothing was changed; restore a backup if this repeats."
+            )));
+        }
         tx.pragma_update(
             None,
             "user_version",
@@ -328,5 +350,45 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn projects_migration_keeps_courses_and_their_children() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for sql in &MIGRATIONS[..8] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 8;
+             INSERT INTO terms (id, year, name) VALUES (1, 'Year 1', 'Semester 1');
+             INSERT INTO courses (id, term_id, code, name, credits, folder) VALUES (7, 1, 'ELEC1010', 'Circuits', 3, 'ELEC 1010');
+             INSERT INTO assessments (id, course_id, kind, title, weight, due, status)
+               VALUES (5, 7, 'quiz', 'Quiz 1', 10, '2026-10-01T23:59', 'pending');
+             INSERT INTO links (course_id, kind, path) VALUES (7, 'folder', 'x');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let (kind, folder): (String, String) = conn
+            .query_row("SELECT kind, folder FROM courses WHERE id = 7", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((kind.as_str(), folder.as_str()), ("course", "ELEC 1010"));
+        let on: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(on, 1, "foreign keys are back on");
+        // the children still point at the rebuilt table, so RESTRICT still holds
+        assert!(
+            conn.execute("DELETE FROM courses WHERE id = 7", [])
+                .is_err()
+        );
+        assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len());
     }
 }

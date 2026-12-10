@@ -35,6 +35,8 @@ pub struct Setup {
     year: Entity<InputState>,
     problem: Option<Problem>,
     original: bool,
+    /// Run again from Settings: the answers start from what Bagel has, and nothing is deleted.
+    again: bool,
 }
 
 impl EventEmitter<Nav> for Setup {}
@@ -58,12 +60,53 @@ impl Setup {
             year,
             problem: None,
             original: false,
+            again: false,
         };
         s.fill(
             Some(default_start(chrono::Local::now().date_naive())),
             window,
             cx,
         );
+        s
+    }
+
+    /// Settings › Run setup again: the latest year's terms, the grading system and the folder as
+    /// they are now, ready to change.
+    pub fn again(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut s = Self::new(window, cx);
+        s.again = true;
+        let conn = db(cx);
+        if let Ok(Some(scale)) = study::scale(&conn) {
+            s.scale = Scale::ALL.iter().position(|x| *x == scale).unwrap_or(0);
+        }
+        s.organise = files::organising(&conn).unwrap_or(false);
+        s.folder = files::root(&conn).ok().flatten();
+        let terms = bagel_core::courses::terms(&conn).unwrap_or_default();
+        let Some(year) = terms.last().map(|t| t.year.clone()) else {
+            return s;
+        };
+        let these: Vec<_> = terms
+            .iter()
+            .filter(|t| t.year == year)
+            .take(MAX_TERMS)
+            .collect();
+        s.kind = 2;
+        s.count = these.len().max(1);
+        s.year
+            .update(cx, |i, cx| i.set_value(year.clone(), window, cx));
+        let opt = |d: Option<NaiveDate>| d.map(ymd).unwrap_or_default();
+        for (row, t) in s.rows.iter().zip(&these) {
+            let values = [
+                t.name.clone(),
+                opt(t.starts),
+                opt(t.ends),
+                opt(t.exams.map(|e| e.0)),
+                opt(t.exams.map(|e| e.1)),
+            ];
+            for (input, v) in row.iter().zip(values) {
+                input.update(cx, |i, cx| i.set_value(v, window, cx));
+            }
+        }
         s
     }
 
@@ -135,13 +178,27 @@ impl Setup {
                 })
                 .collect::<bagel_core::Result<Vec<_>>>()
                 .and_then(|terms| study::first_run(&db(cx), Scale::ALL[self.scale], &terms))
-                .and_then(|()| match folder {
-                    Some(f) => files::turn_on(&db(cx), &f, &files::ENGLISH.map(String::from)),
+                .and_then(|()| match &folder {
+                    Some(f) => {
+                        let subs = files::subfolders(&db(cx))?;
+                        files::turn_on(&db(cx), f, &subs)
+                    }
+                    None if self.again => files::turn_off(&db(cx)),
                     None => Ok(()),
                 })
+                .map(|()| folder)
         });
         match result {
-            Ok(()) => cx.emit(Nav::Go(Route::Today)),
+            // a folder that already has Y1T1-style terms: offer to read it next
+            Ok(Some(f)) if !files::adopt::scan(&f).terms.is_empty() => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::ImportFolder));
+            }
+            Ok(_) if self.again => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Settings));
+            }
+            Ok(_) => cx.emit(Nav::Go(Route::Today)),
             Err(e) => {
                 self.problem = Some(e.into());
                 cx.notify();
@@ -176,7 +233,7 @@ impl Setup {
             ))
             .when(self.organise, |c| {
                 c.child(ui::muted(
-                    "Bagel makes a folder per term and course (Y1T2 › COMP1080ABC › Lectures, Tutorials, Assignments, Labs). Plain files any computer can open; your grades stay in Bagel's encrypted data.",
+                    "Bagel makes a folder per term and course (Y1T2 › COMP1080ABC › Lectures, Tutorials, Assignments, Labs). Plain files any computer can open; your grades stay in Bagel's encrypted data. If the folder already has term folders like Y1T1, Bagel offers to import them next.",
                     t,
                 ))
             })
@@ -276,9 +333,13 @@ impl Render for Setup {
             .max_w_full()
             .p(px(20.))
             .gap(px(16.))
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("Welcome to Bagel"))
+            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(if self.again { "Setup again" } else { "Welcome to Bagel" }))
             .child(ui::muted(
-                "Enter this year's terms as your university sets them. You can rename or re-date them later on the Courses page.",
+                if self.again {
+                    "Change the terms, the grading system or the folder. A term with the same year and name gets the new dates; one with a new name is added. Nothing is deleted, and courses and marks stay as they are."
+                } else {
+                    "Enter this year's terms as your university sets them. You can rename or re-date them later on the Courses page."
+                },
                 &t,
             ))
             .child(
@@ -313,9 +374,16 @@ impl Render for Setup {
             .child(self.files_field(&t, cx))
             .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("setup-err", p, self.original, &t, toggle)))
             .child(
-                div().flex().justify_end().child(
-                    ui::button("start", Some("check"), "Start", &t).on_click(cx.listener(|this, _, _, cx| this.start(cx))),
-                ),
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .when(self.again, |r| {
+                        r.child(ui::ghost("cancel-setup", None, "Cancel", &t).on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Settings)))))
+                    })
+                    .child(
+                        ui::button("start", Some("check"), if self.again { "Save" } else { "Start" }, &t).on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                    ),
             );
         div().id("setup").size_full().overflow_y_scroll().child(
             div()

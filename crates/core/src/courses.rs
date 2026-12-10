@@ -7,7 +7,9 @@ use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
 use crate::{Error, Result, dates, library, search};
 
+mod projects;
 mod terms;
+pub use projects::*;
 pub use terms::*;
 
 pub const KINDS: [&str; 7] = [
@@ -20,10 +22,17 @@ pub const KINDS: [&str; 7] = [
     "presentation",
 ];
 
+/// What runs across terms without credits or weights: a deadline in one is a weight-0
+/// assessment of kind "project".
+pub const PROJECT_KINDS: [&str; 3] = ["project", "society", "competition"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Course {
     pub id: i64,
-    pub term_id: i64,
+    /// None for a project, society or competition.
+    pub term_id: Option<i64>,
+    /// "course", or one of `PROJECT_KINDS`.
+    pub kind: String,
     pub code: String,
     pub name: String,
     pub credits: u32,
@@ -86,7 +95,7 @@ fn date(s: Option<String>) -> Option<NaiveDate> {
     s.and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok())
 }
 
-fn course_row(r: &Row) -> rusqlite::Result<Course> {
+pub(crate) fn course_row(r: &Row) -> rusqlite::Result<Course> {
     Ok(Course {
         id: r.get(0)?,
         term_id: r.get(1)?,
@@ -97,6 +106,7 @@ fn course_row(r: &Row) -> rusqlite::Result<Course> {
         grade: r.get(6)?,
         icon: r.get(7)?,
         hue: r.get(8)?,
+        kind: r.get(9)?,
     })
 }
 
@@ -114,7 +124,8 @@ fn assessment_row(r: &Row) -> rusqlite::Result<Assessment> {
     })
 }
 
-const COURSE_COLS: &str = "id, term_id, code, name, credits, target, grade, icon, hue";
+pub(crate) const COURSE_COLS: &str =
+    "id, term_id, code, name, credits, target, grade, icon, hue, kind";
 const ASSESSMENT_COLS: &str = "id, course_id, kind, title, weight, due, score, max_score, status";
 
 /// Maps a UNIQUE failure to the plain message; other errors pass through.
@@ -170,6 +181,9 @@ pub fn add_course(conn: &Connection, term_id: i64, c: &CourseInput) -> Result<i6
 }
 
 pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> {
+    if course(conn, id)?.is_project() {
+        return update_project(conn, id, c);
+    }
     let code = check_course(c)?;
     conn.execute(
         "UPDATE courses SET code = ?2, name = ?3, credits = ?4, target = ?5, icon = ?6, hue = ?7 WHERE id = ?1",
@@ -200,6 +214,21 @@ pub fn course(conn: &Connection, id: i64) -> Result<Course> {
     .ok_or_else(|| Error::Rule("That course no longer exists.".into()))
 }
 
+impl Course {
+    pub fn is_project(&self) -> bool {
+        self.term_id.is_none()
+    }
+
+    /// The short name the sidebar and lists show: the code, or a project's name.
+    pub fn short(&self) -> &str {
+        if self.is_project() {
+            &self.name
+        } else {
+            &self.code
+        }
+    }
+}
+
 pub fn courses(conn: &Connection, term_id: i64) -> Result<Vec<Course>> {
     let mut st = conn.prepare(&format!(
         "SELECT {COURSE_COLS} FROM courses WHERE term_id = ?1 ORDER BY code"
@@ -209,20 +238,34 @@ pub fn courses(conn: &Connection, term_id: i64) -> Result<Vec<Course>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn remove_course(conn: &Connection, id: i64) -> Result<()> {
-    let c = course(conn, id)?;
+/// How many assessments (or a project's deadlines) a course has.
+pub fn assessment_count(conn: &Connection, id: i64) -> Result<usize> {
     let n: i64 = conn.query_row(
         "SELECT count(*) FROM assessments WHERE course_id = ?1",
         [id],
         |r| r.get(0),
     )?;
-    if n > 0 {
+    Ok(usize::try_from(n).unwrap_or(0))
+}
+
+/// Removes a course. With `with_assessments`, its assessments go too (their links and Library
+/// uses with them); without, a course that has any is refused.
+pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Result<()> {
+    let c = course(conn, id)?;
+    let n = assessment_count(conn, id)?;
+    if n > 0 && !with_assessments {
         return Err(Error::Rule(format!(
-            "Course '{}' still has assessments. Remove them first.",
-            c.code
+            "{} still has {n} assessment{}. Remove them first.",
+            c.short(),
+            if n == 1 { "" } else { "s" }
         )));
     }
-    conn.execute("DELETE FROM courses WHERE id = ?1", [id])?;
+    let tx = conn.unchecked_transaction()?;
+    for a in assessments(&tx, id)? {
+        remove_assessment(&tx, a.id)?;
+    }
+    tx.execute("DELETE FROM courses WHERE id = ?1", [id])?;
+    tx.commit()?;
     conn.execute(
         "DELETE FROM search_index WHERE area = 'course' AND row_id = ?1",
         [id],
@@ -357,6 +400,7 @@ pub fn assessments(conn: &Connection, course_id: i64) -> Result<Vec<Assessment>>
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The term's assessments and every project's deadlines, which belong to no term.
 pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessment>> {
     let cols = ASSESSMENT_COLS
         .split(", ")
@@ -364,7 +408,7 @@ pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessmen
         .collect::<Vec<_>>()
         .join(", ");
     let mut st = conn.prepare(&format!(
-        "SELECT {cols} FROM assessments a JOIN courses c ON c.id = a.course_id WHERE c.term_id = ?1 ORDER BY a.due, a.id"
+        "SELECT {cols} FROM assessments a JOIN courses c ON c.id = a.course_id WHERE c.term_id = ?1 OR c.term_id IS NULL ORDER BY a.due, a.id"
     ))?;
     Ok(st
         .query_map([term_id], assessment_row)?

@@ -149,3 +149,91 @@ fn deleting_clears_only_inside_course_folders() {
     assert!(!has_files(&uni.join("Y1T1")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn import_an_existing_university_folder() {
+    use super::adopt::{self, Plan, PlanCourse, PlanProject, PlanTerm};
+    let root = std::env::temp_dir().join(format!("bagel-adopt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for d in [
+        "Y1T1/ELEC 1010SEF/Lectures",
+        "Y1T1/ELEC 1010SEF/Tutorial Notes",
+        "Y1T1/LC E007F",
+        "Y1T1/Kickstart",
+        "Y2T1/COMP1080SEF",
+        "Robocon",
+        "粵語",
+    ] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    std::fs::write(root.join("Y1T1/Exam List.pdf"), b"x").unwrap();
+
+    let scan = adopt::scan(&root);
+    assert_eq!(scan.others, ["Robocon", "粵語"]);
+    assert_eq!(scan.terms.len(), 2);
+    let y1 = &scan.terms[0];
+    assert_eq!((y1.year, y1.term), (1, 1));
+    let codes: Vec<_> = y1.inside.iter().map(|f| f.code.as_deref()).collect();
+    assert_eq!(codes, [Some("ELEC1010SEF"), None, Some("LCE007F")]);
+    assert_eq!(adopt::course_code("ENGL"), None);
+    assert_eq!(adopt::course_code("GEN1025").as_deref(), Some("GEN1025"));
+    assert_eq!(adopt::term_name("y2 t1"), Some((2, 1)));
+
+    let c = db::open_in_memory().unwrap();
+    let plan = Plan {
+        root: root.clone(),
+        organise: true,
+        subfolders: vec!["Lectures".into(), "Tutorials".into()],
+        terms: vec![PlanTerm {
+            folder: "Y1T1".into(),
+            year: "Year 1".into(),
+            name: "Semester 1".into(),
+            courses: vec![PlanCourse {
+                folder: "ELEC 1010SEF".into(),
+                code: "ELEC1010SEF".into(),
+                name: "Electronics".into(),
+                credits: 3,
+            }],
+        }],
+        projects: vec![PlanProject {
+            kind: "competition".into(),
+            name: "Kickstart".into(),
+            folders: vec!["Y1T1/Kickstart".into()],
+        }],
+    };
+    let added = adopt::import(&c, &plan).unwrap();
+    assert_eq!((added.terms, added.courses, added.projects), (1, 1, 1));
+    let term = courses::terms(&c).unwrap()[0].id;
+    let course = courses::courses(&c, term).unwrap()[0].id;
+    assert_eq!(
+        course_dir(&c, course).unwrap().unwrap(),
+        root.join("Y1T1/ELEC 1010SEF"),
+        "the course uses the folder that was there, not a new ELEC1010SEF"
+    );
+    assert!(!root.join("Y1T1/ELEC1010SEF").exists());
+    assert!(
+        root.join("Y1T1/ELEC 1010SEF/Tutorials").is_dir(),
+        "missing subfolders are made"
+    );
+    let tagged = links::links(&c, links::Owner::Course(course)).unwrap();
+    assert_eq!(
+        tagged.len(),
+        1,
+        "Tutorial Notes is linked; Lectures is already the subfolder"
+    );
+    assert_eq!(tagged[0].tags, [links::TUTORIALS]);
+    let kickstart = courses::projects(&c).unwrap()[0].id;
+    assert_eq!(
+        links::links(&c, links::Owner::Course(kickstart))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let again = adopt::import(&c, &plan).unwrap();
+    assert_eq!(
+        (again.terms, again.courses, again.projects, again.matched),
+        (0, 0, 0, 2)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

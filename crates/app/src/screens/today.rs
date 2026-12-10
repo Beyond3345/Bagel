@@ -104,7 +104,9 @@ impl Today {
             .take(5)
             .map(|(l, newest)| {
                 let place = match l.owner {
-                    Owner::Course(id) => list.iter().find(|c| c.id == id).map(|c| c.code.clone()),
+                    Owner::Course(id) => courses::course(&conn, id)
+                        .ok()
+                        .map(|c| c.short().to_owned()),
                     Owner::Assessment(id) => courses::assessment(&conn, id).ok().map(|a| a.title),
                 }
                 .unwrap_or_default();
@@ -126,7 +128,11 @@ impl Today {
             .collect();
         self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
         self.deadlines = bagel_core::cv::upcoming_deadlines(&conn, self.now.date(), 30)?;
-        self.courses = list.into_iter().map(|c| (c.id, c)).collect();
+        self.courses = list
+            .into_iter()
+            .chain(courses::projects(&conn)?)
+            .map(|c| (c.id, c))
+            .collect();
         Ok(())
     }
 
@@ -196,13 +202,30 @@ impl Today {
         p
     }
 
+    /// "COMP1080 · Quiz · 10%", or "Kickstart · Deadline" for a project's.
+    fn detail(&self, code: &str, a: &Assessment, kind: bool) -> String {
+        if self
+            .courses
+            .get(&a.course_id)
+            .is_some_and(Course::is_project)
+        {
+            format!("{code} · Deadline")
+        } else if kind {
+            format!("{code} · {} · {}%", ui::kind_word(&a.kind), a.weight)
+        } else {
+            format!("{code} · {}%", a.weight)
+        }
+    }
+
     fn identity(&self, course_id: i64) -> (String, String, Hue) {
         self.courses.get(&course_id).map_or_else(
             || (String::new(), "book".into(), Hue::Blue),
             |c| {
                 (
-                    c.code.clone(),
-                    c.icon.clone().unwrap_or_else(|| "book".into()),
+                    c.short().to_owned(),
+                    c.icon
+                        .clone()
+                        .unwrap_or_else(|| if c.is_project() { "flag" } else { "book" }.into()),
                     hue_of(c.hue.as_deref()),
                 )
             },
@@ -267,7 +290,7 @@ impl Today {
                 .child(open_title(
                     id,
                     &a.title,
-                    format!("{code} · {}%", a.weight),
+                    self.detail(&code, a, false),
                     t,
                     cx,
                 ))
@@ -316,7 +339,7 @@ impl Today {
                 .child(open_title(
                     a.id,
                     &a.title,
-                    format!("{code} · {} · {}%", ui::kind_word(&a.kind), a.weight),
+                    self.detail(&code, a, true),
                     t,
                     cx,
                 ))

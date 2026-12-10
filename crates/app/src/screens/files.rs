@@ -364,11 +364,22 @@ pub fn open_sheet<V: HasFiles>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
+    open_tagged(v, editing, None, window, cx);
+}
+
+/// `open_sheet`, with a tag every new link gets.
+pub fn open_tagged<V: HasFiles>(
+    v: &mut V,
+    editing: Option<&Link>,
+    tag: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
     let Some((owner, title)) = v.owner() else {
         return;
     };
     let sheet = cx.new(|cx| {
-        let s = LinkSheet::new(owner, &title, window, cx);
+        let s = LinkSheet::new(owner, &title, window, cx).tagged(tag);
         match editing {
             Some(l) => s.editing(l, window, cx),
             None => s,
@@ -389,6 +400,17 @@ pub fn open_sheet<V: HasFiles>(
 pub fn card<V: HasFiles>(
     list: &[Link],
     add: &'static str,
+    t: &BagelTheme,
+    cx: &mut Context<V>,
+) -> Div {
+    card_tagged(list, add, None, t, cx)
+}
+
+/// `card`, where the add row's new links get `tag`.
+pub fn card_tagged<V: HasFiles>(
+    list: &[Link],
+    add: &'static str,
+    tag: Option<&'static str>,
     t: &BagelTheme,
     cx: &mut Context<V>,
 ) -> Div {
@@ -418,7 +440,8 @@ pub fn card<V: HasFiles>(
         ));
     }
     p.child(
-        add_row(add, t)
-            .on_click(cx.listener(|this, _, window, cx| open_sheet(this, None, window, cx))),
+        add_row(add, t).on_click(cx.listener(move |this, _, window, cx| {
+            open_tagged(this, None, tag, window, cx);
+        })),
     )
 }

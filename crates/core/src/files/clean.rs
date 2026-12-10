@@ -48,10 +48,11 @@ fn made_course_dir(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
     })
 }
 
-/// Removes a course (refused while it has assessments) and moves its folder to the Trash.
-pub fn remove_course(conn: &Connection, id: i64) -> Result<()> {
+/// Removes a course or project (see `courses::remove_course`) and moves a course's organised
+/// folder to the Trash.
+pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Result<()> {
     let dir = made_course_dir(conn, id)?;
-    courses::remove_course(conn, id)?;
+    courses::remove_course(conn, id, with_assessments)?;
     dir.map_or(Ok(()), |d| trash(&d))
 }
 

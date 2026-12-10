@@ -1,6 +1,6 @@
 //! The add row, the edit panel and the pasted-table import, with their save logic.
 
-use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS};
+use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
 use bagel_core::{Error, import};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
@@ -26,9 +26,14 @@ impl CoursePage {
         } else {
             format!("{date} {time}")
         };
-        let kind = self
-            .kind
-            .map_or_else(|| import::kind_from_title(&title), |k| KINDS[k]);
+        let project = self.is_project();
+        let kind = if project {
+            "project"
+        } else {
+            self.kind
+                .map_or_else(|| import::kind_from_title(&title), |k| KINDS[k])
+        };
+        let weight = if project { "0".to_owned() } else { weight };
         let r = weight
             .trim_end_matches('%')
             .parse::<u32>()
@@ -51,6 +56,8 @@ impl CoursePage {
 
     pub(super) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.course.clone() else { return };
+        self.confirm_remove = None;
+        self.project_kind = PROJECT_KINDS.iter().position(|k| *k == c.kind).unwrap_or(0);
         let values = [
             c.code,
             c.name,
@@ -76,6 +83,19 @@ impl CoursePage {
             .clone()
             .map(|i| i.read(cx).value().trim().to_owned());
         let conn = db(cx);
+        if c.is_project() {
+            let input = CourseInput {
+                code: PROJECT_KINDS[self.project_kind].into(),
+                name,
+                ..courses::input_of(&c)
+            };
+            let r = courses::update_course(&conn, c.id, &input);
+            if r.is_ok() {
+                self.panel = Panel::None;
+            }
+            return self.done(r, cx);
+        }
+        let _ = code.as_str();
         let r = (|| -> bagel_core::Result<()> {
             let credits = credits
                 .parse::<u32>()
@@ -148,15 +168,18 @@ impl CoursePage {
         let selected_day = calendar::parse_date_prefix(&due_text);
         let cal_shift = cx.entity();
         let cal_pick = cx.entity();
+        let project = self.is_project();
         ui::panel(t)
             .p(px(10.))
             .gap(px(8.))
-            .child(ui::seg("kind", &words, selected, t, move |i, _, cx| {
-                me.update(cx, |this, cx| {
-                    this.kind = Some(i);
-                    cx.notify();
-                });
-            }))
+            .when(!project, |p| {
+                p.child(ui::seg("kind", &words, selected, t, move |i, _, cx| {
+                    me.update(cx, |this, cx| {
+                        this.kind = Some(i);
+                        cx.notify();
+                    });
+                }))
+            })
             .child(
                 div()
                     .flex()
@@ -169,7 +192,9 @@ impl CoursePage {
                             .min_w(px(140.))
                             .child(Input::new(&self.add[0])),
                     )
-                    .child(div().w(px(76.)).child(Input::new(&self.add[1])))
+                    .when(!project, |r| {
+                        r.child(div().w(px(76.)).child(Input::new(&self.add[1])))
+                    })
                     .child(div().w(px(128.)).child(Input::new(&self.add[2])))
                     .child(
                         ui::button("due-cal-btn", Some("cal"), "", t)
@@ -217,7 +242,97 @@ impl CoursePage {
             })
     }
 
+    /// "Remove course": straight away when it has no assessments, else a question first.
+    fn remove_row(&self, label: &str, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let Some(n) = self.confirm_remove else {
+            return div().child(
+                ui::ghost("remove-c", None, label, t)
+                    .on_click(cx.listener(|this, _, _, cx| this.remove(false, cx))),
+            );
+        };
+        let what = if self.is_project() {
+            "deadline"
+        } else {
+            "assessment"
+        };
+        let plural = if n == 1 { "" } else { "s" };
+        let (red, _) = t.hue(crate::theme::Hue::Red);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(div().text_size(px(12.)).text_color(red).child(format!(
+                "It has {n} {what}{plural}. They go too, with their {}links.",
+                if self.is_project() { "" } else { "marks and " }
+            )))
+            .child(
+                ui::button(
+                    "remove-all",
+                    None,
+                    &format!("Remove with {n} {what}{plural}"),
+                    t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.remove(true, cx))),
+            )
+            .child(
+                ui::ghost("remove-keep", None, "Keep it", t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_remove = None;
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+
+    fn project_edit_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let me = cx.entity();
+        let words = ["Project", "Society", "Competition"];
+        ui::panel(t)
+            .p(px(12.))
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .items_end()
+                    .child(ui::field("Name", Input::new(&self.edit[1]), t).flex_grow(1.))
+                    .child(ui::field(
+                        "Kind",
+                        ui::seg("pkind", &words, self.project_kind, t, move |i, _, cx| {
+                            me.update(cx, |this, cx| {
+                                this.project_kind = i;
+                                cx.notify();
+                            });
+                        }),
+                        t,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        ui::button("save-c", Some("check"), "Save", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                    )
+                    .child(
+                        ui::ghost("cancel-c", None, "Cancel", t).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.panel = Panel::None;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(div().flex_grow(1.))
+                    .child(self.remove_row("Remove", t, cx)),
+            )
+    }
+
     pub(super) fn edit_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        if self.is_project() {
+            return self.project_edit_panel(t, cx);
+        }
         let names = ["Code", "Name", "Credits", "Target (% / GPA)", "Final grade"];
         let widths = [110., 0., 70., 115., 90.];
         let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
@@ -249,7 +364,7 @@ impl CoursePage {
                         cx.notify();
                     })))
                     .child(div().flex_grow(1.))
-                    .child(ui::ghost("remove-c", None, remove_label, t).on_click(cx.listener(|this, _, _, cx| this.remove(cx)))),
+                    .child(self.remove_row(remove_label, t, cx)),
             )
     }
 }

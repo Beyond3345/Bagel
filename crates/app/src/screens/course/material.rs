@@ -20,7 +20,7 @@ impl CoursePage {
         self.all_library = bagel_core::library::items(&db(cx)).unwrap_or_default();
         self.lib_search
             .update(cx, |s, cx| s.set_value("", window, cx));
-        self.tab = 2;
+        self.tab = super::Tab::Library;
         self.pick_library = true;
         cx.notify();
     }

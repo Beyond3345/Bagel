@@ -78,14 +78,14 @@ fn readme_tc1_courses_and_assessments() {
                 && a.score.is_none())
     );
 
-    let busy = remove_course(&c, comp).unwrap_err();
+    let busy = remove_course(&c, comp, false).unwrap_err();
     assert_eq!(
         busy.to_string(),
-        "Course 'COMP1080ABC' still has assessments. Remove them first."
+        "COMP1080ABC still has 2 assessments. Remove them first."
     );
     assert!(remove_assessment(&c, 999).is_err());
     remove_assessment(&c, quiz).unwrap();
-    remove_course(&c, math).unwrap();
+    remove_course(&c, math, false).unwrap();
     assert_eq!(courses(&c, term).unwrap().len(), 2);
     assert!(remove_term(&c, term).is_err());
 }
@@ -174,4 +174,78 @@ fn terms_are_re_dated_with_an_exam_period_inside() {
     update_term(&c, id, &t).unwrap();
     let got = &terms(&c).unwrap()[0];
     assert_eq!((got.name.as_str(), got.exams), ("Spring", t.exams));
+}
+
+#[test]
+fn remove_course_with_its_assessments() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("ELEC1010", "Circuits")).unwrap();
+    for title in ["Quiz 1", "Lab 1"] {
+        let a = AssessmentInput {
+            kind: "quiz".into(),
+            title: title.into(),
+            weight: 10,
+            due: "2026-10-01".into(),
+            max_score: None,
+        };
+        add_assessment(&c, id, &a).unwrap();
+    }
+    assert_eq!(assessment_count(&c, id).unwrap(), 2);
+    assert!(remove_course(&c, id, false).is_err());
+    remove_course(&c, id, true).unwrap();
+    assert_eq!(courses(&c, term).unwrap(), Vec::new());
+    let left: i64 = c
+        .query_row("SELECT count(*) FROM assessments", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn projects_run_across_terms_with_unweighted_deadlines() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    add_course(&c, term, &course_input("COMP1080", "Python")).unwrap();
+    let robocon = add_project(&c, "project", " Robocon ", None, None).unwrap();
+    add_project(&c, "society", "粵語", None, None).unwrap();
+    assert!(
+        add_project(&c, "project", "robocon", None, None).is_err(),
+        "names are unique"
+    );
+    assert!(add_project(&c, "club", "Chess", None, None).is_err());
+
+    let p = course(&c, robocon).unwrap();
+    assert!(p.is_project() && p.short() == "Robocon" && p.credits == 0);
+    assert_eq!(
+        courses(&c, term).unwrap().len(),
+        1,
+        "projects are in no term"
+    );
+    assert_eq!(projects(&c).unwrap().len(), 2);
+
+    let deadline = AssessmentInput {
+        kind: "project".into(),
+        title: "Robot design report".into(),
+        weight: 0,
+        due: "2026-12-20".into(),
+        max_score: None,
+    };
+    add_assessment(&c, robocon, &deadline).unwrap();
+    let due = term_assessments(&c, term).unwrap();
+    assert_eq!(due.len(), 1, "a project's deadline shows with every term");
+
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 10)
+        .unwrap()
+        .and_hms_opt(9, 0, 0)
+        .unwrap();
+    let next = crate::next::do_next(&c, term, now).unwrap();
+    assert!(
+        next.ranked[0].score > 0.0,
+        "unweighted deadlines still rank"
+    );
+
+    let mut input = input_of(&p);
+    input.name = "Robocon 2027".into();
+    update_course(&c, robocon, &input).unwrap();
+    assert_eq!(course(&c, robocon).unwrap().name, "Robocon 2027");
 }

@@ -15,7 +15,10 @@ use crate::ui;
 impl CoursePage {
     #[allow(clippy::too_many_lines)] // the table, column by column
     /// `narrow` drops the Kind column: the row's icon already shows the kind.
+    /// A project's deadlines have no kind, weight or score: a Done toggle takes the score's place.
     pub(super) fn table(&self, narrow: bool, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let project = self.is_project();
+        let narrow = narrow || project;
         let th = |s: &'static str, w: f32| div().w(px(w)).flex_none().child(s);
         let head = div()
             .flex()
@@ -28,25 +31,33 @@ impl CoursePage {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.faint)
             .child(div().w(px(18.)).flex_none())
-            .child(div().flex_grow(1.).child("Assessment"))
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .child(if project { "Deadline" } else { "Assessment" }),
+            )
             .when(!narrow, |h| h.child(th("Kind", 86.)))
-            .child(th("Weight", 62.))
+            .when(!project, |h| h.child(th("Weight", 62.)))
             .child(th("Due", 104.))
             .child(th("Status", 86.))
             .child(
                 div()
-                    .w(px(70.))
+                    .w(px(if project { 84. } else { 70. }))
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .child("Score"),
+                    .child(if project { "" } else { "Score" }),
             );
         let n = self.list.len();
         let now = chrono::Local::now().naive_local();
         let mut p = ui::panel(t).child(head);
         if n == 0 {
             p = p.child(ui::row(t, true).child(ui::muted(
-                "No assessments yet. Add one below, or paste the table from the course outline.",
+                if project {
+                    "No deadlines yet. Add one below: a submission, a meeting, a competition round."
+                } else {
+                    "No assessments yet. Add one below, or paste the table from the course outline."
+                },
                 t,
             )));
         }
@@ -54,6 +65,7 @@ impl CoursePage {
             let id = a.id;
             let (status, hue) = match a.status.as_str() {
                 "graded" => ("Graded", Some(Hue::Emerald)),
+                "submitted" if project => ("Done", Some(Hue::Emerald)),
                 "submitted" => ("Submitted", Some(Hue::Purple)),
                 _ if a.due_at().is_some_and(|d| d < now) => ("Overdue", Some(Hue::Red)),
                 _ if a.due_at().is_some_and(|d| (d - now).num_days() < 7) => {
@@ -71,7 +83,21 @@ impl CoursePage {
                     }
                 },
             );
+            let done = a.status != "pending";
             let score: gpui_kit::AnyElement = match a.score {
+                _ if project => div()
+                    .id(("done", u64::try_from(id).unwrap_or_default()))
+                    .text_color(t.mute)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.accent))
+                    .child(if done { "Undo" } else { "Mark done" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let status = if done { "pending" } else { "submitted" };
+                        let r = bagel_core::courses::set_status(&crate::shell::db(cx), id, status);
+                        cx.stop_propagation();
+                        this.done(r, cx);
+                    }))
+                    .into_any_element(),
                 Some(s) => div()
                     .child(format!("{} / {}", trim(s), trim(a.max_score)))
                     .into_any_element(),
@@ -122,12 +148,16 @@ impl CoursePage {
                                         .child(ui::kind_word(&a.kind)),
                                 )
                             })
-                            .child(div().w(px(62.)).flex_none().child(format!("{}%", a.weight)))
+                            .when(!project, |r| {
+                                r.child(
+                                    div().w(px(62.)).flex_none().child(format!("{}%", a.weight)),
+                                )
+                            })
                             .child(div().w(px(104.)).flex_none().text_color(t.mute).child(due))
                             .child(div().w(px(86.)).flex_none().child(ui::tag(status, hue, t)))
                             .child(
                                 div()
-                                    .w(px(70.))
+                                    .w(px(if project { 84. } else { 70. }))
                                     .flex_none()
                                     .flex()
                                     .justify_end()

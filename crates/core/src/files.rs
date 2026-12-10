@@ -208,12 +208,38 @@ pub fn course_folder(conn: &Connection, course_id: i64) -> Result<(i64, String)>
         "SELECT folder FROM courses WHERE term_id = ?1 AND folder IS NOT NULL",
         [term],
     )?;
-    let name = unique(&folder_name(&code), &taken);
+    let name = existing_folder(conn, term, &code, &taken)?
+        .unwrap_or_else(|| unique(&folder_name(&code), &taken));
     conn.execute(
         "UPDATE courses SET folder = ?2 WHERE id = ?1",
         params![course_id, name],
     )?;
     Ok((term, name))
+}
+
+/// A folder already in the term's folder whose name is `code` once spaces and case are ignored
+/// (`ELEC 1010SEF` for ELEC1010SEF), so a course adopts the folder the user already has.
+fn existing_folder(
+    conn: &Connection,
+    term: i64,
+    code: &str,
+    taken: &[String],
+) -> Result<Option<String>> {
+    let Some(root) = root(conn)? else {
+        return Ok(None);
+    };
+    let Ok(entries) = std::fs::read_dir(root.join(term_folder(conn, term)?)) else {
+        return Ok(None);
+    };
+    let want = crate::courses::normalise_code(code);
+    Ok(entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .find(|n| {
+            crate::courses::normalise_code(n) == want
+                && !taken.iter().any(|t| t.to_lowercase() == n.to_lowercase())
+        }))
 }
 
 fn names<P: rusqlite::Params>(conn: &Connection, sql: &str, p: P) -> Result<Vec<String>> {
@@ -243,6 +269,9 @@ pub fn course_dir(conn: &Connection, course_id: i64) -> Result<Option<PathBuf>> 
     let Some(root) = root(conn)? else {
         return Ok(None);
     };
+    if crate::courses::course(conn, course_id)?.is_project() {
+        return Ok(None); // projects keep their folders as links, wherever they are
+    }
     let (term, course) = course_folder(conn, course_id)?;
     Ok(Some(root.join(term_folder(conn, term)?).join(course)))
 }
@@ -268,7 +297,7 @@ pub fn ensure_all(conn: &Connection) -> Result<usize> {
     for id in ids(conn, "SELECT id FROM terms")? {
         std::fs::create_dir_all(root.join(term_folder(conn, id)?))?;
     }
-    let courses = ids(conn, "SELECT id FROM courses")?;
+    let courses = ids(conn, "SELECT id FROM courses WHERE term_id IS NOT NULL")?;
     for &id in &courses {
         ensure_course(conn, id)?;
     }
@@ -397,6 +426,7 @@ pub fn place(
     Ok(dest)
 }
 
+pub mod adopt;
 mod clean;
 pub use clean::*;
 

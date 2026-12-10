@@ -329,6 +329,15 @@ pub fn kind_icon(kind: &str) -> &str {
 }
 
 /// "Assignment" from "assignment".
+/// "Project", "Society" or "Competition".
+pub fn project_word(kind: &str) -> &'static str {
+    match kind {
+        "society" => "Society",
+        "competition" => "Competition",
+        _ => "Project",
+    }
+}
+
 pub fn kind_word(kind: &str) -> String {
     let mut c = kind.chars();
     c.next()

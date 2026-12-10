@@ -22,7 +22,7 @@ use crate::screens::{
     setup::Setup, today::Today,
 };
 use crate::theme::BagelTheme;
-use crate::ui::{self, hue_of};
+use crate::ui;
 use chrome::{Blank, nav_item};
 
 /// The open database, shared by every screen.
@@ -40,6 +40,12 @@ pub enum Route {
     Courses,
     Course(i64),
     Assessment(i64),
+    /// Projects, societies and competitions.
+    Projects,
+    /// The first-run questions again, from Settings.
+    Setup,
+    /// "Import this folder": a University folder read and added after the user's answers.
+    ImportFolder,
     /// The Library's Material view, with an item selected or not.
     Library(Option<i64>),
     /// The Library's References view.
@@ -81,6 +87,7 @@ pub struct Shell {
     term: Option<i64>,
     terms: Vec<Term>,
     courses: Vec<Course>,
+    projects: Vec<Course>,
     term_menu: bool,
     sidebar: bool,
     status: SharedString,
@@ -102,6 +109,7 @@ impl Shell {
             term: None,
             terms: Vec::new(),
             courses: Vec::new(),
+            projects: Vec::new(),
             term_menu: false,
             sidebar: true,
             status: SharedString::default(),
@@ -151,6 +159,7 @@ impl Shell {
             .term
             .and_then(|id| courses::courses(&conn, id).ok())
             .unwrap_or_default();
+        self.projects = courses::projects(&conn).unwrap_or_default();
         self.records = conn
             .query_row(
                 "SELECT (SELECT count(*) FROM courses) + (SELECT count(*) FROM assessments)",
@@ -218,6 +227,18 @@ impl Shell {
             }
             Route::Assessment(id) => {
                 let v = cx.new(|cx| AssessmentPage::new(id, window, cx));
+                self.show(&v, window, cx);
+            }
+            Route::Projects => {
+                let v = cx.new(|cx| crate::screens::projects::ProjectsPage::new(window, cx));
+                self.show(&v, window, cx);
+            }
+            Route::Setup => {
+                let v = cx.new(|cx| Setup::again(window, cx));
+                self.show(&v, window, cx);
+            }
+            Route::ImportFolder => {
+                let v = cx.new(|cx| crate::screens::import_folder::ImportFolder::new(window, cx));
                 self.show(&v, window, cx);
             }
             Route::Library(item) => {
@@ -290,13 +311,12 @@ impl Shell {
     #[allow(clippy::too_many_lines)] // the sidebar's items, read top to bottom
     fn sidebar(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let on = |r: Route| self.route == Some(r);
-        let course_on = |id: i64| match self.route {
-            Some(Route::Course(c)) => c == id,
-            Some(Route::Assessment(a)) => {
-                courses::assessment(&db(cx), a).is_ok_and(|a| a.course_id == id)
-            }
-            _ => false,
+        let open_course = match self.route {
+            Some(Route::Course(c)) => Some(c),
+            Some(Route::Assessment(a)) => courses::assessment(&db(cx), a).ok().map(|a| a.course_id),
+            _ => None,
         };
+        let course_on = |id: i64| open_course == Some(id);
         let term_label: SharedString = self.term().map_or("No term".into(), |t| {
             format!("{} · {}", t.year, t.name).into()
         });
@@ -367,37 +387,21 @@ impl Shell {
             ));
         }
         for c in &self.courses {
-            let (id, hue) = (c.id, hue_of(c.hue.as_deref()));
-            let (k, fill) = t.hue(hue);
-            let selected = course_on(id);
-            side = side.child(
-                div()
-                    .id(("side-course", u64::try_from(id).unwrap_or_default()))
-                    .h(px(26.))
-                    .pl(px(26.))
-                    .pr(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(8.))
-                    .text_size(px(12.))
-                    .cursor_pointer()
-                    .when(selected, |s| {
-                        s.bg(fill)
-                            .text_color(t.text)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!selected, |s| {
-                        s.text_color(t.mute).hover(|s| s.bg(t.subtle))
-                    })
-                    .child(ui::icon(
-                        crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-                        14.,
-                        k,
-                    ))
-                    .child(div().truncate().child(SharedString::from(c.code.clone())))
-                    .on_click(cx.listener(move |this, _, w, cx| this.go(Route::Course(id), w, cx))),
-            );
+            side = side.child(Self::side_course(c, course_on(c.id), t, cx));
+        }
+        side = side.child(
+            nav_item(
+                "nav-projects",
+                "flag",
+                "Projects",
+                on(Route::Projects),
+                Some(self.projects.len()),
+                t,
+            )
+            .on_click(cx.listener(|this, _, w, cx| this.go(Route::Projects, w, cx))),
+        );
+        for c in &self.projects {
+            side = side.child(Self::side_course(c, course_on(c.id), t, cx));
         }
         side.child(self.library_item(t, cx))
             .child(

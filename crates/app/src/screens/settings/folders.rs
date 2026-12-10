@@ -40,6 +40,15 @@ impl SettingsPage {
         });
         vec![
             opt(
+                "Import a folder",
+                "Already keep your work in term folders (Y1T1, Y1T2…)? Bagel reads them and asks what each folder is: courses, societies, projects. Nothing is moved.",
+                ui::button("import-folder", Some("folder"), "Import a folder", t).on_click(
+                    cx.listener(|_, _, _, cx| {
+                        cx.emit(crate::shell::Nav::Go(crate::shell::Route::ImportFolder));
+                    }),
+                ),
+            ),
+            opt(
                 "University folder",
                 folder_about,
                 ui::button("base", Some("folder"), "Choose folder", t)

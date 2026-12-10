@@ -22,19 +22,31 @@ pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result
         return Err(Error::Rule("Add at least one term.".into()));
     }
     let tx = conn.unchecked_transaction()?;
+    // Run again from Settings: a term already there (same year and name) gets the new dates,
+    // and the bands are only reset when the grading system changes. Nothing is deleted.
+    let same_scale = self::scale(&tx)? == Some(scale);
     tx.execute(
         "INSERT OR REPLACE INTO study (id, scale) VALUES (1, ?1)",
         [scale.key()],
     )?;
-    tx.execute("DELETE FROM grade_bands", [])?;
-    for b in scale.preset_bands() {
-        tx.execute(
-            "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
-            params![b.grade, b.from, b.points],
-        )?;
+    if !same_scale {
+        tx.execute("DELETE FROM grade_bands", [])?;
+        for b in scale.preset_bands() {
+            tx.execute(
+                "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
+                params![b.grade, b.from, b.points],
+            )?;
+        }
     }
+    let existing = courses::terms(&tx)?;
     for t in terms {
-        let id = courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?;
+        let id = match existing
+            .iter()
+            .find(|e| e.year.trim() == t.year.trim() && e.name.trim() == t.name.trim())
+        {
+            Some(e) => e.id,
+            None => courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?,
+        };
         courses::update_term(&tx, id, t)?;
     }
     tx.commit()?;

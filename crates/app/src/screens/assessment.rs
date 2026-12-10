@@ -261,7 +261,11 @@ impl Render for AssessmentPage {
                             .child(a.title.clone()),
                     )
                     .child(ui::muted(
-                        format!("{} · {}% of {}", ui::kind_word(&a.kind), a.weight, c.name),
+                        if c.is_project() {
+                            format!("Deadline · {}", c.name)
+                        } else {
+                            format!("{} · {}% of {}", ui::kind_word(&a.kind), a.weight, c.name)
+                        },
                         &t,
                     )),
             )
@@ -342,8 +346,10 @@ impl Render for AssessmentPage {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(ui::label("Mark", &t))
-            .child(self.mark_panel(&a, &c, &t, cx));
+            .when(!c.is_project(), |r| {
+                r.child(ui::label("Mark", &t))
+                    .child(self.mark_panel(&a, &c, &t, cx))
+            });
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, |this, cx| {

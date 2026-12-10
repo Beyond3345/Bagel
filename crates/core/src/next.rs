@@ -29,7 +29,13 @@ pub fn score(weight: u32, hours_left: f64, boost_pts: Option<f64>) -> f64 {
     f64::from(weight) / days * (1.0 + boost_pts.unwrap_or(0.0).max(0.0) / 100.0)
 }
 
+/// The weight a project's deadline ranks with: deadlines carry no marks but still matter.
+// ponytail: one fixed value, a per-project importance setting if 10 ranks them wrongly
+pub const PROJECT_WEIGHT: u32 = 10;
+
 pub fn do_next(conn: &Connection, term_id: i64, now: NaiveDateTime) -> Result<DoNext> {
+    let projects: std::collections::HashSet<i64> =
+        courses::projects(conn)?.into_iter().map(|p| p.id).collect();
     let mut boost: HashMap<i64, Option<f64>> = HashMap::new();
     for c in courses::courses(conn, term_id)? {
         let s = courses::standing(conn, c.id)?;
@@ -45,7 +51,12 @@ pub fn do_next(conn: &Connection, term_id: i64, now: NaiveDateTime) -> Result<Do
         } else {
             #[allow(clippy::cast_precision_loss)] // minutes in a term fit an f64 exactly
             let hours = (due - now).num_minutes() as f64 / 60.0;
-            let score = score(a.weight, hours, boost.get(&a.course_id).copied().flatten());
+            let weight = if projects.contains(&a.course_id) {
+                PROJECT_WEIGHT
+            } else {
+                a.weight
+            };
+            let score = score(weight, hours, boost.get(&a.course_id).copied().flatten());
             out.ranked.push(Ranked {
                 assessment: a,
                 score,

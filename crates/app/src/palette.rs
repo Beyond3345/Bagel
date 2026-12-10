@@ -70,6 +70,7 @@ impl Palette {
         let commands = [
             ("home", "Go to Today", Act::Go(Route::Today)),
             ("courses", "Go to Courses", Act::Go(Route::Courses)),
+            ("flag", "Go to Projects", Act::Go(Route::Projects)),
             ("library", "Go to Library", Act::Go(Route::Library(None))),
             ("chd", "Go to References", Act::Go(Route::References)),
             ("award", "Go to CV", Act::Go(Route::Cv(CvAt::Records))),
@@ -98,13 +99,21 @@ impl Palette {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
                     icon: crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-                    title: format!("{} {}", c.code, c.name),
-                    area: "Course".into(),
+                    title: if c.is_project() {
+                        c.name.clone()
+                    } else {
+                        format!("{} {}", c.code, c.name)
+                    },
+                    area: if c.is_project() {
+                        ui::project_word(&c.kind).into()
+                    } else {
+                        "Course".into()
+                    },
                     act: Act::Go(Route::Course(c.id)),
                 }),
                 "assessment" => courses::assessment(&conn, hit.row_id).ok().map(|a| {
                     let code = courses::course(&conn, a.course_id)
-                        .map(|c| c.code)
+                        .map(|c| c.short().to_owned())
                         .unwrap_or_default();
                     Item {
                         icon: crate::assets::course_icon(ui::kind_icon(&a.kind)),

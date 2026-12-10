@@ -95,3 +95,7 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] The setup runs without admin rights and without a console window; Bagel's icon shows in Start, the taskbar and the window corner.
 - [ ] Run the setup again while Bagel is open: it asks to close Bagel, then replaces it. Opening the installer twice shows only one setup.
 - [ ] Bagel opens on a PC without the Visual C++ redistributable installed (a fresh Windows Sandbox).
+
+## Projects and folder import
+- [ ] Import your real University folder on a copy of your data (Settings › Backup first): every course folder is adopted, nothing is renamed, and Lectures/Tutorials list the right files.
+- [ ] Sync two computers after adding a project: it appears on the other with its deadlines (both need this Bagel; an older one waits with "Update Bagel").

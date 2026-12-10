@@ -42,6 +42,8 @@ pub struct LinkSheet {
     linked: Vec<(PathBuf, String)>,
     search: Entity<InputState>,
     problem: Option<Problem>,
+    /// A tag every new link gets (the course page's Course guide, Lectures...).
+    preset: Option<&'static str>,
     _sub: Subscription,
 }
 
@@ -73,8 +75,15 @@ impl LinkSheet {
             linked,
             search,
             problem: None,
+            preset: None,
             _sub: sub,
         }
+    }
+
+    /// New links get `tag`.
+    pub fn tagged(mut self, tag: Option<&'static str>) -> Self {
+        self.preset = tag;
+        self
     }
 
     /// Projects ordered by how many words of the title (or the search) they share, best first.
@@ -151,6 +160,9 @@ impl LinkSheet {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(format!("Shown as {shown}")));
         let tags = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. python, data"));
+        if let (None, Some(tag)) = (editing, self.preset) {
+            tags.update(cx, |s, cx| s.set_value(tag, window, cx));
+        }
         if let Some(l) = editing {
             let (label, joined) = (l.label.clone().unwrap_or_default(), l.tags.join(", "));
             name.update(cx, |s, cx| s.set_value(label, window, cx));

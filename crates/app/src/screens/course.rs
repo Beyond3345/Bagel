@@ -5,6 +5,8 @@ mod folder;
 mod forms;
 mod material;
 mod picker;
+mod shelf;
+mod standing;
 mod table;
 
 use bagel_core::courses::{self, Assessment, Course, CourseInput};
@@ -13,17 +15,27 @@ use bagel_core::links::{self, Link, Owner};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
-use super::{main_column, percent};
+use super::main_column;
 use crate::shell::{Nav, Route, db};
-use crate::theme::{BagelTheme, Hue};
+use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 use picker::Picker;
+use standing::trim;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Assessments,
+    Lectures,
+    Tutorials,
+    Notes,
+    Library,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -46,9 +58,10 @@ pub struct CoursePage {
     trial: Option<i64>,
     trial_input: Entity<InputState>,
     picker: Option<Entity<Picker>>,
-    /// 0 Assessments, 1 Notes and folders, 2 Library.
-    tab: usize,
+    tab: Tab,
     links: Vec<Link>,
+    lectures: Vec<shelf::Shelf>,
+    tutorials: Vec<shelf::Shelf>,
     material: Vec<bagel_core::library::Item>,
     pick_library: bool,
     lib_search: Entity<InputState>,
@@ -59,6 +72,10 @@ pub struct CoursePage {
     sub: usize,
     problem: Option<Problem>,
     original: bool,
+    /// Remove was clicked on a course with this many assessments: asking before removing them.
+    confirm_remove: Option<usize>,
+    /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
+    project_kind: usize,
     subs: Vec<gpui_kit::Subscription>,
 }
 
@@ -83,8 +100,17 @@ impl CoursePage {
         let input = |ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph))
         };
+        let project = courses::course(&db(cx), id).is_ok_and(|c| c.is_project());
         let add = [
-            input("Title, e.g. Quiz 3", window, cx),
+            input(
+                if project {
+                    "Deadline, e.g. Round 1 submission"
+                } else {
+                    "Title, e.g. Quiz 3"
+                },
+                window,
+                cx,
+            ),
             input("Weight %", window, cx),
             input("Due YYYY-MM-DD", window, cx),
             cx.new(|cx| {
@@ -125,8 +151,10 @@ impl CoursePage {
             trial: None,
             trial_input,
             picker: None,
-            tab: 0,
+            tab: Tab::Assessments,
             links: Vec::new(),
+            lectures: Vec::new(),
+            tutorials: Vec::new(),
             material: Vec::new(),
             pick_library: false,
             lib_search,
@@ -136,6 +164,8 @@ impl CoursePage {
             sub: 0,
             problem: None,
             original: false,
+            confirm_remove: None,
+            project_kind: 0,
             subs,
         };
         me.load(id, cx);
@@ -146,6 +176,10 @@ impl CoursePage {
         self.course.as_ref().map_or(0, |c| c.id)
     }
 
+    fn is_project(&self) -> bool {
+        self.course.as_ref().is_some_and(Course::is_project)
+    }
+
     fn load(&mut self, id: i64, cx: &mut Context<Self>) {
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
@@ -153,6 +187,7 @@ impl CoursePage {
             self.list = courses::assessments(&conn, id)?;
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
+            (self.lectures, self.tutorials) = shelf::load(&conn, id, &self.links);
             self.material = bagel_core::library::by_course(&conn)?
                 .into_iter()
                 .find(|g| g.course_id == Some(id))
@@ -177,11 +212,21 @@ impl CoursePage {
         cx.notify();
     }
 
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        match bagel_core::files::remove_course(&db(cx), self.id()) {
+    fn remove(&mut self, with_assessments: bool, cx: &mut Context<Self>) {
+        let n = courses::assessment_count(&db(cx), self.id()).unwrap_or(0);
+        if n > 0 && !with_assessments {
+            self.confirm_remove = Some(n);
+            return cx.notify();
+        }
+        let back = if self.is_project() {
+            Route::Projects
+        } else {
+            Route::Courses
+        };
+        match bagel_core::files::remove_course(&db(cx), self.id(), with_assessments) {
             Ok(()) => {
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Go(Route::Courses));
+                cx.emit(Nav::Go(back));
             }
             Err(e) => {
                 self.problem = Some(e.into());
@@ -196,12 +241,9 @@ impl CoursePage {
         let sub = cx.subscribe(&picker, |this, _, (icon, hue): &(String, Hue), cx| {
             if let Some(c) = this.course.clone() {
                 let input = CourseInput {
-                    code: c.code,
-                    name: c.name,
-                    credits: c.credits,
-                    target: c.target,
                     icon: Some(icon.clone()),
                     hue: Some(hue.slot().into()),
+                    ..courses::input_of(&c)
                 };
                 let r = courses::update_course(&db(cx), c.id, &input);
                 this.picker = None;
@@ -212,101 +254,6 @@ impl CoursePage {
         self.picker = Some(picker);
         cx.notify();
     }
-
-    /// Standing with the trial score in place, when one is typed.
-    fn shown_standing(&self, cx: &Context<Self>) -> Option<(Standing, bool)> {
-        let c = self.course.as_ref()?;
-        let trial = self.trial.and_then(|id| {
-            let v = self
-                .trial_input
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<f64>()
-                .ok()?;
-            Some((id, v))
-        });
-        match trial {
-            Some((id, v)) => {
-                let marks: Vec<_> = self
-                    .list
-                    .iter()
-                    .map(|a| {
-                        if a.id == id {
-                            grades::Mark {
-                                score: Some(v),
-                                ..a.mark()
-                            }
-                        } else {
-                            a.mark()
-                        }
-                    })
-                    .collect();
-                Some((grades::standing(&marks, c.target), true))
-            }
-            None => self.standing.as_ref().map(|s| (Standing { ..*s }, false)),
-        }
-    }
-
-    fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
-        let Some((s, pretend)) = self.shown_standing(cx) else {
-            return div();
-        };
-        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
-        let target = self.course.as_ref().and_then(|c| c.target);
-        let marked = 100 - s.remaining;
-        let note = if pretend {
-            " · trying a score, not saved"
-        } else {
-            ""
-        };
-        div()
-            .flex()
-            .gap(px(14.))
-            .child(tile(
-                "So far",
-                s.so_far.map_or("not yet".into(), percent),
-                &format!("on {marked}% of the course{note}"),
-                t,
-            ))
-            .child(tile(
-                &format!("Needed on the remaining {}%", s.remaining),
-                s.needed.map_or("–".into(), percent),
-                &target.map_or("set a target to see this".into(), |tg| {
-                    format!("to finish on {}", grades::target_label(tg, &bands))
-                }),
-                t,
-            ))
-            .child(tile(
-                "Banked",
-                format!("{} of 100", (s.banked * 10.0).round() / 10.0),
-                "marks already secured",
-                t,
-            ))
-    }
-}
-
-fn trim(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 {
-        format!("{v:.0}")
-    } else {
-        format!("{v}")
-    }
-}
-
-fn tile(label: &str, value: String, detail: &str, t: &BagelTheme) -> Div {
-    ui::panel(t)
-        .flex_1()
-        .px(px(12.))
-        .py(px(10.))
-        .child(ui::muted(label.to_owned(), t))
-        .child(
-            div()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(value),
-        )
-        .child(ui::muted(detail.to_owned(), t))
 }
 
 impl Render for CoursePage {
@@ -320,22 +267,32 @@ impl Render for CoursePage {
                 .into_any_element();
         };
         let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
-        let detail = [
-            Some(c.code.clone()),
-            Some(format!("{} credits", c.credits)),
-            c.target
-                .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
-            c.grade.as_ref().map(|g| format!("final {g}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
+        let left = self.list.iter().filter(|a| a.status == "pending").count();
+        let detail = if c.is_project() {
+            vec![
+                ui::project_word(&c.kind).to_owned(),
+                format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
+            ]
+        } else {
+            [
+                Some(c.code.clone()),
+                Some(format!("{} credits", c.credits)),
+                c.target
+                    .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
+                c.grade.as_ref().map(|g| format!("final {g}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+        }
         .join(" · ");
         let badge = div()
             .id("badge")
             .cursor_pointer()
             .child(ui::badge(
-                c.icon.as_deref().unwrap_or("book"),
+                c.icon
+                    .as_deref()
+                    .unwrap_or(if c.is_project() { "flag" } else { "book" }),
                 hue_of(c.hue.as_deref()),
                 36.,
                 &t,
@@ -359,18 +316,20 @@ impl Render for CoursePage {
                     .child(ui::muted(detail, &t)),
             )
             .child(div().flex_grow(1.))
-            .child(
-                ui::ghost("paste", Some("clip"), "Paste a table", &t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.panel = if this.panel == Panel::Paste {
-                            Panel::None
-                        } else {
-                            Panel::Paste
-                        };
-                        cx.notify();
-                    },
-                )),
-            )
+            .when(!c.is_project(), |h| {
+                h.child(
+                    ui::ghost("paste", Some("clip"), "Paste a table", &t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.panel = if this.panel == Panel::Paste {
+                                Panel::None
+                            } else {
+                                Panel::Paste
+                            };
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
             .child(
                 ui::ghost("edit", None, "Edit", &t)
                     .on_click(cx.listener(|this, _, w, cx| this.open_edit(w, cx))),
@@ -383,6 +342,31 @@ impl Render for CoursePage {
             });
         };
         let tab_me = cx.entity();
+        let files_in = |v: &Vec<shelf::Shelf>| v.iter().map(|s| s.files.len()).sum::<usize>();
+        let mut tabs: Vec<(Tab, String)> = vec![(
+            Tab::Assessments,
+            if c.is_project() {
+                "Deadlines".into()
+            } else {
+                "Assessments".into()
+            },
+        )];
+        if !c.is_project() {
+            tabs.push((
+                Tab::Lectures,
+                format!("Lectures · {}", files_in(&self.lectures)),
+            ));
+            tabs.push((
+                Tab::Tutorials,
+                format!("Tutorials · {}", files_in(&self.tutorials)),
+            ));
+        }
+        tabs.push((
+            Tab::Notes,
+            format!("Notes and files · {}", shelf::loose(&self.links).len()),
+        ));
+        tabs.push((Tab::Library, format!("Library · {}", self.material.len())));
+        let tab_kinds: Vec<Tab> = tabs.iter().map(|(k, _)| *k).collect();
         let paste = ui::panel(&t)
             .p(px(12.))
             .gap(px(8.))
@@ -409,37 +393,48 @@ impl Render for CoursePage {
             })
             .when(self.panel == Panel::Paste, |m| m.child(paste))
             .child(self.tiles(&t, cx))
+            .when(!c.is_project(), |m| m.child(self.slots(&t, cx)))
             .child(div().flex().child(ui::seg(
                 "course-tab",
-                &[
-                    "Assessments",
-                    &format!("Notes and folders · {}", self.links.len()),
-                    &format!("Library · {}", self.material.len()),
-                ],
-                self.tab,
+                &tabs.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(),
+                tabs.iter().position(|(k, _)| *k == self.tab).unwrap_or(0),
                 &t,
                 move |i, _, cx| {
+                    let kind = tab_kinds.get(i).copied().unwrap_or(Tab::Assessments);
                     tab_me.update(cx, |this, cx| {
-                        this.tab = i;
+                        this.tab = kind;
                         cx.notify();
                     });
                 },
             )))
-            .when(self.tab == 0, |m| {
+            .when(self.tab == Tab::Assessments, |m| {
                 m.child(self.table(narrow, &t, cx))
                     .child(self.add_row(&t, cx))
             })
-            .when(self.tab == 2, |m| m.child(self.material_panel(&t, cx)))
-            .when(self.tab == 1, |m| {
+            .when(self.tab == Tab::Lectures, |m| {
+                m.child(self.shelf_tab(links::LECTURES, "lectures", &t, cx))
+            })
+            .when(self.tab == Tab::Tutorials, |m| {
+                m.child(self.shelf_tab(links::TUTORIALS, "tutorials", &t, cx))
+            })
+            .when(self.tab == Tab::Library, |m| {
+                m.child(self.material_panel(&t, cx))
+            })
+            .when(self.tab == Tab::Notes, |m| {
+                let loose = shelf::loose(&self.links);
                 m.child(self.folder_bar(&t, cx))
                     .child(files::card(
-                        &self.links,
+                        &loose,
                         "Link notes, a folder or a file",
                         &t,
                         cx,
                     ))
                     .child(ui::muted(
-                        "Everything linked here also shows on each assessment of this course.",
+                        if c.is_project() {
+                            "Link anything this needs, including files from your courses."
+                        } else {
+                            "Everything linked here also shows on each assessment of this course."
+                        },
                         &t,
                     ))
             })

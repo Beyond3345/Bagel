@@ -1,0 +1,194 @@
+//! Projects, societies and competitions (owner request, 10 December 2026): work that runs across
+//! terms, with deadlines but no weights. Each opens on the course page in its project form.
+
+use bagel_core::courses::{self, Course, PROJECT_KINDS};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px,
+};
+
+use super::{heading, main_column, short_date};
+use crate::shell::{Nav, Route, db};
+use crate::ui::{self, Problem, hue_of};
+
+pub struct ProjectsPage {
+    /// Each project with its next pending deadline, if any.
+    list: Vec<(Course, Option<courses::Assessment>, usize)>,
+    name: Entity<InputState>,
+    kind: usize,
+    problem: Option<Problem>,
+    original: bool,
+    _sub: gpui_kit::Subscription,
+}
+
+impl EventEmitter<Nav> for ProjectsPage {}
+
+impl ProjectsPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Name, e.g. Robocon, Cantonese Society")
+        });
+        let sub = cx.subscribe(&name, |this: &mut Self, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.add(cx);
+            }
+        });
+        let mut me = Self {
+            list: Vec::new(),
+            name,
+            kind: 0,
+            problem: None,
+            original: false,
+            _sub: sub,
+        };
+        me.load(cx);
+        me
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let r = (|| -> bagel_core::Result<_> {
+            courses::projects(&conn)?
+                .into_iter()
+                .map(|p| {
+                    let all = courses::assessments(&conn, p.id)?;
+                    let left = all.iter().filter(|a| a.status == "pending").count();
+                    let next = all.into_iter().find(|a| a.status == "pending");
+                    Ok((p, next, left))
+                })
+                .collect()
+        })();
+        match r {
+            Ok(list) => self.list = list,
+            Err(e) => self.problem = Some(e.into()),
+        }
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().to_string();
+        match courses::add_project(&db(cx), PROJECT_KINDS[self.kind], &name, None, None) {
+            Ok(id) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Course(id)));
+            }
+            Err(e) => {
+                self.problem = Some(e.into());
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl Render for ProjectsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme(cx);
+        let me = cx.entity();
+        let add = ui::panel(&t)
+            .p(px(10.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_grow(1.).min_w(px(200.)).child(Input::new(&self.name)))
+                    .child(ui::seg(
+                        "new-kind",
+                        &["Project", "Society", "Competition"],
+                        self.kind,
+                        &t,
+                        move |i, _, cx| {
+                            me.update(cx, |this, cx| {
+                                this.kind = i;
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(
+                        ui::button("add-project", Some("plus"), "Add", &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                    ),
+            )
+            .child(ui::muted(
+                "For what runs across terms: societies, projects, competitions. They get deadlines without weights, linked files and Library material, and their deadlines show on Today.",
+                &t,
+            ));
+        let mut panel = ui::panel(&t);
+        let n = self.list.len();
+        if n == 0 {
+            panel = panel.child(ui::row(&t, true).child(ui::muted("No projects yet.", &t)));
+        }
+        for (i, (p, next, left)) in self.list.iter().enumerate() {
+            let id = p.id;
+            let (k, _) = t.hue(hue_of(p.hue.as_deref()));
+            let when = next.as_ref().map_or_else(
+                || "No deadlines to go".to_owned(),
+                |a| {
+                    let day = a
+                        .due_at()
+                        .map_or_else(|| a.due.clone(), |d| short_date(d.date()));
+                    format!("Next: {} · {day}", a.title)
+                },
+            );
+            panel = panel.child(
+                div()
+                    .id(("project", u64::try_from(id).unwrap_or_default()))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.subtle))
+                    .child(
+                        ui::row(&t, i + 1 == n)
+                            .child(ui::icon(
+                                crate::assets::course_icon(p.icon.as_deref().unwrap_or("flag")),
+                                16.,
+                                k,
+                            ))
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(p.name.clone()),
+                                    )
+                                    .child(ui::muted(when, &t)),
+                            )
+                            .child(ui::tag(ui::project_word(&p.kind), None, &t))
+                            .child(
+                                div()
+                                    .w(px(90.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_end()
+                                    .child(ui::muted(format!("{left} to go"), &t)),
+                            ),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Course(id))))),
+            );
+        }
+        let toggle = {
+            let me = cx.entity();
+            move |_: &mut Window, cx: &mut gpui_kit::App| {
+                me.update(cx, |this, cx| {
+                    this.original = !this.original;
+                    cx.notify();
+                });
+            }
+        };
+        main_column()
+            .id("projects")
+            .overflow_y_scroll()
+            .child(heading("Projects", "", &t))
+            .child(add)
+            .when_some(self.problem.as_ref(), |m, p| {
+                m.child(ui::error_box("projects-err", p, self.original, &t, toggle))
+            })
+            .child(panel)
+    }
+}

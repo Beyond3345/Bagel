@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::{CvAt, Route, Shell, db};
 use crate::theme::BagelTheme;
-use crate::ui::{self, non_drag};
+use crate::ui::{self, hue_of, non_drag};
 
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
@@ -31,12 +31,21 @@ impl Shell {
             None => "Welcome".into(),
             Some(Route::Today) => "Today".into(),
             Some(Route::Courses) => "Courses".into(),
-            Some(Route::Course(id)) => courses::course(&conn, id)
-                .map_or("Course".into(), |c| format!("Courses › {}", c.code).into()),
+            Some(Route::Course(id)) => courses::course(&conn, id).map_or("Course".into(), |c| {
+                let place = if c.is_project() {
+                    "Projects"
+                } else {
+                    "Courses"
+                };
+                format!("{place} › {}", c.short()).into()
+            }),
+            Some(Route::Projects) => "Projects".into(),
+            Some(Route::Setup) => "Settings › Setup".into(),
+            Some(Route::ImportFolder) => "Settings › Import a folder".into(),
             Some(Route::Assessment(id)) => courses::assessment(&conn, id)
                 .and_then(|a| Ok((courses::course(&conn, a.course_id)?, a)))
                 .map_or("Assessment".into(), |(c, a)| {
-                    format!("{} › {}", c.code, a.title).into()
+                    format!("{} › {}", c.short(), a.title).into()
                 }),
             // the selected item changes inside the page, so the crumb names only the view
             Some(Route::Library(_)) => "Library".into(),
@@ -238,6 +247,9 @@ pub(super) fn start_route() -> Route {
         .map_or((v.as_str(), None), |(a, b)| (a, b.parse::<i64>().ok()));
     match (name, n) {
         ("courses", _) => Route::Courses,
+        ("projects", _) => Route::Projects,
+        ("setup", _) => Route::Setup,
+        ("import-folder", _) => Route::ImportFolder,
         ("library", n) => Route::Library(n),
         ("references", _) => Route::References,
         ("settings", _) => Route::Settings,
@@ -300,5 +312,49 @@ pub(super) struct Blank;
 impl Render for Blank {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+    }
+}
+
+impl Shell {
+    /// One course or project under its heading in the sidebar.
+    pub(super) fn side_course(
+        c: &courses::Course,
+        selected: bool,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let (id, hue) = (c.id, hue_of(c.hue.as_deref()));
+        let (k, fill) = t.hue(hue);
+        let fallback = if c.is_project() { "flag" } else { "book" };
+        div()
+            .id(("side-course", u64::try_from(id).unwrap_or_default()))
+            .h(px(26.))
+            .pl(px(26.))
+            .pr(px(9.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .when(selected, |s| {
+                s.bg(fill)
+                    .text_color(t.text)
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
+            .when(!selected, |s| {
+                s.text_color(t.mute).hover(|s| s.bg(t.subtle))
+            })
+            .child(ui::icon(
+                crate::assets::course_icon(c.icon.as_deref().unwrap_or(fallback)),
+                14.,
+                k,
+            ))
+            .child(
+                div()
+                    .truncate()
+                    .child(SharedString::from(c.short().to_owned())),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| this.go(Route::Course(id), w, cx)))
     }
 }

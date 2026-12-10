@@ -143,6 +143,12 @@ fn check_target(kind: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Tags with a place of their own on the course page (owner request, 10 December 2026).
+pub const GUIDE: &str = "course guide";
+pub const NOTES: &str = "course notes";
+pub const LECTURES: &str = "lectures";
+pub const TUTORIALS: &str = "tutorials";
+
 pub fn add_link(
     conn: &Connection,
     owner: Owner,
@@ -439,7 +445,9 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
                LEFT JOIN courses c ON c.id = l.course_id
                LEFT JOIN assessments a ON a.id = l.assessment_id
                LEFT JOIN courses ac ON ac.id = a.course_id
-             WHERE c.term_id = ?1 OR ac.term_id = ?1 ORDER BY l.id"
+             WHERE c.term_id = ?1 OR ac.term_id = ?1
+                OR (c.id IS NOT NULL AND c.term_id IS NULL) OR (ac.id IS NOT NULL AND ac.term_id IS NULL)
+             ORDER BY l.id"
         ),
         term_id,
     )?;

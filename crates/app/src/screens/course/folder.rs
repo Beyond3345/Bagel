@@ -62,6 +62,7 @@ impl CoursePage {
     }
 
     /// Shown above the course's links when Bagel organises a University folder.
+    #[allow(clippy::too_many_lines)] // the bar, then its rename and Add file rows
     pub(super) fn folder_bar(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let conn = db(cx);
         let Ok(Some(dir)) = files::course_dir(&conn, self.id()) else {
@@ -70,7 +71,12 @@ impl CoursePage {
         let subs = files::subfolders(&conn).unwrap_or_default();
         let code = self.course.as_ref().map(|c| files::folder_name(&c.code));
         let current = dir.file_name().map(|n| n.to_string_lossy().into_owned());
-        let rename = code.filter(|c| Some(c) != current.as_ref());
+        // an adopted folder such as "ELEC 1010SEF" is the same code; only a real change asks
+        let rename = code.filter(|c| {
+            current.as_deref().is_none_or(|cur| {
+                bagel_core::courses::normalise_code(cur) != bagel_core::courses::normalise_code(c)
+            })
+        });
         let shown = files::root(&conn)
             .ok()
             .flatten()

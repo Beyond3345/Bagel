@@ -99,7 +99,7 @@ fn deletes_win_and_late_children_stay_restorable() {
     send(&a, "aaaa", &b, "bbbb", 1_000);
 
     // a deletes the course while b adds an assessment to it
-    courses::remove_course(&a, id).unwrap();
+    courses::remove_course(&a, id, false).unwrap();
     let input = AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),

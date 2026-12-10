@@ -66,6 +66,15 @@ impl SettingsPage {
                 div(),
             ),
             opt(
+                "Setup",
+                "The first-run questions again: terms, grading system and folder. Nothing is deleted.",
+                ui::button("setup-again", Some("sync"), "Run setup again", t).on_click(
+                    cx.listener(|_, _, _, cx| {
+                        cx.emit(crate::shell::Nav::Go(crate::shell::Route::Setup));
+                    }),
+                ),
+            ),
+            opt(
                 "Grading system",
                 "4.0 (A = 4.0), 4.3 (A+ = 4.3), the 7-point GPA (HD = 7), or WAM, the credit-weighted average mark.",
                 ui::seg(
