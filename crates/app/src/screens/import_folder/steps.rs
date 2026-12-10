@@ -97,7 +97,7 @@ impl ImportFolder {
             .gap(px(10.))
             .child(question("Which of these are courses?", t))
             .child(ui::muted(
-                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has.",
+                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. A new course also gets the target, grade and assessments in its bagel-course.txt.",
                 t,
             ));
         for (ti, term) in self.terms.iter().enumerate() {
@@ -113,6 +113,7 @@ impl ImportFolder {
             col = col.child(ui::label(term.found.folder.clone(), t));
             for (ci, c) in rows {
                 let me = cx.entity();
+                let note = c.note.clone().filter(|_| c.add);
                 col = col.child(
                     div()
                         .id(("course-q", ci))
@@ -149,6 +150,9 @@ impl ImportFolder {
                                 .child(div().w(px(48.)).child(Input::new(&c.credits)))
                         }),
                 );
+                if let Some(n) = note {
+                    col = col.child(div().pl(px(120.)).child(ui::muted(n, t)));
+                }
             }
         }
         if self.courses.is_empty() {

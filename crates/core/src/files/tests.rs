@@ -167,6 +167,19 @@ fn import_an_existing_university_folder() {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     std::fs::write(root.join("Y1T1/Exam List.pdf"), b"x").unwrap();
+    std::fs::create_dir_all(root.join("Y1T1/ELEC 1010SEF/Labs")).unwrap();
+    std::fs::write(root.join("Y1T1/ELEC 1010SEF/Labs/report.tex"), b"x").unwrap();
+    std::fs::write(
+        root.join("Y1T1/ELEC 1010SEF/bagel-course.txt"),
+        "# written by an agent\nname: Electronics\ncredits: 3\ntarget: 80%\ngrade: B+\n\n\
+         | Assessment | Weight | Due | Score |\n\
+         | Quiz 1 | 10% | 2025-10-01 | 8/10 |\n\
+         | Lab report | 30% | 2025-11-05 | 52.5/60 | Labs/report.tex; Labs |\n\
+         | Final exam | 60% | 2025-12-15 | |\n\
+         | Bonus quiz | 5% | 2025-12-01 | |\n\
+         | Total | 100% | | |\n",
+    )
+    .unwrap();
 
     let scan = adopt::scan(&root);
     assert_eq!(scan.others, ["Robocon", "粵語"]);
@@ -222,6 +235,27 @@ fn import_an_existing_university_folder() {
         "Tutorial Notes is linked; Lectures is already the subfolder"
     );
     assert_eq!(tagged[0].tags, [links::TUTORIALS]);
+    assert_eq!(added.assessments, 3);
+    assert_eq!(
+        added.problems.len(),
+        1,
+        "the 5% bonus takes it over 100%: {:?}",
+        added.problems
+    );
+    let marked = courses::assessments(&c, course).unwrap();
+    let lab = marked.iter().find(|a| a.title == "Lab report").unwrap();
+    assert_eq!(
+        (lab.score, lab.max_score, lab.status.as_str()),
+        (Some(52.5), 60.0, "graded")
+    );
+    let lab_links = crate::links::links(&c, crate::links::Owner::Assessment(lab.id))
+        .unwrap()
+        .into_iter()
+        .map(|l| l.kind)
+        .collect::<Vec<_>>();
+    assert_eq!(lab_links, vec!["file", "folder"]);
+    let row = courses::course(&c, course).unwrap();
+    assert_eq!((row.target, row.grade.as_deref()), (Some(80), Some("B+")));
     let kickstart = courses::projects(&c).unwrap()[0].id;
     assert_eq!(
         links::links(&c, links::Owner::Course(kickstart))

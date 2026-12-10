@@ -143,7 +143,7 @@ pub fn parse_table(text: &str) -> Vec<PastedRow> {
     text.lines().filter_map(parse_row).collect()
 }
 
-fn parse_row(line: &str) -> Option<PastedRow> {
+pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
     let cells: Vec<&str> = split_cells(line);
     if cells.is_empty() {
         return None;
@@ -190,7 +190,7 @@ fn parse_row(line: &str) -> Option<PastedRow> {
     }))
 }
 
-fn split_cells(line: &str) -> Vec<&str> {
+pub(crate) fn split_cells(line: &str) -> Vec<&str> {
     let line = line.trim().trim_matches('|');
     let parts: Vec<&str> = if line.contains('\t') || line.contains('|') {
         line.split(['\t', '|']).collect()
@@ -204,7 +204,7 @@ fn split_cells(line: &str) -> Vec<&str> {
         .collect()
 }
 
-fn parse_date(cell: &str) -> Option<NaiveDate> {
+pub(crate) fn parse_date(cell: &str) -> Option<NaiveDate> {
     if dates::is_date(cell) {
         return NaiveDate::parse_from_str(cell, "%Y-%m-%d").ok();
     }

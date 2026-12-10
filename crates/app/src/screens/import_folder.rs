@@ -42,6 +42,8 @@ struct CourseQ {
     code: Entity<InputState>,
     name: Entity<InputState>,
     credits: Entity<InputState>,
+    /// "4 assessments from bagel-course.txt", and any lines it couldn't read.
+    note: Option<String>,
 }
 
 /// A folder name that isn't a course code, with every place it appears (`Kickstart` in two terms).
@@ -170,16 +172,36 @@ impl ImportFolder {
             for f in &ft.inside {
                 let path = format!("{}/{}", ft.folder, f.folder);
                 match &f.code {
-                    Some(code) => self.courses.push(CourseQ {
-                        term: ti,
-                        folder: f.folder.clone(),
-                        add: true,
-                        code: input(code.clone(), window, cx),
-                        name: cx.new(|cx| {
-                            InputState::new(window, cx).placeholder("Course name (optional)")
-                        }),
-                        credits: input("3".into(), window, cx),
-                    }),
+                    Some(code) => {
+                        let file = f.file.as_ref();
+                        let name = file.and_then(|f| f.name.clone()).unwrap_or_default();
+                        let credits = file.and_then(|f| f.credits).unwrap_or(3);
+                        let note = file.map(|f| {
+                            let n = f.rows.len();
+                            let mut s = format!(
+                                "{n} assessment{} from {}",
+                                if n == 1 { "" } else { "s" },
+                                adopt::COURSE_FILE
+                            );
+                            if !f.problems.is_empty() {
+                                s = format!("{s} · skipped: {}", f.problems.join("; "));
+                            }
+                            s
+                        });
+                        self.courses.push(CourseQ {
+                            term: ti,
+                            folder: f.folder.clone(),
+                            add: true,
+                            code: input(code.clone(), window, cx),
+                            name: cx.new(|cx| {
+                                InputState::new(window, cx)
+                                    .placeholder("Course name (optional)")
+                                    .default_value(name)
+                            }),
+                            credits: input(credits.to_string(), window, cx),
+                            note,
+                        });
+                    }
                     None => other(&f.folder, (Some(ti), path), &mut self.others),
                 }
             }
@@ -340,6 +362,15 @@ impl Render for ImportFolder {
                     String::new()
                 }
             );
+            let from_files = (a.assessments > 0).then(|| {
+                format!(
+                    "{} assessments came from {} files.",
+                    a.assessments,
+                    adopt::COURSE_FILE
+                )
+            });
+            let skipped =
+                (!a.problems.is_empty()).then(|| format!("Skipped: {}", a.problems.join(" · ")));
             return main_column()
                 .child(super::heading("Import a folder", "", &t))
                 .child(
@@ -348,6 +379,8 @@ impl Render for ImportFolder {
                         .gap(px(10.))
                         .child(question("Done", &t))
                         .child(ui::muted(line, &t))
+                        .when_some(from_files, |c, l| c.child(ui::muted(l, &t)))
+                        .when_some(skipped, |c, l| c.child(ui::muted(l, &t)))
                         .child(ui::muted(
                             "Give terms their dates on the Courses page, and add assessments from each course outline.",
                             &t,
