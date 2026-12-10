@@ -315,7 +315,6 @@ fn add_from_file(
             Err(e) => problem(format!("target {t}: {e}")),
         }
     }
-    courses::set_final_grade(conn, id, file.grade.as_deref())?;
     let mut n = 0;
     for row in &file.rows {
         let a = &row.assessment;
@@ -341,6 +340,10 @@ fn add_from_file(
         }
     }
     added.assessments += n;
+    // after the rows, so unmarked ones count as handed in
+    if let Err(e) = courses::set_final_grade(conn, id, file.grade.as_deref()) {
+        problem(format!("grade: {e}"));
+    }
     Ok(())
 }
 

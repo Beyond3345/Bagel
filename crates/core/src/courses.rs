@@ -195,12 +195,23 @@ pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> 
 }
 
 /// The final grade, entered when the term is over: a letter for a points scale, a mark for WAM.
+/// Sets or clears a course's final grade (see `grades::parse_final`). Universities often give
+/// only this, so once it is set, work still waiting for a mark counts as handed in.
 pub fn set_final_grade(conn: &Connection, id: i64, grade: Option<&str>) -> Result<()> {
-    let grade = grade.map(str::trim).filter(|g| !g.is_empty());
+    let grade = match grade.map(str::trim).filter(|g| !g.is_empty()) {
+        Some(g) => Some(crate::grades::parse_final(g, &crate::study::bands(conn)?)?),
+        None => None,
+    };
     conn.execute(
         "UPDATE courses SET grade = ?2 WHERE id = ?1",
         params![id, grade],
     )?;
+    if grade.is_some() {
+        conn.execute(
+            "UPDATE assessments SET status = 'submitted' WHERE course_id = ?1 AND status = 'pending'",
+            [id],
+        )?;
+    }
     Ok(())
 }
 

@@ -209,6 +209,36 @@ pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
     })
 }
 
+/// Reads a course's final grade as the university gives it: a grade (`B+`, any case) or its
+/// points (`3.3`), stored as the grade so the GPA counts it; on WAM, the mark (`78`).
+pub fn parse_final(input: &str, bands: &[Band]) -> Result<String> {
+    let s = input.trim().trim_end_matches('%').trim();
+    if bands.is_empty() {
+        return s
+            .parse::<f64>()
+            .ok()
+            .filter(|m| (0.0..=100.0).contains(m))
+            .map(|_| s.to_owned())
+            .ok_or_else(|| Error::Rule("The final mark is a number from 0 to 100.".into()));
+    }
+    let by_points = || {
+        let v = s.parse::<f64>().ok()?;
+        bands.iter().find(|b| (b.points - v).abs() < 0.05)
+    };
+    bands
+        .iter()
+        .find(|b| b.grade.eq_ignore_ascii_case(s))
+        .or_else(by_points)
+        .map(|b| b.grade.clone())
+        .ok_or_else(|| {
+            let grades: Vec<&str> = bands.iter().map(|b| b.grade.as_str()).collect();
+            Error::Rule(format!(
+                "\u{201c}{s}\u{201d} isn't a grade here. Enter one of {} or its points.",
+                grades.join(", ")
+            ))
+        })
+}
+
 /// Parses a course target entered as a percentage (`80`, `80%`), a target GPA (`4.0`, `3.7`),
 /// or a grade letter (`A`, `B+`) into the stored percentage (`0..=100`).
 pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
@@ -476,5 +506,15 @@ mod tests {
         assert!(parse_target("105", &bands).is_err());
         assert_eq!(target_label(85, &bands), "85% (A · 4.0)");
         assert_eq!(target_label(85, &[]), "85%");
+    }
+
+    #[test]
+    fn final_grade_as_letter_or_points() {
+        let bands = Scale::FourThree.preset_bands();
+        assert_eq!(parse_final("b+", &bands).unwrap(), "B+");
+        assert_eq!(parse_final("3.3", &bands).unwrap(), "B+");
+        assert!(parse_final("3.35", &bands).is_err());
+        assert_eq!(parse_final("78", &[]).unwrap(), "78", "WAM keeps the mark");
+        assert!(parse_final("B+", &[]).is_err());
     }
 }

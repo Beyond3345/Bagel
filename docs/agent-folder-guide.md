@@ -134,7 +134,7 @@ target: 85%
 | `name:` | The course's full name. Without it, the code is used. |
 | `credits:` | A whole number above 0. Without it, the course gets 3. |
 | `target:` | The grade the user is aiming for: `85`, `85%`, a GPA such as `3.7`, or a letter such as `A-`. Ask the user. |
-| `grade:` | The final grade, only for a finished course: a letter (`B+`) or, for WAM, the mark. |
+| `grade:` | The final grade of a finished course, as the university gave it: a letter (`B+`, any case) or its grade points (`3.3`); on WAM, the mark (`78`). |
 
 ### Rules for the table
 
@@ -156,7 +156,8 @@ target: 85%
   ("Week 7"), work out the date from the term's start date, which you ask the user for. Mention every
   date you worked out this way.
 - **Score:** `score/out of`, for example `8/10` or `52.5/60`. Leave the cell empty when the
-  assessment hasn't been marked. A row with a score is imported as graded.
+  assessment hasn't been marked, or when its mark was never released. A row with a score is
+  imported as graded.
 - **Files:** paths relative to the course folder, separated by `;`. A folder or a single file both
   work. Each one is linked to the assessment, and a path that doesn't exist is skipped and listed
   after the import. Write paths exactly as they are on disk, including spaces and capitals. Don't
@@ -173,6 +174,15 @@ target: 85%
    weightings.
 4. **Ask the user for scores** of marked work, course by course. Only do this after the privacy
    question above. Accept "skip" for any score.
+
+   Many universities release only the final grade, with no marks for the course or for each
+   assessment. That is fine:
+   - Write just `grade:` with the letter or grade points from the transcript, and leave every
+     Score cell empty. Bagel counts the grade in the GPA, shows it on the course page, and treats
+     the unmarked assessments as handed in rather than overdue.
+   - Never work backwards from a grade to invent marks, and don't guess a grade from marks either.
+   - If only a term GPA is known and no grade for each course, leave `grade:` out and tell the
+     user. Bagel works out the GPA from each course's grade, so it can't store a term GPA by itself.
 5. **Ask for the target**, or let the user skip it; they can set it in Bagel later.
 6. **Find each assessment's files.** Look through the course folder for files that belong to
    an assessment:

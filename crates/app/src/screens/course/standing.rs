@@ -49,10 +49,23 @@ impl CoursePage {
         if self.is_project() {
             return div();
         }
+        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
+        // often the only result a university gives: no marks needed
+        if let Some(g) = self.course.as_ref().and_then(|c| c.grade.clone()) {
+            let points = bands.iter().find(|b| b.grade == g).map_or_else(
+                || "final mark".to_owned(),
+                |b| format!("{:.1} points", b.points),
+            );
+            return div().flex().child(div().w(px(280.)).flex().child(tile(
+                "Final grade",
+                g,
+                &points,
+                t,
+            )));
+        }
         let Some((s, pretend)) = self.shown_standing(cx) else {
             return div();
         };
-        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
         let target = self.course.as_ref().and_then(|c| c.target);
         let marked = 100 - s.remaining;
         let note = if pretend {

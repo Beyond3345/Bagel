@@ -151,6 +151,7 @@ fn deleting_clears_only_inside_course_folders() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one folder, imported end to end
 fn import_an_existing_university_folder() {
     use super::adopt::{self, Plan, PlanCourse, PlanProject, PlanTerm};
     let root = std::env::temp_dir().join(format!("bagel-adopt-{}", std::process::id()));
@@ -171,7 +172,7 @@ fn import_an_existing_university_folder() {
     std::fs::write(root.join("Y1T1/ELEC 1010SEF/Labs/report.tex"), b"x").unwrap();
     std::fs::write(
         root.join("Y1T1/ELEC 1010SEF/bagel-course.txt"),
-        "# written by an agent\nname: Electronics\ncredits: 3\ntarget: 80%\ngrade: B+\n\n\
+        "# written by an agent\nname: Electronics\ncredits: 3\ntarget: 80%\ngrade: b+\n\n\
          | Assessment | Weight | Due | Score |\n\
          | Quiz 1 | 10% | 2025-10-01 | 8/10 |\n\
          | Lab report | 30% | 2025-11-05 | 52.5/60 | Labs/report.tex; Labs |\n\
@@ -193,6 +194,13 @@ fn import_an_existing_university_folder() {
     assert_eq!(adopt::term_name("y2 t1"), Some((2, 1)));
 
     let c = db::open_in_memory().unwrap();
+    for b in crate::grades::Scale::FourThree.preset_bands() {
+        c.execute(
+            "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
+            crate::rusqlite::params![b.grade, b.from, b.points],
+        )
+        .unwrap();
+    }
     let plan = Plan {
         root: root.clone(),
         organise: true,
@@ -254,6 +262,11 @@ fn import_an_existing_university_folder() {
         .map(|l| l.kind)
         .collect::<Vec<_>>();
     assert_eq!(lab_links, vec!["file", "folder"]);
+    let exam = marked.iter().find(|a| a.title == "Final exam").unwrap();
+    assert_eq!(
+        exam.status, "submitted",
+        "a final grade closes unmarked work"
+    );
     let row = courses::course(&c, course).unwrap();
     assert_eq!((row.target, row.grade.as_deref()), (Some(80), Some("B+")));
     let kickstart = courses::projects(&c).unwrap()[0].id;

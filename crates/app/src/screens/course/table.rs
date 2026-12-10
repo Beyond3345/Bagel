@@ -87,6 +87,7 @@ impl CoursePage {
                 },
             );
             let done = a.status != "pending";
+            let graded = self.course.as_ref().is_some_and(|c| c.grade.is_some());
             let score: gpui_kit::AnyElement = match a.score {
                 _ if project => div()
                     .id(("done", u64::try_from(id).unwrap_or_default()))
@@ -104,6 +105,8 @@ impl CoursePage {
                 Some(s) => div()
                     .child(format!("{} / {}", trim(s), trim(a.max_score)))
                     .into_any_element(),
+                // a final grade with no released marks: nothing more is coming
+                None if graded => div().text_color(t.mute).child("–").into_any_element(),
                 None if self.trial == Some(id) => div()
                     .w(px(70.))
                     .child(Input::new(&self.trial_input))
