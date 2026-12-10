@@ -101,4 +101,4 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Sync two computers after adding a project: it appears on the other with its deadlines (both need this Bagel; an older one waits with "Update Bagel").
 
 ## Release key
-- [ ] The Keychain entry "Bagel update signing key" holds the placeholder `<seed>`, not the seed. Put the real seed there (`security add-generic-password -U -a bagel -s "Bagel update signing key" -w '<seed>'`) so a local build can sign `latest.json`. If the seed is lost, make a new key before 1.0.0 (`cargo xtask update-key new`, update the Actions secret): beta 1 installs would then need one manual download.
+- [x] The Keychain entry "Bagel update signing key" holds the real seed (fixed 10 December 2026; a local `sign-manifest` matched `assets/update-key.pub`). Local builds can sign `latest.json`.
