@@ -29,9 +29,20 @@ pub fn score(weight: u32, hours_left: f64, boost_pts: Option<f64>) -> f64 {
     f64::from(weight) / days * (1.0 + boost_pts.unwrap_or(0.0).max(0.0) / 100.0)
 }
 
-/// The weight a project's deadline ranks with: deadlines carry no marks but still matter.
-// ponytail: one fixed value, a per-project importance setting if 10 ranks them wrongly
-pub const PROJECT_WEIGHT: u32 = 10;
+/// A project deadline's importance, chosen when it is set and stored in its weight column: the
+/// weight it ranks with. Ranking already divides by the days left, so a deadline climbs as it
+/// nears; `URGENT_DAYS` before it, the score is doubled on top.
+pub const IMPORTANCE: [(&str, u32); 4] =
+    [("Low", 5), ("Normal", 10), ("High", 20), ("Critical", 40)];
+pub const URGENT_DAYS: f64 = 3.0;
+
+/// The level a stored weight stands for; deadlines made before levels existed are Normal.
+pub fn importance(weight: u32) -> usize {
+    IMPORTANCE
+        .iter()
+        .rposition(|(_, w)| weight >= *w)
+        .unwrap_or(1)
+}
 
 pub fn do_next(conn: &Connection, term_id: i64, now: NaiveDateTime) -> Result<DoNext> {
     let projects: std::collections::HashSet<i64> =
@@ -51,12 +62,17 @@ pub fn do_next(conn: &Connection, term_id: i64, now: NaiveDateTime) -> Result<Do
         } else {
             #[allow(clippy::cast_precision_loss)] // minutes in a term fit an f64 exactly
             let hours = (due - now).num_minutes() as f64 / 60.0;
-            let weight = if projects.contains(&a.course_id) {
-                PROJECT_WEIGHT
+            let score = if projects.contains(&a.course_id) {
+                let weight = IMPORTANCE[importance(a.weight)].1;
+                let urgent = if hours / 24.0 <= URGENT_DAYS {
+                    2.0
+                } else {
+                    1.0
+                };
+                score(weight, hours, None) * urgent
             } else {
-                a.weight
+                score(a.weight, hours, boost.get(&a.course_id).copied().flatten())
             };
-            let score = score(weight, hours, boost.get(&a.course_id).copied().flatten());
             out.ranked.push(Ranked {
                 assessment: a,
                 score,
@@ -88,5 +104,13 @@ mod tests {
             (score(10, 48.0, Some(-5.0)) - 5.0).abs() < 1e-9,
             "ahead never sinks"
         );
+    }
+
+    #[test]
+    fn importance_levels() {
+        assert_eq!(importance(0), 1, "old deadlines are Normal");
+        assert_eq!(importance(5), 0);
+        assert_eq!(importance(20), 2);
+        assert_eq!(importance(40), 3);
     }
 }

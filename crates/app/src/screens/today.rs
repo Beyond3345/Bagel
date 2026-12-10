@@ -209,7 +209,8 @@ impl Today {
             .get(&a.course_id)
             .is_some_and(Course::is_project)
         {
-            format!("{code} · Deadline")
+            let (word, _) = bagel_core::next::IMPORTANCE[bagel_core::next::importance(a.weight)];
+            format!("{code} · Deadline · {word}")
         } else if kind {
             format!("{code} · {} · {}%", ui::kind_word(&a.kind), a.weight)
         } else {

@@ -33,7 +33,11 @@ impl CoursePage {
             self.kind
                 .map_or_else(|| import::kind_from_title(&title), |k| KINDS[k])
         };
-        let weight = if project { "0".to_owned() } else { weight };
+        let weight = if project {
+            bagel_core::next::IMPORTANCE[self.importance].1.to_string()
+        } else {
+            weight
+        };
         let r = weight
             .trim_end_matches('%')
             .parse::<u32>()
@@ -46,6 +50,7 @@ impl CoursePage {
         self.done(r, cx);
         if ok {
             self.kind = None;
+            self.importance = 1;
             self.due_cal = None;
             for i in &self.add[..3] {
                 i.update(cx, |s, cx| s.set_value("", window, cx));
@@ -172,13 +177,36 @@ impl CoursePage {
         ui::panel(t)
             .p(px(10.))
             .gap(px(8.))
-            .when(!project, |p| {
-                p.child(ui::seg("kind", &words, selected, t, move |i, _, cx| {
-                    me.update(cx, |this, cx| {
-                        this.kind = Some(i);
-                        cx.notify();
-                    });
-                }))
+            .map(|p| {
+                if project {
+                    let words = bagel_core::next::IMPORTANCE.map(|(w, _)| w);
+                    p.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(ui::muted("Importance", t))
+                            .child(ui::seg(
+                                "importance",
+                                &words,
+                                self.importance,
+                                t,
+                                move |i, _, cx| {
+                                    me.update(cx, |this, cx| {
+                                        this.importance = i;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    )
+                } else {
+                    p.child(ui::seg("kind", &words, selected, t, move |i, _, cx| {
+                        me.update(cx, |this, cx| {
+                            this.kind = Some(i);
+                            cx.notify();
+                        });
+                    }))
+                }
             })
             .child(
                 div()

@@ -35,6 +35,8 @@ pub struct AssessmentPage {
     score: Entity<InputState>,
     edit: Option<[Entity<InputState>; 5]>,
     edit_cal: Option<crate::calendar::CalendarState>,
+    /// A project deadline's importance while editing, an index into `next::IMPORTANCE`.
+    importance: usize,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<gpui_kit::Subscription>,
@@ -97,6 +99,7 @@ impl AssessmentPage {
             score,
             edit: None,
             edit_cal: None,
+            importance: 1,
             problem: None,
             original: false,
             _subs: subs,
@@ -232,11 +235,16 @@ impl Render for AssessmentPage {
         };
         let hue = hue_of(c.hue.as_deref());
         let now = chrono::Local::now().naive_local();
+        let (done, undo) = if c.is_project() {
+            ("Mark done", "Mark not done")
+        } else {
+            ("Mark submitted", "Mark not submitted")
+        };
         let action: AnyElement = match a.status.as_str() {
-            "pending" => ui::button("submit", Some("check"), "Mark submitted", &t)
+            "pending" => ui::button("submit", Some("check"), done, &t)
                 .on_click(cx.listener(|this, _, _, cx| this.set_status("submitted", cx)))
                 .into_any_element(),
-            "submitted" => ui::ghost("unsubmit", None, "Mark not submitted", &t)
+            "submitted" => ui::ghost("unsubmit", None, undo, &t)
                 .on_click(cx.listener(|this, _, _, cx| this.set_status("pending", cx)))
                 .into_any_element(),
             "graded" => ui::button("to-cv", Some("award"), "Save as CV record", &t)

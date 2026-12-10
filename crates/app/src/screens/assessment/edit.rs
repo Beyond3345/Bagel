@@ -65,6 +65,7 @@ impl AssessmentPage {
                 || (a.due.clone(), "23:59".to_owned()),
                 |(d, t)| (d.to_owned(), t.to_owned()),
             );
+        self.importance = bagel_core::next::importance(a.weight);
         let values = [a.title, a.weight.to_string(), date, time, trim(a.max_score)];
         self.edit = Some(values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v))));
         self.edit_cal = None;
@@ -81,6 +82,15 @@ impl AssessmentPage {
             date
         } else {
             format!("{date} {time}")
+        };
+        let project = self
+            .course
+            .as_ref()
+            .is_some_and(courses::Course::is_project);
+        let weight = if project {
+            bagel_core::next::IMPORTANCE[self.importance].1.to_string()
+        } else {
+            weight
         };
         let r = (|| -> bagel_core::Result<()> {
             let weight = weight.trim_end_matches('%').parse::<u32>().map_err(|_| {
@@ -114,6 +124,7 @@ impl AssessmentPage {
         self.done(r, cx);
     }
 
+    #[allow(clippy::too_many_lines)] // the fields in one row, then the calendar
     pub(super) fn edit_panel(
         &self,
         edit: &[Entity<InputState>; 5],
@@ -125,6 +136,12 @@ impl AssessmentPage {
         let cal_shift = cx.entity();
         let cal_pick = cx.entity();
         let due_input = edit[2].clone();
+        let project = self
+            .course
+            .as_ref()
+            .is_some_and(courses::Course::is_project);
+        let me = cx.entity();
+        let words = bagel_core::next::IMPORTANCE.map(|(w, _)| w);
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
@@ -139,11 +156,32 @@ impl AssessmentPage {
                             .flex_grow(1.)
                             .min_w(px(140.)),
                     )
-                    .child(
-                        ui::field("Weight %", Input::new(&edit[1]), t)
-                            .w(px(76.))
-                            .flex_none(),
-                    )
+                    .map(|r| {
+                        if project {
+                            r.child(ui::field(
+                                "Importance",
+                                ui::seg(
+                                    "edit-importance",
+                                    &words,
+                                    self.importance,
+                                    t,
+                                    move |i, _, cx| {
+                                        me.update(cx, |this, cx| {
+                                            this.importance = i;
+                                            cx.notify();
+                                        });
+                                    },
+                                ),
+                                t,
+                            ))
+                        } else {
+                            r.child(
+                                ui::field("Weight %", Input::new(&edit[1]), t)
+                                    .w(px(76.))
+                                    .flex_none(),
+                            )
+                        }
+                    })
                     .child(
                         ui::field("Due date", Input::new(&edit[2]), t)
                             .w(px(124.))
@@ -167,11 +205,13 @@ impl AssessmentPage {
                             .w(px(70.))
                             .flex_none(),
                     )
-                    .child(
-                        ui::field("Out of", Input::new(&edit[4]), t)
-                            .w(px(68.))
-                            .flex_none(),
-                    ),
+                    .when(!project, |r| {
+                        r.child(
+                            ui::field("Out of", Input::new(&edit[4]), t)
+                                .w(px(68.))
+                                .flex_none(),
+                        )
+                    }),
             )
             .when_some(self.edit_cal, |p, cal| {
                 p.child(div().flex().justify_end().child(calendar::view(
@@ -219,8 +259,17 @@ impl AssessmentPage {
                     )
                     .child(div().flex_grow(1.))
                     .child(
-                        ui::ghost("remove-a", None, "Remove assessment", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                        ui::ghost(
+                            "remove-a",
+                            None,
+                            if project {
+                                "Remove deadline"
+                            } else {
+                                "Remove assessment"
+                            },
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                     ),
             )
     }

@@ -37,7 +37,10 @@ impl CoursePage {
                     .child(if project { "Deadline" } else { "Assessment" }),
             )
             .when(!narrow, |h| h.child(th("Kind", 86.)))
-            .when(!project, |h| h.child(th("Weight", 62.)))
+            .child(th(
+                if project { "Importance" } else { "Weight" },
+                if project { 80. } else { 62. },
+            ))
             .child(th("Due", 104.))
             .child(th("Status", 86.))
             .child(
@@ -148,10 +151,21 @@ impl CoursePage {
                                         .child(ui::kind_word(&a.kind)),
                                 )
                             })
-                            .when(!project, |r| {
-                                r.child(
-                                    div().w(px(62.)).flex_none().child(format!("{}%", a.weight)),
-                                )
+                            .map(|r| {
+                                if project {
+                                    let (word, _) = bagel_core::next::IMPORTANCE
+                                        [bagel_core::next::importance(a.weight)];
+                                    r.child(
+                                        div().w(px(80.)).flex_none().text_color(t.mute).child(word),
+                                    )
+                                } else {
+                                    r.child(
+                                        div()
+                                            .w(px(62.))
+                                            .flex_none()
+                                            .child(format!("{}%", a.weight)),
+                                    )
+                                }
                             })
                             .child(div().w(px(104.)).flex_none().text_color(t.mute).child(due))
                             .child(div().w(px(86.)).flex_none().child(ui::tag(status, hue, t)))

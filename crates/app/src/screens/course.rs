@@ -76,6 +76,8 @@ pub struct CoursePage {
     confirm_remove: Option<usize>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
     project_kind: usize,
+    /// The importance picked for a new project deadline, an index into `next::IMPORTANCE`.
+    importance: usize,
     subs: Vec<gpui_kit::Subscription>,
 }
 
@@ -166,6 +168,7 @@ impl CoursePage {
             original: false,
             confirm_remove: None,
             project_kind: 0,
+            importance: 1,
             subs,
         };
         me.load(id, cx);

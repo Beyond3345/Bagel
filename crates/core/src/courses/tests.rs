@@ -244,6 +244,40 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
         "unweighted deadlines still rank"
     );
 
+    // importance has no 100% cap, a Critical deadline beats a Low one on the same day, and
+    // the last three days double a deadline's score
+    let at = |title: &str, weight: u32, due: &str| {
+        let d = AssessmentInput {
+            kind: "project".into(),
+            title: title.into(),
+            weight,
+            due: due.into(),
+            max_score: None,
+        };
+        add_assessment(&c, robocon, &d).unwrap()
+    };
+    at("Low", 5, "2026-12-20");
+    let critical = at("Critical", 40, "2026-12-20");
+    at("Critical 2", 40, "2026-12-21");
+    at("Critical 3", 40, "2026-12-22");
+    let ranked = crate::next::do_next(&c, term, now).unwrap().ranked;
+    let pos = |t: &str| ranked.iter().position(|r| r.assessment.title == t).unwrap();
+    assert!(pos("Critical") < pos("Low"));
+    let score_of = |id| ranked.iter().find(|r| r.assessment.id == id).unwrap().score;
+    let later = crate::next::do_next(&c, term, now + chrono::Duration::days(8)).unwrap();
+    let near = later
+        .ranked
+        .iter()
+        .find(|r| r.assessment.id == critical)
+        .unwrap()
+        .score;
+    // due 23:59: 10.6 days left, 40/10.6 ≈ 3.8; 2.6 days left, 40/2.6 × 2 ≈ 30.5
+    assert!(
+        score_of(critical) < 4.0 && near > 30.0,
+        "{} {near}",
+        score_of(critical)
+    );
+
     let mut input = input_of(&p);
     input.name = "Robocon 2027".into();
     update_course(&c, robocon, &input).unwrap();

@@ -86,3 +86,9 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 - Course page: Course guide and Course notes slots (links tagged `course guide` / `course notes`, Spectrum projects included) and Lectures and Tutorials tabs listing the files in the matching organised subfolder and any folder linked with that tag, newest first. Notes and files shows the remaining links.
 - Split for the 500-line rule: `courses/projects.rs`, `course/standing.rs`, `import_folder/steps.rs`, the sidebar row into `shell/chrome.rs`.
 - Checked: fmt, clippy, tests (migration with old rows and children, projects across terms, remove with assessments, importing a sample University folder twice). In the app on scratch data and a sample folder: the import end to end (2 terms added, 1 matched, 5 courses, 4 projects, no duplicate folders), the Lectures tab, a project's deadlines and Mark done, the remove question, Today with project deadlines, Setup again; the course page at 860×520.
+
+## Importance on project deadlines (owner, 10 December 2026)
+- A project deadline gets an importance when it is set or edited: Low, Normal, High or Critical, stored in its weight column as 5, 10, 20 or 40 (project deadlines have no 100% cap). Deadlines made before this count as Normal.
+- Ranking: importance ÷ days left (the same formula as assessments, so a deadline climbs as it nears), doubled in the last 3 days (`next::URGENT_DAYS`).
+- The deadline table and Today show the level; a deadline's page says Mark done and Remove deadline.
+- Checked: fmt, clippy, tests (no cap, Critical above Low on the same day, the 3-day doubling); in the app: picked Critical on the add row and in the edit panel, and Today put it above a 10% quiz due sooner.

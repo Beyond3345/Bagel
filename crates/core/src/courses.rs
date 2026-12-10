@@ -300,9 +300,11 @@ fn other_weights(conn: &Connection, course_id: i64, except: Option<i64>) -> Resu
 }
 
 pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) -> Result<i64> {
-    course(conn, course_id)?;
+    let project = course(conn, course_id)?.is_project();
     let due = check_assessment(a)?;
-    grades::check_weight(&other_weights(conn, course_id, None)?, a.weight)?;
+    if !project {
+        grades::check_weight(&other_weights(conn, course_id, None)?, a.weight)?;
+    }
     let new_id = crate::db::new_id();
     conn.execute(
         "INSERT INTO assessments (id, course_id, kind, title, weight, due, max_score, status) \
@@ -325,7 +327,9 @@ pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) ->
 pub fn update_assessment(conn: &Connection, id: i64, a: &AssessmentInput) -> Result<()> {
     let old = assessment(conn, id)?;
     let due = check_assessment(a)?;
-    grades::check_weight(&other_weights(conn, old.course_id, Some(id))?, a.weight)?;
+    if !course(conn, old.course_id)?.is_project() {
+        grades::check_weight(&other_weights(conn, old.course_id, Some(id))?, a.weight)?;
+    }
     let max = a.max_score.unwrap_or(old.max_score);
     if old.score.is_some_and(|s| s > max) {
         return Err(Error::Rule(
