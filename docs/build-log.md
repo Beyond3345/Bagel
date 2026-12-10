@@ -104,3 +104,7 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 - An import with a bad `grade:` line lists it as skipped instead of stopping the import.
 - The agent guide says to write only `grade:` when marks were never released, never to invent marks, and that a term GPA alone can't be stored.
 - Checked: clippy, tests (letter, points, WAM, a refused grade; an import where the final grade closes unmarked work); in the app at 860×520, a course with a final grade and one marked assessment.
+
+## 1.0.0-beta.2, Mac only, built locally (owner, 10 December 2026)
+- Built on the owner's Mac with `cargo xtask package-mac` (ad hoc signed, not notarised), published as a pre-release by hand with the release workflow turned off during the tag push, so it used no GitHub Actions minutes. Windows and Linux stay on beta 1 until the features are finished (the owner's call).
+- No `latest.json`: the Keychain entry "Bagel update signing key" holds the placeholder `<seed>`, not the seed, and the real seed is only in the Actions secret. The updater reads `releases/latest`, which skips pre-releases, so no beta is offered a beta anyway.
