@@ -10,6 +10,7 @@ mod syncing;
 use bagel_core::grades::{Band, Scale};
 use bagel_core::settings;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
@@ -386,7 +387,7 @@ impl Render for SettingsPage {
             .child(
                 main_column()
                     .id("settings")
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(
                         div()
                             .text_size(px(17.))

@@ -13,6 +13,7 @@ use bagel_core::courses::{self, Assessment, Course, CourseInput};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
@@ -74,6 +75,8 @@ pub struct CoursePage {
     original: bool,
     /// Remove was clicked on a course with this many assessments: asking before removing them.
     confirm_remove: Option<usize>,
+    /// The row just acted on (marked done, added): its icon pops once.
+    pulse: Option<i64>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
     project_kind: usize,
     /// The importance picked for a new project deadline, an index into `next::IMPORTANCE`.
@@ -114,7 +117,7 @@ impl CoursePage {
                 cx,
             ),
             input("Weight %", window, cx),
-            input("Due YYYY-MM-DD", window, cx),
+            input("Due, e.g. 11 Dec", window, cx),
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("23:59")
@@ -167,6 +170,7 @@ impl CoursePage {
             problem: None,
             original: false,
             confirm_remove: None,
+            pulse: None,
             project_kind: 0,
             importance: 1,
             subs,
@@ -388,12 +392,15 @@ impl Render for CoursePage {
             );
         let page = main_column()
             .id("course")
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(head)
             .when(self.panel == Panel::Edit, |m| {
-                m.child(self.edit_panel(&t, cx))
+                let panel = self.edit_panel(&t, cx);
+                m.child(crate::motion::reveal("edit-reveal", panel, window, cx))
             })
-            .when(self.panel == Panel::Paste, |m| m.child(paste))
+            .when(self.panel == Panel::Paste, |m| {
+                m.child(crate::motion::reveal("paste-reveal", paste, window, cx))
+            })
             .child(self.tiles(&t, cx))
             .when(!c.is_project(), |m| m.child(self.slots(&t, cx)))
             .child(div().flex().child(ui::seg(

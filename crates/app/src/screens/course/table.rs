@@ -89,19 +89,19 @@ impl CoursePage {
             let done = a.status != "pending";
             let graded = self.course.as_ref().is_some_and(|c| c.grade.is_some());
             let score: gpui_kit::AnyElement = match a.score {
-                _ if project => div()
-                    .id(("done", u64::try_from(id).unwrap_or_default()))
-                    .text_color(t.mute)
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.accent))
-                    .child(if done { "Undo" } else { "Mark done" })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let status = if done { "pending" } else { "submitted" };
-                        let r = bagel_core::courses::set_status(&crate::shell::db(cx), id, status);
-                        cx.stop_propagation();
-                        this.done(r, cx);
-                    }))
-                    .into_any_element(),
+                _ if project => ui::text_action(
+                    ("done", u64::try_from(id).unwrap_or_default()),
+                    if done { "Undo" } else { "Mark done" },
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let status = if done { "pending" } else { "submitted" };
+                    let r = bagel_core::courses::set_status(&crate::shell::db(cx), id, status);
+                    this.pulse = Some(id);
+                    cx.stop_propagation();
+                    this.done(r, cx);
+                }))
+                .into_any_element(),
                 Some(s) => div()
                     .child(format!("{} / {}", trim(s), trim(a.max_score)))
                     .into_any_element(),
@@ -111,19 +111,16 @@ impl CoursePage {
                     .w(px(70.))
                     .child(Input::new(&self.trial_input))
                     .into_any_element(),
-                None => div()
-                    .id(("try", u64::try_from(id).unwrap_or_default()))
-                    .text_color(t.mute)
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.accent))
-                    .child("not yet")
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.trial = Some(id);
-                        this.trial_input.update(cx, |s, cx| s.set_value("", w, cx));
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+                None => {
+                    ui::text_action(("try", u64::try_from(id).unwrap_or_default()), "not yet", t)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.trial = Some(id);
+                            this.trial_input.update(cx, |s, cx| s.set_value("", w, cx));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }
             };
             p = p.child(
                 div()
@@ -132,11 +129,25 @@ impl CoursePage {
                     .hover(|s| s.bg(t.subtle))
                     .child(
                         ui::row(t, i + 1 == n)
-                            .child(ui::icon(
-                                crate::assets::course_icon(ui::kind_icon(&a.kind)),
-                                15.,
-                                t.faint,
-                            ))
+                            .child({
+                                let icon = ui::icon(
+                                    crate::assets::course_icon(ui::kind_icon(&a.kind)),
+                                    15.,
+                                    t.faint,
+                                );
+                                if self.pulse == Some(id) {
+                                    crate::motion::pop(
+                                        icon,
+                                        gpui_kit::SharedString::from(format!(
+                                            "pop-{id}-{}",
+                                            a.status
+                                        )),
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    icon.into_any_element()
+                                }
+                            })
                             .child(
                                 div()
                                     .flex_grow(1.)

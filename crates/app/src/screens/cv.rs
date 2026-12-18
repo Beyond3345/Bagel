@@ -405,7 +405,7 @@ impl Render for CvPage {
             .as_ref()
             .map(|p| ui::error_box("cv-err", p, self.original, &t, toggle));
         let page = if tab == 0 {
-            let left = self.list(&t, cx);
+            let left = self.list(&t, window, cx);
             let right = div()
                 .id("cv-detail")
                 .flex_grow(1.)

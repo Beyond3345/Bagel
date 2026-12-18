@@ -13,6 +13,7 @@ mod assets;
 mod calendar;
 mod fingerprint;
 mod lock_screen;
+mod motion;
 mod palette;
 mod root;
 mod screens;
@@ -51,12 +52,16 @@ fn main() {
         .run(move |cx: &mut App| {
             BagelTheme::init(cx);
             BagelTheme::apply(Appearance::System, ColourStyle::Colour, cx);
-            let key = if cfg!(target_os = "macos") {
-                "cmd-k"
+            // ⌘K for the palette, ⌘, for Settings as in every Mac app; Ctrl elsewhere
+            let (palette, settings) = if cfg!(target_os = "macos") {
+                ("cmd-k", "cmd-,")
             } else {
-                "ctrl-k"
+                ("ctrl-k", "ctrl-,")
             };
-            cx.bind_keys([KeyBinding::new(key, shell::OpenPalette, None)]);
+            cx.bind_keys([
+                KeyBinding::new(palette, shell::OpenPalette, None),
+                KeyBinding::new(settings, shell::OpenSettings, None),
+            ]);
             // BAGEL_SIZE=860x520 opens at another size, for checking layouts at the limits
             let (w, h) = std::env::var("BAGEL_SIZE")
                 .ok()

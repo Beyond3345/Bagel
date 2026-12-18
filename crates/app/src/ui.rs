@@ -70,9 +70,10 @@ fn base(
     label: &str,
     t: &BagelTheme,
 ) -> Stateful<Div> {
+    // 28 pt: macOS's regular control height, the smallest comfortable target (Fitts's law)
     let mut b = div()
         .id(id)
-        .h(px(26.))
+        .h(px(28.))
         .px(px(10.))
         .flex()
         .flex_none()
@@ -85,10 +86,32 @@ fn base(
     if let Some(g) = glyph {
         b = b.child(ui_icon(g, 14., t.mute));
     }
-    if !label.is_empty() {
+    if label.is_empty() {
+        // icon only: square, at least as wide as it is tall
+        b = b.min_w(px(28.)).justify_center();
+    } else {
         b = b.child(SharedString::from(label.to_owned()));
     }
     b
+}
+
+/// A text action inside a row ("Mark done", "not yet"): padded, so the hit area is larger than
+/// the words (Fitts's law), with a hover background like a ghost button.
+pub fn text_action(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(6.))
+        .py(px(3.))
+        .mx(px(-6.))
+        .rounded(px(5.))
+        .text_color(t.mute)
+        .cursor_pointer()
+        .hover(|s| s.bg(t.subtle).text_color(t.accent))
+        .child(text.into())
 }
 
 /// Section label above a panel (`.lab`).
@@ -101,7 +124,7 @@ pub fn label(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.faint)
         .min_w_0()
-        .child(ui_icon("chd", 13., t.faint))
+        // no chevron: these labels don't fold, and a chevron says they do (Jakob's law)
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
@@ -181,7 +204,19 @@ pub fn badge(icon_id: &str, hue: Hue, size: f32, t: &BagelTheme) -> Div {
 
 /// A badge around any icon path: a Library kind's icon may be an interface icon.
 pub fn badge_at(path: SharedString, hue: Hue, size: f32, t: &BagelTheme) -> Div {
-    let (k, c) = t.hue(hue);
+    let (k, _) = t.hue(hue);
+    badge_around(icon(path, size * 0.6, k), hue, size, t)
+}
+
+/// A badge whose icon pops once (`motion::pop`) when `key` changes.
+pub fn badge_pop(icon_id: &str, hue: Hue, size: f32, key: SharedString, t: &BagelTheme) -> Div {
+    let (k, _) = t.hue(hue);
+    let glyph = icon(assets::course_icon(icon_id), size * 0.6, k);
+    badge_around(crate::motion::pop(glyph, key), hue, size, t)
+}
+
+fn badge_around(glyph: impl IntoElement, hue: Hue, size: f32, t: &BagelTheme) -> Div {
+    let (_, c) = t.hue(hue);
     div()
         .size(px(size))
         .flex_none()
@@ -190,7 +225,7 @@ pub fn badge_at(path: SharedString, hue: Hue, size: f32, t: &BagelTheme) -> Div 
         .justify_center()
         .rounded(px(if size > 30. { 10. } else { 7. }))
         .bg(c)
-        .child(icon(path, size * 0.6, k))
+        .child(glyph)
 }
 
 /// A segmented choice. `on_pick` gets the index picked.

@@ -99,7 +99,7 @@ impl CvPage {
             cx,
         );
         fill(org, "", "Organisation", window, cx);
-        fill(due, "", "YYYY-MM-DD", window, cx);
+        fill(due, "", "Deadline, e.g. 11 Dec", window, cx);
         self.pick = 2;
     }
 

@@ -3,8 +3,9 @@
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, FontWeight, InteractiveElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Anchor, AnchoredPositionMode, App, Bounds, Div, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, deferred, div, point, px, size,
 };
 
 use crate::theme::{BagelTheme, Hue};
@@ -71,6 +72,27 @@ fn days_in_month(year: i32, month: u32) -> u32 {
 }
 
 /// Renders a compact month calendar card.
+/// Floats a calendar under the 28 pt button it belongs to, over the page, so opening it never
+/// pushes the form apart; it opens above when there is no room below. Put it in a `relative`
+/// wrapper around the button. A click anywhere else closes it; the button should toggle on
+/// mouse down with the state it was drawn with, because this closes on mouse down too.
+pub fn popover(cal: Div, on_close: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    let button = Bounds::new(point(px(0.), px(0.)), size(px(28.), px(28.)));
+    deferred(
+        anchored()
+            .position_mode(AnchoredPositionMode::Local)
+            .attach(button, Anchor::BottomRight)
+            .anchor(Anchor::TopRight)
+            .offset(point(px(0.), px(4.)))
+            .snap_to_window_with_margin(px(8.))
+            .child(
+                cal.occlude()
+                    .on_mouse_down_out(move |_, w, cx| on_close(w, cx)),
+            ),
+    )
+    .with_priority(1)
+}
+
 pub fn view(
     id_prefix: &'static str,
     state: CalendarState,

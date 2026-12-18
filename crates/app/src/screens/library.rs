@@ -238,7 +238,7 @@ impl LibraryPage {
         cx.notify();
     }
 
-    fn list(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn list(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut col = div().flex().flex_col().gap(px(9.));
         let selected = self.selected.as_ref().map(|i| i.id);
         for g in &self.groups {
@@ -290,24 +290,36 @@ impl LibraryPage {
                 continue;
             }
             let n = items.len();
-            col = col.child(ui::panel(t).id(("group-items", gid)).children(
-                items.into_iter().enumerate().map(|(i, it)| {
-                    let id = it.id;
-                    let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    ui::row(t, i + 1 == n)
-                        .id(("item", u64::try_from(id).unwrap_or_default()))
-                        .cursor_pointer()
-                        .when(selected == Some(id), |r| r.bg(t.subtle))
-                        .hover(|r| r.bg(t.subtle))
-                        .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
-                        .child(ui::title_detail(it.title.clone(), detail, t))
-                        .on_click(cx.listener(move |this, _, w, cx| this.select(id, w, cx)))
-                }),
-            ));
+            let panel =
+                ui::panel(t)
+                    .id(("group-items", gid))
+                    .children(items.into_iter().enumerate().map(|(i, it)| {
+                        let id = it.id;
+                        let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        ui::row(t, i + 1 == n)
+                            .id(("item", u64::try_from(id).unwrap_or_default()))
+                            .cursor_pointer()
+                            .when(selected == Some(id), |r| r.bg(t.subtle))
+                            .hover(|r| r.bg(t.subtle))
+                            .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
+                            .child(ui::title_detail(it.title.clone(), detail, t))
+                            .on_click(cx.listener(move |this, _, w, cx| this.select(id, w, cx)))
+                    }));
+            // a group opened by hand reveals; groups a search opens appear at once
+            col = if self.hits.is_none() {
+                col.child(crate::motion::reveal(
+                    ("group-reveal", gid),
+                    panel,
+                    window,
+                    cx,
+                ))
+            } else {
+                col.child(panel)
+            };
         }
         if self.hits.as_ref().is_some_and(HashSet::is_empty) {
             col = col.child(ui::muted("Nothing in the Library matches that search.", t));
@@ -430,7 +442,7 @@ impl Render for LibraryPage {
                             cx.listener(|this, _, w, cx| this.open_form(Mode::Add, w, cx)),
                         )),
                 )
-                .child(self.list(&t, cx));
+                .child(self.list(&t, window, cx));
         let body = match (self.mode, self.selected.as_ref()) {
             (Mode::Add | Mode::Edit(_), _) => self.form(&t, cx),
             (Mode::View, Some(it)) => self.detail(it, &t, cx),

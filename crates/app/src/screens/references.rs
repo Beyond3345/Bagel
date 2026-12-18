@@ -7,6 +7,7 @@ use std::collections::hash_map::Entry;
 use bagel_core::courses::{self, Course};
 use bagel_core::library::{self, Filter, Reference};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
@@ -327,7 +328,7 @@ impl Render for ReferencesPage {
             .child(filter);
         let page = main_column()
             .id("references")
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(head)
             .child(search)
             .when(self.paste.is_none(), |m| {

@@ -19,7 +19,12 @@ fn uid(id: i64) -> u64 {
 
 impl CvPage {
     #[allow(clippy::too_many_lines)] // the list read top to bottom: profile, then each section
-    pub(super) fn list(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn list(
+        &self,
+        t: &BagelTheme,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut col = div().flex().flex_col().gap(px(9.)).child(
             div()
                 .flex()
@@ -175,7 +180,17 @@ impl CvPage {
                         })),
                 );
             }
-            col = col.child(p);
+            // a section opened by hand reveals; sections a search opens appear at once
+            col = if self.hits.is_none() {
+                col.child(crate::motion::reveal(
+                    ("sec-reveal", uid(id)),
+                    p,
+                    window,
+                    cx,
+                ))
+            } else {
+                col.child(p)
+            };
         }
         if self
             .hits

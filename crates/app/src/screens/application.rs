@@ -57,7 +57,7 @@ impl ApplicationPage {
         let fields = [
             "Title",
             "Organisation",
-            "YYYY-MM-DD or YYYY-MM-DD HH:MM",
+            "Deadline, e.g. 11 Dec or 2026-12-11 17:00",
             "Subject line; blank prints \u{201c}Application for\u{201d} and the title",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));

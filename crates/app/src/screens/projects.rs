@@ -3,6 +3,7 @@
 
 use bagel_core::courses::{self, Course, PROJECT_KINDS};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
@@ -183,7 +184,7 @@ impl Render for ProjectsPage {
         };
         main_column()
             .id("projects")
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(heading("Projects", "", &t))
             .child(add)
             .when_some(self.problem.as_ref(), |m, p| {

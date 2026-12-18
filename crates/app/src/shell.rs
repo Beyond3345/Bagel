@@ -98,7 +98,7 @@ pub struct Shell {
     subscriptions: Vec<Subscription>,
 }
 
-gpui_kit::actions!(bagel, [OpenPalette]);
+gpui_kit::actions!(bagel, [OpenPalette, OpenSettings]);
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -479,6 +479,9 @@ impl Render for Shell {
             .relative()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenPalette, w, cx| this.open_palette(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, w, cx| {
+                this.go(Route::Settings, w, cx);
+            }))
             .flex()
             .flex_col()
             .bg(t.bg)

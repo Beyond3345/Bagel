@@ -10,6 +10,7 @@ use bagel_core::courses::{self, PROJECT_KINDS};
 use bagel_core::files::{self, adopt};
 use bagel_core::{Error, settings};
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -450,7 +451,7 @@ impl Render for ImportFolder {
             );
         main_column()
             .id("import-folder")
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(super::heading("Import a folder", "", &t))
             .child(card)
             .into_any_element()

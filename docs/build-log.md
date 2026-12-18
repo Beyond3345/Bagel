@@ -115,3 +115,14 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 - The one API change: `open_window` now returns a task, since GPUI 0.3 opens windows asynchronously; `main` awaits it and quits if the window can't open.
 - Clippy 1.100's `map_unwrap_or` now covers `map(..).unwrap_or_default()`, rewritten as `map_or_default`/`map_or_else` with `clippy --fix`. `grades.rs` tests moved to `grades/tests.rs` (it was 520 lines).
 - Checked: fmt, clippy, tests; in the app on fresh scratch data: Today at 1600×1000, Settings and Projects at 860×520, typing into a field, adding a project, the deadline row, the command palette. Not checked: Windows and Linux builds.
+
+## Design principles (owner, 18 December 2026)
+- The owner's UI principles are weighed one by one in `docs/design-principles.md`: which Bagel uses, where, and which it leaves out (icon blur, classic animation principles) and why.
+- `motion.rs`: one duration (180 ms, ease-out), an icon pop and a clipped reveal, all through GPUI's animation APIs, so the system's reduced-motion switch turns them off.
+- Pops confirm Mark done / Undo on deadlines, the newly added row, Mark submitted (the header badge) and ticking a step. Edit and paste panels open with a reveal, as do Library groups and CV sections opened by hand.
+- Rubber band and overlay scrollbars on the main pages (`overflow_y_scrollbar`).
+- Fitts: buttons are 28 pt tall and icon-only ones at least 28 pt wide; row actions ("Mark done", "not yet") and step boxes get padded hit areas.
+- Jakob: ⌘, (Ctrl+,) opens Settings; section labels lost their chevron, since they don't fold.
+- Postel: due dates take `11 Dec`, `Dec 11, 2026`, `2026/12/11`, `2026-1-5` and a time like `9:30`; day/month slashes stay refused as ambiguous. Placeholders say so.
+- The due-date calendar is now a popover (owner's report: it opened as a big empty block in the form).
+- Checked: fmt, clippy, tests (date forms and refusals, the pop curve); in the app at 1600×1000 and 860×520: labels without chevrons, a deadline typed as "20 Dec" saved as 20 Dec, the calendar floating over the page and filling the field.

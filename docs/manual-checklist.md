@@ -102,3 +102,9 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 
 ## Release key
 - [x] The Keychain entry "Bagel update signing key" holds the real seed (fixed 10 December 2026; a local `sign-manifest` matched `assets/update-key.pub`). Local builds can sign `latest.json`.
+
+## Design principles
+- [ ] At 860×520 the deadline calendar opens above its button when there is no room below, and clicking the button again closes it.
+- [ ] The course and assessment Edit panels open full width with a short reveal.
+- [ ] Mark done on a deadline pops its icon once; with System Settings › Accessibility › Display › Reduce motion on, nothing moves.
+- [ ] ⌘, opens Settings.

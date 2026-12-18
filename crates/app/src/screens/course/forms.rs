@@ -2,6 +2,7 @@
 
 use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
 use bagel_core::{Error, import};
+use gpui_kit::InteractiveElement as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -44,8 +45,9 @@ impl CoursePage {
             .map_err(|_| Error::Rule("Enter the weight as a whole percentage, for example 15. Use 0 for work that does not count.".into()))
             .and_then(|weight| {
                 let input = AssessmentInput { kind: kind.into(), title, weight, due, max_score: None };
-                courses::add_assessment(&db(cx), self.id(), &input).map(|_| ())
-            });
+                courses::add_assessment(&db(cx), self.id(), &input)
+            })
+            .map(|new| self.pulse = Some(new));
         let ok = r.is_ok();
         self.done(r, cx);
         if ok {
@@ -169,10 +171,6 @@ impl CoursePage {
             .unwrap_or_else(|| KINDS.iter().position(|k| *k == guess).unwrap_or(0));
         let words: Vec<String> = KINDS.iter().map(|k| ui::kind_word(k)).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        let due_text = self.add[2].read(cx).value().to_string();
-        let selected_day = calendar::parse_date_prefix(&due_text);
-        let cal_shift = cx.entity();
-        let cal_pick = cx.entity();
         let project = self.is_project();
         ui::panel(t)
             .p(px(10.))
@@ -224,49 +222,69 @@ impl CoursePage {
                         r.child(div().w(px(76.)).child(Input::new(&self.add[1])))
                     })
                     .child(div().w(px(128.)).child(Input::new(&self.add[2])))
-                    .child(
-                        ui::button("due-cal-btn", Some("cal"), "", t)
-                            .px(px(7.))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.due_cal.is_some() {
-                                    this.due_cal = None;
-                                } else {
-                                    let text = this.add[2].read(cx).value().to_string();
-                                    this.due_cal = Some(CalendarState::for_text(&text));
-                                }
-                                cx.notify();
-                            })),
-                    )
+                    .child(self.due_cal_button(t, cx))
                     .child(div().w(px(68.)).child(Input::new(&self.add[3])))
                     .child(
                         ui::button("add-a", Some("plus"), "Add", t)
                             .on_click(cx.listener(|this, _, w, cx| this.add(w, cx))),
                     ),
             )
-            .when_some(self.due_cal, |p, cal| {
-                p.child(div().flex().justify_end().child(calendar::view(
-                    "add-cal",
-                    cal,
-                    selected_day,
-                    t,
-                    move |delta, _, cx| {
-                        cal_shift.update(cx, |this, cx| {
-                            if let Some(c) = this.due_cal.as_mut() {
-                                c.shift(delta);
-                                cx.notify();
-                            }
-                        });
-                    },
-                    move |date, window, cx| {
-                        cal_pick.update(cx, |this, cx| {
-                            this.add[2].update(cx, |s, cx| {
-                                s.set_value(date.format("%Y-%m-%d").to_string(), window, cx);
+    }
+
+    /// The calendar button beside the due date, with its popover when open.
+    fn due_cal_button(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let due_text = self.add[2].read(cx).value().to_string();
+        let selected_day = calendar::parse_date_prefix(&due_text);
+        let cal_shift = cx.entity();
+        let cal_pick = cx.entity();
+        let open = self.due_cal.is_some();
+        div()
+            .relative()
+            .child(ui::button("due-cal-btn", Some("cal"), "", t).on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.due_cal = if open {
+                        None
+                    } else {
+                        let text = this.add[2].read(cx).value().to_string();
+                        Some(CalendarState::for_text(&text))
+                    };
+                    cx.notify();
+                }),
+            ))
+            .when_some(self.due_cal, |d, cal| {
+                let close = cx.entity();
+                d.child(calendar::popover(
+                    calendar::view(
+                        "add-cal",
+                        cal,
+                        selected_day,
+                        t,
+                        move |delta, _, cx| {
+                            cal_shift.update(cx, |this, cx| {
+                                if let Some(c) = this.due_cal.as_mut() {
+                                    c.shift(delta);
+                                    cx.notify();
+                                }
                             });
+                        },
+                        move |date, window, cx| {
+                            cal_pick.update(cx, |this, cx| {
+                                this.add[2].update(cx, |s, cx| {
+                                    s.set_value(date.format("%Y-%m-%d").to_string(), window, cx);
+                                });
+                                this.due_cal = None;
+                                cx.notify();
+                            });
+                        },
+                    ),
+                    move |_, cx| {
+                        close.update(cx, |this, cx| {
                             this.due_cal = None;
                             cx.notify();
                         });
                     },
-                )))
+                ))
             })
     }
 

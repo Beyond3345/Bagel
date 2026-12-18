@@ -9,6 +9,7 @@ use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::steps::{self, Step};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
@@ -35,6 +36,9 @@ pub struct AssessmentPage {
     score: Entity<InputState>,
     edit: Option<[Entity<InputState>; 5]>,
     edit_cal: Option<crate::calendar::CalendarState>,
+    /// What was just acted on pops once: the status (the header badge) or a step.
+    pulse_status: bool,
+    pulse_step: Option<i64>,
     /// A project deadline's importance while editing, an index into `next::IMPORTANCE`.
     importance: usize,
     problem: Option<Problem>,
@@ -99,6 +103,8 @@ impl AssessmentPage {
             score,
             edit: None,
             edit_cal: None,
+            pulse_status: false,
+            pulse_step: None,
             importance: 1,
             problem: None,
             original: false,
@@ -143,6 +149,7 @@ impl AssessmentPage {
             return;
         };
         let r = courses::set_status(&db(cx), id, status);
+        self.pulse_status = true;
         self.done(r, cx);
     }
 
@@ -171,12 +178,24 @@ impl AssessmentPage {
                         div()
                             .id(("step", u64::try_from(id).unwrap_or_default()))
                             .cursor_pointer()
-                            .child(ui::ui_icon(
-                                if done { "boxc" } else { "box" },
-                                15.,
-                                if done { green } else { t.faint },
-                            ))
+                            .p(px(6.))
+                            .m(px(-6.))
+                            .child({
+                                let icon = ui::ui_icon(
+                                    if done { "boxc" } else { "box" },
+                                    15.,
+                                    if done { green } else { t.faint },
+                                );
+                                if self.pulse_step == Some(id) {
+                                    let key = format!("pop-step-{id}-{done}");
+                                    crate::motion::pop(icon, gpui_kit::SharedString::from(key))
+                                        .into_any_element()
+                                } else {
+                                    icon.into_any_element()
+                                }
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                this.pulse_step = Some(id);
                                 let r = steps::set_done(&db(cx), id, !done);
                                 this.done(r, cx);
                             })),
@@ -257,7 +276,12 @@ impl Render for AssessmentPage {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(ui::badge(ui::kind_icon(&a.kind), hue, 36., &t))
+            .child(if self.pulse_status {
+                let key = format!("pop-status-{}-{}", a.id, a.status);
+                ui::badge_pop(ui::kind_icon(&a.kind), hue, 36., key.into(), &t)
+            } else {
+                ui::badge(ui::kind_icon(&a.kind), hue, 36., &t)
+            })
             .child(
                 div()
                     .flex()
@@ -369,9 +393,12 @@ impl Render for AssessmentPage {
         let sheet = self.sheet.as_ref().map(|(s, _)| s.clone());
         let page = main_column()
             .id("assessment")
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(head)
-            .when_some(edit, |m, e| m.child(self.edit_panel(&e, &t, cx)))
+            .when_some(edit, |m, e| {
+                let panel = self.edit_panel(&e, &t, cx);
+                m.child(crate::motion::reveal("edit-reveal", panel, window, cx))
+            })
             .child(tags)
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("a-err", p, self.original, &t, toggle))

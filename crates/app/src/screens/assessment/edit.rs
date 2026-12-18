@@ -3,6 +3,7 @@
 use bagel_core::Error;
 use bagel_core::courses::{self, AssessmentInput};
 use bagel_core::cv;
+use gpui_kit::InteractiveElement as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -132,6 +133,7 @@ impl AssessmentPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let due_text = edit[2].read(cx).value().to_string();
+        let open = self.edit_cal.is_some();
         let selected_day = calendar::parse_date_prefix(&due_text);
         let cal_shift = cx.entity();
         let cal_pick = cx.entity();
@@ -188,17 +190,62 @@ impl AssessmentPage {
                             .flex_none(),
                     )
                     .child(
-                        ui::button("edit-cal-btn", Some("cal"), "", t)
-                            .px(px(7.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.edit_cal.is_some() {
-                                    this.edit_cal = None;
-                                } else {
-                                    let text = due_input.read(cx).value().to_string();
-                                    this.edit_cal = Some(CalendarState::for_text(&text));
-                                }
-                                cx.notify();
-                            })),
+                        div()
+                            .relative()
+                            .child(
+                                ui::button("edit-cal-btn", Some("cal"), "", t).on_mouse_down(
+                                    gpui_kit::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.edit_cal = if open {
+                                            None
+                                        } else {
+                                            let text = due_input.read(cx).value().to_string();
+                                            Some(CalendarState::for_text(&text))
+                                        };
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .when_some(self.edit_cal, |d, cal| {
+                                let close = cx.entity();
+                                d.child(calendar::popover(
+                                    calendar::view(
+                                        "edit-cal",
+                                        cal,
+                                        selected_day,
+                                        t,
+                                        move |delta, _, cx| {
+                                            cal_shift.update(cx, |this, cx| {
+                                                if let Some(c) = this.edit_cal.as_mut() {
+                                                    c.shift(delta);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        },
+                                        move |date, window, cx| {
+                                            cal_pick.update(cx, |this, cx| {
+                                                if let Some(edit) = &this.edit {
+                                                    edit[2].update(cx, |s, cx| {
+                                                        s.set_value(
+                                                            date.format("%Y-%m-%d").to_string(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                }
+                                                this.edit_cal = None;
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                                    move |_, cx| {
+                                        close.update(cx, |this, cx| {
+                                            this.edit_cal = None;
+                                            cx.notify();
+                                        });
+                                    },
+                                ))
+                            }),
                     )
                     .child(
                         ui::field("Time", Input::new(&edit[3]), t)
@@ -213,33 +260,6 @@ impl AssessmentPage {
                         )
                     }),
             )
-            .when_some(self.edit_cal, |p, cal| {
-                p.child(div().flex().justify_end().child(calendar::view(
-                    "edit-cal",
-                    cal,
-                    selected_day,
-                    t,
-                    move |delta, _, cx| {
-                        cal_shift.update(cx, |this, cx| {
-                            if let Some(c) = this.edit_cal.as_mut() {
-                                c.shift(delta);
-                                cx.notify();
-                            }
-                        });
-                    },
-                    move |date, window, cx| {
-                        cal_pick.update(cx, |this, cx| {
-                            if let Some(edit) = &this.edit {
-                                edit[2].update(cx, |s, cx| {
-                                    s.set_value(date.format("%Y-%m-%d").to_string(), window, cx);
-                                });
-                            }
-                            this.edit_cal = None;
-                            cx.notify();
-                        });
-                    },
-                )))
-            })
             .child(
                 div()
                     .flex()
