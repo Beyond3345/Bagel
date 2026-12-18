@@ -143,8 +143,7 @@ impl CoursePage {
         };
         let name = file
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         let me = cx.entity();
         let names: Vec<&str> = subs.iter().map(String::as_str).collect();
         let pick = ui::seg(

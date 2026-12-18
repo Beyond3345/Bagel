@@ -54,8 +54,7 @@ pub fn shelves(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) ->
             let mut files: Vec<_> = if path.is_file() {
                 std::fs::metadata(&path)
                     .and_then(|m| m.modified())
-                    .map(|m| vec![(path.clone(), m)])
-                    .unwrap_or_default()
+                    .map_or_default(|m| vec![(path.clone(), m)])
             } else {
                 links::walk(&path)
                     .into_iter()
@@ -133,8 +132,7 @@ impl CoursePage {
                 let open = path.clone();
                 let name = path
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                    .map_or_default(|n| n.to_string_lossy().into_owned());
                 let inside = path
                     .parent()
                     .and_then(|d| d.strip_prefix(&shelf.path).ok())

@@ -113,8 +113,7 @@ impl Palette {
                 }),
                 "assessment" => courses::assessment(&conn, hit.row_id).ok().map(|a| {
                     let code = courses::course(&conn, a.course_id)
-                        .map(|c| c.short().to_owned())
-                        .unwrap_or_default();
+                        .map_or_default(|c| c.short().to_owned());
                     Item {
                         icon: crate::assets::course_icon(ui::kind_icon(&a.kind)),
                         title: a.title,
@@ -195,7 +194,7 @@ fn cv_item(
         "cv_entry" => cv::entry(conn, id).ok().map(|e| Item {
             icon: crate::assets::course_icon("briefcase"),
             title: e.title,
-            area: format!("CV record{}", e.place.map(|p| format!(" · {p}")).unwrap_or_default()),
+            area: format!("CV record{}", e.place.map_or_default(|p| format!(" · {p}"))),
             act: Act::Go(Route::Cv(CvAt::Record(e.id))),
         }),
         "cv_skill" => conn

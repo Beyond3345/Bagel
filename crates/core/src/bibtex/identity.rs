@@ -186,8 +186,7 @@ fn four_digits(s: &str) -> String {
     let b = s.as_bytes();
     (0..b.len().saturating_sub(3))
         .find(|&i| b[i..i + 4].iter().all(u8::is_ascii_digit))
-        .map(|i| s[i..i + 4].to_owned())
-        .unwrap_or_default()
+        .map_or_default(|i| s[i..i + 4].to_owned())
 }
 
 /// The first DOI in `s`, cleaned and lower case.

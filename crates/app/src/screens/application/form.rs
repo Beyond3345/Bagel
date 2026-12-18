@@ -24,8 +24,7 @@ impl ApplicationPage {
         let due = a
             .due
             .as_deref()
-            .map(|d| d.replace('T', " ").replace(" 23:59", ""))
-            .unwrap_or_default();
+            .map_or_default(|d| d.replace('T', " ").replace(" 23:59", ""));
         let values = [
             a.title,
             a.organisation.unwrap_or_default(),

@@ -341,6 +341,5 @@ pub fn project_word(kind: &str) -> &'static str {
 pub fn kind_word(kind: &str) -> String {
     let mut c = kind.chars();
     c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
+        .map_or_default(|f| f.to_uppercase().chain(c).collect())
 }

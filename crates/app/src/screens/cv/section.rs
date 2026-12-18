@@ -34,7 +34,7 @@ impl CvPage {
         let [_, name, rating, note, ..] = &self.fields;
         fill(
             name,
-            skill.map(|s| s.name.clone()).unwrap_or_default(),
+            skill.map_or_default(|s| s.name.clone()),
             "Skill or language",
             window,
             cx,
@@ -43,8 +43,7 @@ impl CvPage {
             rating,
             skill
                 .and_then(|s| s.rating)
-                .map(|r| r.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|r| r.to_string()),
             "0–10",
             window,
             cx,

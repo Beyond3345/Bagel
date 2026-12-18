@@ -183,9 +183,7 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
         kind: kind_from_title(&title).into(),
         title,
         weight,
-        due: due
-            .map(|d| d.format("%Y-%m-%d").to_string())
-            .unwrap_or_default(),
+        due: due.map_or_default(|d| d.format("%Y-%m-%d").to_string()),
         max_score: None,
     }))
 }

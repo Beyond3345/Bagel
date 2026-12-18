@@ -435,8 +435,7 @@ pub fn references(conn: &Connection, filter: Filter, query: &str) -> Result<Vec<
                 .bibtex
                 .as_deref()
                 .and_then(|b| bibtex::parse(b).into_iter().next())
-                .map(|e| e.key)
-                .unwrap_or_default();
+                .map_or_default(|e| e.key);
             out.push(Reference {
                 item,
                 key,

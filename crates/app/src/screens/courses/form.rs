@@ -38,10 +38,8 @@ impl CoursesPage {
         let Some((term, _)) = self.terms.iter().find(|(t, _)| t.id == id) else {
             return;
         };
-        let day = |d: Option<chrono::NaiveDate>| {
-            d.map(|d| d.format("%Y-%m-%d").to_string())
-                .unwrap_or_default()
-        };
+        let day =
+            |d: Option<chrono::NaiveDate>| d.map_or_default(|d| d.format("%Y-%m-%d").to_string());
         let values = [
             term.year.clone(),
             term.name.clone(),
@@ -196,8 +194,7 @@ impl CoursesPage {
                     .terms
                     .iter()
                     .find(|(x, _)| x.id == term)
-                    .map(|(x, _)| format!("{} · {}", x.year, x.name))
-                    .unwrap_or_default();
+                    .map_or_default(|(x, _)| format!("{} · {}", x.year, x.name));
                 (
                     format!("New course in {name}"),
                     &["Code", "Name", "Credits", "Target (% / GPA)"],

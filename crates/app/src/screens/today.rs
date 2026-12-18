@@ -117,8 +117,7 @@ impl Today {
                         "{} edited {}",
                         f.path
                             .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
+                            .map_or_default(|n| n.to_string_lossy().into_owned()),
                         ago(f.modified)
                     ),
                     (None, _) => "empty".to_owned(),
@@ -284,8 +283,7 @@ impl Today {
             let id = a.id;
             let was = a
                 .due_at()
-                .map(|d| format!("was due {}", short_date(d.date())))
-                .unwrap_or_default();
+                .map_or_default(|d| format!("was due {}", short_date(d.date())));
             ui::row(t, i + 1 == n)
                 .child(ui::ui_icon("alert", 15., red))
                 .child(open_title(

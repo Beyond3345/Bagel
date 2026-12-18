@@ -107,8 +107,7 @@ pub fn registry() -> Vec<spectrum::Project> {
     spectrum::data_dir()
         .map(|d| d.join("registry.json"))
         .and_then(|f| spectrum::read_registry(&f).ok())
-        .map(|r| r.projects)
-        .unwrap_or_default()
+        .map_or_default(|r| r.projects)
 }
 
 /// `~/Documents/x` for a path under the home folder.
@@ -138,8 +137,7 @@ fn detail(l: &Link) -> String {
     let name = |t: &FileTime| {
         t.path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|n| n.to_string_lossy().into_owned())
     };
     let mut parts = vec![what];
     match (&f.source, &f.newest) {

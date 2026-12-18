@@ -409,8 +409,7 @@ pub fn freshness(path: &Path) -> Freshness {
     let files = if path.is_file() {
         std::fs::metadata(path)
             .and_then(|m| m.modified())
-            .map(|m| vec![(path.to_path_buf(), m)])
-            .unwrap_or_default()
+            .map_or_default(|m| vec![(path.to_path_buf(), m)])
     } else {
         walk(path)
     };

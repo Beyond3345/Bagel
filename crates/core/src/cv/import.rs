@@ -31,8 +31,7 @@ pub struct ImportReport {
 pub fn parse_file(path: &Path) -> Result<Vec<Imported>> {
     let ext = path
         .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|e| e.to_string_lossy().to_lowercase());
     let unreadable = || {
         Error::Rule(format!(
             "{} could not be read. Check it still exists and choose it again.",

@@ -69,26 +69,24 @@ impl CvPage {
         );
         fill_area(
             &self.areas[0],
-            e.map(|e| e.bullets.join("\n")).unwrap_or_default(),
+            e.map_or_default(|e| e.bullets.join("\n")),
             "One line for each thing you did",
             window,
             cx,
         );
-        let links = e
-            .map(|e| {
-                e.links
-                    .iter()
-                    .map(|l| {
-                        if l.label == l.url {
-                            l.url.clone()
-                        } else {
-                            format!("{} {}", l.label, l.url)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
+        let links = e.map_or_default(|e| {
+            e.links
+                .iter()
+                .map(|l| {
+                    if l.label == l.url {
+                        l.url.clone()
+                    } else {
+                        format!("{} {}", l.label, l.url)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
         fill_area(
             &self.areas[1],
             links,
@@ -347,8 +345,7 @@ impl CvPage {
             let aid = a.id;
             let due = a
                 .due_date()
-                .map(|d| format!(" · due {}", d.format("%-d %b")))
-                .unwrap_or_default();
+                .map_or_default(|d| format!(" · due {}", d.format("%-d %b")));
             used = used.child(
                 ui::row(t, i + 1 == s.used.len())
                     .id(("used", i))

@@ -84,9 +84,10 @@ impl AssessmentPage {
                         c.code,
                         s.so_far.map_or("–".into(), percent),
                         (s.banked * 10.0).round() / 10.0,
-                        s.needed
-                            .map(|n| format!(" You would need {} on the rest.", percent(n)))
-                            .unwrap_or_default()
+                        s.needed.map_or_default(|n| format!(
+                            " You would need {} on the rest.",
+                            percent(n)
+                        ))
                     ),
                 )
             }
@@ -107,9 +108,10 @@ impl AssessmentPage {
                         "Counts {}% toward {}.{}",
                         a.weight,
                         c.code,
-                        s.needed
-                            .map(|n| format!(" You need {} across what is left.", percent(n)))
-                            .unwrap_or_default()
+                        s.needed.map_or_default(|n| format!(
+                            " You need {} across what is left.",
+                            percent(n)
+                        ))
                     ),
                 )
             }

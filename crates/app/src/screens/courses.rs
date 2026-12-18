@@ -95,8 +95,7 @@ impl CoursesPage {
             .terms
             .iter()
             .find(|(x, _)| Some(x.id) == self.current)
-            .map(|(_, c)| c.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, c)| c.clone());
         let show = |g: Option<(bagel_core::grades::Scale, bagel_core::grades::Gpa)>| {
             g.map_or("–".to_owned(), |(s, g)| {
                 if s == bagel_core::grades::Scale::Wam {

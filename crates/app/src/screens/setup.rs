@@ -94,7 +94,7 @@ impl Setup {
         s.count = these.len().max(1);
         s.year
             .update(cx, |i, cx| i.set_value(year.clone(), window, cx));
-        let opt = |d: Option<NaiveDate>| d.map(ymd).unwrap_or_default();
+        let opt = |d: Option<NaiveDate>| d.map_or_default(ymd);
         for (row, t) in s.rows.iter().zip(&these) {
             let values = [
                 t.name.clone(),

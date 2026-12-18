@@ -377,7 +377,7 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(8.))
                         .child(ui::ghost("key-save", Some("file"), "Save to file", t).on_click(cx.listener(move |_, _, window, cx| {
-                            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                            let home = std::env::var_os("HOME").map_or_default(PathBuf::from);
                             let path = cx.prompt_for_new_path(&home, Some("Bagel recovery key.txt"));
                             let text = format!("Bagel recovery key\n{saved}\n");
                             cx.spawn_in(window, async move |_, _| {

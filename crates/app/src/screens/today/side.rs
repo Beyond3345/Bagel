@@ -94,7 +94,7 @@ impl Today {
         }
         for (c, so_far) in marked {
             let (k, _) = t.hue(hue_of(c.hue.as_deref()));
-            let of = c.target.map(|tg| format!(" of {tg}")).unwrap_or_default();
+            let of = c.target.map_or_default(|tg| format!(" of {tg}"));
             let bar = div()
                 .relative()
                 .w_full()

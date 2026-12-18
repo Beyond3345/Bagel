@@ -67,7 +67,7 @@ impl CoursePage {
             c.code,
             c.name,
             c.credits.to_string(),
-            c.target.map(|t| t.to_string()).unwrap_or_default(),
+            c.target.map_or_default(|t| t.to_string()),
             c.grade.unwrap_or_default(),
         ];
         for (input, v) in self.edit.iter().zip(values) {

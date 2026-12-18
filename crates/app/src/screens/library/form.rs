@@ -46,7 +46,7 @@ impl LibraryPage {
                 [
                     i.title.clone(),
                     i.creators.clone().unwrap_or_default(),
-                    i.year.map(|y| y.to_string()).unwrap_or_default(),
+                    i.year.map_or_default(|y| y.to_string()),
                     i.url.clone().unwrap_or_default(),
                     i.keywords.join(", "),
                 ]
@@ -176,7 +176,7 @@ impl LibraryPage {
     fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
         match bagel_core::files::remove_item(&db(cx), id) {
             Ok(()) => {
-                let title = self.selected.take().map(|i| i.title).unwrap_or_default();
+                let title = self.selected.take().map_or_default(|i| i.title);
                 self.used_in.clear();
                 self.mode = Mode::View;
                 self.problem = None;

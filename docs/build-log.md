@@ -108,3 +108,10 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 ## 1.0.0-beta.2, Mac only, built locally (owner, 10 December 2026)
 - Built on the owner's Mac with `cargo xtask package-mac` (ad hoc signed, not notarised), published as a pre-release by hand with the release workflow turned off during the tag push, so it used no GitHub Actions minutes. Windows and Linux stay on beta 1 until the features are finished (the owner's call).
 - No `latest.json`: the Keychain entry "Bagel update signing key" holds the placeholder `<seed>`, not the seed, and the real seed is only in the Actions secret. The updater reads `releases/latest`, which skips pre-releases, so no beta is offered a beta anyway.
+
+## GPUI 0.3.0 and GPUI Kit 1.0.0 (owner, 18 December 2026)
+- `gpui-kit` 0.11.0 → 1.0.0. Its default backend is now the official `gpui` 0.3.0 from zed-industries (0.11 used the `gpui-pre` 0.3.14 fork). This moves Bagel off Spectrum's GPUI pins.
+- Rust 1.99.0 → 1.100.1 (`gpui-macros` 0.3.0 uses `str::trim_prefix`).
+- The one API change: `open_window` now returns a task, since GPUI 0.3 opens windows asynchronously; `main` awaits it and quits if the window can't open.
+- Clippy 1.100's `map_unwrap_or` now covers `map(..).unwrap_or_default()`, rewritten as `map_or_default`/`map_or_else` with `clippy --fix`. `grades.rs` tests moved to `grades/tests.rs` (it was 520 lines).
+- Checked: fmt, clippy, tests; in the app on fresh scratch data: Today at 1600×1000, Settings and Projects at 860×520, typing into a field, adding a project, the deadline row, the command palette. Not checked: Windows and Linux builds.

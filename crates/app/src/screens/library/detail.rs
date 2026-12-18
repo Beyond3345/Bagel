@@ -198,10 +198,7 @@ impl LibraryPage {
                 || path.display().to_string(),
                 |n| n.to_string_lossy().into_owned(),
             );
-            let folder = path
-                .parent()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
+            let folder = path.parent().map_or_default(|p| p.display().to_string());
             let (red, _) = t.hue(Hue::Red);
             let mut row = div()
                 .flex()

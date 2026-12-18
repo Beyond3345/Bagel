@@ -79,12 +79,16 @@ fn main() {
                 app_id: Some(BUNDLE_ID.into()),
                 ..WindowOptions::default()
             };
-            let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| root::Root::new(dir.clone(), window, cx))
             });
-            if let Err(err) = opened {
-                tracing::error!(%err, "can't open the window");
-                cx.quit();
-            }
+            // GPUI 0.3 opens windows asynchronously
+            cx.spawn(async move |cx| {
+                if let Err(err) = opened.await {
+                    tracing::error!(%err, "can't open the window");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 }

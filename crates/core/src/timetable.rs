@@ -176,9 +176,8 @@ fn meetings(e: &Event, horizon: NaiveDate, out: &mut Vec<Class>) -> usize {
         .max(1);
     let until = part("UNTIL").and_then(|u| time(u).or_else(|| date(u)?.and_hms_opt(23, 59, 59)));
     let count = part("COUNT").and_then(|n| n.parse::<usize>().ok());
-    let mut days: Vec<Weekday> = part("BYDAY")
-        .map(|d| d.split(',').filter_map(weekday).collect())
-        .unwrap_or_default();
+    let mut days: Vec<Weekday> =
+        part("BYDAY").map_or_default(|d| d.split(',').filter_map(weekday).collect());
     if days.is_empty() {
         days.push(first.weekday());
     }

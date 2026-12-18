@@ -170,15 +170,13 @@ pub fn course_code(name: &str) -> Option<String> {
 }
 
 fn dirs(path: &Path) -> Vec<String> {
-    let mut out: Vec<String> = std::fs::read_dir(path)
-        .map(|e| {
-            e.flatten()
-                .filter(|e| e.path().is_dir())
-                .filter_map(|e| e.file_name().to_str().map(str::to_owned))
-                .filter(|n| !n.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut out: Vec<String> = std::fs::read_dir(path).map_or_default(|e| {
+        e.flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+            .filter(|n| !n.starts_with('.'))
+            .collect()
+    });
     out.sort_by_key(|n| n.to_lowercase());
     out
 }

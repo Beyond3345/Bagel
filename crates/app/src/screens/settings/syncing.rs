@@ -36,8 +36,7 @@ impl SyncFields {
                     .ok()
                     .and_then(|o| String::from_utf8(o.stdout).ok())
             })
-            .map(|h| h.trim().split('.').next().unwrap_or_default().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|h| h.trim().split('.').next().unwrap_or_default().to_owned());
         Self {
             name: cx.new(|cx| {
                 InputState::new(window, cx)

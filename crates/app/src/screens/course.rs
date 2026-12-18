@@ -194,8 +194,7 @@ impl CoursePage {
             self.material = bagel_core::library::by_course(&conn)?
                 .into_iter()
                 .find(|g| g.course_id == Some(id))
-                .map(|g| g.items)
-                .unwrap_or_default();
+                .map_or_default(|g| g.items);
             Ok(())
         })();
         if let Err(e) = r {

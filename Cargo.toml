@@ -6,13 +6,13 @@ default-members = ["crates/app"]
 [workspace.package]
 version = "1.0.0-beta.2"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 bagel-core = { path = "crates/core" }
-# The same GPUI pins as Spectrum. Never add a second GPUI package.
-gpui-kit = "=0.11.0"
+# GPUI Kit 1.0 on the official gpui 0.3.0 (its default backend). Never add a second GPUI package.
+gpui-kit = "=1.0.0"
 rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
