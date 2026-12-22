@@ -108,3 +108,12 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] The course and assessment Edit panels open full width with a short reveal.
 - [ ] Mark done on a deadline pops its icon once; with System Settings › Accessibility › Display › Reduce motion on, nothing moves.
 - [ ] ⌘, opens Settings.
+
+## Hand in
+- [ ] On a real Moodle, Canvas and Blackboard: sign in inside the hand-in window, press the page's file button, and see only the chosen file attached.
+- [ ] A university sign-in through Microsoft and through Google, including two-step sign-in. If it refuses, Use my own browser works.
+- [ ] A real upload: the page's own receipt names the right file, and downloading it back gives the same file. Then Mark submitted, and Show the copy opens that file.
+- [ ] Drag another file onto the page and paste one copied in Finder: both are refused and the window says why.
+- [ ] Use my own browser: the browser opens the page and the folder shown holds only the one file.
+- [ ] Lock Bagel while the hand-in window is open: it closes, and Bagel unlocks to the same panel.
+- [ ] On Windows and Linux: Open hand-in page uses the system browser and shows the folder.
