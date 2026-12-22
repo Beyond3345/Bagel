@@ -1,0 +1,163 @@
+//! `WebKit` asks the app which files a page's "choose file" button returns. The answer here is
+//! always the one file. File drops and file pastes, the other ways in, are refused.
+
+// AppKit and WebKit are Objective-C. Everything runs on the main thread, which the types enforce
+// (`MainThreadMarker`, `MainThreadOnly`); each block says what else it relies on.
+#![allow(unsafe_code)]
+
+mod guide;
+mod page;
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_app_kit::{
+    NSBackingStoreType, NSModalResponseAbort, NSPasteboard, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+use objc2_web_kit::{
+    WKContentWorld, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration,
+};
+
+use guide::{Guide, LOADING};
+use page::PageView;
+
+/// Stops a pasted or dropped file inside the page too, for the ways in that never reach
+/// [`PageView`]: the right-click menu's Paste and a page's own Paste button. It runs before the
+/// page's scripts, in a world they can't reach.
+const REFUSE_FILES: &str = "for (const kind of ['paste', 'drop'])
+  window.addEventListener(kind, (e) => {
+    const data = e.clipboardData || e.dataTransfer;
+    if (e.isTrusted && data && data.files.length) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);";
+
+thread_local! {
+    /// The open window. Closing takes it out first, so nothing is borrowed while `AppKit` runs.
+    static OPEN: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
+}
+
+/// Opens `url` in the hand-in window, replacing the one before. The page can only ever be given
+/// `file`. `false` when the window can't open; the caller then uses the system browser.
+pub fn open(url: &str, file: &Path, title: &str) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(home) = NSURL::URLWithString(&NSString::from_str(url)).filter(|u| url_allowed(u))
+    else {
+        return false;
+    };
+    if !file.is_file() {
+        return false;
+    }
+    close();
+
+    let guide = Guide::new(mtm, file, &home);
+    let frame = NSRect::new(NSPoint::ZERO, NSSize::new(1040., 740.));
+    // SAFETY: plain setters and initialisers with valid arguments. The configuration keeps the
+    // default data store, so a sign-in lasts.
+    let page = unsafe {
+        let config = WKWebViewConfiguration::new(mtm);
+        let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            mtm.alloc(),
+            &NSString::from_str(REFUSE_FILES),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+            &WKContentWorld::defaultClientWorld(mtm),
+        );
+        config.userContentController().addUserScript(&script);
+        PageView::new(mtm, frame, &config, guide.clone(), home.clone())
+    };
+    // SAFETY: a standard titled window; `releasedWhenClosed` is off because Rust owns it.
+    let window = unsafe {
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            frame,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Miniaturizable
+                | NSWindowStyleMask::Resizable,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        window.setReleasedWhenClosed(false);
+        window
+    };
+    window.setTitle(&NSString::from_str(title));
+    window.setContentMinSize(NSSize::new(480., 360.));
+    window.setContentView(Some(&page));
+    window.setDelegate(Some(ProtocolObject::from_ref(&*guide)));
+    // SAFETY: both delegates are weak; `PageView` owns the guide, so it lives as long as the page.
+    unsafe {
+        page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guide)));
+        page.setUIDelegate(Some(ProtocolObject::from_ref(&*guide)));
+        page.setAllowsBackForwardNavigationGestures(true);
+        page.loadRequest(&NSURLRequest::requestWithURL(&home));
+    }
+    guide.say(&page, LOADING);
+    window.center();
+    window.makeFirstResponder(Some(&page));
+    window.makeKeyAndOrderFront(None);
+    OPEN.set(Some(window));
+    true
+}
+
+/// Closes the hand-in window, if one is open.
+pub fn close() {
+    let Some(window) = OPEN.take() else { return };
+    window.setDelegate(None);
+    // an alert still open answers "Cancel", so the page always gets its reply
+    for sheet in window.sheets() {
+        window.endSheet_returnCode(&sheet, NSModalResponseAbort);
+    }
+    window.close();
+}
+
+/// The pages the window may show: https, and in a debug build a test server on this Mac.
+fn allowed(scheme: &str, host: &str, debug: bool) -> bool {
+    match scheme {
+        "https" => !host.is_empty(),
+        "about" => true,
+        "http" => debug && host == "localhost",
+        _ => false,
+    }
+}
+
+fn url_allowed(url: &NSURL) -> bool {
+    let text = |s: Option<Retained<NSString>>| s.map_or_default(|s| s.to_string().to_lowercase());
+    allowed(
+        &text(url.scheme()),
+        &text(url.host()),
+        cfg!(debug_assertions),
+    )
+}
+
+/// Whether a paste or drop with these pasteboard types could give the page a file. A picture or
+/// PDF on its own counts (a copied screenshot becomes a file); beside rich text it is only
+/// Word's or Excel's preview of that text.
+// ponytail: matches type names by word, which covers file URLs, the old filename lists and every
+// kind of file promise. A new type without "file" in its name would need adding.
+fn holds_file(types: &[String]) -> bool {
+    let has = |words: &[&str]| {
+        types
+            .iter()
+            .any(|t| words.iter().any(|w| t.to_lowercase().contains(w)))
+    };
+    has(&["file"])
+        || (has(&[
+            "image", "tiff", "png", "jpeg", "jpg", "gif", "heic", "webp", "pdf",
+        ]) && !has(&["rtf", "rich text"]))
+}
+
+fn board_holds_file(board: &NSPasteboard) -> bool {
+    let types = board.types().map_or_default(|t| t.to_vec());
+    holds_file(&types.iter().map(ToString::to_string).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests;

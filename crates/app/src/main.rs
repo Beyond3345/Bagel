@@ -12,6 +12,8 @@ use gpui_kit::{
 mod assets;
 mod calendar;
 mod fingerprint;
+#[allow(dead_code, unused_imports)] // until the hand-in panel uses it
+mod hand_browser;
 mod lock_screen;
 mod motion;
 mod palette;
