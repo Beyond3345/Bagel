@@ -168,6 +168,7 @@ impl Root {
         });
         self.lock = Some((screen, sub));
         cx.set_global(Locked(true));
+        crate::screens::assessment::handin::close_window(cx);
         cx.notify();
     }
 

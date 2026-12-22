@@ -2,6 +2,7 @@
 //! references.
 
 mod edit;
+pub mod handin;
 mod mark;
 mod refs;
 
@@ -41,6 +42,7 @@ pub struct AssessmentPage {
     pulse_step: Option<i64>,
     /// A project deadline's importance while editing, an index into `next::IMPORTANCE`.
     importance: usize,
+    handin: handin::State,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<gpui_kit::Subscription>,
@@ -106,11 +108,13 @@ impl AssessmentPage {
             pulse_status: false,
             pulse_step: None,
             importance: 1,
+            handin: handin::State::default(),
             problem: None,
             original: false,
             _subs: subs,
         };
         me.load(id, cx);
+        me.resume_handin(window, cx);
         me
     }
 
@@ -122,6 +126,7 @@ impl AssessmentPage {
             self.steps = steps::steps(&conn, id)?;
             self.links = links::assessment_links(&conn, id)?;
             self.sync(id, cx)?;
+            self.handin.load(id, cx)?;
             self.a = Some(a);
             Ok(())
         })();
@@ -148,7 +153,10 @@ impl AssessmentPage {
         let Some(id) = self.a.as_ref().map(|a| a.id) else {
             return;
         };
-        let r = courses::set_status(&db(cx), id, status);
+        let r = handin::set_status(id, status, cx);
+        if r.is_ok() {
+            self.handin.panel = None;
+        }
         self.pulse_status = true;
         self.done(r, cx);
     }
@@ -157,6 +165,7 @@ impl AssessmentPage {
         let Some(a) = self.a.clone() else { return };
         match courses::remove_assessment(&db(cx), a.id) {
             Ok(()) => {
+                handin::forget(a.id, cx);
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Course(a.course_id)));
             }
@@ -254,14 +263,24 @@ impl Render for AssessmentPage {
         };
         let hue = hue_of(c.hue.as_deref());
         let now = chrono::Local::now().naive_local();
-        let (done, undo) = if c.is_project() {
+        let (done_word, undo) = if c.is_project() {
             ("Mark done", "Mark not done")
         } else {
             ("Mark submitted", "Mark not submitted")
         };
         let action: AnyElement = match a.status.as_str() {
-            "pending" => ui::button("submit", Some("check"), done, &t)
-                .on_click(cx.listener(|this, _, _, cx| this.set_status("submitted", cx)))
+            "pending" => div()
+                .flex()
+                .flex_none()
+                .gap(px(10.))
+                .child(
+                    ui::ghost("submit", None, done_word, &t)
+                        .on_click(cx.listener(|this, _, _, cx| this.set_status("submitted", cx))),
+                )
+                .child(
+                    ui::button("hand-in", Some("ext"), "Hand in", &t)
+                        .on_click(cx.listener(|this, _, w, cx| this.toggle_handin(w, cx))),
+                )
                 .into_any_element(),
             "submitted" => ui::ghost("unsubmit", None, undo, &t)
                 .on_click(cx.listener(|this, _, _, cx| this.set_status("pending", cx)))
@@ -284,6 +303,8 @@ impl Render for AssessmentPage {
             })
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(
@@ -301,7 +322,6 @@ impl Render for AssessmentPage {
                         &t,
                     )),
             )
-            .child(div().flex_grow(1.))
             .child(
                 ui::ghost("edit", None, "Edit", &t)
                     .on_click(cx.listener(|this, _, w, cx| this.open_edit(w, cx))),
@@ -399,7 +419,12 @@ impl Render for AssessmentPage {
                 let panel = self.edit_panel(&e, &t, cx);
                 m.child(crate::motion::reveal("edit-reveal", panel, window, cx))
             })
+            .when_some(self.handin.panel.as_ref(), |m, p| {
+                let panel = self.handin_panel(p, done_word, &t, cx);
+                m.child(crate::motion::reveal("handin-reveal", panel, window, cx))
+            })
             .child(tags)
+            .children(self.handed_line(&t))
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("a-err", p, self.original, &t, toggle))
             })

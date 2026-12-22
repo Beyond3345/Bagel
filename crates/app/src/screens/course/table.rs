@@ -96,7 +96,7 @@ impl CoursePage {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let status = if done { "pending" } else { "submitted" };
-                    let r = bagel_core::courses::set_status(&crate::shell::db(cx), id, status);
+                    let r = crate::screens::assessment::handin::set_status(id, status, cx);
                     this.pulse = Some(id);
                     cx.stop_propagation();
                     this.done(r, cx);

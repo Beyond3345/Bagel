@@ -9,7 +9,7 @@ mod list;
 mod profile;
 mod record;
 mod section;
-mod show;
+pub mod show;
 mod tabs;
 
 use std::collections::{HashMap, HashSet};

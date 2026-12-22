@@ -302,7 +302,7 @@ impl Today {
                         t,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(e) = courses::set_status(&db(cx), id, "submitted") {
+                        if let Err(e) = super::assessment::handin::set_status(id, "submitted", cx) {
                             this.problem = Some(e.into());
                         }
                         this.reload(cx);
