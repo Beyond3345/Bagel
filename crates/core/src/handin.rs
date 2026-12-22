@@ -1,10 +1,11 @@
 //! Handing in an assessment with the right file. The chosen file is checked against the mistakes
 //! that cost people marks (another assessment's file, an old version), then copied alone into its
-//! own folder. The hand-in browser offers only that copy, and it stays as a record of what went in.
+//! own folder. The hand-in browser offers only that copy. Once the student marks it submitted, it is
+//! kept as proof of what went in, until a newer one is marked submitted.
 //!
 //! The copy is a plain file even when the database lock is on: a browser has to read it. It stays
-//! on this device (backups and sync carry only the name, time and hash), also after its assessment
-//! is removed.
+//! on this device (backups and sync carry only the name, time and hash). Removing an assessment
+//! leaves its kept copy on disk on purpose: a student's proof is never deleted silently.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -279,26 +280,34 @@ fn hash(path: &Path) -> Result<String> {
     }))
 }
 
-/// Where an assessment's copy is kept.
+/// Where the copy to hand in waits, alone.
 fn folder(data_dir: &Path, id: i64) -> PathBuf {
     data_dir.join("hand-in").join(id.to_string())
 }
 
-/// The kept copy of what was handed in, if it is on this device. A file copied since then for
-/// another try is not it, even under the same name, so the hash is compared.
+/// Where copies marked submitted are kept, each in a folder named by its hash.
+fn kept_folder(data_dir: &Path, id: i64) -> PathBuf {
+    data_dir.join("hand-in/kept").join(id.to_string())
+}
+
+/// The kept copy of what was handed in, if it is on this device and unchanged.
 pub fn kept(data_dir: &Path, id: i64, handed: &HandIn) -> Option<PathBuf> {
-    // the name can come from another device through sync: only a plain file name is looked up
-    let name = &handed.handed.as_ref()?.0;
-    let p = folder(data_dir, id).join(Path::new(name).file_name()?);
-    (hash(&p).ok()? == *handed.sha.as_ref()?).then_some(p)
+    // both can come from another device through sync: only plain file names are looked up
+    let name = Path::new(&handed.handed.as_ref()?.0).file_name()?;
+    let sha = handed.sha.as_ref()?;
+    let p = kept_folder(data_dir, id)
+        .join(Path::new(sha).file_name()?)
+        .join(name);
+    (hash(&p).ok()? == *sha).then_some(p)
 }
 
 /// Copies the file, alone, into the assessment's hand-in folder. Later edits to the original don't
-/// change what is handed in. The previous copy goes only once the new one is complete.
+/// change what is handed in. An earlier copy there goes only once the new one is complete, and the
+/// kept copy of an earlier hand-in is not touched.
 pub fn stage(data_dir: &Path, id: i64, file: &Path) -> Result<Staged> {
     ready(file)?;
     let dir = folder(data_dir, id);
-    if let (Ok(f), Ok(d)) = (file.canonicalize(), dir.canonicalize())
+    if let (Ok(f), Ok(d)) = (file.canonicalize(), data_dir.join("hand-in").canonicalize())
         && f.starts_with(d)
     {
         return Err(Error::Rule(
@@ -396,18 +405,39 @@ pub fn same_page(conn: &Connection, id: i64, url: &str) -> Result<Option<String>
         .transpose()?)
 }
 
-/// The student saw the page accept the file: records it and marks the assessment submitted.
-/// One that already has a mark keeps it.
-pub fn record(conn: &Connection, id: i64, staged: &Staged) -> Result<()> {
+/// The student saw the page accept the file: keeps the copy, records it and marks the assessment
+/// submitted. One that already has a mark keeps it. The earlier kept copy goes only after the
+/// database names the new one, so a failure at any point leaves the record and its file agreeing.
+pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> Result<()> {
+    courses::assessment(conn, id)?; // removed meanwhile: nothing is copied
+    let all = kept_folder(data_dir, id);
+    let dir = all.join(&staged.sha);
+    let copy = dir.join(&staged.name);
+    let good = |p: &Path| hash(p).is_ok_and(|sha| sha == staged.sha);
+    if !good(&copy) {
+        if !good(&staged.path) {
+            return Err(Error::Rule(format!(
+                "Bagel's copy of {} was changed or removed. Open the hand-in page again and check which file it shows.",
+                staged.name
+            )));
+        }
+        std::fs::create_dir_all(&dir)?;
+        let _ = std::fs::remove_file(&copy); // what an interrupted copy left
+        std::fs::copy(&staged.path, &copy)?;
+    }
     let at = chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string();
-    let n = conn.execute(
+    conn.execute(
         "UPDATE assessments SET handed_file = ?2, handed_at = ?3, handed_sha = ?4, \
          status = CASE status WHEN 'pending' THEN 'submitted' ELSE status END WHERE id = ?1",
         params![id, staged.name, at, staged.sha],
     )?;
-    if n == 0 {
-        return Err(Error::Rule(format!("Assessment {id} not found.")));
+    // recorded: tidying up may fail without harm, the next hand-in does it again
+    for e in std::fs::read_dir(&all).into_iter().flatten().flatten() {
+        if e.path() != dir {
+            let _ = clear(&e.path());
+        }
     }
+    let _ = clear(&folder(data_dir, id));
     Ok(())
 }
 

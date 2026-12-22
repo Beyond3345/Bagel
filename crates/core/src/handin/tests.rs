@@ -170,28 +170,49 @@ fn record_keeps_the_name_time_and_hash() {
     let report = file(&root.join("report.pdf"), "abc", 0);
     let staged = stage(&root, one, &report).unwrap();
     assert_eq!(get(&c, one).unwrap(), HandIn::default());
-    record(&c, one, &staged).unwrap();
+    record(&c, &root, one, &staged).unwrap();
     let h = get(&c, one).unwrap();
     assert_eq!(h.handed.as_ref().unwrap().0, "report.pdf");
     assert!(h.sha.as_ref().unwrap().starts_with("ba7816bf"));
     assert_eq!(courses::assessment(&c, one).unwrap().status, "submitted");
-    assert_eq!(kept(&root, one, &h), Some(staged.path.clone()));
+    let first = kept(&root, one, &h).unwrap();
+    assert_eq!(std::fs::read(&first).unwrap(), b"abc");
+    assert!(!staged.path.exists(), "moved to the kept copies");
+    assert!(stage(&root, one, &first).is_err(), "Bagel's own copy");
     assert_eq!(
         check(&c, two, &report).unwrap().warnings,
         ["You already handed in this same file for Assignment 1."]
     );
     assert_eq!(check(&c, one, &report).unwrap().warnings, NONE);
 
-    // a new version is copied but not handed in: the copy is no longer what the record says
+    // a new version is copied but not handed in: the proof of the first stays
     file(&report, "abcd", 0);
     let again = stage(&root, one, &report).unwrap();
-    assert_eq!(kept(&root, one, &h), None);
+    assert_eq!(kept(&root, one, &h), Some(first.clone()));
+    // a copy that is no longer the staged file is not recorded as if it were
+    std::fs::write(&again.path, "edited").unwrap();
+    assert!(record(&c, &root, one, &again).is_err());
+    assert_eq!(get(&c, one).unwrap(), h);
+    assert_eq!(kept(&root, one, &h), Some(first.clone()));
+    // the database refuses: the first is still kept, and the staged copy is there to try again
+    let again = stage(&root, one, &report).unwrap();
+    c.execute_batch("PRAGMA query_only = 1").unwrap();
+    assert!(record(&c, &root, one, &again).is_err());
+    c.execute_batch("PRAGMA query_only = 0").unwrap();
+    assert_eq!(kept(&root, one, &h), Some(first.clone()));
+
     courses::set_score(&c, one, Some(80.0)).unwrap();
-    record(&c, one, &again).unwrap();
+    record(&c, &root, one, &again).unwrap();
     let a = courses::assessment(&c, one).unwrap();
     assert_eq!((a.status.as_str(), a.score), ("graded", Some(80.0)));
+    let second = kept(&root, one, &get(&c, one).unwrap()).unwrap();
+    assert_eq!(std::fs::read(&second).unwrap(), b"abcd");
+    assert!(!first.exists());
+
+    let last = stage(&root, one, &report).unwrap();
     courses::remove_assessment(&c, one).unwrap();
-    assert!(record(&c, one, &again).is_err());
+    assert!(record(&c, &root, one, &last).is_err());
+    assert!(second.exists(), "proof outlives its assessment");
     std::fs::remove_dir_all(root).unwrap();
 }
 

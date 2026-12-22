@@ -177,12 +177,12 @@ fn a_hand_in_reaches_the_other_device() {
     let id = courses::add_assessment(&a, course(&a, term, "CIVL2101"), &input).unwrap();
     send(&a, "aaaa", &b, "bbbb", 1_000);
     crate::handin::set_url(&a, id, "https://moodle.example.edu/1").unwrap();
-    let staged = crate::handin::Staged {
-        path: "quiz.pdf".into(),
-        name: "quiz.pdf".into(),
-        sha: "ab".into(),
-    };
-    crate::handin::record(&a, id, &staged).unwrap();
+    let root = std::env::temp_dir().join(format!("bagel-sync-handin-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("quiz.pdf"), "quiz").unwrap();
+    let staged = crate::handin::stage(&root, id, &root.join("quiz.pdf")).unwrap();
+    crate::handin::record(&a, &root, id, &staged).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
     send(&a, "aaaa", &b, "bbbb", 2_000);
     let there = crate::handin::get(&b, id).unwrap();
     assert_eq!(there, crate::handin::get(&a, id).unwrap());
