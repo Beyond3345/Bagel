@@ -9,6 +9,7 @@ pub mod dates;
 pub mod db;
 pub mod files;
 pub mod grades;
+pub mod handin;
 pub mod icons;
 pub mod import;
 pub mod latex;

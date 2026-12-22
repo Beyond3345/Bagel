@@ -162,3 +162,29 @@ fn a_child_before_its_parent_waits_and_clashing_names_get_a_suffix() {
         "{names:?}"
     );
 }
+
+#[test]
+fn a_hand_in_reaches_the_other_device() {
+    let (a, b) = (device("a"), device("b"));
+    let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    let input = AssessmentInput {
+        kind: "quiz".into(),
+        title: "Quiz 1".into(),
+        weight: 10,
+        due: "2027-03-01".into(),
+        ..Default::default()
+    };
+    let id = courses::add_assessment(&a, course(&a, term, "CIVL2101"), &input).unwrap();
+    send(&a, "aaaa", &b, "bbbb", 1_000);
+    crate::handin::set_url(&a, id, "https://moodle.example.edu/1").unwrap();
+    let staged = crate::handin::Staged {
+        path: "quiz.pdf".into(),
+        name: "quiz.pdf".into(),
+        sha: "ab".into(),
+    };
+    crate::handin::record(&a, id, &staged).unwrap();
+    send(&a, "aaaa", &b, "bbbb", 2_000);
+    let there = crate::handin::get(&b, id).unwrap();
+    assert_eq!(there, crate::handin::get(&a, id).unwrap());
+    assert_eq!(there.handed.unwrap().0, "quiz.pdf");
+}

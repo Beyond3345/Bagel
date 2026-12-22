@@ -1,0 +1,415 @@
+//! Handing in an assessment with the right file. The chosen file is checked against the mistakes
+//! that cost people marks (another assessment's file, an old version), then copied alone into its
+//! own folder. The hand-in browser offers only that copy, and it stays as a record of what went in.
+//!
+//! The copy is a plain file even when the database lock is on: a browser has to read it. It stays
+//! on this device (backups and sync carry only the name, time and hash), also after its assessment
+//! is removed.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use rusqlite::{Connection, params};
+use sha2::{Digest as _, Sha256};
+
+use crate::links::{self, Owner};
+use crate::{Error, Result, courses};
+
+/// What a linked folder is searched for.
+const TYPES: [&str; 8] = [
+    "pdf", "docx", "pptx", "xlsx", "zip", "ipynb", "pages", "key",
+];
+const MOST: usize = 6;
+
+/// What an assessment knows about its hand-in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandIn {
+    pub url: Option<String>,
+    /// The file's name and when it went in (`2026-12-23T14:05`).
+    pub handed: Option<(String, String)>,
+    /// The handed-in file's SHA-256.
+    pub sha: Option<String>,
+}
+
+/// A chosen file and what looks wrong with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub modified: SystemTime,
+    pub warnings: Vec<String>,
+}
+
+/// The copy to hand in: the only file in its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Staged {
+    pub path: PathBuf,
+    pub name: String,
+    pub sha: String,
+}
+
+pub fn get(conn: &Connection, id: i64) -> Result<HandIn> {
+    Ok(conn.query_row(
+        "SELECT submit_url, handed_file, handed_at, handed_sha FROM assessments WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(HandIn {
+                url: r.get(0)?,
+                handed: r.get::<_, Option<String>>(1)?.zip(r.get(2)?),
+                sha: r.get(3)?,
+            })
+        },
+    )?)
+}
+
+/// Files that could be handed in: linked files, then the newest finished documents in linked
+/// folders. Only the assessment's own links, so course notes are never offered.
+pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
+    let (mut out, mut found) = (Vec::new(), Vec::new());
+    for l in links::links(conn, Owner::Assessment(id))? {
+        if l.missing {
+            continue;
+        }
+        if l.kind == "file" {
+            out.push(l.path);
+        } else {
+            found.extend(
+                links::walk(&l.path)
+                    .into_iter()
+                    .filter(|(p, _)| TYPES.contains(&ext(p).as_str()) && !scratch(&file_name(p))),
+            );
+        }
+    }
+    found.sort_by_key(|(_, m)| std::cmp::Reverse(*m));
+    for (p, _) in found {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out.truncate(MOST);
+    Ok(out)
+}
+
+fn ext(p: &Path) -> String {
+    p.extension()
+        .map_or_default(|e| e.to_string_lossy().to_lowercase())
+}
+
+/// Office's lock files (`~$report.docx`) and the system's own.
+fn scratch(name: &str) -> bool {
+    name.starts_with(['.', '~'])
+}
+
+/// Letters in lower case and whole numbers between bars, so "Assignment 1" and `assignment_01`
+/// compare equal, while "assignment1" is not in "assignment12".
+fn plain(s: &str) -> String {
+    let mut out = String::new();
+    let mut number = String::new();
+    for c in links::nfc(s).chars().chain([' ']) {
+        if c.is_ascii_digit() {
+            number.push(c);
+            continue;
+        }
+        if !number.is_empty() {
+            out.extend(["|", number.trim_start_matches('0'), "|"]);
+            number.clear();
+        }
+        out.extend(c.to_lowercase().filter(|c| c.is_alphanumeric()));
+    }
+    out
+}
+
+/// How much of `title` the file's `plain` name matches: 0 when it doesn't name it. Very short
+/// titles ("Test") are found in too many names to mean anything.
+fn names(file: &str, title: &str) -> usize {
+    let title = plain(title);
+    if title.len() >= 5 && file.contains(&title) {
+        title.len()
+    } else {
+        0
+    }
+}
+
+/// A course code without its section letters: `COMP1080ABC` → `COMP1080`.
+fn base_code(code: &str) -> &str {
+    let base = code.trim_end_matches(char::is_alphabetic);
+    if base.is_empty() { code } else { base }
+}
+
+/// The file's metadata, or why it can't be handed in.
+fn ready(path: &Path) -> Result<std::fs::Metadata> {
+    let meta = std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .ok_or_else(|| {
+            Error::Rule(format!(
+                "The file {} was not found. Choose it again.",
+                path.display()
+            ))
+        })?;
+    if meta.len() == 0 {
+        return Err(Error::Rule(format!(
+            "{} is empty (0 bytes). Choose the finished file.",
+            file_name(path)
+        )));
+    }
+    Ok(meta)
+}
+
+/// Looks at a chosen file. A missing or empty file is refused; anything else suspicious is a
+/// warning, since file names are the student's own.
+pub fn check(conn: &Connection, id: i64, path: &Path) -> Result<Check> {
+    let meta = ready(path)?;
+    let name = file_name(path);
+    let modified = meta.modified()?;
+    let mut warnings = Vec::new();
+
+    let a = courses::assessment(conn, id)?;
+    let course = courses::course(conn, a.course_id)?;
+    let stem = plain(
+        &path
+            .file_stem()
+            .map_or_default(|s| s.to_string_lossy().into_owned()),
+    );
+    let own = names(&stem, &a.title);
+    // the longest title wins: "Report draft.pdf" is for "Report draft", not "Report"
+    if let Some(other) = courses::assessments(conn, a.course_id)?
+        .iter()
+        .filter(|o| o.id != id && names(&stem, &o.title) > own)
+        .max_by_key(|o| names(&stem, &o.title))
+    {
+        warnings.push(format!(
+            "The name matches {}, not {}.",
+            other.title, a.title
+        ));
+    }
+    if course.is_project() || names(&stem, base_code(&course.code)) == 0 {
+        let mut st = conn.prepare("SELECT DISTINCT code FROM courses WHERE kind = 'course'")?;
+        let codes: Vec<String> = st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if let Some(code) = codes.iter().find(|c| names(&stem, base_code(c)) > 0) {
+            warnings.push(format!("The name mentions {code}, not {}.", course.short()));
+        }
+    }
+    let sha = hash(path)?;
+    let mut st =
+        conn.prepare("SELECT title FROM assessments WHERE handed_sha = ?1 AND id <> ?2 LIMIT 1")?;
+    if let Some(title) = st
+        .query_map(params![sha, id], |r| r.get::<_, String>(0))?
+        .next()
+    {
+        warnings.push(format!(
+            "You already handed in this same file for {}.",
+            title?
+        ));
+    }
+    warnings.extend(newer(path, modified));
+    Ok(Check {
+        path: path.to_path_buf(),
+        name,
+        size: meta.len(),
+        modified,
+        warnings,
+    })
+}
+
+/// A newer file of the same type beside it, or a source edited after its PDF was made.
+fn newer(path: &Path, modified: SystemTime) -> Vec<String> {
+    let mine = ext(path);
+    let (mut same, mut source) = (None::<(SystemTime, String)>, None::<(SystemTime, String)>);
+    let dir = path.parent().and_then(|d| std::fs::read_dir(d).ok());
+    for e in dir.into_iter().flatten().flatten() {
+        let p = e.path();
+        let Some(m) = e
+            .metadata()
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|m| m.modified().ok())
+        else {
+            continue;
+        };
+        let (name, x) = (file_name(&p), ext(&p));
+        if m <= modified || scratch(&name) {
+            continue;
+        }
+        let is_source = mine == "pdf"
+            && (["tex", "typ"].contains(&x.as_str())
+                || (["docx", "pages"].contains(&x.as_str()) && p.file_stem() == path.file_stem()));
+        let slot = if x == mine {
+            &mut same
+        } else if is_source {
+            &mut source
+        } else {
+            continue;
+        };
+        if slot.as_ref().is_none_or(|(t, _)| m > *t) {
+            *slot = Some((m, name));
+        }
+    }
+    source
+        .map(|(_, n)| format!("{n} was edited after this PDF was made. Export the PDF again?"))
+        .into_iter()
+        .chain(same.map(|(_, n)| format!("There is a newer file in the same folder: {n}.")))
+        .collect()
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned())
+}
+
+fn hash(path: &Path) -> Result<String> {
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    }))
+}
+
+/// Where an assessment's copy is kept.
+fn folder(data_dir: &Path, id: i64) -> PathBuf {
+    data_dir.join("hand-in").join(id.to_string())
+}
+
+/// The kept copy of what was handed in, if it is on this device. A file copied since then for
+/// another try is not it, even under the same name, so the hash is compared.
+pub fn kept(data_dir: &Path, id: i64, handed: &HandIn) -> Option<PathBuf> {
+    // the name can come from another device through sync: only a plain file name is looked up
+    let name = &handed.handed.as_ref()?.0;
+    let p = folder(data_dir, id).join(Path::new(name).file_name()?);
+    (hash(&p).ok()? == *handed.sha.as_ref()?).then_some(p)
+}
+
+/// Copies the file, alone, into the assessment's hand-in folder. Later edits to the original don't
+/// change what is handed in. The previous copy goes only once the new one is complete.
+pub fn stage(data_dir: &Path, id: i64, file: &Path) -> Result<Staged> {
+    ready(file)?;
+    let dir = folder(data_dir, id);
+    if let (Ok(f), Ok(d)) = (file.canonicalize(), dir.canonicalize())
+        && f.starts_with(d)
+    {
+        return Err(Error::Rule(
+            "That is Bagel's own copy of an earlier hand-in. Choose the original file.".into(),
+        ));
+    }
+    let name = file_name(file);
+    let incoming = dir.with_extension("new");
+    clear(&incoming)?;
+    std::fs::create_dir_all(&incoming)?;
+    let copied = std::fs::copy(file, incoming.join(&name))
+        .map_err(Error::from)
+        .and_then(|_| hash(&incoming.join(&name)));
+    let sha = match copied {
+        Ok(sha) => sha,
+        Err(e) => {
+            let _ = clear(&incoming);
+            return Err(e);
+        }
+    };
+    clear(&dir)?;
+    std::fs::rename(&incoming, &dir)?;
+    Ok(Staged {
+        path: dir.join(&name),
+        name,
+        sha,
+    })
+}
+
+fn clear(dir: &Path) -> std::io::Result<()> {
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(())
+}
+
+/// The hand-in page as typed: `https://` is added when left out, anything but https is refused,
+/// since the page asks for the university password. A link with a name before the host
+/// (`https://moodle.example.edu@elsewhere.com`) only looks like the university's, so it is refused.
+pub fn parse_url(text: &str) -> Result<String> {
+    let s = text.trim();
+    let (scheme, rest) = s
+        .split_once("://")
+        .filter(|(x, _)| x.chars().all(|c| c.is_ascii_alphabetic()))
+        .unwrap_or(("https", s));
+    let scheme = scheme.to_ascii_lowercase();
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    let host = host.to_lowercase();
+    let (name, port) = host
+        .split_once(':')
+        .map_or((host.as_str(), None), |(n, p)| (n, Some(p)));
+    // debug builds take a page served on this computer, for testing
+    let local = cfg!(debug_assertions) && scheme == "http" && name == "localhost" && port.is_some();
+    if scheme == "http" && !local {
+        return Err(Error::Rule(
+            "This link starts with http://, which is not safe for a password. Copy the https:// link of the hand-in page."
+                .into(),
+        ));
+    }
+    let labels: Vec<&str> = name.split('.').collect();
+    let real = labels.len() > 1
+        && labels
+            .iter()
+            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-'))
+        && labels[labels.len() - 1].starts_with(char::is_alphabetic);
+    if !(local || (scheme == "https" && real))
+        || port.is_some_and(|p| p.parse::<u16>().is_err())
+        || path.contains(|c: char| c.is_whitespace() || c.is_control())
+    {
+        return Err(Error::Rule(
+            "Paste the link of the hand-in page, for example https://moodle.example.edu/mod/assign/view.php?id=1."
+                .into(),
+        ));
+    }
+    Ok(format!("{scheme}://{host}{path}"))
+}
+
+/// Keeps the hand-in page.
+pub fn set_url(conn: &Connection, id: i64, url: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE assessments SET submit_url = ?2 WHERE id = ?1",
+        params![id, url],
+    )?;
+    Ok(())
+}
+
+/// Another assessment handed in on this same page: most likely the wrong link.
+pub fn same_page(conn: &Connection, id: i64, url: &str) -> Result<Option<String>> {
+    let mut st =
+        conn.prepare("SELECT title FROM assessments WHERE submit_url = ?1 AND id <> ?2 LIMIT 1")?;
+    Ok(st
+        .query_map(params![url, id], |r| r.get(0))?
+        .next()
+        .transpose()?)
+}
+
+/// The student saw the page accept the file: records it and marks the assessment submitted.
+/// One that already has a mark keeps it.
+pub fn record(conn: &Connection, id: i64, staged: &Staged) -> Result<()> {
+    let at = chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string();
+    let n = conn.execute(
+        "UPDATE assessments SET handed_file = ?2, handed_at = ?3, handed_sha = ?4, \
+         status = CASE status WHEN 'pending' THEN 'submitted' ELSE status END WHERE id = ?1",
+        params![id, staged.name, at, staged.sha],
+    )?;
+    if n == 0 {
+        return Err(Error::Rule(format!("Assessment {id} not found.")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

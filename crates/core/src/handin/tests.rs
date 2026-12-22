@@ -1,0 +1,247 @@
+use std::time::Duration;
+
+use super::*;
+use crate::courses::{AssessmentInput, CourseInput};
+use crate::db;
+
+const NONE: [&str; 0] = [];
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bagel-handin-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn file(path: &Path, text: &str, secs_ago: u64) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+    let f = std::fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(SystemTime::now() - Duration::from_secs(secs_ago))
+        .unwrap();
+    path.to_path_buf()
+}
+
+fn course(c: &Connection, term: i64, code: &str) -> i64 {
+    let input = CourseInput {
+        code: code.into(),
+        name: code.into(),
+        credits: 3,
+        ..CourseInput::default()
+    };
+    courses::add_course(c, term, &input).unwrap()
+}
+
+fn task(c: &Connection, course: i64, title: &str) -> i64 {
+    let input = AssessmentInput {
+        kind: "assignment".into(),
+        title: title.into(),
+        weight: 5,
+        due: "2026-12-11".into(),
+        max_score: None,
+    };
+    courses::add_assessment(c, course, &input).unwrap()
+}
+
+/// A database with CIVL2101ABC (Assignment 1, 2 and 12) and MATH2150ABC.
+fn setup() -> (Connection, i64, [i64; 3]) {
+    let c = db::open_in_memory().unwrap();
+    let term = courses::add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
+    let civl = course(&c, term, "CIVL2101ABC");
+    course(&c, term, "MATH2150ABC");
+    let ids = ["Assignment 1", "Assignment 2", "Assignment 12"].map(|t| task(&c, civl, t));
+    (c, civl, ids)
+}
+
+#[test]
+fn candidates_are_the_assessments_own_files_newest_first() {
+    let root = temp("candidates");
+    let (c, civl, [one, ..]) = setup();
+    let old = file(&root.join("work/old.pdf"), "a", 90);
+    let new = file(&root.join("work/deep/new.docx"), "b", 10);
+    file(&root.join("work/~$new.docx"), "lock", 0);
+    file(&root.join("work/main.tex"), "c", 0);
+    let linked = file(&root.join("linked.pdf"), "d", 500);
+    file(&root.join("notes/lecture.pdf"), "e", 0);
+    links::add_link(&c, Owner::Course(civl), "notes", &root.join("notes"), None).unwrap();
+    let own = Owner::Assessment(one);
+    links::add_link(&c, own, "folder", &root.join("work"), None).unwrap();
+    links::add_link(&c, own, "file", &linked, None).unwrap();
+    assert_eq!(candidates(&c, one).unwrap(), [linked.clone(), new, old]);
+    std::fs::remove_file(&linked).unwrap();
+    assert_eq!(candidates(&c, one).unwrap().len(), 2, "missing is left out");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn check_catches_the_wrong_file() {
+    let root = temp("check");
+    let (c, civl, [one, two, _]) = setup();
+    let mut n = 0;
+    // each in its own folder, so no file is "newer beside it"
+    let mut warn = |id: i64, name: &str| {
+        n += 1;
+        let p = file(&root.join(n.to_string()).join(name), name, 0);
+        check(&c, id, &p).unwrap().warnings
+    };
+    let other = ["The name matches Assignment 1, not Assignment 2."];
+    assert_eq!(warn(two, "Assignment 1.pdf"), other);
+    assert_eq!(warn(two, "CIVL2101_assignment_01_2026.pdf"), other);
+    assert_eq!(
+        warn(two, "assignment12.pdf"),
+        ["The name matches Assignment 12, not Assignment 2."]
+    );
+    assert_eq!(warn(one, "Assignment 1 2026.pdf"), NONE);
+    assert_eq!(warn(one, "essay final.pdf"), NONE);
+    assert_eq!(
+        warn(one, "math2150 assignment 1.pdf"),
+        ["The name mentions MATH2150ABC, not CIVL2101ABC."]
+    );
+    task(&c, civl, "Assignment 1 code");
+    assert_eq!(
+        warn(one, "assignment1-code.zip"),
+        ["The name matches Assignment 1 code, not Assignment 1."]
+    );
+
+    assert!(check(&c, one, &root.join("gone.pdf")).is_err());
+    assert!(check(&c, one, &root).is_err(), "a folder");
+    let empty = file(&root.join("empty.pdf"), "", 0);
+    let e = check(&c, one, &empty).unwrap_err().to_string();
+    assert!(e.contains("empty"), "{e}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn check_warns_about_old_versions() {
+    let root = temp("newer");
+    let (c, _, [one, ..]) = setup();
+    let pdf = file(&root.join("report.pdf"), "a", 60);
+    file(&root.join("report.docx"), "b", 90);
+    std::fs::create_dir(root.join("folder.pdf")).unwrap();
+    assert_eq!(check(&c, one, &pdf).unwrap().warnings, NONE);
+    file(&root.join("report.docx"), "b", 30);
+    file(&root.join("report v2.pdf"), "c", 20);
+    assert_eq!(
+        check(&c, one, &pdf).unwrap().warnings,
+        [
+            "report.docx was edited after this PDF was made. Export the PDF again?",
+            "There is a newer file in the same folder: report v2.pdf."
+        ]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stage_keeps_one_file_and_survives_a_failed_copy() {
+    let root = temp("stage");
+    let data = root.join("data");
+    let dir = data.join("hand-in/7");
+    let a = file(&root.join("a.pdf"), "first", 0);
+    stage(&data, 7, &a).unwrap();
+    let b = file(&root.join("b.pdf"), "second", 0);
+    let staged = stage(&data, 7, &b).unwrap();
+    std::fs::write(&b, "edited later").unwrap();
+    let only = || {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(only(), std::slice::from_ref(&staged.path));
+    assert_eq!(std::fs::read(&staged.path).unwrap(), b"second");
+
+    assert!(stage(&data, 7, &root.join("gone.pdf")).is_err());
+    assert!(stage(&data, 7, &staged.path).is_err(), "Bagel's own copy");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(stage(&data, 7, &a).is_err(), "unreadable");
+    }
+    assert_eq!(only(), [staged.path]);
+    assert_eq!(std::fs::read_dir(data.join("hand-in")).unwrap().count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn record_keeps_the_name_time_and_hash() {
+    let root = temp("record");
+    let (c, _, [one, two, _]) = setup();
+    let report = file(&root.join("report.pdf"), "abc", 0);
+    let staged = stage(&root, one, &report).unwrap();
+    assert_eq!(get(&c, one).unwrap(), HandIn::default());
+    record(&c, one, &staged).unwrap();
+    let h = get(&c, one).unwrap();
+    assert_eq!(h.handed.as_ref().unwrap().0, "report.pdf");
+    assert!(h.sha.as_ref().unwrap().starts_with("ba7816bf"));
+    assert_eq!(courses::assessment(&c, one).unwrap().status, "submitted");
+    assert_eq!(kept(&root, one, &h), Some(staged.path.clone()));
+    assert_eq!(
+        check(&c, two, &report).unwrap().warnings,
+        ["You already handed in this same file for Assignment 1."]
+    );
+    assert_eq!(check(&c, one, &report).unwrap().warnings, NONE);
+
+    // a new version is copied but not handed in: the copy is no longer what the record says
+    file(&report, "abcd", 0);
+    let again = stage(&root, one, &report).unwrap();
+    assert_eq!(kept(&root, one, &h), None);
+    courses::set_score(&c, one, Some(80.0)).unwrap();
+    record(&c, one, &again).unwrap();
+    let a = courses::assessment(&c, one).unwrap();
+    assert_eq!((a.status.as_str(), a.score), ("graded", Some(80.0)));
+    courses::remove_assessment(&c, one).unwrap();
+    assert!(record(&c, one, &again).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn hand_in_links_are_https_with_a_real_host() {
+    let ok = |s: &str| parse_url(s).unwrap();
+    assert_eq!(
+        ok(" moodle.example.edu/a?id=1 "),
+        "https://moodle.example.edu/a?id=1"
+    );
+    assert_eq!(
+        ok("HTTPS://Moodle.Example.edu:8443/A"),
+        "https://moodle.example.edu:8443/A"
+    );
+    assert_eq!(
+        ok("example.edu/login?next=https://example.edu/b"),
+        "https://example.edu/login?next=https://example.edu/b"
+    );
+    assert_eq!(ok("https://example.edu/@me"), "https://example.edu/@me");
+    assert_eq!(ok("http://localhost:8000/"), "http://localhost:8000/");
+    for bad in [
+        "",
+        "moodle",
+        "http://example.edu",
+        "http://localhost.example.edu:80",
+        "file:///etc/hosts",
+        "ftp://example.edu",
+        "javascript:alert(1)",
+        "https://user:password@example.edu/",
+        "https://example.edu@other.com/",
+        "https://other.com\\@example.edu/",
+        "https://.edu",
+        "https://1.2",
+        "https://example.edu:port/",
+        "https://example.edu/a b",
+        "me@example.edu",
+    ] {
+        assert!(parse_url(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_same_page_names_the_other_assessment() {
+    let (c, _, [one, two, _]) = setup();
+    let url = "https://moodle.example.edu/1";
+    set_url(&c, one, url).unwrap();
+    assert_eq!(get(&c, one).unwrap().url.as_deref(), Some(url));
+    assert_eq!(same_page(&c, one, url).unwrap(), None);
+    assert_eq!(
+        same_page(&c, two, url).unwrap().as_deref(),
+        Some("Assignment 1")
+    );
+}

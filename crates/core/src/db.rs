@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/007_folders.sql"),
     include_str!("migrations/008_sync.sql"),
     include_str!("migrations/009_projects.sql"),
+    include_str!("migrations/010_handin.sql"),
 ];
 
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
@@ -380,6 +381,12 @@ mod migration_tests {
             })
             .unwrap();
         assert_eq!((kind.as_str(), folder.as_str()), ("course", "ELEC 1010"));
+        let h = crate::handin::get(&conn, 5).unwrap();
+        assert_eq!(
+            h,
+            crate::handin::HandIn::default(),
+            "010 adds empty columns"
+        );
         let on: i64 = conn
             .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
             .unwrap();
