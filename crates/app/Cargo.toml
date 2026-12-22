@@ -20,3 +20,22 @@ workspace = true
 # puts the icon into bagel.exe (Explorer, the taskbar and the window corner read it from there)
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0.12"
+
+# the hand-in window (a WKWebView); the same versions gpui already brings in
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSDragging", "NSEvent",
+    "NSGraphics", "NSPasteboard", "NSResponder", "NSView", "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "objc2-core-foundation", "NSArray", "NSData", "NSEnumerator", "NSError", "NSGeometry", "NSNotification",
+    "NSObject", "NSStream", "NSString", "NSUndoManager", "NSURL", "NSURLError", "NSURLRequest",
+] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "objc2-app-kit", "WKContentWorld", "WKFrameInfo", "WKNavigation",
+    "WKNavigationAction", "WKNavigationDelegate", "WKOpenPanelParameters", "WKSecurityOrigin",
+    "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration",
+    "WKWindowFeatures",
+] }
