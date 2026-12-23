@@ -57,6 +57,7 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Turn encryption on, quit, copy bagel.db elsewhere and open it with sqlite3: it must not read.
 - [ ] Lock screen: with the lock on, Bagel opens on "Bagel is locked" with nothing behind it; the right password opens Today, a wrong one says "That password didn't work…"; "Forgot it? Use the recovery key" unlocks with the recovery key. (Computer use cannot type into password fields.)
 - [ ] With an idle time set, leave Bagel untouched that long: it locks; unlocking returns to the same screen.
+- [ ] With the idle lock at 5 min, put the Mac to sleep for over 6 min and wake it: Bagel is locked at once. Asleep for 1 min: it isn't. Repeat the long sleep with the hand-in window open: Bagel is locked and that window is closed.
 
 ## Phase 5 (ship)
 - [x] Final logo in (`assets/logo/bagel.svg`, mark in `bagel-mark.svg`); after changing it, `sh assets/logo/make-icons.sh` and commit the icon files.
