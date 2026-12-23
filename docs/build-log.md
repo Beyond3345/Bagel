@@ -140,3 +140,10 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 ## No idle lock during a hand-in (23 December 2026)
 - The idle lock counted only input in Bagel's main window, so a long upload could lock Bagel and close the hand-in window part-way. While that window is open the idle lock now waits; once it closes, the full idle time starts again (to within the 30 s check). Lock now still locks and closes it.
 - Checked: fmt, clippy, tests. Not checked: the timing in the running app (manual checklist).
+
+## Sleep counts for the idle lock (23 December 2026)
+- Rust's `Instant` stops while a Mac sleeps, so Bagel could wake unlocked after hours, and the first click then started the idle time afresh. The idle time now also reads the wall clock and takes the longer of the two. A clock set back leaves the time awake; one set forward locks early at worst.
+- Bagel checks as the Mac wakes (GPUI's `on_system_wake`), not up to 30 s later. A click or key that arrives after the idle time has passed locks Bagel and does nothing else. (Keyboard shortcuts run before that check, as before: they neither lock nor count as activity.)
+- Decided, for a hand-in: if the Mac sleeps past the idle time with the hand-in window open, Bagel locks on wake and closes that window, since the person walked away. The copy in `hand-in/` stays; anything typed on the page is lost. Time awake with the window open still doesn't count, and a shorter sleep starts the idle time again on wake.
+- macOS wakes briefly by itself while asleep; a check that runs then no longer forgets the sleep so far.
+- Checked: fmt, clippy, tests (the time sums). Not checked: a real sleep and wake (manual checklist).
