@@ -118,6 +118,11 @@ pub fn close() {
     window.close();
 }
 
+/// Whether the hand-in window is open (minimised counts).
+pub fn is_open() -> bool {
+    OPEN.with_borrow(Option::is_some)
+}
+
 /// The pages the window may show: https, and in a debug build a test server on this Mac.
 fn allowed(scheme: &str, host: &str, debug: bool) -> bool {
     match scheme {

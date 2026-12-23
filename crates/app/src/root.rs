@@ -76,6 +76,8 @@ pub struct Root {
     shell: Option<Entity<Shell>>,
     lock: Option<(Entity<LockScreen>, Subscription)>,
     last_input: Instant,
+    /// Whether the hand-in window was open at the last idle check.
+    handing_in: bool,
 }
 
 impl Root {
@@ -87,6 +89,7 @@ impl Root {
             shell: None,
             lock: None,
             last_input: Instant::now(),
+            handing_in: false,
         };
         if lock::lock_state(&me.dir).unwrap_or_default().on {
             me.show_lock(window, cx);
@@ -179,6 +182,12 @@ impl Root {
     }
 
     fn check_idle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // an open hand-in window counts as activity, so an upload isn't cut off; so does the
+        // first check after it closed, which gives the full idle time from then
+        let open = crate::hand_browser::is_open();
+        if std::mem::replace(&mut self.handing_in, open) || open {
+            self.last_input = Instant::now();
+        }
         let state = lock::lock_state(&self.dir).unwrap_or_default();
         let limit = state
             .idle_minutes

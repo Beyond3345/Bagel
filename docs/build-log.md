@@ -135,4 +135,8 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 - The name, time, hash and link sync; the copy stays on this device as a plain file, even with the database lock on, and stays on disk when the assessment is removed. Locking Bagel closes the window.
 - Checked: fmt, clippy, tests (the file checks, staging, keeping and recording, links, migration of an old database, the scheme and pasteboard rules); a test program drove the window against a local page (file button, alerts, keys, links, a pop-up).
 - Not checked: a real university site, any real sign-in, Windows and Linux builds. The panel had not been looked at in the running app when this was written.
-- Known gaps: after opening the page, which copies are out is remembered only until Bagel quits. Bagel's idle lock counts only input in its main window, so a long stay in the hand-in window can lock Bagel and close it. A page's own Paste button can still read a copied picture (never a file) after macOS asks. Some script-filled sign-in pop-ups need the student's own browser.
+- Known gaps: after opening the page, which copies are out is remembered only until Bagel quits. A page's own Paste button can still read a copied picture (never a file) after macOS asks. Some script-filled sign-in pop-ups need the student's own browser.
+
+## No idle lock during a hand-in (23 December 2026)
+- The idle lock counted only input in Bagel's main window, so a long upload could lock Bagel and close the hand-in window part-way. While that window is open the idle lock now waits; once it closes, the full idle time starts again (to within the 30 s check). Lock now still locks and closes it.
+- Checked: fmt, clippy, tests. Not checked: the timing in the running app (manual checklist).

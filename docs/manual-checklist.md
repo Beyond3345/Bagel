@@ -116,4 +116,5 @@ mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist
 - [ ] Drag another file onto the page and paste one copied in Finder: both are refused and the window says why.
 - [ ] Use my own browser: the browser opens the page and the folder shown holds only the one file.
 - [ ] Lock Bagel while the hand-in window is open: it closes, and Bagel unlocks to the same panel.
+- [ ] With the idle lock at 5 min, leave the hand-in window open for over 6 min: Bagel doesn't lock. Close it and leave Bagel alone: it locks about 5 min later.
 - [ ] On Windows and Linux: Open hand-in page uses the system browser and shows the folder.

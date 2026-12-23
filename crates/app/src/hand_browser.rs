@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{close, open};
+pub use mac::{close, is_open, open};
 
 /// Only macOS has the window. `false` tells the caller to use the system browser.
 #[cfg(not(target_os = "macos"))]
@@ -13,3 +13,8 @@ pub fn open(_url: &str, _file: &std::path::Path, _title: &str) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn close() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_open() -> bool {
+    false
+}
