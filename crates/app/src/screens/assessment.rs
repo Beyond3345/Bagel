@@ -9,12 +9,13 @@ mod refs;
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::steps::{self, Step};
+use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 
@@ -44,6 +45,7 @@ pub struct AssessmentPage {
     importance: usize,
     handin: handin::State,
     problem: Option<Problem>,
+    scroll: ScrollHandle,
     original: bool,
     _subs: Vec<gpui_kit::Subscription>,
 }
@@ -110,6 +112,7 @@ impl AssessmentPage {
             importance: 1,
             handin: handin::State::default(),
             problem: None,
+            scroll: ScrollHandle::new(),
             original: false,
             _subs: subs,
         };
@@ -144,7 +147,18 @@ impl AssessmentPage {
                 }
                 cx.emit(Nav::Changed);
             }
-            Err(e) => self.problem = Some(e.into()),
+            Err(e) => self.fail(e, cx),
+        }
+        cx.notify();
+    }
+
+    /// Shows a problem. The open hand-in panel has it at its top, so the page scrolls there.
+    fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
+        self.problem = Some(e.into());
+        if self.handin.panel.is_some() {
+            // the page's children: the header, the edit panel when open, the hand-in panel
+            self.scroll
+                .scroll_to_item(1 + usize::from(self.edit.is_some()));
         }
         cx.notify();
     }
@@ -169,10 +183,7 @@ impl AssessmentPage {
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Course(a.course_id)));
             }
-            Err(e) => {
-                self.problem = Some(e.into());
-                cx.notify();
-            }
+            Err(e) => self.fail(e, cx),
         }
     }
 
@@ -411,23 +422,36 @@ impl Render for AssessmentPage {
         };
         let edit = self.edit.clone();
         let sheet = self.sheet.as_ref().map(|(s, _)| s.clone());
+        let problem = self
+            .problem
+            .as_ref()
+            .map(|p| ui::error_box("a-err", p, self.original, &t, toggle));
+        // drawn once: in the hand-in panel while that is open, else under the tags
+        let (in_panel, in_page) = if self.handin.panel.is_some() {
+            (problem, None)
+        } else {
+            (None, problem)
+        };
+        // `overflow_y_scrollbar` with our own handle, for `fail`. The reveals must not shrink.
         let page = main_column()
             .id("assessment")
-            .overflow_y_scrollbar()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .lock_scroll_axis()
             .child(head)
             .when_some(edit, |m, e| {
                 let panel = self.edit_panel(&e, &t, cx);
-                m.child(crate::motion::reveal("edit-reveal", panel, window, cx))
+                let panel = crate::motion::reveal("edit-reveal", panel, window, cx);
+                m.child(div().flex_none().child(panel))
             })
             .when_some(self.handin.panel.as_ref(), |m, p| {
-                let panel = self.handin_panel(p, done_word, &t, cx);
-                m.child(crate::motion::reveal("handin-reveal", panel, window, cx))
+                let panel = self.handin_panel(p, in_panel, done_word, &t, cx);
+                let panel = crate::motion::reveal("handin-reveal", panel, window, cx);
+                m.child(div().flex_none().child(panel))
             })
             .child(tags)
             .children(self.handed_line(&t))
-            .when_some(self.problem.as_ref(), |m, p| {
-                m.child(ui::error_box("a-err", p, self.original, &t, toggle))
-            })
+            .children(in_page)
             .child(
                 div()
                     .flex()
@@ -440,7 +464,13 @@ impl Render for AssessmentPage {
         div()
             .relative()
             .size_full()
-            .child(page)
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .child(ScrollBounce::new("assessment-bounce", &self.scroll, page))
+                    .vertical_scrollbar(&self.scroll),
+            )
             .when_some(sheet, gpui_kit::ParentElement::child)
             .when_some(
                 self.ref_sheet.as_ref().map(|(s, _)| s.clone()),

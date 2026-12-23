@@ -4,7 +4,7 @@
 mod view;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bagel_core::courses;
 use bagel_core::handin::{self, Check, HandIn, Staged};
@@ -21,7 +21,8 @@ use crate::shell::db;
 /// hand-in window stays open while Bagel moves to another screen.
 #[derive(Default)]
 struct Out {
-    staged: HashMap<i64, Staged>,
+    /// With the file each copy was made from.
+    staged: HashMap<i64, (Staged, PathBuf)>,
     /// The assessment the hand-in window was opened for.
     window: Option<i64>,
 }
@@ -48,7 +49,7 @@ pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
     let conn = db(cx);
     let staged = cx.default_global::<Out>().staged.get(&id).cloned();
     match staged.filter(|_| status == "submitted") {
-        Some(staged) => {
+        Some((staged, _)) => {
             handin::record(&conn, &cx.global::<DataDir>().0, id, &staged)?;
             forget(id, cx);
             Ok(())
@@ -90,9 +91,20 @@ pub(super) struct Panel {
 impl AssessmentPage {
     /// Opens the panel again when a copy is still out, after coming back to this page.
     pub(super) fn resume_handin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.a.as_ref().map(|a| a.id);
-        if id.is_some_and(|id| cx.default_global::<Out>().staged.contains_key(&id)) {
-            self.toggle_handin(window, cx);
+        let Some(id) = self.a.as_ref().map(|a| a.id) else {
+            return;
+        };
+        let out = cx.default_global::<Out>().staged.get(&id);
+        let Some(from) = out.map(|(_, from)| from.clone()) else {
+            return;
+        };
+        self.toggle_handin(window, cx);
+        if self.handin.panel.is_some() {
+            // nobody asked for a file yet: one that is gone just leaves the list
+            self.problem = None;
+            if let Ok(check) = handin::check(&db(cx), id, &from) {
+                self.set_chosen(check);
+            }
         }
     }
 
@@ -139,27 +151,32 @@ impl AssessmentPage {
         });
         self.check_link(cx);
         if let Some(only) = only {
-            self.choose(only, cx);
+            self.choose(&only, cx);
         }
     }
 
     // ponytail: hashes on the main thread, a blink for a report. Move it to the background (it
     // needs the database) if people hand in files of several hundred MB.
-    fn choose(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let (Some(a), Some(panel)) = (&self.a, self.handin.panel.as_mut()) else {
+    fn choose(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(id) = self.a.as_ref().map(|a| a.id) else {
             return;
         };
-        match handin::check(&db(cx), a.id, &path) {
-            Ok(check) => {
-                if !panel.files.contains(&path) {
-                    panel.files.push(path);
-                }
-                panel.chosen = Some(check);
-                self.problem = None;
-            }
-            Err(e) => self.problem = Some(e.into()),
+        match handin::check(&db(cx), id, path) {
+            Ok(check) => self.set_chosen(check),
+            Err(e) => self.fail(e, cx),
         }
         cx.notify();
+    }
+
+    fn set_chosen(&mut self, check: Check) {
+        let Some(panel) = self.handin.panel.as_mut() else {
+            return;
+        };
+        if !panel.files.contains(&check.path) {
+            panel.files.push(check.path.clone());
+        }
+        panel.chosen = Some(check);
+        self.problem = None;
     }
 
     fn choose_other(cx: &mut Context<Self>) {
@@ -172,7 +189,7 @@ impl AssessmentPage {
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(p))) = paths.await else { return };
             if let Some(p) = p.into_iter().next() {
-                this.update(cx, |this, cx| this.choose(p, cx)).ok();
+                this.update(cx, |this, cx| this.choose(&p, cx)).ok();
             }
         })
         .detach();
@@ -233,10 +250,7 @@ impl AssessmentPage {
                 self.problem = None;
                 (url, file)
             }
-            Err(e) => {
-                self.problem = Some(e.into());
-                return cx.notify();
-            }
+            Err(e) => return self.fail(e, cx),
         };
         cx.notify();
         let dir = cx.global::<DataDir>().0.clone();
@@ -245,10 +259,10 @@ impl AssessmentPage {
             // it may still offer the copy that is about to be replaced
             hand_browser::close();
             let staged = cx
-                .background_spawn(async move { handin::stage(&dir, id, &file) })
+                .background_spawn(async move { handin::stage(&dir, id, &file).map(|s| (s, file)) })
                 .await;
             let problem = match staged {
-                Ok(staged) => {
+                Ok((staged, from)) => {
                     let locked = cx.update(|cx| is_locked(cx));
                     let title = format!("Hand in {} · {}", staged.name, a.title);
                     let opened =
@@ -260,18 +274,18 @@ impl AssessmentPage {
                         }
                         let out = cx.default_global::<Out>();
                         out.window = opened.then_some(id);
-                        out.staged.insert(id, staged);
+                        out.staged.insert(id, (staged, from));
                     });
                     None
                 }
-                Err(e) => Some(e.into()),
+                Err(e) => Some(e),
             };
             this.update(cx, |this, cx| {
                 if let Some(p) = this.handin.panel.as_mut() {
                     p.copying = false;
                 }
-                if problem.is_some() {
-                    this.problem = problem;
+                if let Some(e) = problem {
+                    this.fail(e, cx);
                 }
                 cx.notify();
             })

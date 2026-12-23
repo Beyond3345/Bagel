@@ -69,6 +69,7 @@ impl AssessmentPage {
     pub(in super::super) fn handin_panel(
         &self,
         panel: &Panel,
+        problem: Option<Div>,
         done_word: &'static str,
         t: &BagelTheme,
         cx: &mut Context<Self>,
@@ -76,7 +77,8 @@ impl AssessmentPage {
         let id = self.a.as_ref().map_or(0, |a| a.id);
         let staged = cx
             .try_global::<Out>()
-            .and_then(|o| o.staged.get(&id).cloned());
+            .and_then(|o| o.staged.get(&id))
+            .map(|(s, _)| s.name.clone());
         let open = if panel.copying {
             "Copying the file…"
         } else {
@@ -85,6 +87,7 @@ impl AssessmentPage {
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
+            .children(problem)
             .child(match &panel.chosen {
                 Some(c) => Self::chosen_file(c, t, cx),
                 None => Self::file_list(&panel.files, t, cx),
@@ -116,7 +119,7 @@ impl AssessmentPage {
                             .on_click(cx.listener(|this, _, w, cx| this.toggle_handin(w, cx))),
                     ),
             )
-            .when_some(staged, |p, s| {
+            .when_some(staged, |p, name| {
                 p.child(
                     div()
                         .pt(px(10.))
@@ -131,10 +134,7 @@ impl AssessmentPage {
                                 .flex_1()
                                 .min_w(px(220.))
                                 .text_size(px(12.))
-                                .child(format!(
-                                    "Check that the page shows {} as submitted.",
-                                    s.name
-                                )),
+                                .child(format!("Check that the page shows {name} as submitted.")),
                         )
                         .child(ui::button("handed", Some("check"), done_word, t).on_click(
                             cx.listener(|this, _, _, cx| this.set_status("submitted", cx)),
@@ -170,7 +170,7 @@ impl AssessmentPage {
                     .id(("hand-file", i))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(pick.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(&pick, cx)))
                     .child(
                         ui::row(t, false)
                             .child(ui::ui_icon("file", 15., t.faint))

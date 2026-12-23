@@ -45,10 +45,7 @@ impl AssessmentPage {
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Cv(CvAt::Record(entry))));
             }
-            Err(e) => {
-                self.problem = Some(e.into());
-                cx.notify();
-            }
+            Err(e) => self.fail(e, cx),
         }
     }
 
