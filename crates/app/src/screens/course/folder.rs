@@ -48,13 +48,21 @@ impl CoursePage {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
             let dest = files::place(&conn, &file, id, &sub, move_it)?;
             let linked = links::add_link(&conn, Owner::Course(id), "file", &dest, None);
-            if linked.is_err() && dest != file {
+            if let Err(e) = &linked
+                && dest != file
+            {
                 // undo: the file goes back, or the copy goes away
-                let _ = if move_it {
+                let undone = if move_it {
                     std::fs::rename(&dest, &file)
                 } else {
                     std::fs::remove_file(&dest)
                 };
+                if undone.is_err() {
+                    return Err(bagel_core::Error::Rule(format!(
+                        "{e} The file is now {}.",
+                        dest.display()
+                    )));
+                }
             }
             linked.map(|_| ())
         });
@@ -98,11 +106,9 @@ impl CoursePage {
                 )
                 .child(
                     ui::ghost("open-folder", Some("ext"), "Open folder", t).on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            let r = std::fs::create_dir_all(&open);
-                            if r.is_ok() {
-                                cx.open_with_system(&open);
-                            }
+                        move |this, _, _, cx| match std::fs::create_dir_all(&open) {
+                            Ok(()) => cx.open_with_system(&open),
+                            Err(e) => this.done(Err(e.into()), cx),
                         },
                     )),
                 )

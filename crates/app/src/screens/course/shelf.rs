@@ -18,6 +18,9 @@ use crate::screens::files::{self, ago, short_path};
 use crate::theme::BagelTheme;
 use crate::ui;
 
+/// The most files one folder lists.
+const SHOWN: usize = 200;
+
 /// One folder (or linked file) on a tab and the files in it, newest first.
 pub struct Shelf {
     pub path: PathBuf,
@@ -128,7 +131,7 @@ impl CoursePage {
                 );
             let n = shelf.files.len();
             let mut p = ui::panel(t).child(head);
-            for (fi, (path, modified)) in shelf.files.iter().take(200).enumerate() {
+            for (fi, (path, modified)) in shelf.files.iter().take(SHOWN).enumerate() {
                 let open = path.clone();
                 let name = path
                     .file_name()
@@ -146,7 +149,7 @@ impl CoursePage {
                         .cursor_pointer()
                         .hover(|s| s.bg(t.subtle))
                         .child(
-                            ui::row(t, fi + 1 == n.min(200))
+                            ui::row(t, fi + 1 == n)
                                 .child(ui::ui_icon(glyph, 14., k))
                                 .child(div().flex_grow(1.).min_w_0().truncate().child(name))
                                 .when_some(inside, |r, d| r.child(ui::muted(d, t)))
@@ -154,6 +157,12 @@ impl CoursePage {
                         )
                         .on_click(move |_, _, cx| cx.open_with_system(&open)),
                 );
+            }
+            if n > SHOWN {
+                p = p.child(ui::row(t, true).child(ui::muted(
+                    format!("The newest {SHOWN} of {n} files are listed. Open the folder to see the rest."),
+                    t,
+                )));
             }
             col = col.child(p);
         }
