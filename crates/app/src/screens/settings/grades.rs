@@ -5,7 +5,7 @@ use bagel_core::grades::Scale;
 use bagel_core::study;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, ParentElement as _,
+    AppContext as _, Context, Entity, Focusable as _, FontWeight, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -35,6 +35,13 @@ impl SettingsPage {
                 (b, from, points)
             })
             .collect();
+    }
+
+    pub(super) fn typing_band(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.bands
+            .iter()
+            .flat_map(|(_, from, points)| [from, points])
+            .any(|f| f.focus_handle(cx).is_focused(window))
     }
 
     fn save_band(

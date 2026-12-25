@@ -16,11 +16,13 @@ pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
 impl Shell {
     /// Another device changed data: reload, and rebuild the open screen from the new data unless
-    /// a field there is being typed in (it shows the new data when next opened).
+    /// a field there is being typed in (it shows the new data when next opened). Settings stays:
+    /// it reads the data on every frame, and would lose its pane, the sync code just shown and
+    /// any open question.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload(cx);
         let typing = window.focused(cx).is_some_and(|f| f != self.focus);
-        if let Some(route) = self.route.filter(|_| !typing) {
+        if let Some(route) = self.route.filter(|r| !typing && *r != Route::Settings) {
             self.go(route, window, cx);
         }
     }

@@ -75,7 +75,19 @@ impl SettingsPage {
         let subs = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe(&crate::update::updates(cx), |_, _, cx| cx.notify()),
-            cx.observe(&crate::sync::syncer(cx), |_, _, cx| cx.notify()),
+            cx.observe_in(&crate::sync::syncer(cx), window, {
+                let mut seen = crate::sync::syncer(cx).read(cx).arrived;
+                move |this, syncer, window, cx| {
+                    let arrived = syncer.read(cx).arrived;
+                    // the band fields are the only data kept between frames
+                    if arrived != std::mem::replace(&mut seen, arrived)
+                        && !this.typing_band(window, cx)
+                    {
+                        this.load_bands(window, cx);
+                    }
+                    cx.notify();
+                }
+            }),
         ];
         let sync = syncing::SyncFields::new(window, cx);
         let pane = std::env::var("BAGEL_OPEN")
