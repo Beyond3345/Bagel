@@ -257,6 +257,7 @@ impl LibraryPage {
             let name = g.code.clone().unwrap_or_else(|| "No course".into());
             let header = div()
                 .id(("group", gid))
+                .map(|d| ui::press(d, name.clone(), t))
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -302,6 +303,7 @@ impl LibraryPage {
                             .join(" · ");
                         ui::row(t, i + 1 == n)
                             .id(("item", u64::try_from(id).unwrap_or_default()))
+                            .map(|d| ui::press(d, it.title.clone(), t))
                             .cursor_pointer()
                             .when(selected == Some(id), |r| r.bg(t.subtle))
                             .hover(|r| r.bg(t.subtle))

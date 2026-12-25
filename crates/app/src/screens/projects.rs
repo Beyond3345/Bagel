@@ -141,6 +141,7 @@ impl Render for ProjectsPage {
             panel = panel.child(
                 div()
                     .id(("project", u64::try_from(id).unwrap_or_default()))
+                    .map(|d| ui::press(d, p.name.clone(), &t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
                     .child(

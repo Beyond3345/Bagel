@@ -64,6 +64,7 @@ impl Today {
             p = p.child(
                 ui::row(t, i + 1 == n)
                     .id(("deadline", u64::try_from(id).unwrap_or_default()))
+                    .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
                     .child(ui::badge_at(assets::ui_icon("award"), Hue::Emerald, 24., t))

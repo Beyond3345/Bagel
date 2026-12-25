@@ -161,7 +161,7 @@ pub fn view(
         for c in 0..7 {
             let idx = r * 7 + c;
             if idx < offset || idx >= offset + total_days {
-                row = row.child(div().w(px(30.)).h(px(26.)));
+                row = row.child(div().w(px(30.)).h(px(28.)));
                 continue;
             }
             let day = idx - offset + 1;
@@ -174,8 +174,9 @@ pub fn view(
             row = row.child(
                 div()
                     .id((id_prefix, u64::from(day)))
+                    .map(|d| ui::press(d, date.format("%-d %B %Y").to_string(), t))
                     .w(px(30.))
-                    .h(px(26.))
+                    .h(px(28.))
                     .flex()
                     .items_center()
                     .justify_center()

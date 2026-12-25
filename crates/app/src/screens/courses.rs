@@ -158,6 +158,7 @@ impl CoursesPage {
         );
         div()
             .id(("course", u64::try_from(id).unwrap_or_default()))
+            .map(|d| ui::press(d, format!("{} {}", c.code, c.name), t))
             .cursor_pointer()
             .hover(|s| s.bg(t.subtle))
             .child(
@@ -298,6 +299,7 @@ impl CoursesPage {
         let credits: u32 = list.iter().map(|c| c.credits).sum();
         div()
             .id(("fold", u64::try_from(id).unwrap_or_default()))
+            .map(|d| ui::press(d, format!("{} {}", term.year, term.name), t))
             .cursor_pointer()
             .child(
                 ui::row(t, is_last)

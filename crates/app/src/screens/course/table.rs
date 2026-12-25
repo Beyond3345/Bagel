@@ -125,6 +125,7 @@ impl CoursePage {
             p = p.child(
                 div()
                     .id(("row", u64::try_from(id).unwrap_or_default()))
+                    .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
                     .child(

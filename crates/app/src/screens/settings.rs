@@ -326,6 +326,8 @@ impl Render for SettingsPage {
                 let on = i == self.pane && q.is_empty();
                 div()
                     .id(("pane", i))
+                    .map(|d| ui::press(d, *name, &t))
+                    .min_h(px(28.))
                     .flex()
                     .items_center()
                     .gap(px(8.))

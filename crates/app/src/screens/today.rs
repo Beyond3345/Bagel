@@ -164,6 +164,7 @@ impl Today {
             p = p.child(
                 div()
                     .id(("work", i))
+                    .map(|d| ui::press(d, files::link_name(l), t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
                     .child(
@@ -365,6 +366,7 @@ fn open_title(
 ) -> impl IntoElement + use<> {
     div()
         .id(("open", u64::try_from(id).unwrap_or_default()))
+        .map(|d| ui::press(d, title.to_owned(), t))
         .flex_grow(1.)
         .min_w_0()
         .cursor_pointer()
