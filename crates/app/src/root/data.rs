@@ -141,7 +141,7 @@ pub fn lock_words(after: LockAfter) -> &'static str {
             "The lock stays on with your current password. This backup is not encrypted, so your data won't be either: turn encryption on again in Settings › Security if you want it."
         }
         LockAfter::KeptEncrypted => {
-            "The lock stays on with your current password, and the data stays encrypted."
+            "The lock stays on with your current password, and the data is encrypted, like this backup."
         }
         LockAfter::FromBackup => {
             "The lock comes from this backup: Bagel opens with the password, or recovery key, the backup was made with. Any other password stops working. Unlocking with a fingerprint is off."
@@ -435,6 +435,8 @@ mod tests {
         assert!(text(true).contains(SYNC_JOIN) && text(true).contains(SYNC_KEEP));
         assert!(!text(false).contains("Sync"));
         assert!(text(false).contains("password"));
+        // the data may have been plain before
+        assert!(!lock_words(LockAfter::KeptEncrypted).contains("stays encrypted"));
     }
 
     #[test]
