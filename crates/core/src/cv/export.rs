@@ -1,11 +1,13 @@
-//! Export to Spectrum: a data file beside a style. The first export into a folder copies the style
-//! and the photo; every export rewrites the data file and nothing else, so what you change in
-//! Spectrum is never overwritten. A cover letter's body file is created once and never overwritten.
+//! Export to Spectrum: a data file beside a style. The first export into a folder copies the style;
+//! every export rewrites the data file. What you change in Spectrum is never overwritten: a cover
+//! letter's body file is created once, and the photo is replaced only while it is still the copy
+//! Bagel wrote (the data file carries that copy's SHA-256).
 
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use rusqlite::Connection;
+use sha2::{Digest as _, Sha256};
 
 use super::{
     Contact, Entry, Profile, Section, Skill, applications, contacts, entries, photo,
@@ -13,7 +15,10 @@ use super::{
 };
 use crate::{Error, Result};
 
+mod folder;
 mod render;
+
+pub use folder::suggest_folder;
 
 pub const DATA_LATEX: &str = "cv-data.tex";
 pub const DATA_TYPST: &str = "cv.json";
@@ -171,15 +176,16 @@ pub struct Export<'a> {
     pub today: NaiveDate,
 }
 
-/// Writes the export and returns the data file's path. The style and photo are copied only on
-/// the first export into the folder (no data file there yet), and never over a file already there.
+/// Writes the export and returns the data file's path. The style is copied only on the first
+/// export into the folder (no data file there yet), and never over a file already there.
 pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
     let doc = document(conn, e.application, e.today)?;
+    folder::refuse_taken(conn, e.application, e.folder)?;
     std::fs::create_dir_all(e.folder)?;
     let data = e.folder.join(e.format.data_file());
     if !data.exists() {
         if let Some(style) = e.style {
-            copy_new(style, e.folder)?;
+            copy_new(style, e.folder, &e.folder.canonicalize()?)?;
         } else {
             let files = match e.format {
                 Format::Latex => &BUILT_IN_LATEX,
@@ -189,9 +195,11 @@ pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
                 write_new(&e.folder.join(name), text.as_bytes())?;
             }
         }
-        if let (Some(name), Some(bytes)) = (&doc.photo, photo(conn)?) {
-            write_new(&e.folder.join(name), &bytes)?;
-        }
+    }
+    let mut photo_sha = None;
+    if let (Some(name), Some(bytes)) = (&doc.photo, photo(conn)?) {
+        write_photo(e.folder, name, &bytes)?;
+        photo_sha = Some(sha(&bytes));
     }
     if e.application.is_some() {
         let body = match e.format {
@@ -201,14 +209,42 @@ pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
         write_new(&e.folder.join(e.format.body_file()), body.as_bytes())?;
     }
     let text = match e.format {
-        Format::Latex => render::latex(&doc),
-        Format::Typst => render::json(&doc),
+        Format::Latex => render::latex(&doc, photo_sha.as_deref()),
+        Format::Typst => render::json(&doc, photo_sha.as_deref()),
     };
     std::fs::write(&data, text)?;
     if let Some(id) = e.application {
         applications::set_application_folder(conn, id, e.folder)?;
     }
     Ok(data)
+}
+
+fn sha(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
+/// Writes the photo when it is missing, or when the file there is byte for byte the copy Bagel
+/// last wrote (either data file names its hash). Anything else is yours, and stays.
+fn write_photo(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let path = folder.join(name);
+    if path.exists() {
+        let there = sha(&std::fs::read(&path)?);
+        let ours = [DATA_LATEX, DATA_TYPST]
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(folder.join(f)).ok())
+            .any(|data| data.contains(&there));
+        if !ours || there == sha(bytes) {
+            return Ok(());
+        }
+    }
+    std::fs::write(path, bytes)?;
+    Ok(())
 }
 
 /// Writes `bytes` unless `path` already exists.
@@ -219,22 +255,30 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Copies a style folder into `to`, keeping every file already there.
-fn copy_new(from: &Path, to: &Path) -> Result<()> {
+/// Copies a style folder into `to`, keeping every file already there. `out` is the export's own
+/// folder: it may be inside the style's, and so may earlier exports; neither is part of the style.
+fn copy_new(from: &Path, to: &Path, out: &Path) -> Result<()> {
     let list = std::fs::read_dir(from).map_err(|_| {
         Error::Rule(format!(
             "The style folder {} was not found. Choose the style again.",
             from.display()
         ))
     })?;
-    for item in list {
-        let item = item?;
+    // read whole first: the copies may land in the folder being listed
+    for item in list.collect::<std::io::Result<Vec<_>>>()? {
         let target = to.join(item.file_name());
+        let path = item.path();
         if item.file_type()?.is_dir() {
+            if path.canonicalize()? == out
+                || path.join(DATA_LATEX).exists()
+                || path.join(DATA_TYPST).exists()
+            {
+                continue;
+            }
             std::fs::create_dir_all(&target)?;
-            copy_new(&item.path(), &target)?;
+            copy_new(&path, &target, out)?;
         } else if !target.exists() {
-            std::fs::copy(item.path(), &target)?;
+            std::fs::copy(path, &target)?;
         }
     }
     Ok(())

@@ -5,7 +5,7 @@ use std::fmt::Write;
 use serde_json::{Value, json};
 
 use super::Document;
-use crate::cv::{Entry, EntryLink};
+use crate::cv::{Entry, EntryLink, with_scheme};
 use crate::latex::escape;
 
 pub const LATEX_BODY: &str = "Dear Sir or Madam,\n\n\
@@ -25,6 +25,16 @@ fn month_year(s: &str) -> Option<(&'static str, &str)> {
     Some((MONTHS.get(month.checked_sub(1)?)?, s.get(..4)?))
 }
 
+/// Text after `\item` or `\\`, which would read a leading `[` (or `*` after `\\`) as their own.
+fn guarded(s: &str) -> String {
+    let text = escape(s);
+    if text.trim_start().starts_with(['[', '*']) {
+        format!("{{}}{text}")
+    } else {
+        text
+    }
+}
+
 /// A URL inside `\href`'s argument: only the characters TeX itself would misread.
 fn escape_url(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -40,7 +50,13 @@ fn escape_url(s: &str) -> String {
 fn latex_links(links: &[EntryLink]) -> String {
     links
         .iter()
-        .map(|l| format!(r"\href{{{}}}{{{}}}", escape_url(&l.url), escape(&l.label)))
+        .map(|l| {
+            format!(
+                r"\href{{{}}}{{{}}}",
+                escape_url(&with_scheme(&l.url)),
+                escape(&l.label)
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -86,7 +102,7 @@ fn latex_column(doc: &Document, side: bool) -> String {
             }
             out.push_str("\n  \\begin{itemize}");
             for b in &e.bullets {
-                let _ = write!(out, "\n    \\item {}", escape(b));
+                let _ = write!(out, "\n    \\item {}", guarded(b));
             }
             for r in earlier {
                 let _ = write!(
@@ -96,14 +112,19 @@ fn latex_column(doc: &Document, side: bool) -> String {
                     latex_when(r)
                 );
                 for b in &r.bullets {
-                    let _ = write!(out, "\n    \\item {}", escape(b));
+                    let _ = write!(out, "\n    \\item {}", guarded(b));
                 }
             }
             out.push_str("\n  \\end{itemize}");
         }
         for k in &s.skills {
             let _ = match k.rating {
-                Some(r) => write!(out, "\n  \\skill{{{}}}{{{r}}}", escape(&k.name)),
+                Some(r) => {
+                    let _ = write!(out, "\n  \\skill{{{}}}{{{r}}}", escape(&k.name));
+                    k.note
+                        .as_deref()
+                        .map_or(Ok(()), |n| write!(out, "\n  \\skillnote{{{}}}", escape(n)))
+                }
                 None => write!(
                     out,
                     "\n  \\cvlanguage{{{}}}{{{}}}",
@@ -131,8 +152,9 @@ fn command(out: &mut String, name: &str, body: &str) {
 }
 
 /// `cv-data.tex`. Every macro is always defined, so a style compiles with any of them empty;
-/// `\cvphoto` is defined only when there is a photo (test it with `\ifdefined`).
-pub fn latex(doc: &Document) -> String {
+/// `\cvphoto` is defined only when there is a photo (test it with `\ifdefined`). `photo_sha` marks
+/// the photo file as Bagel's own copy.
+pub fn latex(doc: &Document, photo_sha: Option<&str>) -> String {
     let p = &doc.profile;
     let mut out = String::from(
         "% cv-data.tex: written by Bagel on every export. Edit the template, not this file.\n",
@@ -156,6 +178,18 @@ pub fn latex(doc: &Document) -> String {
     if let Some(photo) = &doc.photo {
         command(&mut out, "cvphoto", photo);
     }
+    if let Some(sha) = photo_sha {
+        let _ = writeln!(out, "% Bagel's copy of the photo: {sha}");
+    }
+    // styles copied before skill notes were printed don't define it; they go on compiling
+    if doc
+        .sections
+        .iter()
+        .flat_map(|s| &s.skills)
+        .any(|k| k.rating.is_some() && k.note.is_some())
+    {
+        out.push_str("\\providecommand{\\skillnote}[1]{}\n");
+    }
     let contacts: Vec<String> = doc
         .contacts
         .iter()
@@ -175,7 +209,7 @@ pub fn latex(doc: &Document) -> String {
     let recipient = letter.map_or_else(String::new, |l| {
         l.recipient
             .iter()
-            .map(|r| escape(r))
+            .map(|r| guarded(r))
             .collect::<Vec<_>>()
             .join(r"\\")
     });
@@ -215,13 +249,13 @@ fn json_entry(e: &Entry) -> Value {
         "starts": e.starts,
         "ends": e.ends,
         "dates": json_dates(e),
-        "links": e.links.iter().map(|l| json!({"label": l.label, "url": l.url})).collect::<Vec<_>>(),
+        "links": e.links.iter().map(|l| json!({"label": l.label, "url": with_scheme(&l.url)})).collect::<Vec<_>>(),
         "lines": e.bullets,
     })
 }
 
 /// `cv.json`: the same content for a Typst style. JSON needs no escaping.
-pub fn json(doc: &Document) -> String {
+pub fn json(doc: &Document, photo_sha: Option<&str>) -> String {
     let column = |side: bool| -> Vec<Value> {
         doc.sections
             .iter()
@@ -249,6 +283,7 @@ pub fn json(doc: &Document) -> String {
         "headline": p.headline,
         "summary": p.summary,
         "photo": doc.photo,
+        "photo_sha256": photo_sha,
         "contacts": doc.contacts.iter().map(|c| json!({
             "kind": c.kind, "text": c.label, "url": c.href(),
         })).collect::<Vec<_>>(),

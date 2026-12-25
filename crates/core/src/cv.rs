@@ -30,6 +30,7 @@ pub use entries::{
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
+    suggest_folder,
 };
 pub use files::{
     Attachment, FileOwner, attach_file, attachments, remove_attachment, write_attachment,
@@ -155,7 +156,7 @@ pub struct Contact {
 impl Contact {
     pub fn href(&self) -> String {
         if let Some(url) = &self.url {
-            return url.clone();
+            return with_scheme(url);
         }
         match self.kind.as_str() {
             "email" => format!("mailto:{}", self.label),
@@ -166,8 +167,22 @@ impl Contact {
                     .filter(|c| c.is_ascii_digit() || *c == '+')
                     .collect::<String>()
             ),
-            _ => self.label.clone(),
+            _ => with_scheme(&self.label),
         }
+    }
+}
+
+/// A web address typed without `https://` gets it, or the link is dead in the PDF.
+pub(crate) fn with_scheme(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty()
+        || url.contains("://")
+        || url.starts_with("mailto:")
+        || url.starts_with("tel:")
+    {
+        url.to_owned()
+    } else {
+        format!("https://{url}")
     }
 }
 

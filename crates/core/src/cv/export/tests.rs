@@ -83,7 +83,7 @@ fn latex_data_file_follows_the_contract() {
     let doc = document(&c, None, today()).unwrap();
     assert_eq!(doc.counts(), (2, 1, 1));
     assert_eq!(doc.sections.len(), 3, "the empty section is left out");
-    let tex = render::latex(&doc);
+    let tex = render::latex(&doc, None);
     let expected = r"% cv-data.tex: written by Bagel on every export. Edit the template, not this file.
 \newcommand{\cvname}{Chan Tai Man}
 \newcommand{\cvnamealt}{陳大文}
@@ -146,7 +146,7 @@ fn latex_escapes_special_characters_and_passes_chinese() {
         },
     )
     .unwrap();
-    let tex = render::latex(&document(&c, None, today()).unwrap());
+    let tex = render::latex(&document(&c, None, today()).unwrap(), None);
     assert!(tex.contains(
         r"\newcommand{\cvheadline}{R\&D 100\% \#1 \$5 a\_b \{x\} \textasciitilde{} \textasciicircum{} \textbackslash{} 土木工程}"
     ));
@@ -234,10 +234,15 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
         "% mine"
     );
     assert!(!folder.join("letter.tex").exists(), "not copied again");
-    assert_eq!(
-        std::fs::read(folder.join("photo.png")).unwrap(),
-        b"\x89PNG sample"
-    );
+    // The photo there was still Bagel's own copy, so it follows the profile. Once you replace it,
+    // it is yours and stays.
+    let photo = || std::fs::read(folder.join("photo.png")).unwrap();
+    assert_eq!(photo(), b"\x89PNG newer");
+    std::fs::write(folder.join("photo.png"), b"\x89PNG cropped by hand").unwrap();
+    std::fs::write(&photo_file, b"\x89PNG newest").unwrap();
+    set_photo(&c, Some(&photo_file)).unwrap();
+    export(&c, &job).unwrap();
+    assert_eq!(photo(), b"\x89PNG cropped by hand");
     assert!(
         std::fs::read_to_string(&data)
             .unwrap()
@@ -383,4 +388,176 @@ fn an_application_typst_export_with_its_cover_letter() {
     assert!(tex.contains(r"\newcommand{\letterdate}{9 December 2026}"));
     assert!(tex_dir.join("letter-body.tex").is_file());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn named(c: &Connection) {
+    set_profile(
+        c,
+        &Profile {
+            name: "Chan Tai Man".into(),
+            ..Profile::default()
+        },
+    )
+    .unwrap();
+}
+
+fn plain(folder: &Path, application: Option<i64>) -> Export<'_> {
+    Export {
+        folder,
+        format: Format::Latex,
+        style: None,
+        application,
+        today: today(),
+    }
+}
+
+#[test]
+fn a_photo_added_after_the_first_export_is_written() {
+    let c = db::open_in_memory().unwrap();
+    named(&c);
+    let dir = temp("late-photo");
+    let out = dir.join("out");
+    export(&c, &plain(&out, None)).unwrap();
+    let file = dir.join("me.jpg");
+    std::fs::write(&file, b"\xFF\xD8\xFF one").unwrap();
+    set_photo(&c, Some(&file)).unwrap();
+    let data = std::fs::read_to_string(export(&c, &plain(&out, None)).unwrap()).unwrap();
+    assert!(data.contains(r"\newcommand{\cvphoto}{photo.jpg}"));
+    assert!(out.join("photo.jpg").is_file());
+
+    // the other format in the same folder still knows the photo as Bagel's own
+    std::fs::write(&file, b"\xFF\xD8\xFF two").unwrap();
+    set_photo(&c, Some(&file)).unwrap();
+    let typst = Export {
+        format: Format::Typst,
+        ..plain(&out, None)
+    };
+    export(&c, &typst).unwrap();
+    assert_eq!(
+        std::fs::read(out.join("photo.jpg")).unwrap(),
+        b"\xFF\xD8\xFF two"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn each_application_gets_its_own_folder() {
+    let c = db::open_in_memory().unwrap();
+    named(&c);
+    let dir = temp("folders");
+    let add = |title: &str, org: &str| {
+        add_application(
+            &c,
+            &ApplicationInput {
+                kind: "internship".into(),
+                title: title.into(),
+                organisation: Some(org.into()),
+                status: "planning".into(),
+                ..ApplicationInput::default()
+            },
+        )
+        .unwrap()
+    };
+    let name = |id| {
+        let f = suggest_folder(&c, id, &dir).unwrap();
+        assert_eq!(f.parent(), Some(dir.as_path()));
+        f.file_name().unwrap().to_string_lossy().into_owned()
+    };
+    let a = add("Engineering intern", "Company A");
+    let b = add("Engineering intern", "Company B");
+    let again = add("Engineering intern", "Company A");
+    assert_eq!(name(Some(a)), "engineering-intern-company-a");
+    assert_eq!(name(Some(b)), "engineering-intern-company-b");
+    assert_eq!(name(Some(add("???", ""))), "application");
+    assert!(name(Some(add(&"工程".repeat(100), ""))).len() <= 180);
+
+    let out = suggest_folder(&c, Some(a), &dir).unwrap();
+    export(&c, &plain(&out, Some(a))).unwrap();
+    std::fs::write(out.join("letter-body.tex"), "Dear Company A").unwrap();
+    assert_eq!(suggest_folder(&c, Some(a), &dir).unwrap(), out, "its own");
+    assert_eq!(name(Some(again)), "engineering-intern-company-a-2");
+    // Chosen by hand, another application's folder is refused, for the full CV too.
+    assert!(export(&c, &plain(&out, Some(b))).is_err());
+    assert!(export(&c, &plain(&out, None)).is_err());
+    // Two that shared a folder before this rule go on working.
+    crate::cv::set_application_folder(&c, b, &out).unwrap();
+    export(&c, &plain(&out, Some(b))).unwrap();
+
+    assert_eq!(name(None), "full-cv");
+    std::fs::create_dir_all(dir.join("full-cv")).unwrap();
+    assert_eq!(name(None), "full-cv-2", "a folder of yours is left alone");
+    export(&c, &plain(&dir.join("full-cv-2"), None)).unwrap();
+    assert_eq!(name(None), "full-cv-2", "the same one next time");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn exporting_inside_the_style_folder_copies_only_the_style() {
+    let c = db::open_in_memory().unwrap();
+    named(&c);
+    let style = temp("inside");
+    std::fs::create_dir_all(style.join("parts")).unwrap();
+    std::fs::write(style.join("cv.tex"), "cv").unwrap();
+    std::fs::write(style.join("parts/a.tex"), "a").unwrap();
+    for out in [style.join("one"), style.join("parts/two"), style.clone()] {
+        let job = Export {
+            style: Some(&style),
+            ..plain(&out, None)
+        };
+        export(&c, &job).unwrap();
+        assert!(out.join("cv.tex").is_file() && out.join("parts/a.tex").is_file());
+        assert!(!out.join("parts/two/parts").join("two").exists());
+    }
+    assert!(!style.join("parts/two/one").exists(), "an earlier export");
+    std::fs::remove_dir_all(style).unwrap();
+}
+
+#[test]
+fn brackets_skill_notes_and_bare_links() {
+    let c = db::open_in_memory().unwrap();
+    named(&c);
+    add_contact(&c, "link", "example.com/me", None).unwrap();
+    add_contact(&c, "email", "me@example.com", None).unwrap();
+    let work = add_section(&c, "Work", "entries", false).unwrap();
+    add_entry(
+        &c,
+        work,
+        &EntryInput {
+            title: "Tutor".into(),
+            bullets: vec!["[Remote] taught".into(), "* starred".into()],
+            links: vec![EntryLink {
+                label: "Site".into(),
+                url: "www.example.com".into(),
+            }],
+            ..EntryInput::default()
+        },
+    )
+    .unwrap();
+    let skills = add_section(&c, "Skills", "skills", false).unwrap();
+    add_skill(&c, skills, "Python", Some(7), Some("3 years")).unwrap();
+    let app = add_application(
+        &c,
+        &ApplicationInput {
+            kind: "job".into(),
+            title: "Job".into(),
+            recipient: Some("The Office\n[Room 3]\n*Floor 2".into()),
+            status: "planning".into(),
+            ..ApplicationInput::default()
+        },
+    )
+    .unwrap();
+    let mut doc = document(&c, Some(app), today()).unwrap();
+    assert!(doc.sections.iter().all(|s| s.records.is_empty()));
+    let letter = doc.letter.take();
+    doc = document(&c, None, today()).unwrap();
+    doc.letter = letter;
+    let tex = render::latex(&doc, None);
+    assert!(tex.contains(r"\item {}[Remote] taught"));
+    assert!(tex.contains(r"The Office\\{}[Room 3]\\{}*Floor 2"));
+    assert!(tex.contains(r"\href{https://www.example.com}{Site}"));
+    assert!(tex.contains(r"{example.com/me}{https://example.com/me}"));
+    assert!(tex.contains("mailto:me@example.com"));
+    assert!(tex.contains("\\skill{Python}{7}\n  \\skillnote{3 years}"));
+    assert!(tex.contains(r"\providecommand{\skillnote}[1]{}"));
+    assert!(render::json(&doc, None).contains("https://www.example.com"));
 }
