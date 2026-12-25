@@ -177,7 +177,8 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
             r = put(&win);
         }
         // after the name: SQLite reports a missing row only once the name is free
-        if failed(&r, "FOREIGN KEY") && clear_optional(conn, t, &id, &mut win)? {
+        // and only once nothing else in this round can bring that row back
+        if settle && failed(&r, "FOREIGN KEY") && clear_optional(conn, t, &id, &mut win)? {
             r = put(&win);
         }
         if settle && failed(&r, "FOREIGN KEY") && parent_deleted(conn, op, &win)? {
@@ -339,13 +340,13 @@ pub(super) fn conflict(t: &str, id: &Json, c: &str, kept: Json, lost: Json) -> C
 }
 
 /// Whether a write failed on a constraint, as SQLite words it ("UNIQUE constraint failed: …").
-pub(super) fn broke(e: &crate::Error, kind: &str) -> bool {
+pub(crate) fn broke(e: &crate::Error, kind: &str) -> bool {
     matches!(e, crate::Error::Sql(rusqlite::Error::SqliteFailure(f, m))
         if f.code == ErrorCode::ConstraintViolation
             && m.as_deref().unwrap_or_default().contains(kind))
 }
 
-pub(super) fn update(
+pub(crate) fn update(
     conn: &Connection,
     t: &str,
     pk: &str,
@@ -368,7 +369,7 @@ pub(super) fn update(
     Ok(())
 }
 
-pub(super) fn insert(
+pub(crate) fn insert(
     conn: &Connection,
     t: &str,
     pk: &str,
