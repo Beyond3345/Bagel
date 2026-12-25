@@ -58,6 +58,8 @@ pub struct SettingsPage {
     search: Entity<InputState>,
     /// Each band with its lowest-percentage and points fields.
     bands: Vec<(Band, Entity<InputState>, Entity<InputState>)>,
+    /// A sync round brought changes the band fields don't show yet.
+    bands_due: bool,
     /// A grading system picked but not yet confirmed.
     scale_pending: Option<Scale>,
     safety: safety::Safety,
@@ -80,11 +82,8 @@ impl SettingsPage {
                 move |this, syncer, window, cx| {
                     let arrived = syncer.read(cx).arrived;
                     // the band fields are the only data kept between frames
-                    if arrived != std::mem::replace(&mut seen, arrived)
-                        && !this.typing_band(window, cx)
-                    {
-                        this.load_bands(window, cx);
-                    }
+                    this.bands_due |= arrived != std::mem::replace(&mut seen, arrived);
+                    this.bring_bands(window, cx);
                     cx.notify();
                 }
             }),
@@ -98,6 +97,7 @@ impl SettingsPage {
             pane,
             search,
             bands: Vec::new(),
+            bands_due: false,
             scale_pending: None,
             safety: safety::Safety::default(),
             sync,
