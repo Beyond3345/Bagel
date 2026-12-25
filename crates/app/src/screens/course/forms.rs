@@ -1,7 +1,7 @@
 //! The add row, the edit panel and the pasted-table import, with their save logic.
 
 use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
-use bagel_core::{Error, import};
+use bagel_core::{Error, dates, grades, import};
 use gpui_kit::InteractiveElement as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::{CoursePage, Panel};
 use crate::calendar::{self, CalendarState};
-use crate::shell::{Nav, db};
+use crate::shell::{Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,12 +21,6 @@ impl CoursePage {
             .add
             .clone()
             .map(|i| i.read(cx).value().trim().to_owned());
-        let due = if date.is_empty() || date.contains(' ') || date.contains('T') || time.is_empty()
-        {
-            date
-        } else {
-            format!("{date} {time}")
-        };
         let project = self.is_project();
         let kind = if project {
             "project"
@@ -34,20 +28,22 @@ impl CoursePage {
             self.kind
                 .map_or_else(|| import::kind_from_title(&title), |k| KINDS[k])
         };
-        let weight = if project {
-            bagel_core::next::IMPORTANCE[self.importance].1.to_string()
-        } else {
-            weight
-        };
-        let r = weight
-            .trim_end_matches('%')
-            .parse::<u32>()
-            .map_err(|_| Error::Rule("Enter the weight as a whole percentage, for example 15. Use 0 for work that does not count.".into()))
-            .and_then(|weight| {
-                let input = AssessmentInput { kind: kind.into(), title, weight, due, max_score: None };
-                courses::add_assessment(&db(cx), self.id(), &input)
-            })
-            .map(|new| self.pulse = Some(new));
+        let r = (|| {
+            let weight = if project {
+                bagel_core::next::IMPORTANCE[self.importance].1
+            } else {
+                grades::parse_weight(&weight)?
+            };
+            let input = AssessmentInput {
+                kind: kind.into(),
+                title,
+                weight,
+                due: dates::join(&date, &time)?,
+                max_score: None,
+            };
+            courses::add_assessment(&db(cx), self.id(), &input)
+        })()
+        .map(|new| self.pulse = Some(new));
         let ok = r.is_ok();
         self.done(r, cx);
         if ok {
@@ -102,7 +98,6 @@ impl CoursePage {
             }
             return self.done(r, cx);
         }
-        let _ = code.as_str();
         let r = (|| -> bagel_core::Result<()> {
             let credits = credits
                 .parse::<u32>()
@@ -112,8 +107,8 @@ impl CoursePage {
                     Error::Rule("Credits must be a whole number above 0, for example 3.".into())
                 })?;
             let bands = bagel_core::study::bands(&conn).unwrap_or_default();
-            let target = bagel_core::grades::parse_target(&target, &bands)?;
-            courses::update_course(
+            let target = grades::parse_target(&target, &bands)?;
+            courses::save_course(
                 &conn,
                 c.id,
                 &CourseInput {
@@ -124,8 +119,8 @@ impl CoursePage {
                     icon: c.icon.clone(),
                     hue: c.hue.clone(),
                 },
-            )?;
-            courses::set_final_grade(&conn, c.id, Some(grade.as_str()).filter(|g| !g.is_empty()))
+                Some(grade.as_str()),
+            )
         })();
         if r.is_ok() {
             self.panel = Panel::None;
@@ -135,25 +130,10 @@ impl CoursePage {
 
     pub(super) fn import_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.paste.read(cx).value();
-        let rows = import::parse_table(&text);
-        let bad: Vec<String> = rows
-            .iter()
-            .filter_map(|r| r.as_ref().err().cloned())
-            .collect();
-        if let Some(first) = bad.first() {
-            self.problem = Some(
-                Error::Rule(format!(
-                    "{} line(s) could not be read. The first: {first}",
-                    bad.len()
-                ))
-                .into(),
-            );
-            return cx.notify();
-        }
-        let good: Vec<AssessmentInput> = rows.into_iter().filter_map(Result::ok).collect();
-        let r = import::add_pasted(&db(cx), self.id(), &good).map(|n| {
+        let r = import::add_table(&db(cx), self.id(), &text).map(|n| {
+            let s = if n == 1 { "" } else { "s" };
             cx.emit(Nav::Say(
-                format!("Added {n} assessments from the pasted table.").into(),
+                format!("Added {n} assessment{s} from the pasted table.").into(),
             ));
         });
         if r.is_ok() {
@@ -288,12 +268,36 @@ impl CoursePage {
             })
     }
 
-    /// "Remove course": straight away when it has no assessments, else a question first.
+    /// The first click on Remove: asks, saying what goes with it.
+    fn ask_remove(&mut self, cx: &mut Context<Self>) {
+        match courses::assessment_count(&db(cx), self.id()) {
+            Ok(n) => self.confirm_remove = Some(n),
+            Err(e) => self.fail(e, cx),
+        }
+        cx.notify();
+    }
+
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        let back = if self.is_project() {
+            Route::Projects
+        } else {
+            Route::Courses
+        };
+        match bagel_core::files::remove_course(&db(cx), self.id(), true) {
+            Ok(()) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(back));
+            }
+            Err(e) => self.fail(e, cx),
+        }
+    }
+
+    /// "Remove course", then a question that says what goes with it.
     fn remove_row(&self, label: &str, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let Some(n) = self.confirm_remove else {
             return div().child(
                 ui::ghost("remove-c", None, label, t)
-                    .on_click(cx.listener(|this, _, _, cx| this.remove(false, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))),
             );
         };
         let what = if self.is_project() {
@@ -303,23 +307,33 @@ impl CoursePage {
         };
         let plural = if n == 1 { "" } else { "s" };
         let (red, _) = t.hue(crate::theme::Hue::Red);
+        let (question, yes) = if n > 0 {
+            (
+                format!(
+                    "{label}? Its {n} {what}{plural} and their {}links go too.",
+                    if self.is_project() { "" } else { "marks and " }
+                ),
+                format!("Remove with {n} {what}{plural}"),
+            )
+        } else {
+            (format!("{label}? Its links go too."), "Remove".to_owned())
+        };
         div()
+            .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(div().text_size(px(12.)).text_color(red).child(format!(
-                "It has {n} {what}{plural}. They go too, with their {}links.",
-                if self.is_project() { "" } else { "marks and " }
-            )))
             .child(
-                ui::button(
-                    "remove-all",
-                    None,
-                    &format!("Remove with {n} {what}{plural}"),
-                    t,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.remove(true, cx))),
+                div()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(red)
+                    .child(question),
+            )
+            .child(
+                ui::button("remove-all", None, &yes, t)
+                    .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
             )
             .child(
                 ui::ghost("remove-keep", None, "Keep it", t).on_click(cx.listener(
@@ -366,6 +380,7 @@ impl CoursePage {
                         ui::ghost("cancel-c", None, "Cancel", t).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.panel = Panel::None;
+                                this.problem = None;
                                 cx.notify();
                             },
                         )),
@@ -379,7 +394,21 @@ impl CoursePage {
         if self.is_project() {
             return self.project_edit_panel(t, cx);
         }
-        let names = ["Code", "Name", "Credits", "Target (% / GPA)", "Final grade"];
+        let wam = bagel_core::study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam);
+        let (target, last, about) = if wam {
+            (
+                "Target %",
+                "Final mark",
+                "Enter the final mark when the term is over, for example 78. The WAM then uses it instead of the marks so far.",
+            )
+        } else {
+            (
+                "Target (% / GPA)",
+                "Final grade",
+                "Enter the final grade when the term is over: a letter such as B+, or its points. The GPA then uses it instead of the marks so far.",
+            )
+        };
+        let names = ["Code", "Name", "Credits", target, last];
         let widths = [110., 0., 70., 115., 90.];
         let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
             .ok()
@@ -394,21 +423,39 @@ impl CoursePage {
             .p(px(12.))
             .gap(px(10.))
             .child(
-                div().flex().gap(px(8.)).items_end().children(self.edit.iter().zip(names).zip(widths).map(|((input, name), w)| {
-                    let f = ui::field(name, Input::new(input), t);
-                    if w > 0. { f.w(px(w)).flex_none() } else { f.flex_grow(1.) }
-                })),
+                div().flex().gap(px(8.)).items_end().children(
+                    self.edit
+                        .iter()
+                        .zip(names)
+                        .zip(widths)
+                        .map(|((input, name), w)| {
+                            let f = ui::field(name, Input::new(input), t);
+                            if w > 0. {
+                                f.w(px(w)).flex_none()
+                            } else {
+                                f.flex_grow(1.)
+                            }
+                        }),
+                ),
             )
-            .child(ui::muted("Enter the final grade when the term is over (a letter such as B+, or the mark for WAM). GPA then uses it instead of the marks so far.", t))
+            .child(ui::muted(about, t))
             .child(
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(ui::button("save-c", Some("check"), "Save", t).on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))))
-                    .child(ui::ghost("cancel-c", None, "Cancel", t).on_click(cx.listener(|this, _, _, cx| {
-                        this.panel = Panel::None;
-                        cx.notify();
-                    })))
+                    .child(
+                        ui::button("save-c", Some("check"), "Save", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                    )
+                    .child(
+                        ui::ghost("cancel-c", None, "Cancel", t).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.panel = Panel::None;
+                                this.problem = None;
+                                cx.notify();
+                            },
+                        )),
+                    )
                     .child(div().flex_grow(1.))
                     .child(self.remove_row(remove_label, t, cx)),
             )

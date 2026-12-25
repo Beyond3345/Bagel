@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use bagel_core::courses::{self, Assessment, Course, Term};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::next::{self, DoNext};
-use bagel_core::study;
+use bagel_core::{grades, study};
 use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -16,7 +16,8 @@ use gpui_kit::{
     Render, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
 };
 
-use super::files::{self, ago};
+use super::courses::average;
+use super::files::ago;
 use super::{days_left, heading, main_column, percent, short_date};
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -41,6 +42,15 @@ pub struct Today {
 
 impl EventEmitter<Nav> for Today {}
 
+const TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// "Wed 9 Dec", with the time when it isn't the end of the day: "Wed 9 Dec 17:00".
+fn due_text(d: NaiveDateTime) -> String {
+    let time = d.format(" %H:%M").to_string();
+    let time = if time == " 23:59" { "" } else { &time };
+    format!("{}{time}", short_date(d.date()))
+}
+
 impl Today {
     pub fn new(term_id: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut me = Self {
@@ -62,7 +72,38 @@ impl Today {
         {
             me.problem = Some(e.into());
         }
+        // Today is often the page left open overnight. The wall clock is compared, not the time
+        // waited, so a wake from sleep is noticed within one tick too.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                if this.update(cx, Self::tick).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         me
+    }
+
+    /// Moves on to the current minute; reads everything again on a new day, or when something
+    /// has just become overdue.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = chrono::Local::now().naive_local();
+        let new_day = now.date() != self.now.date();
+        self.now = now;
+        let passed = self
+            .list
+            .ranked
+            .iter()
+            .any(|r| r.assessment.due_at().is_some_and(|d| d < now));
+        if (new_day || passed)
+            && let Some(id) = self.term.as_ref().map(|t| t.id)
+            && let Err(e) = self.load(id, cx)
+        {
+            self.problem = Some(e.into());
+        }
+        cx.notify();
     }
 
     fn load(&mut self, term_id: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
@@ -83,21 +124,19 @@ impl Today {
             .iter()
             .map(|c| Ok((c.clone(), courses::standing(&conn, c.id)?.so_far)))
             .collect::<bagel_core::Result<_>>()?;
+        let left_out = grades::left_out(&conn, &list)?;
         self.gpa = study::gpa(&conn, &list)?.map(|(scale, g)| {
-            let what = if scale == bagel_core::grades::Scale::Wam {
-                "WAM"
-            } else {
-                "GPA"
-            };
-            let value = if scale == bagel_core::grades::Scale::Wam {
-                percent(g.value)
-            } else {
-                format!("{:.2}", g.value)
-            };
-            (
-                format!("{}{what}", if g.projected { "Projected " } else { "" }),
-                value,
-            )
+            let mut label = scale.word().to_owned();
+            if g.projected {
+                label = format!("Projected {label}");
+            }
+            if !left_out.is_empty() {
+                label = format!(
+                    "{label}, without {} (final grade not in this scale)",
+                    left_out.join(", ")
+                );
+            }
+            (label, average(scale, &g))
         });
         self.working = links::continue_working(&conn, term_id)?
             .into_iter()
@@ -145,62 +184,6 @@ impl Today {
         cx.notify();
     }
 
-    fn continue_working(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut p = ui::panel(t);
-        if self.working.is_empty() {
-            return p.child(ui::row(t, true).child(ui::muted(
-                "Link a folder or file to an assessment and it shows here.",
-                t,
-            )));
-        }
-        let me = cx.entity();
-        let n = self.working.len();
-        for (i, (l, place, fresh)) in self.working.iter().enumerate() {
-            let (glyph, hue) = files::glyph(&l.kind, &l.path);
-            let (k, fill) = t.hue(hue);
-            let path = l.path.clone();
-            let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
-            let me = me.clone();
-            p = p.child(
-                div()
-                    .id(("work", i))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.subtle))
-                    .child(
-                        ui::row(t, i + 1 == n)
-                            .child(
-                                div()
-                                    .size(px(24.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(7.))
-                                    .bg(fill)
-                                    .child(ui::ui_icon(glyph, 14., k)),
-                            )
-                            .child(ui::title_detail(
-                                files::link_name(l),
-                                format!("{place} · {fresh}"),
-                                t,
-                            )),
-                    )
-                    .on_click(move |_, _, cx| {
-                        if spectrum {
-                            let me = me.clone();
-                            let say: files::Say = std::rc::Rc::new(move |text, cx| {
-                                me.update(cx, |_, cx| cx.emit(Nav::Say(text.into())));
-                            });
-                            files::open_in_spectrum(path.clone(), say, cx);
-                        } else {
-                            cx.open_with_system(&path);
-                        }
-                    }),
-            );
-        }
-        p
-    }
-
     /// "COMP1080 · Quiz · 10%", or "Kickstart · Deadline" for a project's.
     fn detail(&self, code: &str, a: &Assessment, kind: bool) -> String {
         if self
@@ -232,6 +215,7 @@ impl Today {
         )
     }
 
+    /// Seven days side by side leave room for a word or two, so the course comes first.
     fn week_strip(&self, t: &BagelTheme) -> impl IntoElement + use<> {
         let today = self.now.date();
         div().flex().gap(px(6.)).children((0..7).map(|i| {
@@ -264,9 +248,9 @@ impl Today {
                 .iter()
                 .filter(|a| a.due_at().is_some_and(|d| d.date() == day))
             {
-                let (_, _, hue) = self.identity(a.course_id);
+                let (code, _, hue) = self.identity(a.course_id);
                 cell = cell.child(
-                    ui::tag(a.title.clone(), Some(hue), t)
+                    ui::tag(format!("{code} {}", a.title), Some(hue), t)
                         .max_w_full()
                         .overflow_hidden(),
                 );
@@ -283,7 +267,7 @@ impl Today {
             let id = a.id;
             let was = a
                 .due_at()
-                .map_or_default(|d| format!("was due {}", short_date(d.date())));
+                .map_or_default(|d| format!("was due {}", due_text(d)));
             ui::row(t, i + 1 == n)
                 .child(ui::ui_icon("alert", 15., red))
                 .child(open_title(
@@ -345,11 +329,11 @@ impl Today {
                 .child(ui::tag(days_left(due, self.now), None, t))
                 .child(
                     div()
-                        .w(px(86.))
+                        .w(px(100.))
                         .flex_none()
                         .text_size(px(11.5))
                         .text_color(t.mute)
-                        .child(short_date(due.date())),
+                        .child(due_text(due)),
                 )
         }))
     }
@@ -392,6 +376,8 @@ impl Render for Today {
             .as_ref()
             .and_then(|term| bagel_core::calendar::exam_note(term.exams, self.now.date()));
         let head = heading(self.now.format("%A %-d %B").to_string(), detail, &t)
+            // the year, term and week go whole to a second line rather than cut short
+            .flex_wrap()
             .when_some(exams, |h, n| h.child(ui::tag(n, Some(Hue::Amber), &t)))
             .child(
                 ui::button("add", Some("plus"), "Add assessment", &t)
@@ -472,5 +458,17 @@ impl Render for Today {
                 )
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_shows_unless_it_is_the_end_of_the_day() {
+        let d = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+        assert_eq!(due_text(d("2026-12-09T23:59")), "Wed 9 Dec");
+        assert_eq!(due_text(d("2026-12-09T17:00")), "Wed 9 Dec 17:00");
     }
 }

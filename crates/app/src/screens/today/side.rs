@@ -8,11 +8,73 @@ use gpui_kit::{
 
 use super::{Today, days_left, percent};
 use crate::assets;
+use crate::screens::files;
 use crate::shell::{Nav, Route};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, hue_of};
 
 impl Today {
+    /// Linked files worked on lately, newest first; a click opens one.
+    pub(super) fn continue_working(
+        &self,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mut p = ui::panel(t);
+        if self.working.is_empty() {
+            return p.child(ui::row(t, true).child(ui::muted(
+                "Link a folder or file to an assessment and it shows here.",
+                t,
+            )));
+        }
+        let me = cx.entity();
+        let n = self.working.len();
+        for (i, (l, place, fresh)) in self.working.iter().enumerate() {
+            let (glyph, hue) = files::glyph(&l.kind, &l.path);
+            let (k, fill) = t.hue(hue);
+            let path = l.path.clone();
+            let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
+            let me = me.clone();
+            p = p.child(
+                div()
+                    .id(("work", i))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.subtle))
+                    .child(
+                        ui::row(t, i + 1 == n)
+                            .child(
+                                div()
+                                    .size(px(24.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(7.))
+                                    .bg(fill)
+                                    .child(ui::ui_icon(glyph, 14., k)),
+                            )
+                            .child(ui::title_detail(
+                                files::link_name(l),
+                                format!("{place} · {fresh}"),
+                                t,
+                            )),
+                    )
+                    .on_click(move |_, _, cx| {
+                        if spectrum {
+                            let me = me.clone();
+                            let say: files::Say = std::rc::Rc::new(move |text, cx| {
+                                me.update(cx, |_, cx| cx.emit(Nav::Say(text.into())));
+                            });
+                            files::open_in_spectrum(path.clone(), say, cx);
+                        } else {
+                            cx.open_with_system(&path);
+                        }
+                    }),
+            );
+        }
+        p
+    }
+
     /// The classes on today's timetable: time, title and room, in the course's colour.
     pub(super) fn classes(&self, t: &BagelTheme) -> Div {
         let n = self.classes.len();
@@ -153,6 +215,7 @@ impl Today {
                     .child(
                         div()
                             .flex_grow(1.)
+                            .min_w_0()
                             .text_size(px(11.5))
                             .text_color(t.mute)
                             .child(label.clone()),

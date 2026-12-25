@@ -44,6 +44,8 @@ pub struct AssessmentPage {
     /// A project deadline's importance while editing, an index into `next::IMPORTANCE`.
     importance: usize,
     handin: handin::State,
+    /// Remove was clicked: asking before it goes.
+    confirm_remove: bool,
     problem: Option<Problem>,
     scroll: ScrollHandle,
     original: bool,
@@ -111,6 +113,7 @@ impl AssessmentPage {
             pulse_step: None,
             importance: 1,
             handin: handin::State::default(),
+            confirm_remove: false,
             problem: None,
             scroll: ScrollHandle::new(),
             original: false,
@@ -128,10 +131,10 @@ impl AssessmentPage {
             self.course = Some(courses::course(&conn, a.course_id)?);
             self.steps = steps::steps(&conn, id)?;
             self.links = links::assessment_links(&conn, id)?;
-            self.sync(id, cx)?;
-            self.handin.load(id, cx)?;
             self.a = Some(a);
-            Ok(())
+            self.handin.load(id, cx)?;
+            // last: a .bib that can't be read is a problem on the page, not a missing page
+            self.sync(id, cx)
         })();
         if let Err(e) = r {
             self.problem = Some(e.into());
@@ -152,14 +155,19 @@ impl AssessmentPage {
         cx.notify();
     }
 
-    /// Shows a problem. The open hand-in panel has it at its top, so the page scrolls there.
+    /// Shows a problem and scrolls to it: at the top of the open hand-in panel, else under the
+    /// tags.
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
         self.problem = Some(e.into());
-        if self.handin.panel.is_some() {
-            // the page's children: the header, the edit panel when open, the hand-in panel
-            self.scroll
-                .scroll_to_item(1 + usize::from(self.edit.is_some()));
-        }
+        // the page's children: the header, the edit panel when open, then the hand-in panel or
+        // the tags, the handed-in line and the problem
+        let panel = 1 + usize::from(self.edit.is_some());
+        self.scroll.scroll_to_item(if self.handin.panel.is_some() {
+            panel
+        } else {
+            let line = self.handed_line(&ui::theme(cx)).is_some();
+            panel + 1 + usize::from(line)
+        });
         cx.notify();
     }
 
