@@ -30,6 +30,9 @@ fn plain_round_trip_and_newer_refused() {
             .starts_with("Bagel-")
     );
     assert!(!lock_beside(&file).exists());
+    let mut read_only = fs::metadata(&file).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&file, read_only).unwrap();
     assert_eq!(
         settings::get(&conn, settings::BACKUP_FOLDER).unwrap(),
         Some(folder.display().to_string())
@@ -49,7 +52,7 @@ fn plain_round_trip_and_newer_refused() {
     assert_eq!(terms(&done.kept.unwrap(), None), 2);
 
     let newer = dir.join("newer.db");
-    fs::copy(&file, &newer).unwrap();
+    fs::write(&newer, fs::read(&file).unwrap()).unwrap();
     Connection::open(&newer)
         .unwrap()
         .execute_batch("PRAGMA user_version = 999")

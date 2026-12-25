@@ -213,7 +213,11 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
     let (current_lock, staged) = (lock::lock_path(dir), staged_lock(dir));
 
     let prepare = || -> Result<Restored> {
-        fs::copy(backup_file, &incoming)?;
+        // not `fs::copy`: a read-only backup would become a read-only database
+        std::io::copy(
+            &mut fs::File::open(backup_file)?,
+            &mut fs::File::create(&incoming)?,
+        )?;
         // the copy is checked, not the backup: this is the file that will be used
         db::open_backup(&incoming, key)?;
         let conn = db::open(&incoming, key)?;
