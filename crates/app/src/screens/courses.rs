@@ -339,6 +339,9 @@ fn tile(label: String, value: String, detail: &str, t: &BagelTheme) -> Div {
 impl Render for CoursesPage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.form != Form::None {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let current = self.current;
         let head = heading("Courses", "", &t)

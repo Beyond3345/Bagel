@@ -10,12 +10,11 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, img, px,
+    AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, img, px,
 };
 
-use crate::fingerprint;
+use crate::fingerprint::{self, Refused};
 use crate::theme::Hue;
 use crate::ui;
 
@@ -30,13 +29,16 @@ pub struct LockScreen {
     recovery: bool,
     busy: bool,
     problem: Option<String>,
-    _sub: Subscription,
+    /// The fingerprint prompt has shown by itself, or shouldn't.
+    offered: bool,
+    _subs: [Subscription; 2],
 }
 
 impl EventEmitter<Unlocked> for LockScreen {}
 
 impl LockScreen {
-    pub fn new(dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `offer` lets the fingerprint prompt show by itself, once Bagel's window is in front.
+    pub fn new(dir: PathBuf, offer: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let secret = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -49,19 +51,26 @@ impl LockScreen {
             }
         });
         let state = lock::lock_state(&dir).unwrap_or_default();
-        let me = Self {
+        // over another app, or straight after "Lock now", the prompt would only be in the way
+        let front = cx.observe_window_activation(window, Self::offer_fingerprint);
+        let mut me = Self {
             dir,
-            state,
             secret,
             recovery: false,
             busy: false,
             problem: None,
-            _sub: sub,
+            offered: !(offer && state.touch_id && fingerprint::AVAILABLE),
+            state,
+            _subs: [sub, front],
         };
-        if me.state.touch_id && fingerprint::AVAILABLE {
+        me.offer_fingerprint(window, cx);
+        me
+    }
+
+    fn offer_fingerprint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() && !std::mem::replace(&mut self.offered, true) {
             Self::ask_fingerprint(cx);
         }
-        me
     }
 
     fn done(&mut self, r: Result<Key, String>, cx: &mut Context<Self>) {
@@ -110,10 +119,14 @@ impl LockScreen {
     fn ask_fingerprint(cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async move {
             fingerprint::ask("unlock Bagel")?;
-            lock::key_from_keychain().map_err(|e| e.to_string())
+            lock::key_from_keychain().map_err(|e| Refused::Because(e.to_string()))
         });
         cx.spawn(async move |this, cx| {
-            let r = task.await;
+            let r = match task.await {
+                Ok(key) => Ok(key),
+                Err(Refused::Because(why)) => Err(why),
+                Err(Refused::Cancelled) => return,
+            };
             this.update(cx, |this, cx| this.done(r, cx)).ok();
         })
         .detach();
@@ -175,12 +188,8 @@ impl Render for LockScreen {
                 c.child(div().text_size(px(12.)).text_color(red).child(p))
             })
             .child(
-                div()
-                    .id("switch-secret")
-                    .cursor_pointer()
+                ui::text_action("switch-secret", other, &t)
                     .text_size(px(12.))
-                    .text_color(t.faint)
-                    .child(other)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.recovery = !this.recovery;
                         this.problem = None;

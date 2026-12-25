@@ -153,6 +153,9 @@ impl ApplicationPage {
 impl Render for ApplicationPage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.editing || self.export.is_some() || self.picking.is_some() {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         // below this the two columns are too narrow: stack them
         let narrow = window.viewport_size().width < px(1000.);

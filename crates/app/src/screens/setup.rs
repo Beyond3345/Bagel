@@ -288,6 +288,7 @@ fn ymd(d: NaiveDate) -> String {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::shell::busy(cx);
         let t = ui::theme(cx);
         let me = cx.entity();
         let pick = |set: fn(&mut Self, usize, &mut Window, &mut Context<Self>)| {

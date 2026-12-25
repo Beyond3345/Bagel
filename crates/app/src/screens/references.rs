@@ -284,6 +284,9 @@ impl ReferencesPage {
 
 impl Render for ReferencesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.paste.is_some() {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let narrow = window.viewport_size().width < px(1000.);
         let unlinked = format!("Unlinked · {}", self.unlinked);

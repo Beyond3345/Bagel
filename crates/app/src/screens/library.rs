@@ -398,6 +398,9 @@ pub fn views<V: EventEmitter<Nav>>(refs: bool, n: usize, t: &BagelTheme, me: Ent
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !matches!(self.mode, Mode::View) {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         // below this the list and the detail are too narrow side by side: stack them
         let narrow = window.viewport_size().width < px(1000.);

@@ -266,6 +266,15 @@ impl Render for CoursePage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < px(1000.);
+        if self.panel != Panel::None
+            || self.sheet.is_some()
+            || self.picker.is_some()
+            || self.pending_file.is_some()
+            || self.confirm_remove.is_some()
+            || !self.add[0].read(cx).value().is_empty()
+        {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let Some(c) = self.course.clone() else {
             return main_column()

@@ -252,10 +252,10 @@ impl CvPage {
                                 t,
                             )),
                     )
-                    .child(ui::ghost("s-up", Some("chu"), "", t).on_click(
+                    .child(ui::icon_ghost("s-up", "chu", "Move up", t).on_click(
                         cx.listener(move |this, _, w, cx| this.move_section(id, true, w, cx)),
                     ))
-                    .child(ui::ghost("s-down", Some("chd"), "", t).on_click(
+                    .child(ui::icon_ghost("s-down", "chd", "Move down", t).on_click(
                         cx.listener(move |this, _, w, cx| this.move_section(id, false, w, cx)),
                     )),
             )

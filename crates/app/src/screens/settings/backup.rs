@@ -40,15 +40,7 @@ impl SettingsPage {
                     )
                     .child(
                         ui::button("backup-now", Some("sync"), "Back up now", t).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                let folder = settings::get(&db(cx), settings::BACKUP_FOLDER)
-                                    .ok()
-                                    .flatten();
-                                match folder {
-                                    Some(f) => this.back_up(&PathBuf::from(f), cx),
-                                    None => Self::choose_backup_folder(true, window, cx),
-                                }
-                            }),
+                            cx.listener(|this, _, window, cx| this.back_up_now(window, cx)),
                         ),
                     ),
             ),
@@ -82,6 +74,15 @@ impl SettingsPage {
                 )),
             ),
         ]
+    }
+
+    /// Backs up to the chosen folder, asking for one the first time.
+    pub fn back_up_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = settings::get(&db(cx), settings::BACKUP_FOLDER);
+        match folder.ok().flatten() {
+            Some(f) => self.back_up(&PathBuf::from(f), cx),
+            None => Self::choose_backup_folder(true, window, cx),
+        }
     }
 
     fn choose_backup_folder(then_back_up: bool, window: &mut Window, cx: &mut Context<Self>) {

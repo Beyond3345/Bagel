@@ -24,7 +24,7 @@ use crate::shell::{Nav, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
 use crate::ui::{self, Problem};
 
-const PANES: [(&str, &str); 8] = [
+pub const PANES: [(&str, &str); 8] = [
     ("Appearance", "sun"),
     ("Courses and grades", "courses"),
     ("Files", "folder"),
@@ -34,6 +34,11 @@ const PANES: [(&str, &str); 8] = [
     ("Backup", "sync"),
     ("About", "info"),
 ];
+
+/// A section's place in the list, by its name.
+pub fn pane(name: &str) -> usize {
+    PANES.iter().position(|(n, _)| *n == name).unwrap_or(0)
+}
 
 /// One option: its name, the sentence under it, and its control.
 struct Opt {
@@ -81,7 +86,7 @@ impl SettingsPage {
         let pane = std::env::var("BAGEL_OPEN")
             .ok()
             .and_then(|v| v.strip_prefix("settings:")?.parse().ok())
-            .unwrap_or(0);
+            .unwrap_or_else(|| crate::shell::settings_pane(cx));
         let mut me = Self {
             pane,
             search,
@@ -306,6 +311,7 @@ fn card(title: &str, opts: Vec<Opt>, narrow: bool, t: &BagelTheme) -> Div {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::shell::remember_pane(self.pane, cx);
         let narrow = window.viewport_size().width < px(1000.);
         let t = ui::theme(cx);
         let q = self.search.read(cx).value().trim().to_lowercase();
@@ -381,6 +387,9 @@ impl Render for SettingsPage {
             })
             .children(cards);
         let sheet = self.safety_sheet(&t, cx);
+        if sheet.is_some() || self.scale_pending.is_some() || self.sync.shown.is_some() {
+            crate::shell::busy(cx);
+        }
         div()
             .size_full()
             .relative()

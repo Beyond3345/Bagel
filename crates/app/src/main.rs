@@ -5,8 +5,8 @@
 
 use anyhow::Context as _;
 use gpui_kit::{
-    App, AppContext as _, Bounds, KeyBinding, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, point, px, size,
+    App, AppContext as _, QuitMode, TitlebarOptions, WindowBackgroundAppearance, WindowOptions,
+    point, px, size,
 };
 
 mod assets;
@@ -14,6 +14,7 @@ mod calendar;
 mod fingerprint;
 mod hand_browser;
 mod lock_screen;
+mod menu;
 mod motion;
 mod palette;
 mod root;
@@ -23,8 +24,9 @@ mod sync;
 mod theme;
 mod ui;
 mod update;
+mod window;
 
-use theme::{Appearance, BagelTheme, ColourStyle};
+use theme::BagelTheme;
 
 pub const BUNDLE_ID: &str = "com.beyond3345.bagel";
 
@@ -52,28 +54,11 @@ fn main() {
         .with_assets(assets::Assets::new())
         .run(move |cx: &mut App| {
             BagelTheme::init(cx);
-            BagelTheme::apply(Appearance::System, ColourStyle::Colour, cx);
-            // ⌘K for the palette, ⌘, for Settings as in every Mac app; Ctrl elsewhere
-            let (palette, settings) = if cfg!(target_os = "macos") {
-                ("cmd-k", "cmd-,")
-            } else {
-                ("ctrl-k", "ctrl-,")
-            };
-            cx.bind_keys([
-                KeyBinding::new(palette, shell::OpenPalette, None),
-                KeyBinding::new(settings, shell::OpenSettings, None),
-            ]);
-            // BAGEL_SIZE=860x520 opens at another size, for checking layouts at the limits
-            let (w, h) = std::env::var("BAGEL_SIZE")
-                .ok()
-                .and_then(|v| {
-                    v.split_once('x')
-                        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                })
-                .unwrap_or((1030., 660.));
-            let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+            BagelTheme::apply_remembered(&dir, cx);
+            menu::init(cx);
+            // one window, so closing it is quitting, on a Mac too
+            cx.set_quit_mode(QuitMode::LastWindowClosed);
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Bagel".into()),
                     appears_transparent: true,
@@ -81,9 +66,9 @@ fn main() {
                 }),
                 app_owns_titlebar_drag: true,
                 window_background: WindowBackgroundAppearance::Opaque,
-                window_min_size: Some(size(px(860.), px(520.))),
+                window_min_size: Some(size(px(window::MIN.0), px(window::MIN.1))),
                 app_id: Some(BUNDLE_ID.into()),
-                ..WindowOptions::default()
+                ..window::place(&dir, cx)
             };
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| root::Root::new(dir.clone(), window, cx))

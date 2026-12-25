@@ -16,6 +16,11 @@ use crate::ui;
 use gpui_kit::prelude::FluentBuilder as _;
 
 impl CoursePage {
+    /// Ready to type a new assessment ("Add assessment" in the palette).
+    pub fn new_assessment(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add[0].update(cx, |s, cx| s.focus(window, cx));
+    }
+
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let [title, weight, date, time] = self
             .add
@@ -240,18 +245,20 @@ impl CoursePage {
         let open = self.due_cal.is_some();
         div()
             .relative()
-            .child(ui::button("due-cal-btn", Some("cal"), "", t).on_mouse_down(
-                gpui_kit::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.due_cal = if open {
-                        None
-                    } else {
-                        let text = this.add[2].read(cx).value().to_string();
-                        Some(CalendarState::for_text(&text))
-                    };
-                    cx.notify();
-                }),
-            ))
+            .child(
+                ui::icon_button("due-cal-btn", "cal", "Choose a date", t).on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.due_cal = if open {
+                            None
+                        } else {
+                            let text = this.add[2].read(cx).value().to_string();
+                            Some(CalendarState::for_text(&text))
+                        };
+                        cx.notify();
+                    }),
+                ),
+            )
             .when_some(self.due_cal, |d, cal| {
                 let close = cx.entity();
                 d.child(calendar::popover(

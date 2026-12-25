@@ -33,6 +33,14 @@ impl CoursesPage {
         cx.notify();
     }
 
+    /// The course form for the current term ("Add course" in the palette).
+    pub fn new_course(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(term) = self.current else { return };
+        let ph = ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""];
+        self.open_form(Form::Course(term), ph, window, cx);
+        self.inputs[0].update(cx, |s, cx| s.focus(window, cx));
+    }
+
     /// The term form, filled with the term's current values.
     pub(super) fn edit_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some((term, _)) = self.terms.iter().find(|(t, _)| t.id == id) else {
@@ -148,7 +156,7 @@ impl CoursesPage {
     }
 
     /// Replaces the class timetable with the classes in an .ics file.
-    pub(super) fn import_timetable(cx: &mut Context<Self>) {
+    pub fn import_timetable(cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,

@@ -338,6 +338,9 @@ impl ImportFolder {
 
 impl Render for ImportFolder {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.step > 0 || self.done.is_some() {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let toggle = {
             let me = cx.entity();

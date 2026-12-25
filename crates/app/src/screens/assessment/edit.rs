@@ -190,18 +190,19 @@ impl AssessmentPage {
                         div()
                             .relative()
                             .child(
-                                ui::button("edit-cal-btn", Some("cal"), "", t).on_mouse_down(
-                                    gpui_kit::MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.edit_cal = if open {
-                                            None
-                                        } else {
-                                            let text = due_input.read(cx).value().to_string();
-                                            Some(CalendarState::for_text(&text))
-                                        };
-                                        cx.notify();
-                                    }),
-                                ),
+                                ui::icon_button("edit-cal-btn", "cal", "Choose a date", t)
+                                    .on_mouse_down(
+                                        gpui_kit::MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.edit_cal = if open {
+                                                None
+                                            } else {
+                                                let text = due_input.read(cx).value().to_string();
+                                                Some(CalendarState::for_text(&text))
+                                            };
+                                            cx.notify();
+                                        }),
+                                    ),
                             )
                             .when_some(self.edit_cal, |d, cal| {
                                 let close = cx.entity();

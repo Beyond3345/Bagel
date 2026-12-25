@@ -8,11 +8,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, hsla, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, hsla, px,
 };
 
-use crate::shell::{CvAt, Route, db};
+use crate::shell::{CvAt, Route, Start, db};
 use crate::ui;
 
 /// What choosing a result does.
@@ -21,6 +22,12 @@ pub enum Act {
     Go(Route),
     /// Open a linked folder or file: in Spectrum when `true`, else with the system's app.
     Open(PathBuf, bool),
+    /// Go there and open a form, or start something.
+    Start(Route, Start),
+    /// Settings, at a section.
+    Settings(&'static str),
+    LockNow,
+    SyncNow,
     ToggleSidebar,
 }
 
@@ -36,15 +43,42 @@ struct Item {
     act: Act,
 }
 
+/// Records looked up for a query, then shown of them.
+const HITS: usize = 40;
+const SHOWN: usize = 12;
+
+/// How well a title answers a lowercase query: 0 starts with it, 1 has every word, 2 neither (the
+/// match is in the notes or another field).
+fn rank(title: &str, q: &str) -> u8 {
+    let title = title.to_lowercase();
+    if title.starts_with(q) {
+        0
+    } else if q.split_whitespace().all(|w| title.contains(w)) {
+        1
+    } else {
+        2
+    }
+}
+
 pub struct Palette {
     input: Entity<InputState>,
+    /// The courses and projects "Add assessment" can add to: the open one, else the term's.
+    courses: Vec<(i64, String)>,
+    /// `courses` is the one open on screen, so adding to it shows before anything is typed.
+    here: bool,
     items: Vec<Item>,
     selected: usize,
+    scroll: ScrollHandle,
     _sub: Subscription,
 }
 
 impl Palette {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        courses: Vec<(i64, String)>,
+        here: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or run a command"));
         input.update(cx, |s, cx| s.focus(window, cx));
         let sub = cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
@@ -57,17 +91,19 @@ impl Palette {
         });
         let mut me = Self {
             input,
+            courses,
+            here,
             items: Vec::new(),
             selected: 0,
+            scroll: ScrollHandle::new(),
             _sub: sub,
         };
         me.refresh(cx);
         me
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let q = self.input.read(cx).value().trim().to_lowercase();
-        let commands = [
+    fn commands(&self, typed: bool) -> Vec<Item> {
+        let fixed = [
             ("home", "Go to Today", Act::Go(Route::Today)),
             ("courses", "Go to Courses", Act::Go(Route::Courses)),
             ("flag", "Go to Projects", Act::Go(Route::Projects)),
@@ -84,17 +120,57 @@ impl Palette {
                 "Go to Reference letters",
                 Act::Go(Route::Cv(CvAt::Letters(None))),
             ),
-            ("plus", "Add assessment", Act::Go(Route::Courses)),
-            ("plus", "Add course", Act::Go(Route::Courses)),
+            (
+                "plus",
+                "Add course",
+                Act::Start(Route::Courses, Start::NewCourse),
+            ),
+            (
+                "cal",
+                "Import timetable",
+                Act::Start(Route::Courses, Start::ImportTimetable),
+            ),
+            ("sync", "Sync now", Act::SyncNow),
+            (
+                "sync",
+                "Back up now",
+                Act::Start(Route::Settings, Start::BackUp),
+            ),
+            ("lock", "Lock now", Act::LockNow),
             ("panel", "Show or hide the sidebar", Act::ToggleSidebar),
             ("sliders", "Open Settings", Act::Go(Route::Settings)),
         ];
+        let command = |icon: &str, title: String, act| Item {
+            icon: crate::assets::ui_icon(icon),
+            title,
+            area: "Command".into(),
+            act,
+        };
+        let mut all = Vec::new();
+        if typed || self.here {
+            all.extend(self.courses.iter().map(|(id, code)| {
+                let act = Act::Start(Route::Course(*id), Start::NewAssessment);
+                command("plus", format!("Add assessment to {code}"), act)
+            }));
+        }
+        all.extend(fixed.map(|(icon, title, act)| command(icon, title.into(), act)));
+        // each section is for a search; before that, "Open Settings" is enough
+        if typed {
+            all.extend(crate::screens::settings::PANES.map(|(pane, icon)| {
+                command(icon, format!("Settings: {pane}"), Act::Settings(pane))
+            }));
+        }
+        all
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let q = self.input.read(cx).value().trim().to_lowercase();
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);
         for hit in search::search(&conn, &q)
             .unwrap_or_default()
             .into_iter()
-            .take(12)
+            .take(HITS)
         {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
@@ -150,23 +226,22 @@ impl Palette {
             };
             items.extend(item);
         }
-        items.extend(
-            commands
-                .into_iter()
-                .filter(|(_, title, _)| q.is_empty() || title.to_lowercase().contains(&q))
-                .map(|(icon, title, act)| Item {
-                    icon: crate::assets::ui_icon(icon),
-                    title: title.into(),
-                    area: "Command".into(),
-                    act,
-                }),
-        );
+        // a match in the title comes before one in the notes, and only the best records show
+        items.sort_by_key(|i| rank(&i.title, &q));
+        items.truncate(SHOWN);
+        let commands = self.commands(!q.is_empty());
+        items.extend(commands.into_iter().filter(|c| rank(&c.title, &q) < 2));
+        items.sort_by_key(|i| rank(&i.title, &q));
         self.items = items;
         self.selected = 0;
+        self.scroll.scroll_to_item(0);
     }
 
     fn choose(&mut self, i: usize, cx: &mut Context<Self>) {
-        cx.emit(Chosen(self.items.get(i).map(|item| item.act.clone())));
+        // Return on "Nothing matches" keeps the palette and what was typed
+        if let Some(item) = self.items.get(i) {
+            cx.emit(Chosen(Some(item.act.clone())));
+        }
     }
 
     fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -177,6 +252,7 @@ impl Palette {
             "escape" => return cx.emit(Chosen(None)),
             _ => return,
         }
+        self.scroll.scroll_to_item(self.selected);
         cx.stop_propagation();
         cx.notify();
     }
@@ -254,13 +330,23 @@ impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let n = self.items.len();
+        // the rows sit right inside the scrolling part, which can then bring the chosen one into view
         let list = div()
+            .id("results")
+            .max_h(px(360.))
             .flex()
             .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .children(self.items.iter().enumerate().map(|(i, item)| {
                 let on = i == self.selected;
+                let name = format!("{}, {}", item.title, item.area);
                 div()
                     .id(("result", i))
+                    .role(Role::ListBoxOption)
+                    .aria_label(name)
+                    .aria_selected(on)
+                    .flex_none()
                     .px(px(12.))
                     .py(px(8.))
                     .flex()
@@ -302,13 +388,7 @@ impl Render for Palette {
                     )
                     .child(ui::muted("Esc to close", &t)),
             )
-            .child(
-                div()
-                    .id("results")
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
-                    .child(list),
-            )
+            .child(list)
             .when(n == 0, |c| {
                 c.child(div().p(px(12.)).child(ui::muted(
                     "Nothing matches. Try part of a title or a course code.",
@@ -333,5 +413,20 @@ impl Render for Palette {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(card),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank;
+
+    #[test]
+    fn title_matches_come_first() {
+        assert_eq!(rank("Quiz 2", "quiz"), 0);
+        assert_eq!(rank("COMP1010 Quiz 2", "quiz comp"), 1);
+        assert_eq!(rank("Essay", "quiz"), 2);
+        assert_eq!(rank("Add course", "course add"), 1);
+        // nothing typed: every command shows, in its own order
+        assert_eq!(rank("Go to Today", ""), 0);
     }
 }
