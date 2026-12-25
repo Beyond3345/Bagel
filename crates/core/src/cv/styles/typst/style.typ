@@ -44,7 +44,10 @@
   parbreak()
   for e in s.entries { record(e); v(0.3em) }
   for k in s.skills {
-    if k.rating != none { grid(columns: (1fr, auto), k.name, [#k.rating/10]) }
+    if k.rating != none {
+      grid(columns: (1fr, auto), k.name, [#k.rating/10])
+      if k.note != none { text(size: 9pt, k.note); parbreak() }
+    }
     else { strong(k.name); if k.note != none { h(1em); k.note }; parbreak() }
   }
 }

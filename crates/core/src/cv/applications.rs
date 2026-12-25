@@ -175,6 +175,34 @@ pub fn update_application(conn: &Connection, id: i64, a: &ApplicationInput) -> R
     index_app(conn, id, &v)
 }
 
+/// A copy to start the next application from: the same text, records and letters, planning again.
+/// Its deadline, files and folder are not copied: they belong to the first one.
+pub fn duplicate_application(conn: &Connection, id: i64) -> Result<i64> {
+    let a = application(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    let copy = add_application(
+        &tx,
+        &ApplicationInput {
+            kind: a.kind,
+            title: format!("{} (copy)", a.title),
+            organisation: a.organisation,
+            due: None,
+            description: a.description,
+            recipient: a.recipient,
+            subject: a.subject,
+            status: "planning".into(),
+        },
+    )?;
+    for entry in application_entries(&tx, id)? {
+        include_entry(&tx, copy, entry, true)?;
+    }
+    for letter in application_letters(&tx, id)? {
+        include_letter(&tx, copy, letter.id, true)?;
+    }
+    tx.commit()?;
+    Ok(copy)
+}
+
 /// Removes an application with its files and choices. The records and letters stay.
 pub fn remove_application(conn: &Connection, id: i64) -> Result<()> {
     found(
@@ -208,8 +236,8 @@ pub fn applications(conn: &Connection) -> Result<Vec<Application>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// For Today: applications still being prepared (planning or drafting) due from `from` up to,
-/// not including, `days` days later. Soonest first.
+/// For Today: applications still being prepared (planning or drafting) due before `days` days from
+/// `from`, the ones already past their deadline first.
 pub fn upcoming_deadlines(
     conn: &Connection,
     from: NaiveDate,
@@ -218,16 +246,10 @@ pub fn upcoming_deadlines(
     let end = from + chrono::Days::new(u64::from(days));
     let mut st = conn.prepare(&format!(
         "SELECT {APP_COLS} FROM applications WHERE status IN ('planning', 'drafting')
-           AND due >= ?1 AND due < ?2 ORDER BY due, id"
+           AND due < ?1 ORDER BY due, id"
     ))?;
     Ok(st
-        .query_map(
-            [
-                from.format("%Y-%m-%d").to_string(),
-                end.format("%Y-%m-%d").to_string(),
-            ],
-            app_row,
-        )?
+        .query_map([end.format("%Y-%m-%d").to_string()], app_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 

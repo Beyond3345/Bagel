@@ -4,8 +4,8 @@ use bagel_core::{courses, cv};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{Busy, CvAt, Route, Shell, db};
@@ -14,7 +14,26 @@ use crate::ui::{self, non_drag};
 
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
+/// The Settings section last shown, so that a refresh and "Run setup again" come back to it.
+#[derive(Default)]
+struct Pane(usize);
+impl Global for Pane {}
+
+pub fn settings_pane(cx: &App) -> usize {
+    cx.try_global::<Pane>().map_or(0, |p| p.0)
+}
+
+pub fn remember_pane(pane: usize, cx: &mut App) {
+    cx.default_global::<Pane>().0 = pane;
+}
+
 impl Shell {
+    /// A message in the status bar.
+    pub fn say(&mut self, text: String, cx: &mut Context<Self>) {
+        self.status = text.into();
+        cx.notify();
+    }
+
     /// Another device changed data: reload, and rebuild the open screen from the new data, unless
     /// something open there would be lost. The status bar then offers "Reload". Settings stays: it
     /// reads the data on every frame, and would lose the sync code just shown and any question.

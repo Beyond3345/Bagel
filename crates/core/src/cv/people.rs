@@ -94,7 +94,13 @@ pub fn remove_person(conn: &Connection, id: i64) -> Result<()> {
     )?;
     if n > 0 {
         return Err(Error::Rule(format!(
-            "This person is the referee on {n} letter(s). Remove those letters first."
+            "This person is the referee on {}. Remove or change {} first.",
+            if n == 1 {
+                "1 letter".to_owned()
+            } else {
+                format!("{n} letters")
+            },
+            if n == 1 { "it" } else { "them" }
         )));
     }
     found(
@@ -135,7 +141,7 @@ pub fn people(conn: &Connection) -> Result<Vec<Person>> {
 pub struct LetterInput {
     pub referee_id: i64,
     pub purpose: Option<String>,
-    /// `YYYY-MM-DD`
+    /// As typed, with the year; stored as `YYYY-MM-DD`.
     pub asked_on: Option<String>,
     pub received_on: Option<String>,
     pub notes: Option<String>,
@@ -155,25 +161,41 @@ pub struct Letter {
     pub status: String,
 }
 
-fn check_letter(l: &LetterInput) -> Result<()> {
+/// A letter's date in any reasonable form, as `YYYY-MM-DD`. The year is needed: a letter was asked
+/// for in the past, and a date without one means the next.
+fn letter_date(s: Option<&str>) -> Result<Option<String>> {
+    let Some(s) = opt(s) else { return Ok(None) };
+    let has_year = s.split(|c: char| !c.is_ascii_digit()).any(|w| w.len() == 4);
+    match dates::parse_due(&s) {
+        Ok(d) if has_year => Ok(Some(d[..10].to_owned())),
+        _ => Err(Error::Rule(
+            "Enter the date with its year, for example 24 Nov 2026 or 2026-11-24.".into(),
+        )),
+    }
+}
+
+/// The checked dates, asked and received.
+fn check_letter(l: &LetterInput) -> Result<(Option<String>, Option<String>)> {
     if !LETTER_STATUSES.contains(&l.status.as_str()) {
         return Err(Error::Rule(format!(
             "'{}' is not a letter status. Choose to ask, asked or received.",
             l.status
         )));
     }
-    for d in [&l.asked_on, &l.received_on].into_iter().flatten() {
-        if !d.trim().is_empty() && !dates::is_date(d.trim()) {
-            return Err(Error::Rule(
-                "Enter the date as YYYY-MM-DD, for example 2026-11-24.".into(),
-            ));
-        }
+    let asked = letter_date(l.asked_on.as_deref())?;
+    let received = letter_date(l.received_on.as_deref())?;
+    if let (Some(a), Some(r)) = (&asked, &received)
+        && r < a
+    {
+        return Err(Error::Rule(
+            "The letter was received before it was asked for. Check the two dates.".into(),
+        ));
     }
-    Ok(())
+    Ok((asked, received))
 }
 
 pub fn add_letter(conn: &Connection, l: &LetterInput) -> Result<i64> {
-    check_letter(l)?;
+    let (asked, received) = check_letter(l)?;
     let referee = person(conn, l.referee_id)?;
     let id = crate::db::new_id();
     conn.execute(
@@ -182,8 +204,8 @@ pub fn add_letter(conn: &Connection, l: &LetterInput) -> Result<i64> {
         params![
             l.referee_id,
             opt(l.purpose.as_deref()),
-            opt(l.asked_on.as_deref()),
-            opt(l.received_on.as_deref()),
+            asked,
+            received,
             opt(l.notes.as_deref()),
             l.status,
             id
@@ -194,7 +216,7 @@ pub fn add_letter(conn: &Connection, l: &LetterInput) -> Result<i64> {
 }
 
 pub fn update_letter(conn: &Connection, id: i64, l: &LetterInput) -> Result<()> {
-    check_letter(l)?;
+    let (asked, received) = check_letter(l)?;
     let referee = person(conn, l.referee_id)?;
     found(
         conn.execute(
@@ -204,8 +226,8 @@ pub fn update_letter(conn: &Connection, id: i64, l: &LetterInput) -> Result<()> 
                 id,
                 l.referee_id,
                 opt(l.purpose.as_deref()),
-                opt(l.asked_on.as_deref()),
-                opt(l.received_on.as_deref()),
+                asked,
+                received,
                 opt(l.notes.as_deref()),
                 l.status
             ],

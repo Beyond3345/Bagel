@@ -4,11 +4,12 @@
 use bagel_core::cv::{self, APPLICATION_KINDS, APPLICATION_STATUSES, ApplicationInput};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    App, ClickEvent, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::ApplicationPage;
+use crate::screens::cv::{Left, ask_first, count};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -16,7 +17,8 @@ use crate::ui;
 impl ApplicationPage {
     pub(super) fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing {
-            self.editing = false;
+            // closing it with Edit again keeps what was typed; Cancel is what drops it
+            self.editing = !self.leave(window, cx);
             cx.notify();
             return;
         }
@@ -47,19 +49,21 @@ impl ApplicationPage {
             .position(|k| *k == a.status)
             .unwrap_or(0);
         self.editing = true;
+        self.clean = self.typed(cx);
         cx.notify();
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The application as the form shows it.
+    fn typed(&self, cx: &App) -> ApplicationInput {
         let [title, org, due, subject] = self
             .fields
-            .clone()
+            .each_ref()
             .map(|f| f.read(cx).value().trim().to_owned());
         let [description, recipient] = self
             .areas
-            .clone()
+            .each_ref()
             .map(|f| f.read(cx).value().trim().to_owned());
-        let a = ApplicationInput {
+        ApplicationInput {
             kind: APPLICATION_KINDS[self.kind].into(),
             title,
             organisation: Some(org),
@@ -68,8 +72,47 @@ impl ApplicationPage {
             recipient: Some(recipient),
             subject: Some(subject),
             status: APPLICATION_STATUSES[self.status].into(),
-        };
-        let r = cv::update_application(&db(cx), self.id, &a);
+        }
+    }
+
+    fn unsaved(&self, cx: &App) -> bool {
+        self.editing && self.typed(cx) != self.clean
+    }
+
+    /// Before anything replaces the page: saves its form.
+    pub(super) fn leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Left {
+        if !self.unsaved(cx) {
+            return Left::Unchanged;
+        }
+        let r = self.write(cx);
+        let saved = r.is_ok();
+        self.done(r, window, cx);
+        if !saved {
+            return Left::Stay;
+        }
+        self.clean = self.typed(cx);
+        Left::Saved
+    }
+
+    /// Before something else on this page needs the form saved. `false` means stay.
+    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leaving(window, cx).say(cx)
+    }
+
+    pub(super) fn save_on_quit(&mut self, cx: &mut Context<Self>) {
+        if self.unsaved(cx)
+            && let Err(e) = self.write(cx)
+        {
+            tracing::warn!(%e, "an application was not saved on quitting");
+        }
+    }
+
+    fn write(&self, cx: &App) -> bagel_core::Result<()> {
+        cv::edit_application(&db(cx), self.id, &self.clean, &self.typed(cx))
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let r = self.write(cx);
         if r.is_ok() {
             self.editing = false;
             self.removed.clear();
@@ -77,10 +120,37 @@ impl ApplicationPage {
         self.done(r, window, cx);
     }
 
-    pub(super) fn form(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    #[allow(clippy::too_many_lines)] // the form, read top to bottom
+    pub(super) fn form(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let [title, org, due, subject] = &self.fields;
         let (me, me2) = (cx.entity(), cx.entity());
         let id = self.id;
+        let yes = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            match cv::remove_application(&db(cx), id) {
+                Ok(()) => {
+                    this.editing = false; // nothing left to save on the way out
+                    cx.emit(Nav::Changed);
+                    cx.emit(Nav::Go(Route::Cv(CvAt::Applications)));
+                }
+                Err(e) => {
+                    this.problem = Some(e.into());
+                    cx.notify();
+                }
+            }
+        });
+        let remove = ask_first(
+            "e-del",
+            "Delete application",
+            match self.files.len() {
+                0 => "Delete this application?".to_owned(),
+                n => format!("Delete this application with {}?", count(n, "file")),
+            },
+            "Delete",
+            t,
+            window,
+            cx,
+            yes,
+        );
         ui::panel(t)
             .p(px(14.))
             .gap(px(10.))
@@ -158,6 +228,7 @@ impl ApplicationPage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(
                         ui::button("e-save", Some("check"), "Save", t)
@@ -172,20 +243,7 @@ impl ApplicationPage {
                         )),
                     )
                     .child(div().flex_grow(1.))
-                    .child(ui::ghost("e-del", None, "Delete application", t).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            match cv::remove_application(&db(cx), id) {
-                                Ok(()) => {
-                                    cx.emit(Nav::Changed);
-                                    cx.emit(Nav::Go(Route::Cv(CvAt::Applications)));
-                                }
-                                Err(e) => {
-                                    this.problem = Some(e.into());
-                                    cx.notify();
-                                }
-                            }
-                        }),
-                    )),
+                    .child(remove),
             )
     }
 }

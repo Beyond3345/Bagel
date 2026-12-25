@@ -330,6 +330,8 @@ impl Root {
         }
         cx.set_global(Locked(true));
         crate::screens::assessment::handin::close_window(cx);
+        // readable copies of files opened from the CV
+        crate::screens::cv::clear_opened(cx);
         self.shell = None;
         self.data.subs.clear();
         self.data.failed = None;

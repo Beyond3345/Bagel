@@ -17,6 +17,7 @@ use gpui_kit::{
 };
 
 use crate::palette::{Act, Chosen, Palette};
+use crate::screens::cv::{Left, may_leave};
 use crate::screens::{
     application::ApplicationPage, assessment::AssessmentPage, course::CoursePage,
     courses::CoursesPage, cv::CvPage, library::LibraryPage, references::ReferencesPage,
@@ -26,6 +27,7 @@ use crate::theme::BagelTheme;
 use crate::ui;
 use crate::window::save_typed;
 use chrome::Blank;
+pub use chrome::{remember_pane, settings_pane};
 
 /// The open database, shared by every screen.
 pub struct Db(pub Rc<Connection>);
@@ -84,19 +86,6 @@ impl Global for Busy {}
 /// shell forgets it before every frame, so there is nothing to undo.
 pub fn busy(cx: &mut App) {
     cx.default_global::<Busy>().0 = true;
-}
-
-/// The Settings section last shown, so that a refresh and "Run setup again" come back to it.
-#[derive(Default)]
-struct Pane(usize);
-impl Global for Pane {}
-
-pub fn settings_pane(cx: &App) -> usize {
-    cx.try_global::<Pane>().map_or(0, |p| p.0)
-}
-
-pub fn remember_pane(pane: usize, cx: &mut App) {
-    cx.default_global::<Pane>().0 = pane;
 }
 
 /// Something a page starts with, chosen in the palette.
@@ -170,12 +159,6 @@ impl Shell {
             shell.show(&setup, window, cx);
         }
         shell
-    }
-
-    /// A message in the status bar.
-    pub fn say(&mut self, text: String, cx: &mut Context<Self>) {
-        self.status = text.into();
-        cx.notify();
     }
 
     /// Reloads terms, the chosen term's courses and the record count.
@@ -319,6 +302,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the CV's forms save themselves first, or stay to say why they can't
+        let left = may_leave(window, cx);
+        if left == Left::Stay {
+            return cx.notify();
+        }
         if self.route.is_none() {
             self.reload(cx);
         }
@@ -326,6 +314,9 @@ impl Shell {
         self.term_menu = false;
         self.stale = false;
         window.focus(&self.focus, cx);
+        if left == Left::Saved {
+            self.status = left.note();
+        }
         let term = self.term;
         match route {
             Route::Today => {

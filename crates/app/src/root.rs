@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 use crate::lock_screen::{LockScreen, Unlocked};
+use crate::screens::cv;
 use crate::shell::Shell;
 use crate::ui::OpenSheet;
 
@@ -76,6 +77,7 @@ impl Root {
     pub fn new(dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(DataDir(dir.clone()));
         crate::window::set_main(cx.weak_entity(), window, cx);
+        cv::keep_opened_private(cx);
         crate::update::start(cx);
         let mut me = Self {
             dir,
@@ -157,6 +159,11 @@ impl Root {
     /// Quits, after a question while the hand-in window is open: an upload would stop. What is
     /// being typed is saved on the way out (`window::set_main`).
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // a CV form that can't be saved stays and says why; while locked it couldn't, and the lock
+        // must not keep Bagel open
+        if self.lock.is_none() && cv::may_leave(window, cx) == cv::Left::Stay {
+            return;
+        }
         if !crate::hand_browser::is_open() {
             return cx.quit();
         }
@@ -215,6 +222,7 @@ impl Root {
         self.lock = Some((screen, sub));
         cx.set_global(Locked(true));
         crate::screens::assessment::handin::close_window(cx);
+        cv::clear_opened(cx);
         cx.notify();
     }
 

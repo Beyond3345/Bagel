@@ -2,18 +2,40 @@
 //! skills rated out of ten and languages with a note.
 
 use bagel_core::Error;
-use bagel_core::cv::{self, SECTION_KINDS};
+use bagel_core::cv::{self, SECTION_KINDS, Skill};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    App, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
-use super::{CvPage, New, fill, text};
+use super::confirm::second_click;
+use super::leave::Values;
+use super::{CvPage, New, Part, fill, uid};
 use crate::shell::{CvAt, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
+
+/// The skill in the add row; `id` is the one being edited.
+fn skill(id: Option<i64>, v: &Values) -> bagel_core::Result<Skill> {
+    let [_, name, rating, note, ..] = &v.text;
+    let rating = match rating.trim_end_matches("/10").trim() {
+        "" => None,
+        r => Some(r.parse::<u8>().map_err(|_| {
+            Error::Rule(
+                "Enter the rating as a whole number from 0 to 10, or leave it empty.".into(),
+            )
+        })?),
+    };
+    Ok(Skill {
+        id: id.unwrap_or_default(),
+        name: name.clone(),
+        rating,
+        note: Some(note.clone()).filter(|n| !n.is_empty()),
+        ..Skill::default()
+    })
+}
 
 impl CvPage {
     pub(super) fn fill_section(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -56,19 +78,30 @@ impl CvPage {
             cx,
         );
         self.editing = skill.map(|s| s.id);
+        self.mark(Part::Row, cx);
+        cx.notify();
     }
 
-    fn save_section(&mut self, id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        let title = text(&self.fields[0], cx);
+    pub(super) fn write_section(&self, id: Option<i64>, cx: &App) -> bagel_core::Result<i64> {
+        let (was, now) = (&self.clean, self.now(cx));
         let conn = db(cx);
-        let r = match id {
-            Some(id) => cv::update_section(&conn, id, &title, self.flag).map(|()| id),
-            None => cv::add_section(&conn, &title, SECTION_KINDS[self.pick], self.flag),
-        };
-        self.done(r.map(CvAt::Section), window, cx);
+        let title = &now.text[0];
+        match id {
+            Some(id) => cv::edit_section(&conn, id, (&was.text[0], was.flag), (title, now.flag))
+                .map(|()| id),
+            None => cv::add_section(&conn, title, SECTION_KINDS[self.pick], self.flag),
+        }
     }
 
-    fn move_section(&mut self, id: i64, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_section(&mut self, id: i64, cx: &mut Context<Self>) {
+        let r = self.write_section(Some(id), cx).map(|_| ());
+        if r.is_ok() {
+            self.mark(Part::Main, cx);
+        }
+        self.keep(r, cx);
+    }
+
+    fn move_section(&mut self, id: i64, up: bool, cx: &mut Context<Self>) {
         let mut ids: Vec<i64> = self.sections.iter().map(|s| s.id).collect();
         let Some(i) = ids.iter().position(|s| *s == id) else {
             return;
@@ -78,41 +111,52 @@ impl CvPage {
             return;
         };
         ids.swap(i, j);
-        let r = cv::reorder_sections(&db(cx), &ids).map(|()| CvAt::Section(id));
-        self.done(r, window, cx);
+        let r = cv::reorder_sections(&db(cx), &ids);
+        self.keep(r, cx);
+    }
+
+    pub(super) fn write_skill(&self, section: i64, cx: &App) -> bagel_core::Result<()> {
+        let now = skill(self.editing, &self.now(cx))?;
+        let conn = db(cx);
+        if self.editing.is_some() {
+            cv::edit_skill(&conn, &skill(self.editing, &self.clean)?, &now)
+        } else {
+            cv::add_skill(&conn, section, &now.name, now.rating, now.note.as_deref()).map(|_| ())
+        }
     }
 
     fn save_skill(&mut self, section: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let [_, name, rating, note, ..] = &self.fields;
-        let (name, rating, note) = (text(name, cx), text(rating, cx), text(note, cx));
-        let conn = db(cx);
-        let r = (|| {
-            let rating = match rating.as_str() {
-                "" => None,
-                r => Some(r.parse::<u8>().map_err(|_| {
-                    Error::Rule(
-                        "Enter the rating as a whole number from 0 to 10, or leave it empty."
-                            .into(),
-                    )
-                })?),
-            };
-            let note = Some(note.as_str()).filter(|n| !n.is_empty());
-            match self.editing {
-                Some(id) => cv::update_skill(&conn, id, &name, rating, note),
-                None => cv::add_skill(&conn, section, &name, rating, note).map(|_| ()),
-            }
-        })();
-        self.done(r.map(|()| CvAt::Section(section)), window, cx);
+        let r = self.write_skill(section, cx);
+        if r.is_ok() {
+            self.fill_skill_row(None, window, cx);
+        }
+        self.keep(r, cx);
     }
 
-    fn move_skill(
-        &mut self,
-        section: i64,
-        i: usize,
-        up: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Edits a skill in the add row, after saving what was typed there.
+    fn edit_skill(&mut self, section: i64, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changed(Part::Row, cx) {
+            let r = self.write_skill(section, cx);
+            let saved = r.is_ok();
+            self.keep(r, cx);
+            if !saved {
+                return;
+            }
+        }
+        let list = self.skills.get(&section);
+        let skill = list.and_then(|l| l.iter().find(|k| k.id == id)).cloned();
+        self.fill_skill_row(skill.as_ref(), window, cx);
+    }
+
+    fn remove_skill(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let r = cv::remove_skill(&db(cx), id);
+        if r.is_ok() && self.editing == Some(id) {
+            self.fill_skill_row(None, window, cx);
+        }
+        self.keep(r, cx);
+    }
+
+    fn move_skill(&mut self, section: i64, i: usize, up: bool, cx: &mut Context<Self>) {
         let mut ids: Vec<i64> = self
             .skills
             .get(&section)
@@ -125,8 +169,8 @@ impl CvPage {
             return;
         };
         ids.swap(i, j);
-        let r = cv::reorder_skills(&db(cx), &ids).map(|()| CvAt::Section(section));
-        self.done(r, window, cx);
+        let r = cv::reorder_skills(&db(cx), &ids);
+        self.keep(r, cx);
     }
 
     /// Title and column, shared by a new section and an existing one.
@@ -193,8 +237,12 @@ impl CvPage {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        ui::button("s-add", Some("check"), "Add section", t)
-                            .on_click(cx.listener(|this, _, w, cx| this.save_section(None, w, cx))),
+                        ui::button("s-add", Some("check"), "Add section", t).on_click(cx.listener(
+                            |this, _, w, cx| {
+                                let r = this.write_section(None, cx).map(CvAt::Section);
+                                this.done(r, w, cx);
+                            },
+                        )),
                     )
                     .child(
                         ui::ghost("s-cancel", None, "Cancel", t).on_click(cx.listener(
@@ -253,22 +301,23 @@ impl CvPage {
                             )),
                     )
                     .child(ui::icon_ghost("s-up", "chu", "Move up", t).on_click(
-                        cx.listener(move |this, _, w, cx| this.move_section(id, true, w, cx)),
+                        cx.listener(move |this, _, _, cx| this.move_section(id, true, cx)),
                     ))
                     .child(ui::icon_ghost("s-down", "chd", "Move down", t).on_click(
-                        cx.listener(move |this, _, w, cx| this.move_section(id, false, w, cx)),
+                        cx.listener(move |this, _, _, cx| this.move_section(id, false, cx)),
                     )),
             )
             .child(self.section_fields(t, cx))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(
-                        ui::button("s-save", Some("check"), "Save section", t).on_click(
-                            cx.listener(move |this, _, w, cx| this.save_section(Some(id), w, cx)),
-                        ),
+                        ui::button("s-save", Some("check"), "Save section", t)
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_section(id, cx))),
                     )
+                    .children(self.discard(t, cx))
                     .when(!skills, |d| {
                         d.child(
                             ui::button("s-rec", Some("plus"), "Add a record", t).on_click(
@@ -282,7 +331,7 @@ impl CvPage {
                     .child(
                         ui::ghost("s-del", None, "Remove section", t).on_click(cx.listener(
                             move |this, _, w, cx| {
-                                let r = cv::remove_section(&db(cx), id).map(|()| CvAt::Records);
+                                let r = cv::remove_section(&db(cx), id).map(|()| CvAt::Profile);
                                 this.done(r, w, cx);
                             },
                         )),
@@ -297,38 +346,33 @@ impl CvPage {
         let list = self.skills.get(&id).cloned().unwrap_or_default();
         let mut p = ui::panel(t);
         for (i, k) in list.iter().enumerate() {
-            let skill = k.clone();
             let detail = match (k.rating, &k.note) {
                 (Some(r), Some(n)) => format!("{r} / 10 · {n}"),
                 (Some(r), None) => format!("{r} / 10"),
                 (None, Some(n)) => n.clone(),
                 (None, None) => String::new(),
             };
-            let kid = k.id;
+            let (kid, key) = (k.id, uid(k.id));
             p = p.child(
                 ui::row(t, false)
                     .when(self.editing == Some(kid), |r| r.bg(t.subtle))
                     .child(ui::title_detail(k.name.clone(), detail, t))
                     .when_some(k.rating, |r, v| r.child(bar(v, t)))
-                    .child(ui::ghost(("k-up", i), Some("chu"), "", t).on_click(
-                        cx.listener(move |this, _, w, cx| this.move_skill(id, i, true, w, cx)),
+                    .child(ui::ghost(("k-up", key), Some("chu"), "", t).on_click(
+                        cx.listener(move |this, _, _, cx| this.move_skill(id, i, true, cx)),
                     ))
-                    .child(ui::ghost(("k-down", i), Some("chd"), "", t).on_click(
-                        cx.listener(move |this, _, w, cx| this.move_skill(id, i, false, w, cx)),
+                    .child(ui::ghost(("k-down", key), Some("chd"), "", t).on_click(
+                        cx.listener(move |this, _, _, cx| this.move_skill(id, i, false, cx)),
+                    ))
+                    .child(ui::ghost(("k-edit", key), Some("pen"), "", t).on_click(
+                        cx.listener(move |this, _, w, cx| this.edit_skill(id, kid, w, cx)),
                     ))
                     .child(
-                        ui::ghost(("k-edit", i), Some("pen"), "", t).on_click(cx.listener(
-                            move |this, _, w, cx| {
-                                this.fill_skill_row(Some(&skill), w, cx);
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        ui::ghost(("k-del", i), None, "Remove", t).on_click(cx.listener(
-                            move |this, _, w, cx| {
-                                let r = cv::remove_skill(&db(cx), kid).map(|()| CvAt::Section(id));
-                                this.done(r, w, cx);
+                        ui::ghost(("k-del", key), None, "Remove", t).on_click(cx.listener(
+                            move |this, e, w, cx| {
+                                if !second_click(e) {
+                                    this.remove_skill(kid, w, cx);
+                                }
                             },
                         )),
                     ),
@@ -357,14 +401,9 @@ impl CvPage {
                     .on_click(cx.listener(move |this, _, w, cx| this.save_skill(id, w, cx))),
                 )
                 .when(editing, |r| {
-                    r.child(
-                        ui::ghost("k-cancel", None, "Cancel", t).on_click(cx.listener(
-                            move |this, _, w, cx| {
-                                this.fill_skill_row(None, w, cx);
-                                cx.notify();
-                            },
-                        )),
-                    )
+                    r.child(ui::ghost("k-cancel", None, "Cancel", t).on_click(
+                        cx.listener(move |this, _, w, cx| this.fill_skill_row(None, w, cx)),
+                    ))
                 }),
         );
         col = col

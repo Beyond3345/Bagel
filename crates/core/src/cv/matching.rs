@@ -1,6 +1,6 @@
 //! The three-tier match, ported from uniToolkit's CV search engine: a record scores one point for
-//! each keyword it contains (English words whole, with a plural ending; other scripts as plain
-//! text). The tiers are new (decided 9 December 2026): relative to the best record, most related
+//! each keyword it contains (English words whole, with a plural ending; Chinese, which has no
+//! spaces, as two-character pieces). The tiers are new (decided 9 December 2026): relative to the best record, most related
 //! from 60% of its score, semi-related from 20%, the rest not related.
 
 use rusqlite::Connection;
@@ -34,45 +34,113 @@ pub struct Match {
     pub records: Vec<Scored>,
 }
 
-const STOP_WORDS: [&str; 50] = [
+const STOP_WORDS: [&str; 55] = [
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with", "by",
     "from", "as", "is", "was", "are", "were", "been", "be", "have", "has", "had", "do", "does",
     "did", "will", "would", "could", "should", "may", "might", "can", "this", "that", "these",
-    "those", "i", "you", "he", "she", "it", "we", "they", "my", "your", "our", "their",
+    "those", "i", "you", "he", "she", "it", "we", "they", "my", "your", "our", "their", "us", "if",
+    "no", "so", "up",
 ];
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The words of an advert worth matching: lower case, longer than two letters, no stop words,
-/// each once, in the order they appear.
+/// Chinese characters.
+fn is_han(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+}
+
+/// Characters that only join Chinese words together: no piece crosses them.
+const HAN_JOINS: &str = "的了和及與与或是為为於于之並并等我你您他她們们";
+
+/// Two-character words found in every advert.
+const HAN_STOP: [&str; 12] = [
+    "以上", "以下", "有關", "有关", "相關", "相关", "負責", "负责", "具備", "具备", "可以", "如有",
+];
+
+/// Short words worth matching, by how they are written: names of languages and fields in capitals.
+/// One letter alone only for the two languages called that.
+fn short_name(w: &str) -> bool {
+    match w.chars().count() {
+        1 => matches!(w, "C" | "R"),
+        _ => w.chars().all(|c| !c.is_lowercase()) && w.chars().any(char::is_uppercase),
+    }
+}
+
+/// What an advert asks for: English words longer than two letters or written like a name (AI, C#,
+/// R), and Chinese in two-character pieces. Lower case, no stop words, each once, in order.
 pub fn advert_keywords(text: &str) -> Vec<String> {
-    let text = text.to_lowercase();
     let mut out: Vec<String> = Vec::new();
-    for w in text.split(|c: char| !is_word(c)) {
-        if w.chars().count() > 2 && !STOP_WORDS.contains(&w) && !out.iter().any(|o| o == w) {
-            out.push(w.to_owned());
+    let mut add = |w: String| {
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let start = i;
+        let han = is_han(chars[i]);
+        while i < chars.len() && is_word(chars[i]) && is_han(chars[i]) == han {
+            i += 1;
+        }
+        if i == start {
+            i += 1; // a space or a mark
+            continue;
+        }
+        if han {
+            for part in chars[start..i].split(|c| HAN_JOINS.contains(*c)) {
+                for pair in part.windows(2) {
+                    let w: String = pair.iter().collect();
+                    if !HAN_STOP.contains(&w.as_str()) {
+                        add(w);
+                    }
+                }
+            }
+            continue;
+        }
+        let word = i;
+        // C#, F#, C++: at most the two marks, after one letter
+        while word == start + 1 && i < word + 2 && matches!(chars.get(i), Some('#' | '+')) {
+            i += 1;
+        }
+        let w: String = chars[start..i].iter().collect();
+        let lower = w.to_lowercase();
+        // R&D is one thing, not the language R
+        let joined = chars.get(i) == Some(&'&') || (start > 0 && chars[start - 1] == '&');
+        let long = lower.chars().count() > 2;
+        let short = i > word || (!joined && short_name(&w));
+        if (long || short) && !STOP_WORDS.contains(&lower.as_str()) {
+            add(lower);
         }
     }
     out
 }
 
 /// Whether lower-cased `text` contains `keyword`: as plain text when it is not ASCII, else as a
-/// whole word that may end in `s` or `es`.
+/// whole word that may end in `s` or `es` (short names like AI and R only as they are).
 fn contains(text: &str, keyword: &str) -> bool {
     if !keyword.is_ascii() {
         return text.contains(keyword);
     }
+    let short = keyword.len() <= 2;
+    // Chinese beside an English word is a boundary, as a space would be
+    let within = |c: char| {
+        (is_word(c) && !is_han(c)) || (keyword.len() == 1 && matches!(c, '#' | '+' | '&'))
+    };
     text.match_indices(keyword).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let rest = &text[i + keyword.len()..];
-        let rest = rest
-            .strip_prefix("es")
-            .filter(|r| !r.starts_with(is_word))
-            .or_else(|| rest.strip_prefix('s'))
-            .unwrap_or(rest);
-        !before.is_some_and(is_word) && !rest.starts_with(is_word)
+        let rest = if short {
+            rest
+        } else {
+            rest.strip_prefix("es")
+                .filter(|r| !r.starts_with(within))
+                .or_else(|| rest.strip_prefix('s'))
+                .unwrap_or(rest)
+        };
+        !before.is_some_and(within) && !rest.starts_with(within)
     })
 }
 
@@ -152,7 +220,23 @@ mod tests {
             advert_keywords("For second-year engineering students. The design, the DESIGN!"),
             ["second", "year", "engineering", "students", "design"]
         );
-        assert_eq!(advert_keywords("土木工程 and AI"), ["土木工程"]);
+        assert_eq!(
+            advert_keywords("土木工程 and AI"),
+            ["土木", "木工", "工程", "ai"]
+        );
+        assert_eq!(
+            advert_keywords("負責結構的設計和AutoCAD繪圖"),
+            ["責結", "結構", "設計", "autocad", "繪圖"]
+        );
+        assert_eq!(
+            advert_keywords("C#, C++ or R; we do R&D at UI level. To go up"),
+            ["c#", "c++", "r", "ui", "level"]
+        );
+        assert!(contains("wrote it in r and c#", "r"));
+        assert!(contains("wrote it in r and c#", "c#"));
+        assert!(!contains("wrote it in c# and c++, for r&d", "c"));
+        assert!(!contains("wrote it in c# and c++, for r&d", "r"));
+        assert!(contains("用ai設計", "ai") && !contains("aid, cs", "ai"));
         assert!(contains("ran two competitions", "competition"));
         assert!(contains("built boxes", "box"));
         assert!(contains("(design)", "design"));

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::bibtex;
-use crate::links::{self, Owner};
+use crate::links::{self, Owner, with_scheme};
 use crate::{Error, Result, search};
 
 mod bib;
@@ -80,32 +80,6 @@ pub(crate) fn opt(s: Option<&str>) -> Option<String> {
     s.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-}
-
-/// A web address as a browser takes it: one typed without `https://`, or a bare DOI, gets it. `None`
-/// when empty.
-// ponytail: the CV has its own copy for its exports; keep one when the two branches are together
-pub fn with_scheme(url: &str) -> Option<String> {
-    let url = opt(Some(url))?;
-    let after = |p: &str| {
-        url.get(..p.len())
-            .filter(|s| s.eq_ignore_ascii_case(p))
-            .map(|_| &url[p.len()..])
-    };
-    let doi = after("doi:").unwrap_or(&url).trim_start();
-    // a proxy link has another address, with its own "://", further in
-    let has_scheme = url.split_once("://").is_some_and(|(s, _)| {
-        s.starts_with(|c: char| c.is_ascii_alphabetic())
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-    });
-    Some(if doi.starts_with("10.") && doi.contains('/') {
-        format!("https://doi.org/{doi}")
-    } else if has_scheme || after("mailto:").is_some() || after("tel:").is_some() {
-        url
-    } else {
-        format!("https://{url}")
-    })
 }
 
 fn join_keywords(words: &[String]) -> Option<String> {

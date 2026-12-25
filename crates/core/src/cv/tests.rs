@@ -88,6 +88,39 @@ fn profile_and_contacts() {
 }
 
 #[test]
+fn where_a_contact_line_points() {
+    let href = |kind: &str, url: &str| {
+        let label = "shown".to_owned();
+        let (kind, url) = (kind.to_owned(), Some(url.to_owned()));
+        Contact {
+            id: 1,
+            kind,
+            label,
+            url,
+        }
+        .href()
+    };
+    for (kind, url, want) in [
+        ("email", "me@example.com", "mailto:me@example.com"),
+        ("email", "mailto:me@example.com", "mailto:me@example.com"),
+        (
+            "email",
+            "example.com/contact",
+            "https://example.com/contact",
+        ),
+        ("phone", "+852 5555 0000", "tel:+85255550000"),
+        ("phone", "tel:999", "tel:999"),
+        ("phone", "sms:+85255550000", "sms:+85255550000"),
+        ("phone", "wa.me/85255550000", "https://wa.me/85255550000"),
+        ("link", "example.com/me", "https://example.com/me"),
+        ("link", "localhost:8080/cv", "https://localhost:8080/cv"),
+        ("link", "http://example.com", "http://example.com"),
+    ] {
+        assert_eq!(href(kind, url), want, "{kind} {url}");
+    }
+}
+
+#[test]
 fn sections_skills_and_languages() {
     let c = db::open_in_memory().unwrap();
     let exp = add_section(&c, "Experience", "entries", false).unwrap();
@@ -136,7 +169,7 @@ fn records_with_earlier_roles_and_links() {
 
     // Dates are checked.
     assert!(add_entry(&c, exp, &record("Tutor", "2025-13", None)).is_err());
-    assert!(add_entry(&c, exp, &record("Tutor", "2025-9", None)).is_err());
+    assert!(add_entry(&c, exp, &record("Tutor", "2025-13", None)).is_err());
     assert!(add_entry(&c, exp, &record("Tutor", "2025-09", Some("2025-08"))).is_err());
     assert!(
         add_entry(
@@ -285,13 +318,78 @@ fn files_kept_inside_the_database() {
         (list[0].name.as_str(), list[0].size),
         ("Certificate.pdf", 15)
     );
-    let out = write_attachment(&c, id, &dir.join("open")).unwrap();
+    // Opening writes a read-only copy only this user can reach, cleared on lock and quit.
+    let open = dir.join("open");
+    let out = write_attachment(&c, id, &open).unwrap();
     assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 sample");
+    assert!(std::fs::metadata(&out).unwrap().permissions().readonly());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for d in [open.as_path(), out.parent().unwrap()] {
+            let mode = std::fs::metadata(d).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+    }
+    assert_eq!(write_attachment(&c, id, &open).unwrap(), out, "twice");
+    clear_copies(&open).unwrap();
+    assert!(!open.exists());
+    clear_copies(&open).unwrap();
 
     remove_entry(&c, award).unwrap();
     assert_eq!(attachments(&c, FileOwner::Entry(award)).unwrap().len(), 0);
     assert!(remove_attachment(&c, id).is_err());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn several_files_with_one_failure() {
+    let c = db::open_in_memory().unwrap();
+    let exp = add_section(&c, "Awards", "entries", false).unwrap();
+    let award = FileOwner::Entry(add_entry(&c, exp, &record("Prize", "2026-06", None)).unwrap());
+    let dir = temp("several");
+    let file = |n: &str| dir.join(n);
+    std::fs::write(file("a.pdf"), "a").unwrap();
+    std::fs::write(file("b.pdf"), "b").unwrap();
+    let big = std::fs::File::create(file("big.mov")).unwrap();
+    big.set_len(MAX_FILE + 1).unwrap();
+    let all = ["a.pdf", "gone.pdf", "big.mov", "b.pdf"].map(file);
+    let e = attach_files(&c, award, &all).unwrap_err().to_string();
+    assert!(e.contains("gone.pdf") && e.contains("big.mov is larger than 20 MB"));
+    assert!(e.ends_with("The other files were added."), "{e}");
+    let names = || -> Vec<String> {
+        let list = attachments(&c, award).unwrap();
+        list.into_iter().map(|a| a.name).collect()
+    };
+    assert_eq!(names().len(), 2);
+    // Choosing them all again adds only what was missing.
+    std::fs::write(file("gone.pdf"), "found").unwrap();
+    assert!(attach_files(&c, award, &all).is_err());
+    assert_eq!(names().len(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn records_move_with_their_roles_and_dates_are_flexible() {
+    let c = db::open_in_memory().unwrap();
+    let work = add_section(&c, "Work", "entries", false).unwrap();
+    let service = add_section(&c, "Service", "entries", false).unwrap();
+    let skills = add_section(&c, "Skills", "skills", false).unwrap();
+    let chair = add_entry(&c, work, &record("Chair", "Sep 2026", Some("now"))).unwrap();
+    let e = entry(&c, chair).unwrap();
+    assert_eq!(
+        (e.starts.as_deref(), e.ends.as_deref()),
+        (Some("2026-09"), Some("present"))
+    );
+    assert!(add_entry(&c, work, &record("Chair", "Autumn 2026", None)).is_err());
+    let role = add_role(&c, chair, &record("Member", "2025/9", Some("Aug 2026"))).unwrap();
+    assert!(move_entry(&c, chair, skills).is_err());
+    assert!(move_entry(&c, role, service).is_err());
+    move_entry(&c, chair, service).unwrap();
+    assert_eq!(entries(&c, work).unwrap(), []);
+    assert_eq!(entries(&c, service).unwrap()[0].id, chair);
+    assert_eq!(entry(&c, role).unwrap().section_id, service);
+    remove_section(&c, work).unwrap();
 }
 
 #[test]

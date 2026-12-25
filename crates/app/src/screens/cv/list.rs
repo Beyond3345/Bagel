@@ -8,14 +8,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::{CvPage, New, span};
+use super::{CvPage, New, count, span, uid};
 use crate::shell::CvAt;
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
-
-fn uid(id: i64) -> u64 {
-    u64::try_from(id).unwrap_or_default()
-}
 
 impl CvPage {
     #[allow(clippy::too_many_lines)] // the list read top to bottom: profile, then each section
@@ -45,7 +41,13 @@ impl CvPage {
         let profile_on = self.at == CvAt::Profile && self.new.is_none();
         let who = self.profile.as_ref().map_or_else(
             || "Not filled in yet: the letterhead of every export".to_owned(),
-            |p| format!("{} · {} contact lines", p.name, self.contacts.len()),
+            |p| {
+                format!(
+                    "{} · {}",
+                    p.name,
+                    count(self.contacts.len(), "contact line")
+                )
+            },
         );
         col = col.child(
             ui::panel(t).child(
@@ -64,7 +66,7 @@ impl CvPage {
                     ))
                     .child(ui::title_detail("Profile and contact lines", who, t))
                     .child(ui::ui_icon("chr", 14., t.faint))
-                    .on_click(cx.listener(|this, _, w, cx| this.choose(CvAt::Profile, w, cx))),
+                    .on_click(cx.listener(|this, _, w, cx| this.visit(CvAt::Profile, w, cx))),
             ),
         );
         let chosen = match (self.new, self.at) {
@@ -126,7 +128,7 @@ impl CvPage {
                         if this.open.remove(&id) && this.at == CvAt::Section(id) {
                             cx.notify();
                         } else {
-                            this.choose(CvAt::Section(id), w, cx);
+                            this.visit(CvAt::Section(id), w, cx);
                         }
                     })),
             );
@@ -155,7 +157,7 @@ impl CvPage {
                         })
                         .when(l.files > 0, |r| r.child(ui::ui_icon("clip", 14., t.faint)))
                         .on_click(cx.listener(move |this, _, w, cx| {
-                            this.choose(CvAt::Record(rid), w, cx);
+                            this.visit(CvAt::Record(rid), w, cx);
                         })),
                 );
             }
@@ -180,7 +182,7 @@ impl CvPage {
                         )
                         .child(ui::muted(detail, t).flex_none().max_w(px(140.)).truncate())
                         .on_click(cx.listener(move |this, _, w, cx| {
-                            this.choose(CvAt::Section(id), w, cx);
+                            this.visit(CvAt::Section(id), w, cx);
                         })),
                 );
             }
@@ -230,7 +232,7 @@ impl CvPage {
                     )
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if skill {
-                            this.choose(CvAt::Section(id), w, cx);
+                            this.visit(CvAt::Section(id), w, cx);
                         } else {
                             this.start(New::Record(id), w, cx);
                         }

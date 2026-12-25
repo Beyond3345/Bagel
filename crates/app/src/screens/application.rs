@@ -8,7 +8,7 @@ mod parts;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use bagel_core::cv::{self, Application, Attachment, FileOwner, Letter, Match};
+use bagel_core::cv::{self, Application, ApplicationInput, Attachment, FileOwner, Letter, Match};
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,13 +17,13 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use super::cv::{status_tag, tabs};
+use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
-use crate::shell::{Nav, db};
+use crate::shell::{Nav, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
-use export::ExportSheet;
+pub use export::ExportSheet;
 
 pub struct ApplicationPage {
     id: i64,
@@ -45,7 +45,10 @@ pub struct ApplicationPage {
     editing: bool,
     kind: usize,
     status: usize,
-    export: Option<(Entity<ExportSheet>, [Subscription; 2])>,
+    /// The form as it was opened or saved.
+    clean: ApplicationInput,
+    export: Option<(Entity<ExportSheet>, Subscription)>,
+    _quit: Subscription,
     problem: Option<Problem>,
     original: bool,
 }
@@ -66,6 +69,7 @@ impl ApplicationPage {
             "The cover letter's address block, one line each",
         ]
         .map(|ph| cx.new(|cx| TextareaState::new(window, cx).placeholder(ph)));
+        guard(cx, Self::leaving);
         let mut me = Self {
             id,
             app: None,
@@ -82,7 +86,12 @@ impl ApplicationPage {
             editing: false,
             kind: 0,
             status: 0,
+            clean: ApplicationInput::default(),
             export: None,
+            _quit: cx.on_app_quit(|this, cx| {
+                this.save_on_quit(cx);
+                async {}
+            }),
             problem: None,
             original: false,
         };
@@ -117,35 +126,49 @@ impl ApplicationPage {
         cx.notify();
     }
 
-    /// After a change: reload or show the problem.
+    /// After a change: everything but the form is read again, also when part of it failed (one of
+    /// several files).
     fn done(&mut self, r: bagel_core::Result<()>, _: &mut Window, cx: &mut Context<Self>) {
-        match r {
-            Ok(()) => {
-                self.problem = None;
-                self.load(cx);
-                cx.emit(Nav::Changed);
-            }
-            Err(e) => self.problem = Some(e.into()),
+        self.problem = None;
+        self.load(cx);
+        if let Err(e) = r {
+            self.problem = Some(e.into());
         }
+        cx.emit(Nav::Changed);
         cx.notify();
     }
 
     fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet = cx.new(|cx| ExportSheet::new(self.id, self.folder.clone(), window, cx));
-        let closed = cx.subscribe(&sheet, |this, _, e: &super::cv::Closed, cx| {
+        // the export reads what is saved, so save the form first
+        if !self.leave(window, cx) {
+            return;
+        }
+        self.editing = false;
+        let sheet = cx.new(|cx| ExportSheet::new(Some(self.id), window, cx));
+        let closed = cx.subscribe(&sheet, |this, sheet, e: &super::cv::Closed, cx| {
             this.export = None;
             if e.0 {
                 this.load(cx);
                 cx.emit(Nav::Changed);
+                ExportSheet::say_and_open(&sheet, cx);
             }
             cx.notify();
         });
-        let say = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
-            if let Nav::Say(text) = nav {
-                cx.emit(Nav::Say(text.clone()));
+        self.export = Some((sheet, closed));
+        cx.notify();
+    }
+
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave(window, cx) {
+            return;
+        }
+        match cv::duplicate_application(&db(cx), self.id) {
+            Ok(id) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Application(id)));
             }
-        });
-        self.export = Some((sheet, [closed, say]));
+            Err(e) => self.problem = Some(e.into()),
+        }
         cx.notify();
     }
 }
@@ -207,7 +230,16 @@ impl Render for ApplicationPage {
                 ui::ghost("a-edit", Some("pen"), "Edit", &t)
                     .on_click(cx.listener(|this, _, w, cx| this.open_form(w, cx))),
             )
-            .child(tabs(2, &t, cx.entity()));
+            .child(
+                ui::ghost("a-copy", None, "Duplicate", &t).on_click(cx.listener(
+                    |this, e, w, cx| {
+                        // the copy's page has this button in the same place
+                        if !second_click(e) {
+                            this.duplicate(w, cx);
+                        }
+                    },
+                )),
+            );
         let now = chrono::Local::now().naive_local();
         let due = a
             .due
@@ -265,6 +297,7 @@ impl Render for ApplicationPage {
                 FileOwner::Application(self.id),
                 &self.files,
                 &t,
+                window,
                 cx,
                 Self::done,
             ))
@@ -275,11 +308,8 @@ impl Render for ApplicationPage {
             .overflow_y_scroll()
             .gap(px(11.))
             .child(head)
-            .when(self.editing, |m| m.child(self.form(&t, cx)))
+            .when(self.editing, |m| m.child(self.form(&t, window, cx)))
             .child(tags)
-            .when_some(self.problem.as_ref(), |m, p| {
-                m.child(ui::error_box("app-err", p, self.original, &t, toggle))
-            })
             .child(
                 div()
                     .flex()
@@ -289,10 +319,17 @@ impl Render for ApplicationPage {
                     .child(left)
                     .child(right),
             );
+        let problem = self
+            .problem
+            .as_ref()
+            .map(|p| ui::error_box("app-err", p, self.original, &t, toggle));
         div()
             .relative()
             .size_full()
-            .child(page)
+            .flex()
+            .flex_col()
+            .child(bar(2, true, problem, &t, cx.entity()))
+            .child(div().flex_1().min_h_0().child(page))
             .when_some(
                 self.export.as_ref().map(|(s, _)| s.clone()),
                 gpui_kit::ParentElement::child,

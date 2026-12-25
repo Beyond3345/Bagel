@@ -3,7 +3,7 @@
 use bagel_core::cv::Entry;
 
 /// "Sep 2026" from `2026-09`.
-fn month(s: &str) -> String {
+pub fn month(s: &str) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -31,6 +31,21 @@ pub fn span(e: &Entry) -> String {
         Some(end) if end == s => month(s),
         Some(end) => format!("{} to {}", month(s), month(end)),
     }
+}
+
+/// "1 record", "3 records".
+pub fn count(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The parts that say something, with a dot between them.
+pub fn joined(parts: impl IntoIterator<Item = Option<String>>) -> String {
+    parts
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// "96 KB", "1.2 MB".
@@ -76,6 +91,14 @@ mod tests {
         );
         assert_eq!(span(&e(Some("2026-03"), None)), "Mar 2026");
         assert_eq!(span(&e(None, None)), "");
+        assert_eq!(
+            [0, 1, 2].map(|n| count(n, "line")),
+            ["0 lines", "1 line", "2 lines"]
+        );
+        assert_eq!(
+            joined([Some(String::new()), None, Some("1 line".into())]),
+            "1 line"
+        );
         assert_eq!(size(96 * 1024), "96 KB");
         assert_eq!(size(1_300_000), "1.2 MB");
     }

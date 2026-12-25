@@ -28,7 +28,7 @@ pub struct Today {
     list: DoNext,
     week: Vec<Assessment>,
     grades: Vec<(Course, Option<f64>)>,
-    /// Applications in planning or drafting due within 30 days.
+    /// Applications in planning or drafting due within 30 days, or overdue.
     deadlines: Vec<bagel_core::cv::Application>,
     gpa: Option<(String, String)>,
     /// Continue working: a link, where it belongs, and "main.tex edited 40 min ago".
@@ -57,6 +57,11 @@ impl Today {
             problem: None,
             original: false,
         };
+        // applications have no term, so they show between terms too
+        match bagel_core::cv::upcoming_deadlines(&db(cx), me.now.date(), 30) {
+            Ok(due) => me.deadlines = due,
+            Err(e) => me.problem = Some(e.into()),
+        }
         if let Some(id) = term_id
             && let Err(e) = me.load(id, cx)
         {
@@ -126,7 +131,6 @@ impl Today {
             })
             .collect();
         self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
-        self.deadlines = bagel_core::cv::upcoming_deadlines(&conn, self.now.date(), 30)?;
         self.courses = list
             .into_iter()
             .chain(courses::projects(&conn)?)
@@ -426,7 +430,7 @@ impl Render for Today {
             .gap(px(12.))
             .when(!self.deadlines.is_empty(), |r| {
                 r.child(ui::label(
-                    format!("Applications due · next 30 days · {}", self.deadlines.len()),
+                    format!("Applications due · {}", self.deadlines.len()),
                     &t,
                 ))
                 .child(self.deadlines(&t, cx))

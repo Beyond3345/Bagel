@@ -128,6 +128,41 @@ pub(crate) fn resolve_in(base: &Path, stored: &str) -> PathBuf {
     out
 }
 
+/// `https:`, `mailto:`, `sms:`...; not the port of `localhost:8080/cv`.
+pub(crate) fn has_scheme(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let named = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let dials = ["tel", "sms"]
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s));
+    named && (dials || port.parse::<u16>().is_err())
+}
+
+/// A web address as a browser takes it, or the link is dead: one typed without `https://`, or a bare
+/// DOI, gets it. `None` when empty.
+pub fn with_scheme(url: &str) -> Option<String> {
+    let url = url.trim();
+    let doi = match url.get(..4) {
+        Some(p) if p.eq_ignore_ascii_case("doi:") => url[4..].trim_start(),
+        _ => url,
+    };
+    if url.is_empty() {
+        None
+    } else if doi.starts_with("10.") && doi.contains('/') {
+        Some(format!("https://doi.org/{doi}"))
+    } else if has_scheme(url) {
+        Some(url.to_owned())
+    } else {
+        Some(format!("https://{url}"))
+    }
+}
+
 fn exists(kind: &str, path: &Path) -> bool {
     if kind == "file" {
         path.is_file()

@@ -7,14 +7,14 @@ use crate::cv::{
 };
 use crate::db;
 
-fn temp(name: &str) -> PathBuf {
+pub(super) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-export-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn today() -> NaiveDate {
+pub(super) fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, 9).unwrap()
 }
 
@@ -83,7 +83,7 @@ fn latex_data_file_follows_the_contract() {
     let doc = document(&c, None, today()).unwrap();
     assert_eq!(doc.counts(), (2, 1, 1));
     assert_eq!(doc.sections.len(), 3, "the empty section is left out");
-    let tex = render::latex(&doc);
+    let tex = render::latex(&doc, None);
     let expected = r"% cv-data.tex: written by Bagel on every export. Edit the template, not this file.
 \newcommand{\cvname}{Chan Tai Man}
 \newcommand{\cvnamealt}{陳大文}
@@ -146,7 +146,7 @@ fn latex_escapes_special_characters_and_passes_chinese() {
         },
     )
     .unwrap();
-    let tex = render::latex(&document(&c, None, today()).unwrap());
+    let tex = render::latex(&document(&c, None, today()).unwrap(), None);
     assert!(tex.contains(
         r"\newcommand{\cvheadline}{R\&D 100\% \#1 \$5 a\_b \{x\} \textasciitilde{} \textasciicircum{} \textbackslash{} 土木工程}"
     ));
@@ -234,10 +234,15 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
         "% mine"
     );
     assert!(!folder.join("letter.tex").exists(), "not copied again");
-    assert_eq!(
-        std::fs::read(folder.join("photo.png")).unwrap(),
-        b"\x89PNG sample"
-    );
+    // The photo there was still Bagel's own copy, so it follows the profile. Once you replace it,
+    // it is yours and stays.
+    let photo = || std::fs::read(folder.join("photo.png")).unwrap();
+    assert_eq!(photo(), b"\x89PNG newer");
+    std::fs::write(folder.join("photo.png"), b"\x89PNG cropped by hand").unwrap();
+    std::fs::write(&photo_file, b"\x89PNG newest").unwrap();
+    set_photo(&c, Some(&photo_file)).unwrap();
+    export(&c, &job).unwrap();
+    assert_eq!(photo(), b"\x89PNG cropped by hand");
     assert!(
         std::fs::read_to_string(&data)
             .unwrap()

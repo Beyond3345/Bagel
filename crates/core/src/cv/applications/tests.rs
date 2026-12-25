@@ -101,6 +101,17 @@ fn people_and_letters() {
         },
     )
     .unwrap();
+    // Dates in words, with their year; received never before asked.
+    let dates = |asked: &str, received: &str| LetterInput {
+        received_on: Some(received.into()),
+        ..bad("received", asked)
+    };
+    update_letter(&c, received, &dates("24 Nov 2026", "2 Dec 2026")).unwrap();
+    let l = letter(&c, received).unwrap();
+    assert_eq!(l.asked_on.as_deref(), Some("2026-11-24"));
+    assert_eq!(l.received_on.as_deref(), Some("2026-12-02"));
+    assert!(update_letter(&c, received, &dates("24 Nov", "")).is_err());
+    assert!(update_letter(&c, received, &dates("2026-12-02", "2026-11-24")).is_err());
     let l = letter(&c, asked).unwrap();
     assert_eq!(
         (l.referee.as_str(), l.status.as_str()),
@@ -154,6 +165,9 @@ fn applications_and_deadlines_for_today() {
     };
     assert_eq!(ids(7), [soon]);
     assert_eq!(ids(60), [soon, scholarship]);
+    let late = add_application(&c, &input("Missed", Some("2026-12-01"), "drafting")).unwrap();
+    assert_eq!(ids(7), [late, soon], "past its deadline and not submitted");
+    remove_application(&c, late).unwrap();
 
     let submitted = ApplicationInput {
         subject: Some("Re: scholarship".into()),
@@ -203,6 +217,16 @@ fn records_letters_and_folder_of_an_application() {
     assert_eq!(used_in(&c, president, false).unwrap()[0].id, app);
     assert_eq!(used_in(&c, received, true).unwrap().len(), 1);
     assert_eq!(used_in(&c, asked, true).unwrap().len(), 0);
+
+    let copy = duplicate_application(&c, app).unwrap();
+    let a = application(&c, copy).unwrap();
+    assert_eq!(
+        (a.title.as_str(), a.status.as_str()),
+        ("Scholarship (copy)", "planning")
+    );
+    assert_eq!(application_entries(&c, copy).unwrap(), [president]);
+    assert_eq!(application_letters(&c, copy).unwrap()[0].id, received);
+    remove_application(&c, copy).unwrap();
 
     let dir = std::env::temp_dir().join(format!("bagel-cv-folder-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
