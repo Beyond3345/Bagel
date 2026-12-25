@@ -52,59 +52,21 @@ pub(super) fn undo_place(e: Error, src: &Path, dest: &Path, moved: bool) -> Erro
 }
 
 impl LibraryPage {
+    /// Opens the form for a new item or the selected one, with what was typed in it if a page before
+    /// was left without saving.
     pub(super) fn open_form(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_notes(cx);
-        let it = match mode {
-            Mode::Edit(_) => self.selected.clone(),
-            _ => None,
-        };
-        let values = it.as_ref().map_or_else(
-            || [const { String::new() }; 5],
-            |i| {
-                [
-                    i.title.clone(),
-                    i.creators.clone().unwrap_or_default(),
-                    i.year.map_or_default(|y| y.to_string()),
-                    i.url.clone().unwrap_or_default(),
-                    i.keywords.join(", "),
-                ]
-            },
-        );
-        for (input, v) in self.fields.iter().zip(values) {
-            input.update(cx, |s, cx| s.set_value(v, window, cx));
-        }
-        let notes = it
-            .as_ref()
-            .and_then(|i| i.notes.clone())
-            .unwrap_or_default();
-        self.form_notes
-            .update(cx, |s, cx| s.set_value(notes, window, cx));
-        let bibtex = it
-            .as_ref()
-            .and_then(|i| i.bibtex.clone())
-            .unwrap_or_default();
-        self.form_bib
-            .update(cx, |s, cx| s.set_value(bibtex, window, cx));
-        self.kind = it
-            .as_ref()
-            .and_then(|i| KINDS.iter().position(|k| *k == i.kind))
-            .unwrap_or(0);
-        self.file = it.and_then(|i| i.file);
-        self.form_course = match mode {
-            Mode::Edit(_) => self
-                .used_in
-                .iter()
-                .find(|u| u.at.assessment_id.is_none())
-                .and_then(|u| u.at.course_id),
-            _ => None,
-        };
-        self.file_action = 0;
-        self.file_sub = 0;
-        self.mode = mode;
         self.problem = None;
+        self.save_notes(cx);
         self.confirm_delete = false;
-        self.back = false;
+        let it = match mode {
+            Mode::Edit(_) => self.selected.as_ref(),
+            _ => None,
+        };
+        let saved = self.draft_of(mode, it);
+        self.fill(saved, window, cx);
         self.opened = Some(self.draft(cx));
+        self.back = false;
+        self.fill_waiting(window, cx);
         cx.notify();
     }
 
@@ -125,7 +87,7 @@ impl LibraryPage {
                 .and_then(|u| u.at.course_id),
             _ => None,
         };
-        let r = (|| -> bagel_core::Result<i64> {
+        let r = (|| -> bagel_core::Result<(i64, Option<String>)> {
             let year = if year.is_empty() {
                 None
             } else {
@@ -164,14 +126,12 @@ impl LibraryPage {
             // the item, its entry and its course are saved together or not at all
             let saved = (|| {
                 let tx = conn.unchecked_transaction()?;
-                let id = match self.mode {
-                    Mode::Edit(id) => {
-                        library::update_item(&conn, id, &input)?;
-                        library::set_bibtex(&conn, id, &bibtex)?;
-                        id
-                    }
-                    _ => library::add_item(&conn, &input)?,
+                let editing = match self.mode {
+                    Mode::Edit(id) => Some(id),
+                    _ => None,
                 };
+                let (id, followed) =
+                    library::save_item(&conn, editing, &input, &self.bib_was, &bibtex)?;
                 if prev_course != target_course {
                     if let Some(old) = prev_course {
                         library::remove_use(&conn, id, Owner::Course(old))?;
@@ -184,7 +144,7 @@ impl LibraryPage {
                     }
                 }
                 tx.commit()?;
-                Ok(id)
+                Ok((id, followed))
             })();
             saved.map_err(|e| match placed {
                 Some((src, dest, moved)) => undo_place(e, &src, &dest, moved),
@@ -192,11 +152,19 @@ impl LibraryPage {
             })
         })();
         match r {
-            Ok(id) => {
+            Ok((id, followed)) => {
                 self.mode = Mode::View;
                 self.load(cx);
                 self.select(id, window, cx);
                 cx.emit(Nav::Changed);
+                if let Some(file) = followed {
+                    cx.emit(Nav::Say(
+                        format!(
+                            "Saved, but the BibTeX now follows {file}. Change it there in Spectrum."
+                        )
+                        .into(),
+                    ));
+                }
             }
             Err(e) => {
                 self.problem = Some(e.into());
@@ -413,7 +381,10 @@ impl LibraryPage {
                     .child(Textarea::new(&self.form_notes).h_full()),
                 t,
             ))
-            .when(editing.is_some(), |f| f.child(self.bib_field(t)))
+            // an item deleted while its form was open is added again with its entry
+            .when(editing.is_some() || self.back, |f| {
+                f.child(self.bib_field(t))
+            })
             .child(
                 div()
                     .flex()

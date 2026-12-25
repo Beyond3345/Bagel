@@ -13,8 +13,8 @@ mod bib;
 mod view;
 
 pub use bib::{
-    Pasted, Synced, add_reference_to_project, forget_bib_reads, paste_bibtex, set_bibtex,
-    sync_project_bib,
+    Pasted, Synced, add_reference_to_project, forget_bib_reads, paste_bibtex, save_item,
+    set_bibtex, sync_project_bib,
 };
 pub use view::{CourseGroup, Filter, Reference, by_course, matching, reference_count, references};
 
@@ -88,10 +88,21 @@ pub(crate) fn opt(s: Option<&str>) -> Option<String> {
 // ponytail: the CV has its own copy for its exports; keep one when the two branches are together
 pub fn with_scheme(url: &str) -> Option<String> {
     let url = opt(Some(url))?;
-    let doi = url.strip_prefix("doi:").unwrap_or(&url).trim_start();
+    let after = |p: &str| {
+        url.get(..p.len())
+            .filter(|s| s.eq_ignore_ascii_case(p))
+            .map(|_| &url[p.len()..])
+    };
+    let doi = after("doi:").unwrap_or(&url).trim_start();
+    // a proxy link has another address, with its own "://", further in
+    let has_scheme = url.split_once("://").is_some_and(|(s, _)| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic())
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
     Some(if doi.starts_with("10.") && doi.contains('/') {
         format!("https://doi.org/{doi}")
-    } else if url.contains("://") || url.starts_with("mailto:") || url.starts_with("tel:") {
+    } else if has_scheme || after("mailto:").is_some() || after("tel:").is_some() {
         url
     } else {
         format!("https://{url}")
@@ -416,7 +427,7 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
         .flatten()
         .map(|s| bibtex::normalise_title(s));
     text.extend(folded.collect::<Vec<_>>());
-    search::index(conn, "library", item_id, &links::nfc(&text.join(" ")))
+    search::index(conn, "library", item_id, &text.join(" "))
 }
 
 /// Re-indexes the items used by a course (and its assessments) or by one assessment, after a rename.

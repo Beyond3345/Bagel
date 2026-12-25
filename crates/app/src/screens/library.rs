@@ -64,6 +64,8 @@ pub struct LibraryPage {
     fields: [Entity<InputState>; 5],
     form_notes: Entity<TextareaState>,
     form_bib: Entity<TextareaState>,
+    /// The entry the form was opened with.
+    bib_was: String,
     /// The form as it was opened, to tell whether something in it is unsaved.
     opened: Option<keep::Draft>,
     /// The form came back from a page that was left with unsaved changes.
@@ -135,6 +137,7 @@ impl LibraryPage {
             fields,
             form_notes,
             form_bib,
+            bib_was: String::new(),
             opened: None,
             back: false,
             confirm_delete: false,
@@ -190,7 +193,7 @@ impl LibraryPage {
 
     /// Shows an item: its uses, the Spectrum folder of each assessment, and its notes.
     fn select(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_notes(cx);
+        let lost = self.put_notes_aside(cx);
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<(Item, Vec<UsedIn>)> {
             let it = library::item(&conn, id)?;
@@ -228,7 +231,14 @@ impl LibraryPage {
                 }
                 self.selected = Some(it);
                 self.used_in = used;
-                self.problem = None;
+                self.problem = lost.map(|p| Problem {
+                    plain: format!(
+                        "{} The notes you typed are kept, and shown when you next open the Library.",
+                        p.plain
+                    )
+                    .into(),
+                    ..p
+                });
             }
             Err(e) => {
                 self.selected = None;

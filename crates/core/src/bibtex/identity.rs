@@ -88,7 +88,9 @@ pub fn same_work(existing: &Identity, new: &Identity) -> bool {
 }
 
 /// Whether the entry now under a citation key is another work than the one it held: the key was
-/// reused. A corrected typo, an added subtitle or a filled-in field is still the same work.
+/// reused. A corrected typo or a filled-in field is still the same work; so is an added subtitle,
+/// or one title under another first author, when the year is the same too. In doubt it is another
+/// work: a reference listed twice loses nothing, one written over another does.
 pub fn key_reused(old: &Identity, new: &Identity) -> bool {
     if agree(&old.doi, &new.doi) || agree(&old.isbn, &new.isbn) || agree(&old.arxiv, &new.arxiv) {
         return false;
@@ -100,29 +102,49 @@ pub fn key_reused(old: &Identity, new: &Identity) -> bool {
         // a corrected DOI or ISBN, when nothing else moved
         return !(agree(&old.title, &new.title) && agree(&old.first_author, &new.first_author));
     }
-    let corrected = close(&old.title, &new.title) && close(&old.first_author, &new.first_author);
-    !corrected && !agree(&old.title, &new.title)
+    let same_year = old.year == new.year;
+    let same_author = old.first_author.is_empty()
+        || new.first_author.is_empty()
+        || typo(&old.first_author, &new.first_author);
+    if agree(&old.title, &new.title) {
+        return !same_author && !same_year;
+    }
+    let same_title = old.title.is_empty()
+        || new.title.is_empty()
+        || typo(&old.title, &new.title)
+        || (same_year && extended(&old.title, &new.title));
+    !(same_title && same_author)
 }
 
-/// The same words but for a typo, or one with more after it. Unknown is close to anything.
-fn close(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
+/// One title is the other with more words after it.
+fn extended(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    long.strip_prefix(short)
+        .is_some_and(|rest| rest.starts_with(' '))
+}
+
+/// The same words but for a slip or two inside them.
+fn typo(a: &str, b: &str) -> bool {
+    a.split(' ').count() == b.split(' ').count()
+        && a.split(' ').zip(b.split(' ')).all(|(a, b)| slip(a, b))
+}
+
+/// One word mistyped: a letter in a word of four or more, two in one of eight or more. A number is
+/// never a slip (a volume, a year), and Chinese, written without spaces, says too much in one
+/// character for a short title to be one.
+fn slip(a: &str, b: &str) -> bool {
+    if a == b {
         return true;
     }
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let (short, long) = if a.len() < b.len() {
-        (&a, &b)
-    } else {
-        (&b, &a)
-    };
-    if short.len() >= 4 && long.starts_with(short) {
-        return true;
-    }
-    // one slip in a name, a few in a long title; none in two or three characters
-    let allowed = if long.len() < 4 {
+    let len = a.len().max(b.len());
+    let both = || a.iter().chain(&b);
+    let allowed = if both().any(|c| c.is_numeric()) {
         0
+    } else if both().any(|c| *c >= '\u{2e80}') {
+        len / 8
     } else {
-        (long.len() / 6).max(1)
+        (len / 4).min(2)
     };
     edits(&a, &b) <= allowed
 }

@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{in_a_bib, item, join_keywords, merge_keywords, opt, reindex};
+use super::{
+    ItemInput, add_item, in_a_bib, item, join_keywords, merge_keywords, opt, reindex, update_item,
+};
 use crate::bibtex::{self, Entry, Identity};
 use crate::{Error, Result, links, settings};
 
@@ -93,11 +95,9 @@ fn bib_index(conn: &Connection) -> Result<Vec<Known>> {
 }
 
 /// Writes an entry into a new item, or over `existing` (Spectrum's file wins; the kind, notes and file
-/// stay yours, and keywords merge).
+/// stay yours, as does what the entry says nothing about, and keywords merge).
 fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64> {
-    let title = Some(bibtex::latex_to_text(e.get("title")))
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| e.key.clone());
+    let title = opt(Some(&bibtex::latex_to_text(e.get("title"))));
     let authors = if e.get("author").is_empty() {
         e.get("editor")
     } else {
@@ -113,7 +113,7 @@ fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64
              VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 kind_of(e),
-                title,
+                title.as_ref().unwrap_or(&e.key),
                 creators,
                 year,
                 url,
@@ -131,8 +131,8 @@ fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64
     )?;
     let keywords = merge_keywords([mine.as_deref().unwrap_or(""), e.get("keywords")]);
     conn.execute(
-        "UPDATE library_items SET title = ?2, creators = ?3, year = ?4, url = COALESCE(?5, url), \
-         bibtex = ?6, keywords = ?7 WHERE id = ?1",
+        "UPDATE library_items SET title = COALESCE(?2, title), creators = COALESCE(?3, creators), \
+         year = COALESCE(?4, year), url = COALESCE(?5, url), bibtex = ?6, keywords = ?7 WHERE id = ?1",
         params![
             id,
             title,
@@ -224,6 +224,39 @@ pub fn set_bibtex(conn: &Connection, id: i64, text: &str) -> Result<()> {
     reindex(conn, id)
 }
 
+/// Saves the Library's form: the item, new when `id` is `None`, and its entry. `was` is the entry the
+/// form was opened with: only one changed since is written, so a form left open never puts an old entry
+/// back. Returns the item, and the `.bib` that has the entry by now when a change to it was left out.
+pub fn save_item(
+    conn: &Connection,
+    id: Option<i64>,
+    input: &ItemInput,
+    was: &str,
+    entry: &str,
+) -> Result<(i64, Option<String>)> {
+    let changed = entry.trim() != was.trim();
+    let Some(id) = id else {
+        let id = add_item(conn, input)?;
+        if !entry.trim().is_empty() {
+            set_bibtex(conn, id, entry)?;
+            if !changed {
+                // an item deleted while its form was open: the typed fields are newer than its entry
+                update_item(conn, id, input)?;
+            }
+        }
+        return Ok((id, None));
+    };
+    update_item(conn, id, input)?;
+    if !changed {
+        return Ok((id, None));
+    }
+    if let Some((_, file)) = in_a_bib(conn, id)? {
+        return Ok((id, Some(file)));
+    }
+    set_bibtex(conn, id, entry)?;
+    Ok((id, None))
+}
+
 /// What a sync did. `changed` is false when the file's modified time had not moved since the last read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Synced {
@@ -246,11 +279,12 @@ fn read_stamps(assessment_id: i64) -> String {
     format!("bib_read.{assessment_id}.")
 }
 
-/// Makes the next sync read the assessment's `.bib` even if it hasn't changed ("Sync now").
+/// Makes the next sync read the assessment's `.bib` even if it hasn't changed ("Sync now"). The paths
+/// stay: they are how `left_behind` knows a file that was renamed.
 pub fn forget_bib_reads(conn: &Connection, assessment_id: i64) -> Result<()> {
     let at = read_stamps(assessment_id);
     conn.execute(
-        "DELETE FROM settings WHERE substr(key, 1, length(?1)) = ?1",
+        "UPDATE settings SET value = '' WHERE substr(key, 1, length(?1)) = ?1",
         [at],
     )?;
     Ok(())

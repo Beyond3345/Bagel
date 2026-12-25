@@ -4,6 +4,7 @@
 use rusqlite::{Connection, params};
 
 use crate::Result;
+use crate::links::nfc;
 
 /// A hit: the area (`course`, `assessment`, `library`, ...) and the row id in that area.
 #[derive(Debug, PartialEq, Eq)]
@@ -12,6 +13,7 @@ pub struct Hit {
     pub row_id: i64,
 }
 
+/// Text and queries are both in NFC, so an accent is found however it was typed or copied.
 pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM search_index WHERE area = ?1 AND row_id = ?2",
@@ -19,13 +21,13 @@ pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<(
     )?;
     conn.execute(
         "INSERT INTO search_index (area, row_id, text) VALUES (?1, ?2, ?3)",
-        params![area, row_id, text],
+        params![area, row_id, nfc(text)],
     )?;
     Ok(())
 }
 
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
-    let q = query.trim();
+    let q = nfc(query.trim());
     if q.is_empty() {
         return Ok(Vec::new());
     }
@@ -82,6 +84,9 @@ mod tests {
         assert_eq!(ids("%"), vec![2]);
         assert_eq!(ids("e\"x"), Vec::<i64>::new());
         assert_eq!(ids("  "), Vec::<i64>::new());
+        // composed or not, an accent is the same letter
+        index(&conn, "course", 4, "Go\u{308}del seminar").unwrap();
+        assert_eq!((ids("Gödel"), ids("Go\u{308}del")), (vec![4], vec![4]));
         // re-indexing replaces the row
         index(&conn, "library", 3, "Concrete").unwrap();
         assert_eq!(ids("steel"), Vec::<i64>::new());

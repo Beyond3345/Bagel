@@ -210,6 +210,46 @@ fn a_key_is_reused_or_its_entry_corrected() {
     ] {
         assert!(key_reused(&old, &other), "{other:?}");
     }
+    let dated = |title: &str, author: &str, year: &str| {
+        identity(
+            &parse(&format!(
+                "@book{{k, title={{{title}}}, author={{{author}}}, year={{{year}}}}}"
+            ))[0],
+        )
+    };
+    let reused = |a: (&str, &str, &str), b: (&str, &str, &str)| {
+        key_reused(&dated(a.0, a.1, a.2), &dated(b.0, b.1, b.2))
+    };
+    let (statics, dynamics) = (
+        "Engineering Mechanics: Statics",
+        "Engineering Mechanics: Dynamics",
+    );
+    let a = "Sample, A";
+    assert!(reused((statics, a, "2015"), (dynamics, a, "2016")));
+    assert!(reused((statics, a, "2015"), (dynamics, a, "2015")));
+    assert!(!reused(
+        (statics, a, "2015"),
+        ("Enginering Mechanics: Statics", a, "2016")
+    ));
+    assert!(reused(("Soils 1", a, "2015"), ("Soils 2", a, "2015")));
+    let longer = "Concrete bridges in cold regions";
+    assert!(reused(("Concrete", a, "2015"), (longer, a, "2021")));
+    assert!(!reused(("Concrete", a, "2015"), (longer, a, "2015")));
+    // one title, two authors: the year tells a corrected name from another book
+    let fluid = "Fluid Mechanics";
+    assert!(reused(
+        (fluid, "White, A", "2015"),
+        (fluid, "Munson, B", "1998")
+    ));
+    assert!(!reused(
+        (fluid, "White, A", "2015"),
+        (fluid, "Munson, B", "2015")
+    ));
+    assert!(!reused(
+        (fluid, "White, A", "2015"),
+        (fluid, "Whyte, A", "2016")
+    ));
+    assert!(reused(("量子力学", "", ""), ("量子化学", "", "")));
     assert!(key_reused(
         &work("结构分析", "", ""),
         &work("土力学", "", "")

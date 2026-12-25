@@ -1,9 +1,10 @@
 //! The selected item: its tags, "Used in", "Where to find it" and "Your notes".
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bagel_core::files;
 use bagel_core::library::{self, Item};
+use bagel_core::rusqlite::Connection;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -20,6 +21,13 @@ use crate::ui;
 
 fn id_of(n: i64) -> u64 {
     u64::try_from(n).unwrap_or_default()
+}
+
+/// Links an item to a file, and leaves the rest as it is saved by now.
+fn set_file(conn: &Connection, id: i64, file: &Path) -> bagel_core::Result<()> {
+    let mut input = super::form::input_of(&library::item(conn, id)?);
+    input.file = Some(file.to_path_buf());
+    library::update_item(conn, id, &input)
 }
 
 /// "70" or "72.5".
@@ -299,11 +307,7 @@ impl LibraryPage {
                     move |this, _, w, cx| {
                         let conn = db(cx);
                         let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
-                            let saved = library::item(&conn, id).and_then(|it| {
-                                let mut input = super::form::input_of(&it);
-                                input.file = Some(dest.clone());
-                                library::update_item(&conn, id, &input)
-                            });
+                            let saved = set_file(&conn, id, &dest);
                             // keep the file where Bagel's record says it is
                             saved.map_err(|e| super::form::undo_place(e, &file, &dest, true))
                         });
@@ -323,14 +327,19 @@ impl LibraryPage {
 
     /// Points a missing file at its new place.
     fn relink(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
-        let Some(it) = self.selected.clone() else {
+        let Some(id) = self.selected.as_ref().map(|it| it.id) else {
             return;
         };
         Self::pick_file(window, cx, move |this, path, window, cx| {
-            let mut input = super::form::input_of(&it);
-            input.file = Some(path);
-            match bagel_core::library::update_item(&db(cx), it.id, &input) {
-                Ok(()) => this.select(it.id, window, cx),
+            match set_file(&db(cx), id, &path) {
+                Ok(()) if this.mode == Mode::View => this.select(id, window, cx),
+                Ok(()) => {
+                    // a form opened while choosing stays, and saves this file too
+                    if this.mode == Mode::Edit(id) {
+                        this.file = Some(path);
+                    }
+                    cx.notify();
+                }
                 Err(e) => {
                     this.problem = Some(e.into());
                     cx.notify();

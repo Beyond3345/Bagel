@@ -146,6 +146,23 @@ fn a_renamed_bib_takes_its_references_along() {
         ]
     );
 
+    // renamed again, with "Sync now" before the new name is read
+    let newer = dir.join("works.bib");
+    std::fs::rename(&new, &newer).unwrap();
+    forget_bib_reads(&c, truss).unwrap();
+    sync_project_bib(&c, truss, &newer).unwrap();
+    assert_eq!(card(&c, truss)[0], row("Alpha beams", "works.bib", true));
+    assert_eq!(card(&c, truss).len(), 2);
+    // and emptied: the item can go, as no file has it
+    let gone = items(&c).unwrap()[0].id;
+    std::fs::rename(&newer, &new).unwrap();
+    forget_bib_reads(&c, truss).unwrap();
+    put(&c, truss, &new, "");
+    c.execute_batch("SAVEPOINT s").unwrap();
+    remove_item(&c, gone).unwrap();
+    c.execute_batch("ROLLBACK TO s; RELEASE s").unwrap();
+    put(&c, truss, &new, r);
+
     // a second .bib of the same project is read beside the first, and both stay
     put(
         &c,
@@ -213,6 +230,75 @@ fn an_entry_can_be_edited_by_hand_unless_a_bib_has_it() {
 }
 
 #[test]
+fn an_entry_that_says_little_keeps_what_was_typed() {
+    let c = db::open_in_memory().unwrap();
+    let id = add_item(
+        &c,
+        &ItemInput {
+            kind: "other".into(),
+            title: "My typed title".into(),
+            creators: Some("Typed, Author".into()),
+            year: Some(2001),
+            ..ItemInput::default()
+        },
+    )
+    .unwrap();
+    set_bibtex(&c, id, "@misc{k, url={https://example.com}}").unwrap();
+    let it = item(&c, id).unwrap();
+    assert_eq!(
+        (it.title.as_str(), it.creators.as_deref(), it.year),
+        ("My typed title", Some("Typed, Author"), Some(2001))
+    );
+    assert_eq!(it.url.as_deref(), Some("https://example.com"));
+}
+
+#[test]
+fn a_form_left_open_never_puts_an_old_entry_back() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("left-open");
+    let bib = dir.join("references.bib");
+    put(&c, truss, &bib, "@misc{r, title={Alpha}, year=2001}");
+    let id = items(&c).unwrap()[0].id;
+    let was = item(&c, id).unwrap().bibtex.unwrap();
+    let input = |title: &str| ItemInput {
+        kind: "paper".into(),
+        title: title.into(),
+        notes: Some("typed".into()),
+        ..ItemInput::default()
+    };
+    // the .bib was read meanwhile
+    put(&c, truss, &bib, "@misc{r, title={Alpha}, year=2002}");
+    let followed = Some("references.bib".to_owned());
+    let mine = "@misc{r, title={Mine}}";
+    assert_eq!(
+        save_item(&c, Some(id), &input("Alpha"), &was, &was).unwrap(),
+        (id, None)
+    );
+    assert_eq!(
+        save_item(&c, Some(id), &input("Alpha"), &was, mine).unwrap(),
+        (id, followed)
+    );
+    let it = item(&c, id).unwrap();
+    assert_eq!(it.notes.as_deref(), Some("typed"));
+    assert!(it.bibtex.unwrap().contains("2002"));
+
+    // no .bib has it any more, and it changed: only a change made in the form is written
+    put(&c, truss, &bib, "");
+    save_item(&c, Some(id), &input("Alpha"), &was, &was).unwrap();
+    assert!(item(&c, id).unwrap().bibtex.unwrap().contains("2002"));
+    save_item(&c, Some(id), &input("Alpha"), &was, mine).unwrap();
+    assert_eq!(item(&c, id).unwrap().title, "Mine");
+
+    // deleted meanwhile: added again with its entry, and the typed title wins over an unchanged one
+    remove_item(&c, id).unwrap();
+    let (again, _) = save_item(&c, None, &input("Typed"), &was, &was).unwrap();
+    let it = item(&c, again).unwrap();
+    assert_eq!((it.title.as_str(), it.bibtex), ("Typed", Some(was)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_item_whose_file_has_gone_can_still_be_edited() {
     let c = db::open_in_memory().unwrap();
     let dir = temp("gone").canonicalize().unwrap();
@@ -247,5 +333,10 @@ fn typed_links_open_in_a_browser() {
     assert_eq!(url("http://example.com"), "http://example.com");
     assert_eq!(url("mailto:a@example.com"), "mailto:a@example.com");
     assert_eq!(url("doi:10.1000/x"), "https://doi.org/10.1000/x");
+    assert_eq!(url("DOI: 10.1000/x"), "https://doi.org/10.1000/x");
+    assert_eq!(
+        url("ezproxy.example.edu/login?url=https://doi.org/10.1000/x"),
+        "https://ezproxy.example.edu/login?url=https://doi.org/10.1000/x"
+    );
     assert_eq!(with_scheme("  "), None);
 }
