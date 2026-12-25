@@ -101,11 +101,14 @@ fn drop_old_pending(dir: &Path) -> Option<String> {
     )
 }
 
+type SyncEntry = (PathBuf, Key, String);
+
 /// Where this computer is registered to sync, to take its old identity out after a restore.
-fn sync_entry(conn: &Connection) -> Option<(PathBuf, String)> {
+fn sync_entry(conn: &Connection) -> Option<SyncEntry> {
     let folder = sync::state_folder(conn).ok().flatten()?;
     let id = sync::this_device(conn).ok().flatten()?;
-    Some((sync::vault::root(Path::new(&folder)), id))
+    let key = sync::vault::key_of(&sync::code(conn).ok().flatten()?).ok()?;
+    Some((sync::vault::root(Path::new(&folder)), key, id))
 }
 
 /// What joining sync again after a restore does, and how to keep the restored data instead.
@@ -383,7 +386,7 @@ impl Root {
 fn make(
     dir: &Path,
     change: Change,
-    entry: Option<(PathBuf, String)>,
+    entry: Option<SyncEntry>,
     tag: Option<&str>,
 ) -> bagel_core::Result<(Option<Key>, Told)> {
     let db_path = dir.join(db::FILE);
@@ -410,8 +413,8 @@ fn make(
             }
             // the identity this computer had; the one in the backup is not looked at
             let synced = entry.is_some() || done.sync_was_on;
-            if let Some((root, id)) = entry {
-                let _ = sync::vault::remove_device(&root, &id);
+            if let Some((root, key, id)) = entry {
+                let _ = sync::vault::leave(&root, &key, &id);
             }
             Ok((key, told_restored(&done, synced)))
         }
@@ -455,6 +458,24 @@ mod tests {
             let tag = settings::get(&conn, settings::AUTO_BACKUP_TAG).unwrap();
             assert_eq!(tag.as_deref(), own);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_restore_takes_this_computer_out_of_the_sync_folder() {
+        let dir = std::env::temp_dir().join(format!("bagel-sync-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("shared")).unwrap();
+        let conn = lock::open_data(&dir, None).unwrap();
+        let file = backup::backup(&conn, &dir.join(db::FILE), &dir.join("b")).unwrap();
+        sync::turn_on(&conn, &dir.join("shared"), "A").unwrap();
+        let entry = sync_entry(&conn).unwrap();
+        let (root, sync_key, id) = entry.clone();
+        assert!(sync::vault::device(&root, &sync_key, &id).is_some());
+        drop(conn);
+        make(&dir, Change::Restore { file, key: None }, Some(entry), None).unwrap();
+        assert!(sync::vault::device(&root, &sync_key, &id).is_none());
+        assert!(!sync::is_on(&lock::open_data(&dir, None).unwrap()).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

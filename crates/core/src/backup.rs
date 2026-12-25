@@ -426,13 +426,7 @@ fn forget_sync(conn: &Connection) -> Result<()> {
     // without the folder, turning off leaves the sync folder alone: the backup may come from
     // another computer that still syncs under this identity
     settings::set(conn, sync::FOLDER, None)?;
-    sync::turn_off(conn)?;
-    conn.execute_batch(
-        "DELETE FROM settings WHERE key LIKE 'sync.%';
-         DELETE FROM sync_dirty; DELETE FROM sync_peers; DELETE FROM sync_pending;
-         DELETE FROM sync_fields;",
-    )?;
-    Ok(())
+    sync::turn_off(conn)
 }
 
 #[cfg(test)]
