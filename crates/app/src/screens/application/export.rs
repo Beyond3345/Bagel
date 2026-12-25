@@ -2,23 +2,28 @@
 //! yours), the folder, and a count of what will be written. Export, then open the folder in
 //! Spectrum. The style is copied once; later exports rewrite only the data file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bagel_core::cv::{self, Export, Format};
+use bagel_core::rusqlite::Connection;
+use bagel_core::settings;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla, px,
+    Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
+    Window, div, hsla, px,
 };
 
-use crate::screens::cv::Closed;
-use crate::screens::files::{open_in_spectrum, short_path};
+use crate::screens::cv::{Closed, count, joined};
+use crate::screens::files::{Say, open_in_spectrum, short_path};
 use crate::shell::{Nav, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
 pub struct ExportSheet {
-    id: i64,
+    /// `None` exports the full CV.
+    id: Option<i64>,
     format: Format,
     style: Option<PathBuf>,
     folder: Option<PathBuf>,
@@ -29,35 +34,39 @@ pub struct ExportSheet {
 }
 
 impl EventEmitter<Closed> for ExportSheet {}
-impl EventEmitter<Nav> for ExportSheet {}
 
-/// A folder name from a title: `faculty-of-engineering-scholarship-2027`.
-fn slug(title: &str) -> String {
-    title
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
+/// Where the full CV was last exported to, on this computer.
+const FULL_CV: &str = "ui.cv_folder";
+
+/// The application's folder, or a new one beside Spectrum's projects.
+fn folder(id: Option<i64>, conn: &Connection) -> Option<PathBuf> {
+    if id.is_none()
+        && let Ok(Some(f)) = settings::get(conn, FULL_CV)
+        && Path::new(&f).is_dir()
+    {
+        return Some(f.into());
+    }
+    let docs = std::env::home_dir()?.join("Documents");
+    let spectrum = docs.join("Spectrum");
+    let parent = if spectrum.is_dir() { spectrum } else { docs };
+    cv::suggest_folder(conn, id, &parent).ok()
 }
 
 impl ExportSheet {
-    pub fn new(id: i64, folder: Option<PathBuf>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let conn = db(cx);
         let today = chrono::Local::now().date_naive();
-        let counts = cv::document(&conn, Some(id), today)
+        let counts = cv::document(&conn, id, today)
             .map(|d| {
                 let (records, skills, languages) = d.counts();
-                format!("{records} records · {skills} skills · {languages} languages")
+                joined([
+                    Some(count(records, "record")),
+                    Some(count(skills, "skill")),
+                    Some(count(languages, "language")),
+                ])
             })
             .map_err(Problem::from);
-        // a new folder goes beside Spectrum's projects, named after the application
-        let folder = folder.or_else(|| {
-            let title = cv::application(&conn, id).ok()?.title;
-            let docs = PathBuf::from(std::env::var_os("HOME")?).join("Documents");
-            let spectrum = docs.join("Spectrum");
-            Some(if spectrum.is_dir() { spectrum } else { docs }.join(slug(&title)))
-        });
+        let folder = folder(id, &conn);
         let format = match &folder {
             Some(f) if f.join(cv::DATA_TYPST).exists() && !f.join(cv::DATA_LATEX).exists() => {
                 Format::Typst
@@ -110,17 +119,17 @@ impl ExportSheet {
             folder: &folder,
             format: self.format,
             style: self.style.as_deref(),
-            application: Some(self.id),
+            application: self.id,
             today: chrono::Local::now().date_naive(),
         };
         match cv::export(&db(cx), &e) {
-            Ok(data) => {
-                let me = cx.entity();
-                let say: crate::screens::files::Say = std::rc::Rc::new(move |text, cx| {
-                    me.update(cx, |_, cx| cx.emit(Nav::Say(text.into())));
-                });
-                open_in_spectrum(folder, say, cx);
-                cx.emit(Nav::Say(format!("Wrote {}.", short_path(&data)).into()));
+            Ok(_) => {
+                if self.id.is_none() {
+                    let path = folder.to_string_lossy();
+                    if let Err(e) = settings::set(&db(cx), FULL_CV, Some(&path)) {
+                        tracing::warn!(%e, "the full CV's folder was not remembered");
+                    }
+                }
                 cx.emit(Closed(true));
             }
             Err(e) => {
@@ -128,6 +137,25 @@ impl ExportSheet {
                 cx.notify();
             }
         }
+    }
+}
+
+impl ExportSheet {
+    /// After the export: says what was written and opens the folder in Spectrum. The page does
+    /// this, not the sheet: the sheet is gone by the time Spectrum may fail to start.
+    pub fn say_and_open<V: EventEmitter<Nav>>(sheet: &Entity<Self>, cx: &mut Context<V>) {
+        let me = sheet.read(cx);
+        let Some(folder) = me.folder.clone() else {
+            return;
+        };
+        let data = folder.join(me.format.data_file());
+        cx.emit(Nav::Say(format!("Wrote {}.", short_path(&data)).into()));
+        let page = cx.entity();
+        let say: Say = Rc::new(move |text, cx| {
+            let text = format!("The export is written, but Spectrum didn't open. {text}");
+            page.update(cx, |_, cx| cx.emit(Nav::Say(text.into())));
+        });
+        open_in_spectrum(folder, say, cx);
     }
 }
 
@@ -147,6 +175,11 @@ impl Render for ExportSheet {
         };
         let data = self.format.data_file();
         let first = self.folder.as_ref().is_none_or(|f| !f.join(data).exists());
+        let holds = if self.id.is_some() {
+            "The folder holds the CV, the cover letter, and letter and CV: compile the one you need."
+        } else {
+            "Every record, skill and language is included. Compile cv."
+        };
         let (k, fill) = t.hue(Hue::Grey);
         let style_row = |on: bool, glyph: &str, title: String, detail: String| {
             ui::row(&t, false)
@@ -267,10 +300,10 @@ impl Render for ExportSheet {
                     .child(ui::muted(
                         if first {
                             format!(
-                                "The style is copied once and is yours to edit. Only {data} is rewritten when you export again. The folder holds the CV, the cover letter, and letter and CV: compile the one you need."
+                                "The style is copied once and is yours to edit. Only {data} is rewritten when you export again, and the photo while it is still Bagel's copy. {holds}"
                             )
                         } else {
-                            format!("This folder was exported before: only {data} is rewritten. Your edits in Spectrum stay.")
+                            format!("This folder was exported before: only {data} is rewritten, and the photo while it is still Bagel's copy. Your edits in Spectrum stay.")
                         },
                         &t,
                     )),
@@ -290,12 +323,13 @@ impl Render for ExportSheet {
                     .items_center()
                     .border_b_1()
                     .border_color(t.line)
-                    .child(
-                        div()
-                            .flex_grow(1.)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Export to Spectrum"),
-                    )
+                    .child(div().flex_grow(1.).font_weight(FontWeight::SEMIBOLD).child(
+                        if self.id.is_some() {
+                            "Export to Spectrum"
+                        } else {
+                            "Export full CV to Spectrum"
+                        },
+                    ))
                     .child(
                         ui::ghost("ex-cancel", None, "Cancel", &t)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed(false)))),
@@ -337,16 +371,5 @@ impl Render for ExportSheet {
                     .flex()
                     .child(card),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn slug() {
-        assert_eq!(
-            super::slug("Faculty of Engineering Scholarship, 2027"),
-            "faculty-of-engineering-scholarship-2027"
-        );
     }
 }

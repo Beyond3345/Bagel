@@ -5,11 +5,11 @@ use bagel_core::cv::{self, APPLICATION_KINDS, ApplicationInput, PersonInput};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{CvPage, New, fill, fill_area, tabs, text};
+use super::{CvPage, New, ask_first, count, fill, fill_area, text, uid};
 use crate::assets;
 use crate::screens::files::add_row;
 use crate::shell::{CvAt, Nav, Route, db};
@@ -40,10 +40,6 @@ pub fn letter_tag(status: &str) -> (String, Option<Hue>) {
 pub fn day(d: &str) -> String {
     chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
         .map_or_else(|_| d.to_owned(), |d| d.format("%-d %b").to_string())
-}
-
-fn uid(id: i64) -> u64 {
-    u64::try_from(id).unwrap_or_default()
 }
 
 impl CvPage {
@@ -103,7 +99,7 @@ impl CvPage {
         self.pick = 2;
     }
 
-    fn save_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn write_person(&self, cx: &App) -> bagel_core::Result<i64> {
         let [name, role, org, email, ..] = &self.fields;
         let p = PersonInput {
             name: text(name, cx),
@@ -113,14 +109,13 @@ impl CvPage {
             notes: Some(self.areas[0].read(cx).value().trim().to_owned()),
         };
         let conn = db(cx);
-        let r = match (self.new, self.at) {
+        match (self.new, self.at) {
             (None, CvAt::People(Some(id))) => cv::update_person(&conn, id, &p).map(|()| id),
             _ => cv::add_person(&conn, &p),
-        };
-        self.done(r.map(|id| CvAt::People(Some(id))), window, cx);
+        }
     }
 
-    fn add_application(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn write_application(&self, cx: &App) -> bagel_core::Result<i64> {
         let [title, org, due, ..] = &self.fields;
         let a = ApplicationInput {
             kind: APPLICATION_KINDS[self.pick].into(),
@@ -130,20 +125,23 @@ impl CvPage {
             status: "planning".into(),
             ..ApplicationInput::default()
         };
-        match cv::add_application(&db(cx), &a) {
+        cv::add_application(&db(cx), &a)
+    }
+
+    fn add_application(&mut self, cx: &mut Context<Self>) {
+        match self.write_application(cx) {
             Ok(id) => {
+                // it is saved: leaving for its page must not add it again
+                self.new = None;
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Application(id)));
             }
-            Err(e) => {
-                self.problem = Some(e.into());
-                cx.notify();
-            }
+            Err(e) => self.problem = Some(e.into()),
         }
+        cx.notify();
     }
 
-    /// The tab's heading with the four tabs on the right.
-    pub(super) fn tab_view(&self, tab: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn tab_heading(&self, tab: usize, t: &BagelTheme) -> Div {
         let (title, n) = match tab {
             1 => ("Reference letters", self.letters.len()),
             2 => ("Applications", self.apps.len()),
@@ -161,15 +159,19 @@ impl CvPage {
                     .child(title),
             )
             .child(ui::muted(n.to_string(), t))
-            .child(div().flex_grow(1.))
-            .child(tabs(tab, t, cx.entity()))
     }
 
-    pub(super) fn tab_body(&self, tab: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn tab_body(
+        &self,
+        tab: usize,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         match tab {
             1 => self.letters_tab(t, cx),
             2 => self.apps_tab(t, cx),
-            _ => self.people_tab(t, cx),
+            _ => self.people_tab(t, window, cx),
         }
     }
 
@@ -260,7 +262,7 @@ impl CvPage {
                             .gap(px(8.))
                             .child(
                                 ui::button("a-add", Some("check"), "Add and open", t).on_click(
-                                    cx.listener(|this, _, w, cx| this.add_application(w, cx)),
+                                    cx.listener(|this, _, _, cx| this.add_application(cx)),
                                 ),
                             )
                             .child(
@@ -310,7 +312,7 @@ impl CvPage {
     }
 
     #[allow(clippy::too_many_lines)] // the person form and the list, read top to bottom
-    fn people_tab(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn people_tab(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let editing = match (self.new, self.at) {
             (Some(New::Person), _) => Some(None),
             (None, CvAt::People(Some(id))) => Some(Some(id)),
@@ -319,6 +321,22 @@ impl CvPage {
         let mut col = div().flex().flex_col().gap(px(10.));
         if let Some(id) = editing {
             let [name, role, org, email, ..] = &self.fields;
+            let remove = id.map(|id| {
+                let yes = cx.listener(move |this, _: &ClickEvent, w, cx| {
+                    let r = cv::remove_person(&db(cx), id).map(|()| CvAt::People(None));
+                    this.done(r, w, cx);
+                });
+                ask_first(
+                    format!("p-del-{id}"),
+                    "Delete",
+                    "Delete this person?".into(),
+                    "Delete",
+                    t,
+                    window,
+                    cx,
+                    yes,
+                )
+            });
             col =
                 col.child(
                     ui::panel(t)
@@ -377,23 +395,19 @@ impl CvPage {
                                 .flex()
                                 .gap(px(8.))
                                 .child(ui::button("p-save", Some("check"), "Save", t).on_click(
-                                    cx.listener(|this, _, w, cx| this.save_person(w, cx)),
+                                    cx.listener(|this, _, w, cx| {
+                                        let r = this.write_person(cx);
+                                        this.done(r.map(|id| CvAt::People(Some(id))), w, cx);
+                                    }),
                                 ))
                                 .child(ui::ghost("p-cancel", None, "Cancel", t).on_click(
                                     cx.listener(|this, _, w, cx| {
                                         this.choose(CvAt::People(None), w, cx);
                                     }),
                                 ))
+                                .children(self.discard(t, cx))
                                 .child(div().flex_grow(1.))
-                                .when_some(id, |d, id| {
-                                    d.child(ui::ghost("p-del", None, "Delete", t).on_click(
-                                        cx.listener(move |this, _, w, cx| {
-                                            let r = cv::remove_person(&db(cx), id)
-                                                .map(|()| CvAt::People(None));
-                                            this.done(r, w, cx);
-                                        }),
-                                    ))
-                                }),
+                                .children(remove),
                         ),
                 );
         }
@@ -419,10 +433,10 @@ impl CvPage {
                     .child(ui::badge_at(assets::ui_icon("user"), Hue::Emerald, 24., t))
                     .child(ui::title_detail(person.name.clone(), detail, t))
                     .when(letters > 0, |r| {
-                        r.child(ui::tag(format!("{letters} letters"), None, t))
+                        r.child(ui::tag(count(letters, "letter"), None, t))
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        this.choose(CvAt::People(Some(id)), w, cx);
+                        this.visit(CvAt::People(Some(id)), w, cx);
                     })),
             );
         }

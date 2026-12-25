@@ -1,14 +1,18 @@
 //! The CV (render 7): the Records tab with the profile, sections, records, skills and languages;
 //! and the Letters, Applications and People tabs. Bagel records the CV; Spectrum typesets it
-//! (see `application`).
+//! (see `application`). What is typed is saved on the way out (`leave`).
 
 mod attach;
+mod confirm;
 mod import;
+mod leave;
 mod letter;
 mod list;
+mod organise;
 mod profile;
 mod record;
 mod section;
+mod sheets;
 pub mod show;
 mod tabs;
 
@@ -27,12 +31,16 @@ use gpui_kit::{
     div, px,
 };
 
-pub use attach::files_panel;
+pub use attach::{clear_opened, files_panel, keep_opened_private};
+pub use confirm::ask_first;
 use import::ImportSheet;
+use leave::{Clean, Part};
+pub use leave::{guard, may_leave};
 use letter::LetterSheet;
-pub use show::{size, span};
+pub use show::{count, joined, size, span};
 pub use tabs::{day, letter_tag, status_tag};
 
+use super::application::ExportSheet;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
@@ -95,6 +103,11 @@ pub struct CvPage {
     editing: Option<i64>,
     letter_sheet: Option<(Entity<LetterSheet>, Subscription)>,
     import_sheet: Option<(Entity<ImportSheet>, [Subscription; 2])>,
+    export_sheet: Option<(Entity<ExportSheet>, Subscription)>,
+    /// The form's text when it was last filled or saved.
+    clean: Clean,
+    /// "Move to another section" is showing its sections.
+    moving: bool,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<Subscription>,
@@ -131,20 +144,33 @@ fn fill_area(
     });
 }
 
+/// A row id as an element key.
+fn uid(id: i64) -> u64 {
+    u64::try_from(id).unwrap_or_default()
+}
+
 /// A field's trimmed text.
 fn text(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_owned()
 }
 
-/// The CV's four tabs, in the same place on each CV screen.
-pub fn tabs<V: EventEmitter<Nav>>(on: usize, t: &BagelTheme, me: Entity<V>) -> Div {
-    ui::seg(
+/// The top of every CV screen: the four tabs, always in the same place, and any problem, which
+/// stays in view however far the page is scrolled. `inside` is a page within the tab (one
+/// application), where the tab itself leads back to its list.
+pub fn bar<V: EventEmitter<Nav>>(
+    on: usize,
+    inside: bool,
+    problem: Option<Div>,
+    t: &BagelTheme,
+    me: Entity<V>,
+) -> Div {
+    let tabs = ui::seg(
         "cv-tabs",
         &["Records", "Letters", "Applications", "People"],
         on,
         t,
         move |i, _, cx| {
-            if i != on {
+            if i != on || inside {
                 let at = [
                     CvAt::Records,
                     CvAt::Letters(None),
@@ -154,7 +180,18 @@ pub fn tabs<V: EventEmitter<Nav>>(on: usize, t: &BagelTheme, me: Entity<V>) -> D
                 me.update(cx, |_, cx| cx.emit(Nav::Go(Route::Cv(at))));
             }
         },
-    )
+    );
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .px(px(20.))
+        .py(px(10.))
+        .border_b_1()
+        .border_color(t.line)
+        .child(div().flex().child(tabs))
+        .children(problem)
 }
 
 impl CvPage {
@@ -162,11 +199,18 @@ impl CvPage {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search records"));
         let fields = [(); 6].map(|()| cx.new(|cx| InputState::new(window, cx)));
         let areas = [(); 2].map(|()| cx.new(|cx| TextareaState::new(window, cx)));
-        let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Change) {
-                this.find(cx);
-            }
-        })];
+        let subs = vec![
+            cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.find(cx);
+                }
+            }),
+            cx.on_app_quit(|this, cx| {
+                this.save_on_quit(cx);
+                async {}
+            }),
+        ];
+        guard(cx, Self::leave);
         let mut me = Self {
             at,
             new: None,
@@ -189,6 +233,9 @@ impl CvPage {
             editing: None,
             letter_sheet: None,
             import_sheet: None,
+            export_sheet: None,
+            clean: Clean::default(),
+            moving: false,
             problem: None,
             original: false,
             _subs: subs,
@@ -275,6 +322,7 @@ impl CvPage {
         self.editing = None;
         self.problem = None;
         self.record = None;
+        self.moving = false;
         match at {
             CvAt::Profile => self.fill_profile(window, cx),
             CvAt::Record(id) => self.show_record(id, window, cx),
@@ -285,11 +333,16 @@ impl CvPage {
             CvAt::People(id) => self.fill_person(id, window, cx),
             CvAt::Records | CvAt::Letters(_) | CvAt::Applications => {}
         }
+        self.mark(Part::Main, cx);
+        self.mark(Part::Row, cx);
         cx.notify();
     }
 
-    /// Opens a blank form.
+    /// Opens a blank form, saving the one before it.
     fn start(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave(window, cx) {
+            return;
+        }
         self.problem = None;
         self.editing = None;
         match new {
@@ -310,6 +363,7 @@ impl CvPage {
             New::Choose => {}
         }
         self.new = Some(new);
+        self.mark(Part::Main, cx);
         cx.notify();
     }
 
@@ -326,52 +380,16 @@ impl CvPage {
         cx.notify();
     }
 
-    /// The import sheet over the page.
-    fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet = cx.new(|cx| ImportSheet::new(window, cx));
-        let sub = cx.subscribe_in(&sheet, window, |this, _, e: &Closed, window, cx| {
-            this.import_sheet = None;
-            if e.0 {
-                this.load(cx);
-                this.choose(CvAt::Records, window, cx);
-                cx.emit(Nav::Changed);
-            }
-            cx.notify();
-        });
-        let say = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
-            if let Nav::Say(text) = nav {
-                cx.emit(Nav::Say(text.clone()));
-            }
-        });
-        self.import_sheet = Some((sheet, [sub, say]));
-        cx.notify();
-    }
-
-    /// The letter sheet (render 9): `None` asks for a new letter.
-    fn open_letter(&mut self, id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet = cx.new(|cx| LetterSheet::new(id, window, cx));
-        let sub = cx.subscribe(&sheet, |this, _, e: &Closed, cx| {
-            this.letter_sheet = None;
-            if e.0 {
-                this.load(cx);
-                cx.emit(Nav::Changed);
-            }
-            cx.notify();
-        });
-        self.letter_sheet = Some((sheet, sub));
-        cx.notify();
-    }
-
     /// The Records tab's detail: a blank form, or the chosen profile, record or section.
-    fn detail(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn detail(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         match (self.new, self.at) {
             (Some(New::Choose), _) => self.add_menu(t, cx),
             (Some(New::Section), _) => self.new_section(t, cx),
-            (Some(New::Record(_) | New::Role(_)), _) => self.record_form(None, t, cx),
+            (Some(New::Record(_) | New::Role(_)), _) => self.record_form(None, t, window, cx),
             (_, CvAt::Profile) => self.profile_view(t, cx),
             (_, CvAt::Section(id)) => self.section_view(id, t, cx),
             (_, CvAt::Record(_)) => match &self.record {
-                Some(s) => self.record_view(s, t, cx),
+                Some(s) => self.record_view(s, t, window, cx),
                 None => div(),
             },
             _ => div().child(ui::muted(
@@ -416,11 +434,7 @@ impl Render for CvPage {
                 .px(px(20.))
                 .py(px(16.))
                 .when(!narrow, |d| d.h_full().overflow_y_scroll())
-                .when(!narrow, |d| {
-                    d.child(div().flex().justify_end().child(tabs(0, &t, cx.entity())))
-                })
-                .children(problem)
-                .child(self.detail(&t, cx));
+                .child(self.detail(&t, window, cx));
             div()
                 .id("cv")
                 .size_full()
@@ -442,11 +456,7 @@ impl Render for CvPage {
                                 .border_r_1()
                                 .border_color(t.line)
                         })
-                        .when(narrow, |d| {
-                            d.border_b_1()
-                                .border_color(t.line)
-                                .child(div().flex().child(tabs(0, &t, cx.entity())))
-                        })
+                        .when(narrow, |d| d.border_b_1().border_color(t.line))
                         .child(left),
                 )
                 .child(right)
@@ -454,14 +464,20 @@ impl Render for CvPage {
             super::main_column()
                 .id("cv")
                 .overflow_y_scroll()
-                .child(self.tab_view(tab, &t, cx))
-                .children(problem)
-                .child(self.tab_body(tab, &t, cx))
+                .child(self.tab_heading(tab, &t))
+                .child(self.tab_body(tab, &t, window, cx))
         };
         div()
             .relative()
             .size_full()
-            .child(page)
+            .flex()
+            .flex_col()
+            .child(bar(tab, false, problem, &t, cx.entity()))
+            .child(div().flex_1().min_h_0().child(page))
+            .when_some(
+                self.export_sheet.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
             .when_some(
                 self.letter_sheet.as_ref().map(|(s, _)| s.clone()),
                 gpui_kit::ParentElement::child,

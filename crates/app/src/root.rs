@@ -102,6 +102,7 @@ pub struct Root {
 impl Root {
     pub fn new(dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(DataDir(dir.clone()));
+        crate::screens::cv::keep_opened_private(cx);
         crate::update::start(cx);
         let mut me = Self {
             dir,
@@ -203,6 +204,7 @@ impl Root {
         self.lock = Some((screen, sub));
         cx.set_global(Locked(true));
         crate::screens::assessment::handin::close_window(cx);
+        crate::screens::cv::clear_opened(cx);
         cx.notify();
     }
 

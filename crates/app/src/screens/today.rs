@@ -28,7 +28,7 @@ pub struct Today {
     list: DoNext,
     week: Vec<Assessment>,
     grades: Vec<(Course, Option<f64>)>,
-    /// Applications in planning or drafting due within 30 days.
+    /// Applications in planning or drafting due within 30 days, or overdue.
     deadlines: Vec<bagel_core::cv::Application>,
     gpa: Option<(String, String)>,
     /// Continue working: a link, where it belongs, and "main.tex edited 40 min ago".

@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::ApplicationPage;
 use crate::assets;
-use crate::screens::cv::{day, letter_tag, span};
+use crate::screens::cv::{count, day, joined, letter_tag, span};
 use crate::screens::files::{add_row, ago, open_in_spectrum, short_path};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -118,22 +118,23 @@ impl ApplicationPage {
                 Tier::NotRelated => "Not related",
             };
             let files = cv::attachments(&conn, cv::FileOwner::Entry(eid)).map_or(0, |f| f.len());
-            let detail = [
+            let detail = joined([
                 Some(tier.to_owned()),
                 Some(r.section.clone()),
                 Some(span(&r.entry)),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+            ]);
             let id = self.id;
             p = p.child(
                 ui::row(t, i + 1 == shown.len())
                     .child(
                         div()
                             .id(("tick", uid(eid)))
+                            .size(px(28.))
+                            .m(px(-6.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
                             .child(ui::ui_icon(
                                 if on { "boxc" } else { "box" },
@@ -183,7 +184,10 @@ impl ApplicationPage {
         } else if self.show_unrelated {
             "Hide the records that are not related.".into()
         } else {
-            format!("{unrelated} records are not related and are folded away. Show them.")
+            format!(
+                "{} not related and folded away. Show.",
+                count(unrelated, "record")
+            )
         };
         div()
             .flex()

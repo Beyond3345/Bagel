@@ -5,29 +5,33 @@ use bagel_core::cv::{self, EntryInput, EntryLink, FileOwner};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{CvPage, New, Shown, files_panel, fill, fill_area, span, text};
+use super::show::month;
+use super::{
+    CvPage, New, Shown, ask_first, count, files_panel, fill, fill_area, joined, span, text, uid,
+};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
 impl CvPage {
-    pub(super) fn show_record(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn read_record(id: i64, cx: &App) -> bagel_core::Result<Shown> {
         let conn = db(cx);
-        let r = (|| -> bagel_core::Result<Shown> {
-            let entry = cv::entry(&conn, id)?;
-            Ok(Shown {
-                section: cv::section(&conn, entry.section_id)?,
-                roles: cv::roles(&conn, id)?,
-                files: cv::attachments(&conn, FileOwner::Entry(id))?,
-                used: cv::used_in(&conn, entry.parent_id.unwrap_or(id), false)?,
-                entry,
-            })
-        })();
-        match r {
+        let entry = cv::entry(&conn, id)?;
+        Ok(Shown {
+            section: cv::section(&conn, entry.section_id)?,
+            roles: cv::roles(&conn, id)?,
+            files: cv::attachments(&conn, FileOwner::Entry(id))?,
+            used: cv::used_in(&conn, entry.parent_id.unwrap_or(id), false)?,
+            entry,
+        })
+    }
+
+    pub(super) fn show_record(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        match Self::read_record(id, cx) {
             Ok(s) => {
                 self.open.insert(s.section.id);
                 self.fill_record(Some(&s.entry), window, cx);
@@ -59,11 +63,17 @@ impl CvPage {
             window,
             cx,
         );
-        fill(starts, get(|e| e.starts.clone()), "YYYY-MM", window, cx);
+        fill(
+            starts,
+            get(|e| e.starts.as_deref().map(month)),
+            "Sep 2026",
+            window,
+            cx,
+        );
         fill(
             ends,
-            get(|e| e.ends.clone().filter(|d| d != "present")),
-            "YYYY-MM",
+            get(|e| e.ends.as_deref().filter(|d| *d != "present").map(month)),
+            "Jun 2027",
             window,
             cx,
         );
@@ -97,7 +107,7 @@ impl CvPage {
         self.flag = e.is_some_and(cv::Entry::present);
     }
 
-    fn save_record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn write_record(&self, cx: &App) -> bagel_core::Result<i64> {
         let [title, place, starts, ends, ..] = &self.fields;
         let lines = |s: String| -> Vec<String> {
             s.lines()
@@ -131,13 +141,14 @@ impl CvPage {
                 .collect(),
         };
         let conn = db(cx);
-        let r = match (self.new, self.at) {
+        match (self.new, self.at) {
             (Some(New::Record(section)), _) => cv::add_entry(&conn, section, &input),
             (Some(New::Role(parent)), _) => cv::add_role(&conn, parent, &input),
             (_, CvAt::Record(id)) => cv::update_entry(&conn, id, &input).map(|()| id),
-            _ => return,
-        };
-        self.done(r.map(CvAt::Record), window, cx);
+            _ => Err(bagel_core::Error::Rule(
+                "Choose the record again, then save it.".into(),
+            )),
+        }
     }
 
     /// The editable fields, for a record shown (`Some`) or a new one.
@@ -146,11 +157,25 @@ impl CvPage {
         &self,
         id: Option<i64>,
         t: &BagelTheme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let [title, place, starts, ends, ..] = &self.fields;
         let (green, _) = t.hue(Hue::Emerald);
         let now = self.flag;
+        let remove = id.map(|id| {
+            let yes = cx.listener(move |this, _: &ClickEvent, w, cx| this.remove_record(id, w, cx));
+            ask_first(
+                format!("r-del-{id}"),
+                "Remove record",
+                self.removal_question(),
+                "Remove",
+                t,
+                window,
+                cx,
+                yes,
+            )
+        });
         let heading = match self.new {
             Some(New::Role(_)) => Some("New earlier role at the same place"),
             Some(New::Record(_)) => Some("New record"),
@@ -226,11 +251,18 @@ impl CvPage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .items_center()
                     .gap(px(8.))
                     .child(
-                        ui::button("r-save", Some("check"), "Save", t)
-                            .on_click(cx.listener(|this, _, w, cx| this.save_record(w, cx))),
+                        ui::button("r-save", Some("check"), "Save", t).on_click(cx.listener(
+                            |this, _, w, cx| {
+                                let r = this.write_record(cx).map(CvAt::Record);
+                                this.done(r, w, cx);
+                            },
+                        )),
                     )
+                    .children(self.discard(t, cx))
                     .when(id.is_none(), |d| {
                         d.child(
                             ui::ghost("r-cancel", None, "Cancel", t).on_click(cx.listener(
@@ -242,21 +274,18 @@ impl CvPage {
                         )
                     })
                     .child(div().flex_grow(1.))
-                    .when_some(id, |d, id| {
-                        d.child(
-                            ui::ghost("r-del", None, "Remove record", t).on_click(cx.listener(
-                                move |this, _, w, cx| {
-                                    let r = cv::remove_entry(&db(cx), id).map(|()| CvAt::Records);
-                                    this.done(r, w, cx);
-                                },
-                            )),
-                        )
-                    }),
+                    .children(remove),
             )
     }
 
     #[allow(clippy::too_many_lines)] // the record, its roles, files and uses, read top to bottom
-    pub(super) fn record_view(&self, s: &Shown, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn record_view(
+        &self,
+        s: &Shown,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let e = &s.entry;
         let id = e.id;
         let detail = match e.parent_id {
@@ -291,12 +320,23 @@ impl CvPage {
                         d.child(
                             ui::ghost("to-parent", Some("chu"), "Newest role", t).on_click(
                                 cx.listener(move |this, _, w, cx| {
-                                    this.choose(CvAt::Record(parent), w, cx);
+                                    this.visit(CvAt::Record(parent), w, cx);
                                 }),
                             ),
                         )
+                    })
+                    .when(e.parent_id.is_none(), |d| {
+                        d.child(ui::ghost("r-move", None, "Move", t).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.moving = !this.moving;
+                                cx.notify();
+                            },
+                        )))
                     }),
             )
+            .when(self.moving, |d| {
+                d.child(self.move_menu(id, s.section.id, t, cx))
+            })
             .when_some(e.assessment_id, |d, a| {
                 d.child(
                     div()
@@ -308,24 +348,24 @@ impl CvPage {
                         ),
                 )
             })
-            .child(self.record_form(Some(id), t, cx));
+            .child(self.record_form(Some(id), t, window, cx));
         if e.parent_id.is_none() {
             let mut roles = ui::panel(t);
             for r in &s.roles {
                 let rid = r.id;
                 roles = roles.child(
                     ui::row(t, false)
-                        .id(("role", u64::try_from(rid).unwrap_or_default()))
+                        .id(("role", uid(rid)))
                         .cursor_pointer()
                         .hover(|d| d.bg(t.subtle))
                         .child(ui::title_detail(
                             r.title.clone(),
-                            format!("{} · {} lines", span(r), r.bullets.len()),
+                            joined([Some(span(r)), Some(count(r.bullets.len(), "line"))]),
                             t,
                         ))
                         .child(ui::ui_icon("chr", 14., t.faint))
                         .on_click(cx.listener(move |this, _, w, cx| {
-                            this.choose(CvAt::Record(rid), w, cx);
+                            this.visit(CvAt::Record(rid), w, cx);
                         })),
                 );
             }
@@ -385,11 +425,9 @@ impl CvPage {
                             FileOwner::Entry(id),
                             &s.files,
                             t,
+                            window,
                             cx,
-                            |this: &mut Self, r, w, cx| {
-                                let at = this.at;
-                                this.done(r.map(|()| at), w, cx);
-                            },
+                            |this: &mut Self, r, _, cx| this.keep(r, cx),
                         )),
                 )
                 .child(

@@ -47,7 +47,7 @@ impl Today {
         }))
     }
 
-    /// Applications still being prepared that are due in the next 30 days.
+    /// Applications still being prepared that are due in the next 30 days or overdue.
     pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.deadlines.len();
         let mut p = ui::panel(t);
@@ -57,10 +57,19 @@ impl Today {
                 .due
                 .as_deref()
                 .and_then(|d| chrono::NaiveDateTime::parse_from_str(d, "%Y-%m-%dT%H:%M").ok());
+            let late = due.is_some_and(|d| d < self.now);
             let when = due.map_or_else(String::new, |d| {
-                format!("{} · {}", d.format("%a %-d %b"), days_left(d, self.now))
+                if late {
+                    format!("was due {}", d.format("%a %-d %b %Y"))
+                } else {
+                    format!("{} · {}", d.format("%a %-d %b"), days_left(d, self.now))
+                }
             });
-            let (word, hue) = crate::screens::cv::status_tag(&a.status);
+            let (word, hue) = if late {
+                ("Overdue".to_owned(), Some(Hue::Red))
+            } else {
+                crate::screens::cv::status_tag(&a.status)
+            };
             p = p.child(
                 ui::row(t, i + 1 == n)
                     .id(("deadline", u64::try_from(id).unwrap_or_default()))

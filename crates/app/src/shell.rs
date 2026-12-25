@@ -205,6 +205,10 @@ impl Shell {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        // the CV's forms save themselves first, or stay to say why they can't
+        if !crate::screens::cv::may_leave(window, cx) {
+            return cx.notify();
+        }
         if self.route.is_none() {
             self.reload(cx);
         }

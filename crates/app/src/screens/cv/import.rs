@@ -1,5 +1,6 @@
 //! Import a CV you already have: choose a .docx, .txt or .md file, see what it becomes, then add
-//! it. Headings become sections and bullets become a record's lines.
+//! it. Headings become sections and bullets become a record's lines. Each record can be left out;
+//! the ones the CV has already start that way.
 
 use std::path::PathBuf;
 
@@ -10,14 +11,20 @@ use gpui_kit::{
     PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla, px,
 };
 
-use super::Closed;
+use super::show::month;
+use super::{Closed, count, joined};
 use crate::screens::files::short_path;
 use crate::shell::{Nav, db};
+use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
 pub struct ImportSheet {
     file: Option<PathBuf>,
     parsed: Vec<Imported>,
+    /// For each record of `parsed`: the CV has the same one.
+    there: Vec<Vec<bool>>,
+    /// For each record of `parsed`: add it.
+    on: Vec<Vec<bool>>,
     problem: Option<Problem>,
     original: bool,
 }
@@ -30,6 +37,8 @@ impl ImportSheet {
         Self {
             file: None,
             parsed: Vec::new(),
+            there: Vec::new(),
+            on: Vec::new(),
             problem: None,
             original: false,
         }
@@ -50,9 +59,15 @@ impl ImportSheet {
                 return;
             };
             this.update(cx, |this, cx| {
-                match cv::parse_file(&file) {
-                    Ok(parsed) => {
-                        this.parsed = parsed;
+                let read = cv::parse_file(&file)
+                    .and_then(|p| cv::already_there(&db(cx), &p).map(|there| (p, there)));
+                match read {
+                    Ok((parsed, there)) => {
+                        this.on = there
+                            .iter()
+                            .map(|s| s.iter().map(|there| !there).collect())
+                            .collect();
+                        (this.parsed, this.there) = (parsed, there);
                         this.problem = None;
                     }
                     Err(e) => {
@@ -68,15 +83,34 @@ impl ImportSheet {
         .detach();
     }
 
+    /// What is ticked.
+    fn chosen(&self) -> Vec<Imported> {
+        self.parsed
+            .iter()
+            .zip(&self.on)
+            .map(|(s, on)| Imported {
+                title: s.title.clone(),
+                records: s
+                    .records
+                    .iter()
+                    .zip(on)
+                    .filter(|(_, on)| **on)
+                    .map(|(r, _)| r.clone())
+                    .collect(),
+            })
+            .filter(|s| !s.records.is_empty())
+            .collect()
+    }
+
     fn add(&mut self, cx: &mut Context<Self>) {
-        match cv::add_imported(&db(cx), &self.parsed) {
+        match cv::add_imported(&db(cx), &self.chosen()) {
             Ok(r) => {
+                let into = match r.sections {
+                    0 => String::new(),
+                    n => format!(" and {}", count(n, "new section")),
+                };
                 cx.emit(Nav::Say(
-                    format!(
-                        "Imported {} records into {} new sections.",
-                        r.records, r.sections
-                    )
-                    .into(),
+                    format!("Added {}{into}.", count(r.records, "record")).into(),
                 ));
                 cx.emit(Closed(true));
             }
@@ -99,39 +133,68 @@ impl Render for ImportSheet {
                 cx.notify();
             });
         };
-        let records: usize = self.parsed.iter().map(|s| s.records.len()).sum();
+        let (green, _) = t.hue(Hue::Emerald);
+        let tick = |on: bool| {
+            let (glyph, colour) = if on {
+                ("boxc", green)
+            } else {
+                ("box", t.faint)
+            };
+            ui::ui_icon(glyph, 15., colour)
+        };
+        let records: usize = self.on.iter().flatten().filter(|on| **on).count();
         let mut preview = div().flex().flex_col().gap(px(8.));
         for (i, s) in self.parsed.iter().enumerate() {
             let mut p = ui::panel(&t);
             let n = s.records.len();
-            for (j, r) in s.records.iter().enumerate().take(6) {
-                let lines = match r.lines.len() {
-                    0 => String::new(),
-                    1 => "1 line".into(),
-                    k => format!("{k} lines"),
-                };
+            for (j, r) in s.records.iter().enumerate() {
+                let on = self.on[i][j];
+                let dates = r.starts.as_deref().map(|s| match r.ends.as_deref() {
+                    Some("present") => format!("{} to now", month(s)),
+                    Some(e) => format!("{} to {}", month(s), month(e)),
+                    None => month(s),
+                });
+                let lines = (!r.lines.is_empty()).then(|| count(r.lines.len(), "line"));
+                let there = self.there[i][j].then(|| "in your CV already".to_owned());
                 p = p.child(
-                    ui::row(&t, j + 1 == n.min(6))
+                    ui::row(&t, j + 1 == n)
+                        .id(("imp-rec", i * 10_000 + j))
                         .py(px(6.))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(t.subtle))
+                        .child(tick(on))
                         .child(
                             div()
                                 .flex_grow(1.)
                                 .min_w_0()
                                 .truncate()
+                                .when(!on, |d| d.text_color(t.faint))
                                 .child(r.title.clone()),
                         )
-                        .child(ui::muted(lines, &t).flex_none()),
+                        .child(ui::muted(joined([dates, lines, there]), &t).flex_none())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.on[i][j] ^= true;
+                            cx.notify();
+                        })),
                 );
             }
-            if n > 6 {
-                p = p.child(
-                    ui::row(&t, true)
-                        .py(px(6.))
-                        .child(ui::muted(format!("and {} more", n - 6), &t)),
-                );
-            }
+            let all = self.on[i].iter().all(|on| *on);
             preview = preview
-                .child(ui::label(format!("{} · {n}", s.title), &t).id(("imp-sec", i)))
+                .child(
+                    div()
+                        .id(("imp-sec", i))
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .child(tick(all))
+                        .child(ui::label(format!("{} · {n}", s.title), &t))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.on[i].fill(!all);
+                            cx.notify();
+                        })),
+                )
                 .child(p);
         }
         let body = div()
@@ -152,7 +215,9 @@ impl Render for ImportSheet {
                     .child(ui::ui_icon("file", 15., t.faint))
                     .child(
                         ui::muted(
-                            self.file.as_deref().map_or_else(|| "No file chosen".to_owned(), short_path),
+                            self.file
+                                .as_deref()
+                                .map_or_else(|| "No file chosen".to_owned(), short_path),
                             &t,
                         )
                         .flex_grow(1.)
@@ -163,17 +228,20 @@ impl Render for ImportSheet {
                             .on_click(cx.listener(|_, _, w, cx| Self::choose(w, cx))),
                     ),
             )
-            .when_some(self.problem.as_ref(), |d, p| d.child(ui::error_box("imp-err", p, self.original, &t, toggle)))
+            .when_some(self.problem.as_ref(), |d, p| {
+                d.child(ui::error_box("imp-err", p, self.original, &t, toggle))
+            })
             .when(self.file.is_none(), |d| {
                 d.child(ui::muted(
                     "Choose a .docx, .txt or .md CV. Headings become sections, other lines become \
-                     records, and bullets become a record's lines. Nothing is added until you say so.",
+                     records, and bullets become a record's lines. You choose what is added.",
                     &t,
                 ))
             })
-            .when(self.file.is_some() && self.parsed.is_empty() && self.problem.is_none(), |d| {
-                d.child(ui::muted("Nothing to import was found in that file.", &t))
-            })
+            .when(
+                self.file.is_some() && self.parsed.is_empty() && self.problem.is_none(),
+                |d| d.child(ui::muted("Nothing to import was found in that file.", &t)),
+            )
             .child(preview);
         let card = ui::panel(&t)
             .w(px(540.))
@@ -189,8 +257,16 @@ impl Render for ImportSheet {
                     .items_center()
                     .border_b_1()
                     .border_color(t.line)
-                    .child(div().flex_grow(1.).font_weight(FontWeight::SEMIBOLD).child("Import a CV file"))
-                    .child(ui::ghost("imp-cancel", None, "Cancel", &t).on_click(cx.listener(|_, _, _, cx| cx.emit(Closed(false))))),
+                    .child(
+                        div()
+                            .flex_grow(1.)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Import a CV file"),
+                    )
+                    .child(
+                        ui::ghost("imp-cancel", None, "Cancel", &t)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed(false)))),
+                    ),
             )
             .child(body)
             .child(
@@ -206,8 +282,8 @@ impl Render for ImportSheet {
                     .child(
                         ui::muted(
                             format!(
-                                "{} sections · {records} records · a section with the same name is reused",
-                                self.parsed.len()
+                                "{} chosen · a section with the same name is reused",
+                                count(records, "record")
                             ),
                             &t,
                         )
@@ -215,7 +291,10 @@ impl Render for ImportSheet {
                         .truncate(),
                     )
                     .when(records > 0, |d| {
-                        d.child(ui::button("imp-add", Some("plus"), "Add to CV", &t).on_click(cx.listener(|this, _, _, cx| this.add(cx))))
+                        d.child(
+                            ui::button("imp-add", Some("plus"), "Add to CV", &t)
+                                .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                        )
                     }),
             );
         div()

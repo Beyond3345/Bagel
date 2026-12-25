@@ -4,11 +4,12 @@
 use bagel_core::cv::{self, APPLICATION_KINDS, APPLICATION_STATUSES, ApplicationInput};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    App, ClickEvent, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::ApplicationPage;
+use crate::screens::cv::{ask_first, count};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -16,7 +17,8 @@ use crate::ui;
 impl ApplicationPage {
     pub(super) fn open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing {
-            self.editing = false;
+            // closing it with Edit again keeps what was typed; Cancel is what drops it
+            self.editing = !self.leave(window, cx);
             cx.notify();
             return;
         }
@@ -47,10 +49,50 @@ impl ApplicationPage {
             .position(|k| *k == a.status)
             .unwrap_or(0);
         self.editing = true;
+        self.clean = self.typed(cx);
         cx.notify();
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn typed(&self, cx: &App) -> Vec<String> {
+        let fields = self.fields.iter().map(|f| f.read(cx).value().to_string());
+        let areas = self.areas.iter().map(|f| f.read(cx).value().to_string());
+        fields
+            .chain(areas)
+            .map(|v| v.trim().to_owned())
+            .chain([self.kind.to_string(), self.status.to_string()])
+            .collect()
+    }
+
+    fn unsaved(&self, cx: &App) -> bool {
+        self.editing && self.typed(cx) != self.clean
+    }
+
+    /// Before the page goes away: saves the form. `false` means it couldn't be, and the page
+    /// shows why.
+    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.unsaved(cx) {
+            return true;
+        }
+        let r = self.write(cx);
+        let saved = r.is_ok();
+        self.done(r, window, cx);
+        if saved {
+            self.clean = self.typed(cx);
+            crate::sync::soon(cx);
+            cx.emit(Nav::Say("Saved what you typed.".into()));
+        }
+        saved
+    }
+
+    pub(super) fn save_on_quit(&mut self, cx: &mut Context<Self>) {
+        if self.unsaved(cx)
+            && let Err(e) = self.write(cx)
+        {
+            tracing::warn!(%e, "an application was not saved on quitting");
+        }
+    }
+
+    fn write(&self, cx: &App) -> bagel_core::Result<()> {
         let [title, org, due, subject] = self
             .fields
             .clone()
@@ -69,7 +111,11 @@ impl ApplicationPage {
             subject: Some(subject),
             status: APPLICATION_STATUSES[self.status].into(),
         };
-        let r = cv::update_application(&db(cx), self.id, &a);
+        cv::update_application(&db(cx), self.id, &a)
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let r = self.write(cx);
         if r.is_ok() {
             self.editing = false;
             self.removed.clear();
@@ -77,10 +123,37 @@ impl ApplicationPage {
         self.done(r, window, cx);
     }
 
-    pub(super) fn form(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    #[allow(clippy::too_many_lines)] // the form, read top to bottom
+    pub(super) fn form(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let [title, org, due, subject] = &self.fields;
         let (me, me2) = (cx.entity(), cx.entity());
         let id = self.id;
+        let yes = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            match cv::remove_application(&db(cx), id) {
+                Ok(()) => {
+                    this.editing = false; // nothing left to save on the way out
+                    cx.emit(Nav::Changed);
+                    cx.emit(Nav::Go(Route::Cv(CvAt::Applications)));
+                }
+                Err(e) => {
+                    this.problem = Some(e.into());
+                    cx.notify();
+                }
+            }
+        });
+        let remove = ask_first(
+            "e-del",
+            "Delete application",
+            match self.files.len() {
+                0 => "Delete this application?".to_owned(),
+                n => format!("Delete this application with {}?", count(n, "file")),
+            },
+            "Delete",
+            t,
+            window,
+            cx,
+            yes,
+        );
         ui::panel(t)
             .p(px(14.))
             .gap(px(10.))
@@ -158,6 +231,7 @@ impl ApplicationPage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(
                         ui::button("e-save", Some("check"), "Save", t)
@@ -172,20 +246,7 @@ impl ApplicationPage {
                         )),
                     )
                     .child(div().flex_grow(1.))
-                    .child(ui::ghost("e-del", None, "Delete application", t).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            match cv::remove_application(&db(cx), id) {
-                                Ok(()) => {
-                                    cx.emit(Nav::Changed);
-                                    cx.emit(Nav::Go(Route::Cv(CvAt::Applications)));
-                                }
-                                Err(e) => {
-                                    this.problem = Some(e.into());
-                                    cx.notify();
-                                }
-                            }
-                        }),
-                    )),
+                    .child(remove),
             )
     }
 }
