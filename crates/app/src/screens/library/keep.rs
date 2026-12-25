@@ -41,12 +41,17 @@ impl Global for Kept {}
 
 impl LibraryPage {
     /// Has the page before this one save first: the shell makes the new page before it drops the old.
-    pub(super) fn take_over(cx: &mut Context<Self>) {
+    /// True when that page was open on the same `item` and left a form, as when synced changes rebuild
+    /// it: then the form is still the one being filled in, whatever it is for.
+    pub(super) fn take_over(item: Option<i64>, cx: &mut Context<Self>) -> bool {
         let me = cx.weak_entity();
-        let old = cx.default_global::<Kept>().page.replace(me);
-        if let Some(old) = old.and_then(|p| p.upgrade()) {
-            old.update(cx, |old, cx| old.leave(cx));
-        }
+        let kept = cx.default_global::<Kept>();
+        let waiting = kept.waiting.len();
+        let Some(old) = kept.page.replace(me).and_then(|p| p.upgrade()) else {
+            return false;
+        };
+        old.update(cx, |old, cx| old.leave(cx));
+        old.read(cx).opened_on == item && cx.default_global::<Kept>().waiting.len() > waiting
     }
 
     /// The page is going away.

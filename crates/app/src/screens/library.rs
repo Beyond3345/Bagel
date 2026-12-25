@@ -40,6 +40,8 @@ enum Mode {
 }
 
 pub struct LibraryPage {
+    /// The item the page was opened on.
+    opened_on: Option<i64>,
     groups: Vec<CourseGroup>,
     courses: HashMap<i64, Course>,
     all_courses: Vec<Course>,
@@ -83,7 +85,7 @@ impl EventEmitter<Nav> for LibraryPage {}
 
 impl LibraryPage {
     pub fn new(item: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::take_over(cx);
+        let refreshed = Self::take_over(item, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
         let notes = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -118,6 +120,7 @@ impl LibraryPage {
             }),
         ];
         let mut me = Self {
+            opened_on: item,
             groups: Vec::new(),
             courses: HashMap::new(),
             all_courses: Vec::new(),
@@ -153,7 +156,7 @@ impl LibraryPage {
         if let Some(id) = item {
             me.select(id, window, cx);
         }
-        me.bring_back(item, window, cx);
+        me.bring_back(item.filter(|_| !refreshed), window, cx);
         me
     }
 
