@@ -126,7 +126,6 @@ impl ImportFolder {
             col = col.child(ui::label(term.found.folder.clone(), t));
             for (ci, c) in rows {
                 let me = cx.entity();
-                let notes = [&c.note, &c.skipped].map(|n| n.clone().filter(|_| c.add));
                 col = col.child(
                     div()
                         .id(("course-q", ci))
@@ -163,8 +162,8 @@ impl ImportFolder {
                                 .child(div().w(px(48.)).child(Input::new(&c.credits)))
                         }),
                 );
-                for n in notes.into_iter().flatten() {
-                    col = col.child(div().pl(px(120.)).child(ui::muted(n, t)));
+                for n in c.notes.iter().filter(|_| c.add) {
+                    col = col.child(div().pl(px(120.)).child(ui::muted(n.clone(), t)));
                 }
             }
         }
@@ -226,6 +225,17 @@ impl ImportFolder {
                         });
                     })),
             );
+            // answered "Course": what each place's bagel-course.txt adds
+            for (p, term) in o.places.iter().zip(&terms).filter(|_| o.answer == 1) {
+                for n in &p.notes {
+                    let n = if terms.len() > 1 {
+                        format!("{term}: {n}")
+                    } else {
+                        n.clone()
+                    };
+                    col = col.child(div().pl(px(188.)).child(ui::muted(n, t)));
+                }
+            }
         }
         if self.others.is_empty() {
             col = col.child(ui::muted(

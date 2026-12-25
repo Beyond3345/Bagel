@@ -1,6 +1,6 @@
 //! `bagel-course.txt`: what an agent or the user writes in a course folder for the import.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
@@ -248,8 +248,8 @@ pub(super) fn add_from_file(
     Ok(())
 }
 
-/// Reads an organised course's `bagel-course.txt` again and adds what is new in it.
-pub fn reread(conn: &Connection, course_id: i64) -> Result<Added> {
+/// An organised course's folder and its `bagel-course.txt`, or why it can't be used.
+pub fn file_of(conn: &Connection, course_id: i64) -> Result<(PathBuf, CourseFile)> {
     let dir = crate::files::course_dir(conn, course_id)?;
     let Some((dir, file)) = dir.and_then(|d| read_course_file(&d).map(|f| (d, f))) else {
         return Err(Error::Rule(format!(
@@ -259,6 +259,13 @@ pub fn reread(conn: &Connection, course_id: i64) -> Result<Added> {
     if let Some(why) = &file.unreadable {
         return Err(Error::Rule(format!("{COURSE_FILE} can't be used: {why}.")));
     }
+    Ok((dir, file))
+}
+
+/// Reads an organised course's `bagel-course.txt` again and adds what is new in it. Assessments
+/// are matched by title, so one renamed in Bagel comes back: ask first (`matched_rows`).
+pub fn reread(conn: &Connection, course_id: i64) -> Result<Added> {
+    let (dir, file) = file_of(conn, course_id)?;
     let mut added = Added::default();
     links::atomic(conn, || {
         add_from_file(conn, course_id, &dir, &file, &mut added)

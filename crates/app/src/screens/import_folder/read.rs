@@ -83,9 +83,13 @@ impl ImportFolder {
                         .push(format!("{path}/{}: {why}.", adopt::COURSE_FILE));
                 }
                 let Some(code) = &f.code else {
+                    // "Course" makes its name the code
+                    let code = courses::normalise_code(&f.folder);
+                    let course = have.iter().find(|c| c.code == code);
                     let place = Place {
                         term: Some(ti),
                         path,
+                        notes: notes(&conn, course.map(|c| c.id), f.file.as_ref())?,
                         file: f.file.clone(),
                     };
                     other(&f.folder, place, &mut self.others);
@@ -112,13 +116,7 @@ impl ImportFolder {
                             .default_value(name)
                     }),
                     credits: input(credits.to_string(), window, cx),
-                    note: file
-                        .filter(|f| f.unreadable.is_none())
-                        .map(|f| preview(&conn, course.map(|c| c.id), f))
-                        .transpose()?,
-                    skipped: file
-                        .filter(|f| !f.problems.is_empty())
-                        .map(|f| format!("Can't read: {}", f.problems.join(" · "))),
+                    notes: notes(&conn, course.map(|c| c.id), file)?,
                 });
             }
             self.terms.push(TermQ {
@@ -133,11 +131,64 @@ impl ImportFolder {
                 term: None,
                 path: name.clone(),
                 file: None,
+                notes: Vec::new(),
             };
             other(&name, place, &mut self.others);
         }
         Ok(())
     }
+}
+
+/// What a folder's bagel-course.txt adds, and the lines in it that can't be read.
+fn notes(
+    conn: &Connection,
+    course: Option<i64>,
+    file: Option<&adopt::CourseFile>,
+) -> bagel_core::Result<Vec<String>> {
+    let Some(file) = file else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    if file.unreadable.is_none() {
+        out.push(preview(conn, course, file)?);
+    }
+    if !file.problems.is_empty() {
+        out.push(format!("Can't read: {}", file.problems.join(" · ")));
+    }
+    Ok(out)
+}
+
+/// The assessments and marks in the file that Bagel doesn't have: "Quiz 1 (10%, 2025-10-01,
+/// 8/10)", or "mark 8/10 for Quiz 1" when only that is new.
+pub(in crate::screens) fn new_rows(
+    conn: &Connection,
+    course: Option<i64>,
+    file: &adopt::CourseFile,
+) -> bagel_core::Result<Vec<String>> {
+    let known = match course {
+        Some(id) => adopt::matched_rows(conn, id, file)?,
+        None => vec![None; file.rows.len()],
+    };
+    Ok(file
+        .rows
+        .iter()
+        .zip(known)
+        .filter_map(|(r, known)| {
+            let a = &r.assessment;
+            let score = r.score.map(|(s, m)| format!("{s}/{m}"));
+            match known {
+                None => Some(format!(
+                    "{} ({}%, {}{})",
+                    a.title,
+                    a.weight,
+                    a.due,
+                    score.map_or_default(|s| format!(", {s}"))
+                )),
+                Some(k) if k.score.is_none() => score.map(|s| format!("mark {s} for {}", a.title)),
+                Some(_) => None,
+            }
+        })
+        .collect())
 }
 
 /// "3 assessments in bagel-course.txt: Quiz 1 (10%, 2025-10-01, 8/10), …"; for a course already in
@@ -147,24 +198,7 @@ fn preview(
     course: Option<i64>,
     file: &adopt::CourseFile,
 ) -> bagel_core::Result<String> {
-    let known = match course {
-        Some(id) => adopt::matched_rows(conn, id, file)?,
-        None => vec![None; file.rows.len()],
-    };
-    let rows: Vec<String> = file
-        .rows
-        .iter()
-        .zip(&known)
-        .filter(|(r, k)| {
-            k.as_ref()
-                .is_none_or(|k| k.score.is_none() && r.score.is_some())
-        })
-        .map(|(r, _)| {
-            let a = &r.assessment;
-            let score = r.score.map_or_default(|(s, m)| format!(", {s}/{m}"));
-            format!("{} ({}%, {}{score})", a.title, a.weight, a.due)
-        })
-        .collect();
+    let rows = new_rows(conn, course, file)?;
     let (n, file) = (rows.len(), adopt::COURSE_FILE);
     let s = if n == 1 { "" } else { "s" };
     let list = rows.join(", ");

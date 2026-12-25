@@ -204,7 +204,8 @@ target: 85%
 Before importing, Bagel shows the assessments it read from each file and any line it can't use.
 
 Bagel can read a `bagel-course.txt` again, by importing the folder again or with **Read
-bagel-course.txt** on the page of a course in an organised folder (Notes and files). It only adds what the course doesn't have:
+bagel-course.txt** on the page of a course in an organised folder (Notes and files). It only adds what the course doesn't have: The button lists what is
+new and asks first: an assessment the user renamed in Bagel counts as new, so keep titles the same.
 
 - assessments whose title isn't there yet;
 - a score for an assessment that has none;

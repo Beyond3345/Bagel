@@ -20,6 +20,8 @@ use gpui_kit::{
 mod read;
 mod steps;
 
+pub(super) use read::new_rows;
+
 use super::main_column;
 use crate::shell::{Nav, Route, db};
 use crate::ui::{self, Problem};
@@ -45,8 +47,7 @@ struct CourseQ {
     name: Entity<InputState>,
     credits: Entity<InputState>,
     /// What its bagel-course.txt adds, and the lines that couldn't be read.
-    note: Option<String>,
-    skipped: Option<String>,
+    notes: Vec<String>,
 }
 
 struct Place {
@@ -55,6 +56,8 @@ struct Place {
     /// Relative to the root.
     path: String,
     file: Option<adopt::CourseFile>,
+    /// As `CourseQ::notes`, for the answer "Course".
+    notes: Vec<String>,
 }
 
 /// A folder name that isn't a course code, with every place it appears (`Kickstart` in two terms).

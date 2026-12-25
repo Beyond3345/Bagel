@@ -13,13 +13,60 @@ use gpui_kit::{
 };
 
 use super::CoursePage;
+use crate::screens::import_folder::new_rows;
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursePage {
+    /// Asks before adding assessments or marks from bagel-course.txt; without any, reads it at once.
+    fn ask_reread(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let rows = adopt::file_of(&conn, self.id())
+            .and_then(|(_, f)| new_rows(&conn, Some(self.id()), &f));
+        match rows {
+            Ok(rows) if rows.is_empty() => self.reread(cx),
+            Ok(rows) => {
+                self.problem = None;
+                self.pending_read = Some(rows.join(", "));
+                cx.notify();
+            }
+            Err(e) => self.done(Err(e), cx),
+        }
+    }
+
+    fn reread_question(new: &str, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(ui::muted(
+                format!(
+                    "New in {}: {new}. An assessment you renamed in Bagel is listed as new; adding it again counts it twice.",
+                    adopt::COURSE_FILE
+                ),
+                t,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        ui::button("reread-add", Some("plus"), "Add these", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.reread(cx))),
+                    )
+                    .child(ui::ghost("reread-cancel", None, "Cancel", t).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.pending_read = None;
+                            cx.notify();
+                        }),
+                    )),
+            )
+    }
+
     /// Reads bagel-course.txt again; what it couldn't use shows on the page.
     fn reread(&mut self, cx: &mut Context<Self>) {
+        self.pending_read = None;
         let r = adopt::reread(&db(cx), self.id());
         let added = r.as_ref().ok().cloned();
         self.done(r.map(|_| ()), cx);
@@ -100,11 +147,12 @@ impl CoursePage {
         let subs = files::subfolders(&conn).unwrap_or_default();
         let code = self.course.as_ref().map(|c| files::folder_name(&c.code));
         let current = dir.file_name().map(|n| n.to_string_lossy().into_owned());
-        // an adopted folder such as "ELEC 1010SEF" is the same code; only a real change asks
+        // an adopted folder such as "ELEC 1010SEF" is the same code; only a real change asks, and
+        // not while another course has this folder too
         let rename = code.filter(|c| {
             current.as_deref().is_none_or(|cur| {
                 bagel_core::courses::normalise_code(cur) != bagel_core::courses::normalise_code(c)
-            })
+            }) && !files::folder_shared(&conn, Folder::Course(self.id())).unwrap_or(true)
         });
         let shown = files::root(&conn)
             .ok()
@@ -136,7 +184,7 @@ impl CoursePage {
                 .when(dir.join(adopt::COURSE_FILE).exists(), |b| {
                     b.child(
                         ui::ghost("reread", Some("sync"), "Read bagel-course.txt", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.reread(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.ask_reread(cx))),
                     )
                 })
                 .child(
@@ -148,6 +196,9 @@ impl CoursePage {
                         .on_click(cx.listener(|_, _, w, cx| Self::pick_file(w, cx))),
                 ),
         );
+        if let Some(new) = &self.pending_read {
+            bar = bar.child(Self::reread_question(new, t, cx));
+        }
         if let Some(new) = rename {
             bar = bar.child(
                 div()
