@@ -450,7 +450,7 @@ impl Render for AssessmentPage {
                 m.child(div().flex_none().child(panel))
             })
             .child(tags)
-            .children(self.handed_line(&t))
+            .children(self.handed_line(&t, cx))
             .children(in_page)
             .child(
                 div()

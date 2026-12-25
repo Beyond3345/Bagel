@@ -74,6 +74,28 @@ fn candidates_are_the_assessments_own_files_newest_first() {
 }
 
 #[test]
+fn code_is_offered_after_documents_and_apple_folders_whole() {
+    let root = temp("types");
+    let (c, _, [one, ..]) = setup();
+    let work = root.join("work");
+    let code = file(&work.join("solve.PY"), "print(1)", 0);
+    let pdf = file(&work.join("report.pdf"), "a", 90);
+    // a Pages document saved as a folder: its parts are never offered on their own
+    file(&work.join("essay.pages/QuickLook/Preview.pdf"), "b", 50);
+    file(&work.join("essay.pages/Index.zip"), "c", 40);
+    let essay = work.join("essay.pages");
+    links::add_link(&c, Owner::Assessment(one), "folder", &work, None).unwrap();
+    assert_eq!(candidates(&c, one).unwrap(), [essay.clone(), pdf, code]);
+    let e = check(&c, one, &essay).unwrap_err().to_string();
+    assert!(e.contains("In Pages, choose File › Export To › PDF"), "{e}");
+
+    let slides = file(&root.join("talk.key"), "k", 0);
+    let w = check(&c, one, &slides).unwrap().warnings;
+    assert!(w.len() == 1 && w[0].contains("Only Keynote opens"), "{w:?}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn check_catches_the_wrong_file() {
     let root = temp("check");
     let (c, civl, [one, two, _]) = setup();
@@ -104,7 +126,8 @@ fn check_catches_the_wrong_file() {
     );
 
     assert!(check(&c, one, &root.join("gone.pdf")).is_err());
-    assert!(check(&c, one, &root).is_err(), "a folder");
+    let e = check(&c, one, &root).unwrap_err().to_string();
+    assert!(e.contains(".zip"), "a folder: {e}");
     let empty = file(&root.join("empty.pdf"), "", 0);
     let e = check(&c, one, &empty).unwrap_err().to_string();
     assert!(e.contains("empty"), "{e}");

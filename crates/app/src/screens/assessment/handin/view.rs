@@ -41,7 +41,11 @@ fn caution(text: String, t: &BagelTheme) -> Div {
 
 impl AssessmentPage {
     /// "Handed in report.pdf on 23 Dec at 14:05", once something was.
-    pub(in super::super) fn handed_line(&self, t: &BagelTheme) -> Option<Div> {
+    pub(in super::super) fn handed_line(
+        &self,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let (name, at) = self.handin.info.handed.as_ref()?;
         let pending = self.a.as_ref().is_some_and(|a| a.status == "pending");
         let verb = if pending {
@@ -61,6 +65,15 @@ impl AssessmentPage {
                             .flex_none()
                             .text_size(px(11.5))
                             .on_click(move |_, _, cx| cx.reveal_path(&copy)),
+                    )
+                })
+                // while pending, the page's own Hand in button does this
+                .when(!pending && self.handin.panel.is_none(), |d| {
+                    d.child(
+                        ui::text_action("hand-in-again", "Hand in again", t)
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_handin(w, cx))),
                     )
                 }),
         )

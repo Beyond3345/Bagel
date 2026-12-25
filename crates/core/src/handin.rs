@@ -16,9 +16,20 @@ use sha2::{Digest as _, Sha256};
 use crate::links::{self, Owner};
 use crate::{Error, Result, courses};
 
-/// What a linked folder is searched for.
-const TYPES: [&str; 8] = [
-    "pdf", "docx", "pptx", "xlsx", "zip", "ipynb", "pages", "key",
+/// What a linked folder is searched for: finished documents and archives first, then code.
+const TYPES: [&str; 12] = [
+    "pdf", "docx", "pptx", "xlsx", "zip", "7z", "tar", "gz", "ipynb", "pages", "key", "numbers",
+];
+const CODE: [&str; 25] = [
+    "py", "java", "c", "cpp", "cc", "h", "hpp", "m", "r", "rmd", "sql", "js", "jsx", "ts", "tsx",
+    "html", "css", "cs", "go", "rs", "kt", "swift", "php", "rb", "sh",
+];
+/// Apple's own documents. Some are saved as a folder that only looks like a file, which a web
+/// page can't take; and few markers can open them.
+const APPLE: [(&str, &str); 3] = [
+    ("pages", "Pages"),
+    ("key", "Keynote"),
+    ("numbers", "Numbers"),
 ];
 const MOST: usize = 6;
 
@@ -78,11 +89,16 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
             found.extend(
                 links::walk(&l.path)
                     .into_iter()
-                    .filter(|(p, _)| TYPES.contains(&ext(p).as_str()) && !scratch(&file_name(p))),
+                    .map(|(p, m)| (outermost(&l.path, p), m))
+                    .filter(|(p, _)| {
+                        let x = ext(p);
+                        (TYPES.contains(&x.as_str()) || CODE.contains(&x.as_str()))
+                            && !scratch(&file_name(p))
+                    }),
             );
         }
     }
-    found.sort_by_key(|(_, m)| std::cmp::Reverse(*m));
+    found.sort_by_key(|(p, m)| (CODE.contains(&ext(p).as_str()), std::cmp::Reverse(*m)));
     for (p, _) in found {
         if !out.contains(&p) {
             out.push(p);
@@ -90,6 +106,23 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
     }
     out.truncate(MOST);
     Ok(out)
+}
+
+/// The Apple document saved as a folder that `file` is a part of, or `file` itself.
+fn outermost(root: &Path, file: PathBuf) -> PathBuf {
+    file.ancestors()
+        .skip(1)
+        .take_while(|a| a.starts_with(root))
+        .filter(|a| apple(a).is_some())
+        .last()
+        .map(Path::to_path_buf)
+        .unwrap_or(file)
+}
+
+/// The app that makes this kind of file, for Pages, Keynote and Numbers.
+fn apple(p: &Path) -> Option<&'static str> {
+    let x = ext(p);
+    APPLE.iter().find(|(e, _)| *e == x).map(|(_, app)| *app)
 }
 
 fn ext(p: &Path) -> String {
@@ -140,6 +173,17 @@ fn base_code(code: &str) -> &str {
 
 /// The file's metadata, or why it can't be handed in.
 fn ready(path: &Path) -> Result<std::fs::Metadata> {
+    if path.is_dir() {
+        let name = file_name(path);
+        return Err(Error::Rule(apple(path).map_or_else(
+            || format!("{name} is a folder. Compress it to a .zip file, then choose that."),
+            |app| {
+                format!(
+                    "{name} is saved as a folder, which a web page can't take. In {app}, choose File › Export To › PDF, then hand in the PDF."
+                )
+            },
+        )));
+    }
     let meta = std::fs::metadata(path)
         .ok()
         .filter(std::fs::Metadata::is_file)
@@ -204,6 +248,11 @@ pub fn check(conn: &Connection, id: i64, path: &Path) -> Result<Check> {
         warnings.push(format!(
             "You already handed in this same file for {}.",
             title?
+        ));
+    }
+    if let Some(app) = apple(path) {
+        warnings.push(format!(
+            "Only {app} opens this file. Unless the assignment asks for it, export a PDF (File › Export To › PDF) and hand that in."
         ));
     }
     warnings.extend(newer(path, modified));
