@@ -15,6 +15,12 @@ use crate::ui::{self, hue_of, non_drag};
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
 impl Shell {
+    /// A message in the status bar.
+    pub fn say(&mut self, text: String, cx: &mut Context<Self>) {
+        self.status = text.into();
+        cx.notify();
+    }
+
     /// Another device changed data: reload, and rebuild the open screen from the new data unless
     /// a field there is being typed in (it shows the new data when next opened).
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {

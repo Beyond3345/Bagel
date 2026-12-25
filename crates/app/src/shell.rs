@@ -133,12 +133,6 @@ impl Shell {
         shell
     }
 
-    /// A message in the status bar.
-    pub fn say(&mut self, text: String, cx: &mut Context<Self>) {
-        self.status = text.into();
-        cx.notify();
-    }
-
     /// Reloads terms, the chosen term's courses and the record count.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let conn = db(cx);

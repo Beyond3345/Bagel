@@ -406,6 +406,7 @@ impl Render for LetterSheet {
             .inset_0()
             .bg(hsla(0., 0., 0., 0.18))
             .flex()
+            .items_start()
             .justify_center()
             .p(px(16.))
             .child(
