@@ -2,6 +2,7 @@
 //! CAD folder), drawn as one row with its nickname, tags, freshness, Open, Edit, reveal, and
 //! "not found" with Relink. Shared by Assessment, Course and Today.
 
+mod facts;
 pub mod sheet;
 
 use std::path::{Path, PathBuf};
@@ -20,14 +21,15 @@ use gpui_kit::{
 use crate::shell::{Nav, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
+use facts::Fact;
 use sheet::{LinkSheet, SheetClosed};
 
-/// Reloads the owning screen after a relink, rename or removal.
-pub type Refresh = Rc<dyn Fn(&mut App)>;
+/// Reloads the owning screen after a relink, rename or removal, or shows why it failed by the link.
+type Refresh = Rc<dyn Fn(i64, bagel_core::Result<()>, &mut App)>;
 /// Puts a message in the status bar.
 pub type Say = Rc<dyn Fn(String, &mut App)>;
 /// Opens the naming step for a link.
-pub type EditLink = Rc<dyn Fn(&Link, &mut Window, &mut App)>;
+type EditLink = Rc<dyn Fn(&Link, &mut Window, &mut App)>;
 
 /// "40 min ago", "yesterday", "23 Oct".
 pub fn ago(t: SystemTime) -> String {
@@ -45,22 +47,25 @@ pub fn ago(t: SystemTime) -> String {
     }
 }
 
+/// The nickname, else the folder or file name.
+fn plain_name(l: &Link) -> String {
+    l.label.clone().unwrap_or_else(|| {
+        l.path.file_name().map_or_else(
+            || l.path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    })
+}
+
 /// The name a row shows: the nickname, else Spectrum's project name, else the folder or file.
 pub fn link_name(l: &Link) -> String {
-    if let Some(label) = &l.label {
-        return label.clone();
-    }
-    let file_name = l.path.file_name().map_or_else(
-        || l.path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    if l.kind != "spectrum" && l.kind != "notes" {
-        return file_name;
+    if l.label.is_some() || (l.kind != "spectrum" && l.kind != "notes") {
+        return plain_name(l);
     }
     registry()
         .into_iter()
         .find(|p| l.spectrum_id.as_deref() == Some(p.id.as_str()) || p.path == l.path)
-        .map_or(file_name, |p| p.name)
+        .map_or_else(|| plain_name(l), |p| p.name)
 }
 
 const CODE: &[&str] = &[
@@ -121,7 +126,7 @@ pub fn short_path(p: &Path) -> String {
 }
 
 /// The detail line: what it is and how fresh, e.g. "Spectrum project · main.tex edited 40 min ago · PDF built 38 min ago".
-fn detail(l: &Link) -> String {
+fn detail(l: &Link, fact: Option<&Fact>) -> String {
     let what = match (l.kind.as_str(), &l.from_course) {
         ("notes", Some(code)) => format!("Course notes, linked from {code}"),
         (_, Some(code)) => format!("Linked from {code}"),
@@ -130,10 +135,10 @@ fn detail(l: &Link) -> String {
         ("folder", _) => "Linked folder".into(),
         _ => "Linked file".into(),
     };
-    if l.kind == "file" {
+    let Some(fact) = fact.filter(|_| l.kind != "file") else {
         return what;
-    }
-    let f = links::freshness(&l.path);
+    };
+    let f = &fact.fresh;
     let name = |t: &FileTime| {
         t.path
             .file_name()
@@ -164,21 +169,29 @@ pub fn open_in_spectrum(path: PathBuf, say: Say, cx: &mut App) {
     .detach();
 }
 
-/// One working-file row. `refresh` reloads the owning screen after a relink or removal; `say` puts
-/// a message in the status bar.
-pub fn link_row(
-    l: &Link,
-    last: bool,
-    t: &BagelTheme,
+/// What a row needs from its screen.
+struct Row<'a> {
+    fact: Option<&'a Fact>,
+    /// Remove was clicked on this one: asking what to do with its file.
+    asking: bool,
     refresh: Refresh,
     say: Say,
     edit: EditLink,
-    takes: bool,
-) -> Div {
+}
+
+/// One working-file row.
+fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
+    let Row {
+        fact,
+        asking,
+        refresh,
+        say,
+        edit,
+    } = row;
     let id = u64::try_from(l.id).unwrap_or_default();
-    let (path, link_id) = (l.path.clone(), l.id);
-    let spectrumish = l.kind == "spectrum" || (l.kind == "notes" && l.spectrum_id.is_some());
-    let (glyph, hue) = glyph(&l.kind, &path);
+    let path = l.path.clone();
+    let name = fact.map_or_else(|| plain_name(l), |f| f.name.clone());
+    let (glyph, hue) = fact.map_or(("folder", Hue::Grey), |f| f.glyph);
     let (k, fill) = t.hue(hue);
     let mark = div()
         .size(px(24.))
@@ -189,7 +202,7 @@ pub fn link_row(
         .rounded(px(7.))
         .bg(fill)
         .child(ui::ui_icon(glyph, 14., k));
-    let mut row = ui::row(t, last).child(mark);
+    let row = ui::row(t, false).child(mark);
     if l.missing {
         let (red, _) = t.hue(Hue::Red);
         let what = if l.kind == "file" {
@@ -197,12 +210,10 @@ pub fn link_row(
         } else {
             "Folder not found"
         };
-        let relink = refresh.clone();
-        let is_file = l.kind == "file";
         return row
             .child(
                 ui::title_detail(
-                    link_name(l),
+                    name,
                     format!(
                         "{what}: {}. Relink it to where it is now.",
                         short_path(&path)
@@ -211,38 +222,11 @@ pub fn link_row(
                 )
                 .text_color(red),
             )
-            .child(
-                ui::button(("relink", id), None, "Relink", t).on_click(move |_, _, cx| {
-                    let paths = cx.prompt_for_paths(PathPromptOptions {
-                        files: is_file,
-                        directories: !is_file,
-                        multiple: false,
-                        prompt: Some("Relink".into()),
-                    });
-                    let relink = relink.clone();
-                    cx.spawn(async move |cx| {
-                        let Ok(Ok(Some(p))) = paths.await else { return };
-                        let Some(p) = p.into_iter().next() else {
-                            return;
-                        };
-                        cx.update(|cx| {
-                            let _ = links::relink(&db(cx), link_id, &p);
-                            relink(cx);
-                        });
-                    })
-                    .detach();
-                }),
-            )
-            .child(remove_button(
-                id,
-                link_id,
-                l.from_course.is_some(),
-                takes,
-                t,
-                refresh,
-            ));
+            .child(relink_button(id, l, t, refresh.clone()))
+            .child(remove_button(id, l, false, t, refresh));
     }
-    row = row.child(name_and_detail(l, t));
+    let row = row.child(name_and_detail(l, name, detail(l, fact), t));
+    let spectrumish = l.kind == "spectrum" || (l.kind == "notes" && l.spectrum_id.is_some());
     let open: gpui_kit::AnyElement = if spectrumish {
         let p = path.clone();
         ui::button(("open", id), None, "Open in Spectrum", t)
@@ -254,38 +238,95 @@ pub fn link_row(
             .on_click(move |_, _, cx| cx.open_with_system(&p))
             .into_any_element()
     };
-    let reveal = path.clone();
     let owned = l.from_course.is_none();
     let this = l.clone();
-    row.child(open)
+    let main = row
+        .child(open)
         .when(owned, |r| {
             r.child(
-                div()
-                    .id(("edit", id))
-                    .cursor_pointer()
-                    .child(ui::ui_icon("pen", 15., t.faint))
+                ui::ghost(("edit", id), Some("pen"), "", t)
+                    .px(px(0.))
                     .on_click(move |_, window, cx| edit(&this, window, cx)),
             )
         })
         .child(
-            div()
-                .id(("reveal", id))
-                .cursor_pointer()
-                .child(ui::ui_icon("folder", 15., t.faint))
-                .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+            ui::ghost(("reveal", id), Some("folder"), "", t)
+                .px(px(0.))
+                .on_click(move |_, _, cx| cx.reveal_path(&path)),
         )
         .child(remove_button(
             id,
-            link_id,
-            l.from_course.is_some(),
-            takes,
+            l,
+            fact.is_some_and(|f| f.takes),
             t,
-            refresh,
-        ))
+            refresh.clone(),
+        ));
+    if asking {
+        div()
+            .child(main.border_b_0())
+            .child(ask_row(id, l.id, t, refresh))
+    } else {
+        main
+    }
+}
+
+/// "Also move the file to the Trash?", under the row it is about.
+fn ask_row(id: u64, link_id: i64, t: &BagelTheme, refresh: Refresh) -> Div {
+    let trash = refresh.clone();
+    ui::row(t, false)
+        .flex_wrap()
+        .pt(px(0.))
+        .child(
+            div()
+                .flex_grow(1.)
+                .child(ui::muted("Move the file to the Trash too?", t)),
+        )
+        .child(
+            ui::ghost(("unlink-cancel", id), None, "Cancel", t).on_click(|_, _, cx| {
+                facts::forget_question(cx);
+                cx.refresh_windows();
+            }),
+        )
+        .child(
+            ui::button(("unlink-only", id), None, "Unlink only", t).on_click(move |_, _, cx| {
+                let r = bagel_core::files::remove_link(&db(cx), link_id, false);
+                refresh(link_id, r, cx);
+            }),
+        )
+        .child(
+            ui::button(("unlink-trash", id), None, "Move to Trash", t).on_click(move |_, _, cx| {
+                let r = bagel_core::files::remove_link(&db(cx), link_id, true);
+                trash(link_id, r, cx);
+            }),
+        )
+}
+
+fn relink_button(id: u64, l: &Link, t: &BagelTheme, refresh: Refresh) -> gpui_kit::Stateful<Div> {
+    let (link_id, is_file) = (l.id, l.kind == "file");
+    ui::button(("relink", id), None, "Relink", t).on_click(move |_, _, cx| {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: is_file,
+            directories: !is_file,
+            multiple: false,
+            prompt: Some("Relink".into()),
+        });
+        let refresh = refresh.clone();
+        cx.spawn(async move |cx| {
+            let Ok(Ok(Some(p))) = paths.await else { return };
+            let Some(p) = p.into_iter().next() else {
+                return;
+            };
+            cx.update(|cx| {
+                let r = links::relink(&db(cx), link_id, &p);
+                refresh(link_id, r, cx);
+            });
+        })
+        .detach();
+    })
 }
 
 /// The name with its tag chips beside it, so the detail line keeps the row's full width.
-fn name_and_detail(l: &Link, t: &BagelTheme) -> Div {
+fn name_and_detail(l: &Link, name: String, detail: String, t: &BagelTheme) -> Div {
     let title = div()
         .flex()
         .items_center()
@@ -296,7 +337,7 @@ fn name_and_detail(l: &Link, t: &BagelTheme) -> Div {
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .truncate()
                 .min_w_0()
-                .child(link_name(l)),
+                .child(name),
         )
         .children(l.tags.iter().take(3).map(|tag| {
             ui::tag(tag.clone(), None, t)
@@ -309,25 +350,24 @@ fn name_and_detail(l: &Link, t: &BagelTheme) -> Div {
         .flex()
         .flex_col()
         .child(title)
-        .child(ui::muted(detail(l), t).truncate())
+        .child(ui::muted(detail, t).truncate())
 }
 
-/// Unlinks. A file inside an organised course folder goes to the Trash with it (the button says so);
-/// anything else on disk is never touched. A course link shown on an assessment is removed on the course.
-fn remove_button(
-    id: u64,
-    link_id: i64,
-    inherited: bool,
-    takes: bool,
-    t: &BagelTheme,
-    refresh: Refresh,
-) -> Div {
-    div().when(!inherited, |d| {
-        let label = if takes { "Move to Trash" } else { "Unlink" };
+/// Unlinks at once, or first asks about a file only this link uses in an organised course folder
+/// (`takes`). Anything else on disk is never touched. A course link shown on an assessment is
+/// removed on the course.
+fn remove_button(id: u64, l: &Link, takes: bool, t: &BagelTheme, refresh: Refresh) -> Div {
+    let link_id = l.id;
+    div().flex_none().when(l.from_course.is_none(), |d| {
+        let label = if takes { "Remove" } else { "Unlink" };
         d.child(
             ui::ghost(("unlink", id), None, label, t).on_click(move |_, _, cx| {
-                let _ = bagel_core::files::remove_link(&db(cx), link_id);
-                refresh(cx);
+                if takes {
+                    facts::ask(link_id, cx);
+                    return cx.refresh_windows();
+                }
+                let r = bagel_core::files::remove_link(&db(cx), link_id, false);
+                refresh(link_id, r, cx);
             }),
         )
     })
@@ -386,6 +426,7 @@ pub fn open_tagged<V: HasFiles>(
     let sub = cx.subscribe(&sheet, |this: &mut V, _, e: &SheetClosed, cx| {
         *this.sheet() = None;
         if e.0 {
+            facts::clear(cx);
             this.reload(cx);
         }
         cx.notify();
@@ -415,7 +456,10 @@ pub fn card_tagged<V: HasFiles>(
     let me = cx.entity();
     let refresh: Refresh = {
         let me = me.clone();
-        Rc::new(move |cx| me.update(cx, HasFiles::reload))
+        Rc::new(move |id, r, cx| {
+            facts::answered(id, r.err(), cx);
+            me.update(cx, HasFiles::reload);
+        })
     };
     let say: Say = {
         let me = me.clone();
@@ -424,18 +468,25 @@ pub fn card_tagged<V: HasFiles>(
     let edit: EditLink = Rc::new(move |l, window, cx| {
         me.update(cx, |this, cx| open_sheet(this, Some(l), window, cx));
     });
+    facts::read(list, cx);
     let mut p = ui::panel(t);
-    let conn = db(cx);
     for l in list {
-        p = p.child(link_row(
-            l,
-            false,
-            t,
-            refresh.clone(),
-            say.clone(),
-            edit.clone(),
-            bagel_core::files::link_takes_file(&conn, l),
-        ));
+        let row = Row {
+            fact: facts::of(l, cx),
+            asking: facts::asking(l.id, cx),
+            refresh: refresh.clone(),
+            say: say.clone(),
+            edit: edit.clone(),
+        };
+        p = p
+            .child(link_row(l, row, t))
+            .when_some(facts::problem(l.id, cx), |p, e| {
+                p.child(
+                    div()
+                        .p(px(8.))
+                        .child(ui::error_box("link-err", e, false, t, |_, _| {})),
+                )
+            });
     }
     p.child(
         add_row(add, t).on_click(cx.listener(move |this, _, window, cx| {

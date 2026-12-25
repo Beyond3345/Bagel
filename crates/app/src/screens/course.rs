@@ -230,9 +230,9 @@ impl CoursePage {
             Route::Courses
         };
         match bagel_core::files::remove_course(&db(cx), self.id(), with_assessments) {
-            Ok(()) => {
+            Ok(note) => {
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Go(back));
+                cx.emit(note.map_or(Nav::Go(back), |n| Nav::GoSay(back, n.into())));
             }
             Err(e) => {
                 self.problem = Some(e.into());

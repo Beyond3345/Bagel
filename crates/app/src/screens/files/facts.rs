@@ -1,0 +1,146 @@
+//! What a link row shows that has to be read from disk: names, icons, file times. A linked folder can
+//! hold thousands of entries, so it is walked off the UI thread when its row first shows and again
+//! once the numbers are old, never on every redraw.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use bagel_core::links::{self, Freshness, Link};
+use gpui_kit::{App, AppContext as _, Context, EntityId, Global};
+
+use super::{glyph, link_name};
+use crate::shell::db;
+use crate::theme::Hue;
+use crate::ui::Problem;
+
+/// How long the numbers count as fresh; older ones stay on screen while they are read again.
+const FRESH: Duration = Duration::from_secs(30);
+
+pub(super) struct Fact {
+    path: PathBuf,
+    pub name: String,
+    pub glyph: (&'static str, Hue),
+    pub fresh: Freshness,
+    /// Removing the link can take its file to the Trash.
+    pub takes: bool,
+}
+
+#[derive(Default)]
+struct Facts {
+    /// The page they were read for; another page starts afresh.
+    page: Option<EntityId>,
+    known: HashMap<i64, Fact>,
+    /// When each link was last asked for.
+    asked: HashMap<i64, Instant>,
+    /// The link whose removal is being asked about.
+    asking: Option<i64>,
+    /// Why the last relink or removal failed, shown under its row.
+    failed: Option<(i64, Problem)>,
+}
+
+impl Global for Facts {}
+
+/// Reads the links whose numbers are missing or old in the background, then redraws `V`.
+pub(super) fn read<V: 'static>(list: &[Link], cx: &mut Context<V>) {
+    let (now, page) = (Instant::now(), cx.entity_id());
+    let facts = cx.default_global::<Facts>();
+    if facts.page != Some(page) {
+        *facts = Facts {
+            page: Some(page),
+            ..Facts::default()
+        };
+    }
+    let old: Vec<Link> = list
+        .iter()
+        .filter(|l| {
+            facts
+                .asked
+                .get(&l.id)
+                .is_none_or(|at| now.duration_since(*at) > FRESH)
+        })
+        .cloned()
+        .collect();
+    if old.is_empty() {
+        return;
+    }
+    facts.asked.extend(old.iter().map(|l| (l.id, now)));
+    let conn = db(cx);
+    let old: Vec<(Link, bool)> = old
+        .into_iter()
+        .map(|l| {
+            let takes = bagel_core::files::link_takes_file(&conn, &l);
+            (l, takes)
+        })
+        .collect();
+    let task = cx.background_spawn(async move {
+        old.into_iter()
+            .map(|(l, takes)| {
+                let fresh = if l.kind == "file" || l.missing {
+                    Freshness::default()
+                } else {
+                    links::freshness(&l.path)
+                };
+                let fact = Fact {
+                    name: link_name(&l),
+                    glyph: glyph(&l.kind, &l.path),
+                    path: l.path,
+                    fresh,
+                    takes,
+                };
+                (l.id, fact)
+            })
+            .collect::<Vec<_>>()
+    });
+    cx.spawn(async move |this, cx| {
+        let read = task.await;
+        this.update(cx, |_, cx| {
+            let facts = cx.default_global::<Facts>();
+            if facts.page == Some(page) {
+                facts.known.extend(read);
+            }
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// What is known about a link, unless it has been pointed elsewhere since.
+pub(super) fn of<'a>(l: &Link, cx: &'a App) -> Option<&'a Fact> {
+    let fact = cx.try_global::<Facts>()?.known.get(&l.id)?;
+    (fact.path == l.path).then_some(fact)
+}
+
+/// Everything is read again: a link was added, renamed, relinked or removed.
+pub(super) fn clear(cx: &mut App) {
+    cx.default_global::<Facts>().asked.clear();
+}
+
+pub(super) fn ask(id: i64, cx: &mut App) {
+    let f = cx.default_global::<Facts>();
+    f.asking = Some(id);
+    f.failed = None;
+}
+
+pub(super) fn forget_question(cx: &mut App) {
+    cx.default_global::<Facts>().asking = None;
+}
+
+pub(super) fn asking(id: i64, cx: &App) -> bool {
+    cx.try_global::<Facts>()
+        .is_some_and(|f| f.asking == Some(id))
+}
+
+/// A relink or removal is done, or failed.
+pub(super) fn answered(id: i64, e: Option<bagel_core::Error>, cx: &mut App) {
+    let f = cx.default_global::<Facts>();
+    f.asking = None;
+    f.failed = e.map(|e| (id, e.into()));
+    clear(cx);
+}
+
+pub(super) fn problem(id: i64, cx: &App) -> Option<&Problem> {
+    let (failed, p) = cx.try_global::<Facts>()?.failed.as_ref()?;
+    (*failed == id).then_some(p)
+}
