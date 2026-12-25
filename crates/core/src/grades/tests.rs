@@ -184,6 +184,12 @@ fn weighted_average_mark() {
     assert!((w.value - 72.666_666).abs() < 1e-5);
     assert!(w.projected);
     assert_eq!(wam(&courses[2..]), None);
+    let letter = GpaCourse {
+        credits: 3,
+        final_grade: Some("A"),
+        projected: Some(50.0),
+    };
+    assert_eq!(wam(&[letter]), None, "not in this system: left out");
 }
 
 #[test]
@@ -326,4 +332,20 @@ fn final_grades_across_a_change_of_scale() {
         (15, false),
         "passes unknown"
     );
+
+    // on WAM too, what is said to be left out is what the average leaves out
+    let marked = all().remove(0);
+    let quiz = courses::AssessmentInput {
+        kind: "quiz".into(),
+        title: "Quiz".into(),
+        weight: 10,
+        due: "2026-10-01".into(),
+        ..Default::default()
+    };
+    let quiz = courses::add_assessment(&conn, marked.id, &quiz).unwrap();
+    courses::set_score(&conn, quiz, Some(50.0)).unwrap();
+    crate::study::set_scale(&conn, Scale::Wam).unwrap();
+    let one = [marked];
+    assert_eq!(left_out(&conn, &one).unwrap(), [one[0].code.as_str()]);
+    assert_eq!(crate::study::gpa(&conn, &one).unwrap(), None);
 }

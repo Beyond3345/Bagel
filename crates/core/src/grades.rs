@@ -245,21 +245,20 @@ impl Scale {
 }
 
 /// Weighted average mark over courses with a final mark (`final_grade` holds the number, e.g.
-/// "78") or else a projected percentage.
+/// "78") or else a projected percentage. A final grade that isn't a mark (a letter from an earlier
+/// grading system) leaves its course out, as `gpa` does.
 pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
     let (mut sum, mut credits, mut projected) = (0.0, 0u32, false);
     for c in courses {
-        let mark = match (
-            c.final_grade.and_then(|g| g.trim().parse::<f64>().ok()),
-            c.projected,
-        ) {
-            (Some(m), _) => m,
+        let mark = match (c.final_grade, c.projected) {
+            (Some(g), _) => g.trim().parse().ok(),
             (None, Some(p)) => {
                 projected = true;
-                p
+                Some(p)
             }
-            (None, None) => continue,
+            (None, None) => None,
         };
+        let Some(mark) = mark else { continue };
         sum += mark * f64::from(c.credits);
         credits += c.credits;
     }
