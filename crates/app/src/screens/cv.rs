@@ -384,6 +384,14 @@ impl CvPage {
 
 impl Render for CvPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // every tab but the two lists is a form
+        if self.new.is_some()
+            || self.letter_sheet.is_some()
+            || self.import_sheet.is_some()
+            || !matches!(self.at, CvAt::Letters(_) | CvAt::Applications)
+        {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         // below this the list and the detail are too narrow side by side: stack them
         let narrow = window.viewport_size().width < px(1000.);

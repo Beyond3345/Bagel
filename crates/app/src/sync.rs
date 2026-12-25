@@ -95,6 +95,9 @@ pub fn now(cx: &mut App) {
     });
 }
 
+/// Ends a notice that needs a look at Settings › Sync, where a click on it goes.
+pub const LOOK: &str = " · see Settings › Sync";
+
 /// The status bar's words, when sync is on: the first thing that is wrong, or when it last synced.
 pub fn notice(cx: &App) -> Option<SharedString> {
     let conn = db(cx);
@@ -102,7 +105,7 @@ pub fn notice(cx: &App) -> Option<SharedString> {
         return None;
     }
     let s = syncer(cx).read(cx);
-    let see = |what: &str| Some(format!("{what} · see Settings › Sync").into());
+    let see = |what: &str| Some(format!("{what}{LOOK}").into());
     if s.error.is_some() {
         let stopped = sync::stopped(&conn).ok().flatten().is_some();
         return see(if stopped {

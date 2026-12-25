@@ -266,6 +266,15 @@ impl Render for AssessmentPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // below this the two columns are too narrow: stack them
         let narrow = window.viewport_size().width < px(1000.);
+        if self.sheet.is_some()
+            || self.ref_sheet.is_some()
+            || self.edit.is_some()
+            || self.handin.panel.is_some()
+            || !self.new_step.read(cx).value().trim().is_empty()
+            || self.score_unsaved(cx)
+        {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let (Some(a), Some(c)) = (self.a.clone(), self.course.clone()) else {
             return main_column()

@@ -140,7 +140,7 @@ impl LetterSheet {
 
 impl Render for LetterSheet {
     #[allow(clippy::too_many_lines)] // the sheet read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let me = cx.entity();
         let [asked, received, purpose] = &self.fields;
@@ -338,9 +338,7 @@ impl Render for LetterSheet {
             .justify_center()
             .p(px(16.))
             .child(
-                div()
-                    .id("letter-card")
-                    .occlude()
+                ui::sheet_card("letter-card", window, cx)
                     .max_h_full()
                     .flex()
                     .child(card),

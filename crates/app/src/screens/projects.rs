@@ -85,6 +85,9 @@ impl ProjectsPage {
 
 impl Render for ProjectsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.name.read(cx).value().is_empty() {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let me = cx.entity();
         let add = ui::panel(&t)
@@ -138,6 +141,7 @@ impl Render for ProjectsPage {
             panel = panel.child(
                 div()
                     .id(("project", u64::try_from(id).unwrap_or_default()))
+                    .map(|d| ui::press(d, p.name.clone(), &t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
                     .child(

@@ -356,11 +356,7 @@ impl SettingsPage {
         )];
         if s.on && fingerprint::AVAILABLE {
             out.push(opt(
-                if cfg!(windows) {
-                    "Unlock with Windows Hello"
-                } else {
-                    "Unlock with Touch ID"
-                },
+                "Unlock with Touch ID",
                 "A shortcut. Your password always works too.",
                 on_off("touch", s.touch_id, true, Ask::TouchId),
             ));
@@ -445,7 +441,7 @@ impl SettingsPage {
         let escape = move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, Self::close_ask);
         };
-        Some(sheet::sheet(ask.title(), body, &focus, Some(escape), t).into_any_element())
+        Some(sheet::sheet(ask.title(), body, &focus, Some(escape), t, cx).into_any_element())
     }
 }
 

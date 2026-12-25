@@ -306,6 +306,7 @@ impl Render for RestoreSheet {
                 me.update(cx, |_, cx| cx.emit(Closed));
             }),
             &t,
+            cx,
         )
     }
 }

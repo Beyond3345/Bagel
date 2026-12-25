@@ -8,20 +8,20 @@ use std::time::{Duration, Instant, SystemTime};
 use bagel_core::lock;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, PromptLevel, Render, ScrollEvent, Styled as _, Subscription, Window,
+    canvas, div,
 };
 
 use crate::lock_screen::{LockScreen, Unlocked};
 use crate::shell::Shell;
+use crate::ui::OpenSheet;
 
 mod data;
 mod open_error;
 mod told;
 pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, say, tell};
 pub use told::Told;
-
-gpui_kit::actions!(bagel, [LockNow]);
 
 /// The folder of `bagel.db` and the lock file, for screens that read the lock's state.
 pub struct DataDir(pub PathBuf);
@@ -68,11 +68,14 @@ pub struct Root {
     /// Whether the hand-in window was open at the last idle check.
     handing_in: bool,
     data: data::Data,
+    /// The question about the open hand-in window is showing.
+    asking: bool,
 }
 
 impl Root {
     pub fn new(dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(DataDir(dir.clone()));
+        crate::window::set_main(cx.weak_entity(), window, cx);
         crate::update::start(cx);
         let mut me = Self {
             dir,
@@ -81,8 +84,23 @@ impl Root {
             last_input: now(),
             handing_in: false,
             data: data::Data::default(),
+            asking: false,
         };
         me.start(window, cx);
+        // the focused element went away (the lock screen's field, a page's button): without a
+        // new one the keyboard reaches nothing
+        cx.on_focus_lost(window, Self::take_focus).detach();
+        // every key press, shortcuts included, before anything acts on it
+        let root = cx.weak_entity();
+        cx.intercept_keystrokes(move |_, window, cx| {
+            let _ = root.update(cx, |this, cx| this.input(window, cx));
+        })
+        .detach();
+        // the close button: quit, as ⌘Q does
+        let root = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            root.update(cx, |this, cx| this.quit(window, cx)).is_err()
+        });
         // on wake, lock at once if the idle time passed asleep
         let (root, handle) = (cx.weak_entity(), window.window_handle());
         cx.on_system_wake(move |cx| {
@@ -110,9 +128,87 @@ impl Root {
         me
     }
 
-    fn show_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The shell, unless Bagel is locked or shows a message that has to be read first.
+    pub fn with_shell(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Shell, &mut Context<Shell>),
+    ) {
+        if self.lock.is_none()
+            && self.data.told.is_none()
+            && let Some(shell) = &self.shell
+        {
+            shell.update(cx, f);
+        }
+    }
+
+    /// Gives the keyboard to a sheet of Root's own (a message, or the restore on the error
+    /// screen), else to the shell.
+    fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.data.told.is_some() || self.shell.is_none() {
+            if let Some(sheet) = cx.default_global::<OpenSheet>().0.clone() {
+                window.focus(&sheet, cx);
+            }
+        } else {
+            self.with_shell(cx, |shell, cx| shell.take_focus(window, cx));
+        }
+    }
+
+    /// Quits, after a question while the hand-in window is open: an upload would stop. What is
+    /// being typed is saved on the way out (`window::set_main`).
+    pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::hand_browser::is_open() {
+            return cx.quit();
+        }
+        self.ask_hand_in("Quit", window, cx, |cx| cx.quit());
+    }
+
+    /// Closes the window in front: the hand-in window if it is that one, else Bagel's, which quits.
+    pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() || !crate::hand_browser::is_open() {
+            return self.quit(window, cx);
+        }
+        self.ask_hand_in(
+            "Close",
+            window,
+            cx,
+            crate::screens::assessment::handin::close_window,
+        );
+    }
+
+    fn ask_hand_in(
+        &mut self,
+        verb: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut App) + 'static,
+    ) {
+        // one question at a time: the shortcut can be pressed again while it shows
+        if std::mem::replace(&mut self.asking, true) {
+            return;
+        }
+        window.activate_window();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "The hand-in window is still open",
+            Some("If a file is still uploading, it stops. Wait for the page's receipt first."),
+            &[verb, "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, _| this.asking = false);
+            if answer == Ok(0) {
+                cx.update(then);
+            }
+        })
+        .detach();
+    }
+
+    /// `offer`: the fingerprint prompt may show by itself.
+    fn show_lock(&mut self, offer: bool, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.dir.clone();
-        let screen = cx.new(|cx| LockScreen::new(dir, window, cx));
+        let screen = cx.new(|cx| LockScreen::new(dir, offer, window, cx));
         let sub = cx.subscribe_in(&screen, window, |this, _, Unlocked(key), window, cx| {
             this.open(Some(key.clone()), window, cx);
         });
@@ -122,12 +218,15 @@ impl Root {
         cx.notify();
     }
 
-    fn lock_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lock.is_none()
-            && self.data.working.is_none()
-            && lock::lock_state(&self.dir).unwrap_or_default().on
-        {
-            self.show_lock(window, cx);
+    /// "Lock now"; with the lock off, the place to turn it on.
+    pub fn lock_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.is_some() || self.data.working.is_some() {
+            return;
+        }
+        if lock::lock_state(&self.dir).unwrap_or_default().on {
+            self.show_lock(false, window, cx);
+        } else {
+            self.with_shell(cx, |shell, cx| shell.open_settings("Security", window, cx));
         }
     }
 
@@ -146,8 +245,8 @@ impl Root {
             .filter(|m| *m > 0)
             .map(|m| Duration::from_secs(u64::from(m) * 60));
         let was_open = self.lock.is_none();
-        if state.on && limit.is_some_and(|l| since(self.last_input, now) >= l) {
-            self.lock_now(window, cx);
+        if was_open && state.on && limit.is_some_and(|l| since(self.last_input, now) >= l) {
+            self.show_lock(true, window, cx);
         }
         was_open && self.lock.is_some()
     }
@@ -159,8 +258,8 @@ impl Root {
         }
     }
 
-    /// Any click or key counts as activity, unless the idle time had already passed: then it
-    /// locks, and the click or key does nothing else.
+    /// Any click, key or scroll counts as activity, unless the idle time had already passed: then it
+    /// locks, and the click, key or scroll does nothing else.
     fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // the shortest idle time is a minute, so ordinary typing never reads the lock file
         if since(self.last_input, now()) >= Duration::from_secs(60) && self.check_idle(window, cx) {
@@ -172,13 +271,31 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // what is drawn after this says so again
+        cx.default_global::<OpenSheet>().0 = None;
         let locked = self.lock.as_ref().map(|(s, _)| s.clone());
+        let me = cx.weak_entity();
+        // a div hears a scroll only if no list inside it took it, so this listens one step earlier
+        let scrolls = canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
+                    if phase.capture() {
+                        let _ = me.update(cx, |this, cx| this.input(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0();
         div()
             .size_full()
             .relative()
-            .on_action(cx.listener(|this, _: &LockNow, window, cx| this.lock_now(window, cx)))
+            .child(scrolls)
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.input(window, cx)))
-            .capture_key_down(cx.listener(|this, _, window, cx| this.input(window, cx)))
+            // an input method (Chinese typing) keeps the key press to itself; the release comes
+            // through
+            .capture_key_up(cx.listener(|this, _, window, cx| this.input(window, cx)))
             .when_some(locked, gpui_kit::ParentElement::child)
             .when(self.lock.is_none(), |d| {
                 d.children(self.shell.clone())

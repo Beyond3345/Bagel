@@ -1,22 +1,27 @@
 //! The card over a dimmed page that Settings' sheets, the restore and Root's messages share.
 
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::{
-    Div, FocusHandle, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _,
+    App, Div, FocusHandle, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, hsla, px,
 };
 
 use crate::theme::{BagelTheme, Hue};
+use crate::ui::OpenSheet;
 
-/// `focus` keeps the keyboard in the sheet, so Escape reaches it and nothing reaches the page.
+/// `focus` keeps the keyboard in the sheet, Tab included, so Escape reaches it and nothing reaches
+/// the page.
 pub fn sheet(
     title: &str,
     body: Div,
     focus: &FocusHandle,
-    on_escape: Option<impl Fn(&mut Window, &mut gpui_kit::App) + 'static>,
+    on_escape: Option<impl Fn(&mut Window, &mut App) + 'static>,
     t: &BagelTheme,
+    cx: &mut App,
 ) -> Stateful<Div> {
+    // the keyboard comes back here when a button that had it goes away
+    cx.set_global(OpenSheet(Some(focus.clone())));
     let card = div()
-        .id("sheet-card")
         .occlude()
         .w(px(460.))
         .max_w_full()
@@ -50,7 +55,6 @@ pub fn sheet(
     div()
         .id("sheet-scrim")
         .occlude()
-        .track_focus(focus)
         .capture_key_down(move |e: &KeyDownEvent, window, cx| {
             if e.keystroke.key == "escape"
                 && let Some(close) = &on_escape
@@ -70,7 +74,7 @@ pub fn sheet(
         .justify_center()
         .py(px(48.))
         .px(px(16.))
-        .child(card)
+        .child(card.focus_trap("sheet-card", focus))
 }
 
 /// A sheet's content, top to bottom.

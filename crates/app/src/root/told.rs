@@ -185,6 +185,6 @@ impl Render for Told {
         let escape = (!is_key).then_some(move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, |_, cx| cx.emit(Closed));
         });
-        sheet::sheet(self.title, body, &focus, escape, &t)
+        sheet::sheet(self.title, body, &focus, escape, &t, cx)
     }
 }

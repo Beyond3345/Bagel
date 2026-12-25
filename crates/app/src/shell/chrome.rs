@@ -1,35 +1,34 @@
-//! The title bar (36 px, like Spectrum's) and the status bar (26 px).
+//! The title bar (36 px, like Spectrum's) and the status bar (28 px).
 
 use bagel_core::{courses, cv};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{CvAt, Route, Shell, db};
+use super::{Busy, CvAt, Route, Shell, db};
 use crate::theme::BagelTheme;
-use crate::ui::{self, hue_of, non_drag};
+use crate::ui::{self, non_drag};
 
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
 impl Shell {
-    /// Takes the keyboard back after a sheet of Root's closes.
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus, cx);
-    }
-
-    /// Another device changed data: reload, and rebuild the open screen from the new data unless
-    /// a field there is being typed in (it shows the new data when next opened). Settings stays:
-    /// it reads the data on every frame, and would lose its pane, the sync code just shown and
-    /// any open question.
+    /// Another device changed data: reload, and rebuild the open screen from the new data, unless
+    /// something open there would be lost. The status bar then offers "Reload". Settings stays: it
+    /// reads the data on every frame, and would lose the sync code just shown and any question.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload(cx);
-        let typing = window.focused(cx).is_some_and(|f| f != self.focus);
-        if let Some(route) = self.route.filter(|r| !typing && *r != Route::Settings) {
-            self.go(route, window, cx);
+        let Some(route) = self.route.filter(|r| *r != Route::Settings) else {
+            return;
+        };
+        let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+        if typing || cx.default_global::<Busy>().0 {
+            self.stale = true;
+            return cx.notify();
         }
+        self.replace(route, None, window, cx);
     }
 
     pub(super) fn crumb(&self, cx: &App) -> SharedString {
@@ -78,21 +77,21 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let set_up = self.route.is_some();
-        let palette = non_drag(div().id("palette"))
+        let palette = non_drag(ui::press(div().id("palette"), "Search or run a command", t))
             .w(px(340.))
-            .h(px(26.))
+            .h(px(28.))
             .px(px(10.))
             .flex()
             .items_center()
             .gap(px(8.))
             .rounded(px(8.))
             .border_1()
-            .border_color(t.line)
+            .border_color(t.line_strong)
             .bg(t.panel)
             .text_size(px(12.))
             .text_color(t.faint)
             .cursor_pointer()
-            .hover(|s| s.border_color(t.line_strong))
+            .hover(|s| s.border_color(t.faint))
             .on_click(cx.listener(|this, _, w, cx| this.open_palette(w, cx)))
             .child(ui::ui_icon("search", 14., t.faint))
             .child("Search or run a command")
@@ -138,12 +137,16 @@ impl Shell {
             .child(div().flex_grow(1.))
             .when(set_up, |r| {
                 r.child(
-                    non_drag(ui::ghost("sidebar", Some("panel"), "", t)).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.sidebar = !this.sidebar;
-                            cx.notify();
-                        },
-                    )),
+                    non_drag(ui::icon_ghost(
+                        "sidebar",
+                        "panel",
+                        "Show or hide the sidebar",
+                        t,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar = !this.sidebar;
+                        cx.notify();
+                    })),
                 )
             })
             .child(div().w(px(4.)));
@@ -164,7 +167,7 @@ impl Shell {
             .map(|d| d.join("registry.json"))
             .is_some_and(|f| bagel_core::spectrum::read_registry(&f).is_ok());
         div()
-            .h(px(26.))
+            .h(px(28.))
             .flex_none()
             .flex()
             .items_center()
@@ -193,17 +196,26 @@ impl Shell {
                 t,
             ))
             .when_some(crate::sync::notice(cx), |s, n| {
+                let look = n.ends_with(crate::sync::LOOK);
+                s.child(link("sync", "sync", n, t).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if look {
+                            this.open_settings("Sync", window, cx);
+                        } else {
+                            crate::sync::now(cx);
+                        }
+                    },
+                )))
+            })
+            .when_some(self.route.filter(|_| self.stale), |s, route| {
                 s.child(
-                    div()
-                        .id("sync")
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(t.text))
-                        .child(ui::ui_icon("sync", 13., t.faint))
-                        .child(n)
-                        .on_click(|_, _, cx| crate::sync::now(cx)),
+                    link(
+                        "reload",
+                        "sync",
+                        "Updated on another device · Reload".into(),
+                        t,
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| this.go(route, w, cx))),
                 )
             })
             .when(!self.status.is_empty(), |s| {
@@ -217,28 +229,45 @@ impl Shell {
             .child(div().ml_auto())
             .when_some(update.read(cx).notice(), |s, notice| {
                 s.child(
-                    div()
-                        .id("update")
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
+                    link("update", "sync", notice, t)
                         .text_color(t.mute)
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(t.text))
-                        .child(ui::ui_icon("sync", 13., t.faint))
-                        .child(notice)
                         .on_click(move |_, _, cx| update.update(cx, crate::update::Updates::act)),
                 )
             })
-            .child(SharedString::from(format!("{} records", self.records)))
+            .child(div().flex_none().child(match self.records {
+                1 => SharedString::from("1 record"),
+                n => format!("{n} records").into(),
+            }))
     }
 }
 
+/// A status bar item that only informs: in a narrow window it is cut short, so that the links and
+/// the record count stay whole.
 fn item(glyph: &str, text: &'static str, t: &BagelTheme) -> gpui_kit::Div {
     div()
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(5.))
+        .child(ui::ui_icon(glyph, 13., t.faint))
+        .child(div().min_w_0().truncate().child(text))
+}
+
+/// A status bar item that does something when pressed.
+fn link(
+    id: &'static str,
+    glyph: &str,
+    text: SharedString,
+    t: &BagelTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    ui::press(div().id(id), text.clone(), t)
+        .h_full()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .cursor_pointer()
+        .hover(|s| s.text_color(t.text))
         .child(ui::ui_icon(glyph, 13., t.faint))
         .child(text)
 }
@@ -275,93 +304,11 @@ pub(super) fn start_route() -> Route {
     }
 }
 
-/// One sidebar destination: its icon, name and an optional count.
-pub(super) fn nav_item(
-    id: &'static str,
-    glyph: &str,
-    text: &'static str,
-    on: bool,
-    count: Option<usize>,
-    t: &BagelTheme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (k, fill) = t.hue(crate::theme::Hue::Blue);
-    div()
-        .id(id)
-        .h(px(29.))
-        .px(px(9.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(9.))
-        .rounded(px(8.))
-        .text_size(px(12.5))
-        .cursor_pointer()
-        .when(on, |s| {
-            s.bg(fill).text_color(k).font_weight(FontWeight::SEMIBOLD)
-        })
-        .when(!on, |s| s.text_color(t.text).hover(|s| s.bg(t.subtle)))
-        .child(ui::ui_icon(glyph, 15., if on { k } else { t.mute }))
-        .child(text)
-        .when_some(count.filter(|&n| n > 0), |s, n| {
-            s.child(
-                div()
-                    .ml_auto()
-                    .text_size(px(11.))
-                    .text_color(t.faint)
-                    .child(SharedString::from(n.to_string())),
-            )
-        })
-}
-
 /// Placeholder view before the first screen is shown.
 pub(super) struct Blank;
 
 impl Render for Blank {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-    }
-}
-
-impl Shell {
-    /// One course or project under its heading in the sidebar.
-    pub(super) fn side_course(
-        c: &courses::Course,
-        selected: bool,
-        t: &BagelTheme,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let (id, hue) = (c.id, hue_of(c.hue.as_deref()));
-        let (k, fill) = t.hue(hue);
-        let fallback = if c.is_project() { "flag" } else { "book" };
-        div()
-            .id(("side-course", u64::try_from(id).unwrap_or_default()))
-            .h(px(26.))
-            .pl(px(26.))
-            .pr(px(9.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(8.))
-            .text_size(px(12.))
-            .cursor_pointer()
-            .when(selected, |s| {
-                s.bg(fill)
-                    .text_color(t.text)
-                    .font_weight(FontWeight::SEMIBOLD)
-            })
-            .when(!selected, |s| {
-                s.text_color(t.mute).hover(|s| s.bg(t.subtle))
-            })
-            .child(ui::icon(
-                crate::assets::course_icon(c.icon.as_deref().unwrap_or(fallback)),
-                14.,
-                k,
-            ))
-            .child(
-                div()
-                    .truncate()
-                    .child(SharedString::from(c.short().to_owned())),
-            )
-            .on_click(cx.listener(move |this, _, w, cx| this.go(Route::Course(id), w, cx)))
     }
 }

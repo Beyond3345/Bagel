@@ -51,6 +51,7 @@ impl CvPage {
             ui::panel(t).child(
                 ui::row(t, true)
                     .id("cv-profile")
+                    .map(|d| ui::press(d, "Your details", t))
                     .cursor_pointer()
                     .rounded(px(10.))
                     .when(profile_on, |r| r.bg(t.subtle))
@@ -102,6 +103,7 @@ impl CvPage {
             col = col.child(
                 div()
                     .id(("cv-sec", uid(id)))
+                    .map(|d| ui::press(d, s.title.clone(), t))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -143,6 +145,7 @@ impl CvPage {
                 p = p.child(
                     ui::row(t, i + 1 == n)
                         .id(("cv-rec", uid(rid)))
+                        .map(|d| ui::press(d, l.entry.title.clone(), t))
                         .cursor_pointer()
                         .when(chosen == Some(rid), |r| r.bg(t.subtle))
                         .hover(|r| r.bg(t.subtle))
@@ -165,6 +168,7 @@ impl CvPage {
                 p = p.child(
                     ui::row(t, records.len() + i + 1 == n)
                         .id(("cv-skill", uid(k.id)))
+                        .map(|d| ui::press(d, k.name.clone(), t))
                         .cursor_pointer()
                         .hover(|r| r.bg(t.subtle))
                         .child(

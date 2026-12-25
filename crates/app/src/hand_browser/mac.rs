@@ -123,6 +123,20 @@ pub fn is_open() -> bool {
     OPEN.with_borrow(Option::is_some)
 }
 
+/// Minimises the hand-in window; `false` when it isn't the window in front.
+pub fn minimise() -> bool {
+    in_front().map(|w| w.miniaturize(None)).is_some()
+}
+
+/// Zooms the hand-in window; `false` when it isn't the window in front.
+pub fn zoom() -> bool {
+    in_front().map(|w| w.zoom(None)).is_some()
+}
+
+fn in_front() -> Option<Retained<NSWindow>> {
+    OPEN.with_borrow(Clone::clone).filter(|w| w.isMainWindow())
+}
+
 /// The pages the window may show: https, and in a debug build a test server on this Mac.
 fn allowed(scheme: &str, host: &str, debug: bool) -> bool {
     match scheme {

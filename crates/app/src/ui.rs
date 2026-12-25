@@ -1,11 +1,14 @@
 //! Shared pieces drawn the way the plan's renders draw them: plain bordered buttons, panels,
 //! rows, tags, course badges, segmented choices and the plain-language error box.
 
+use gpui_kit::accesskit::Role;
+use gpui_kit::base::{FocusTrapElement as _, active_focus_trap};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Svg, Window, div, px, svg,
+    App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Svg, Window, div, px, svg,
 };
 
 use crate::assets;
@@ -37,6 +40,30 @@ pub fn ui_icon(name: &str, size: f32, colour: Hsla) -> Svg {
     icon(assets::ui_icon(name), size, colour)
 }
 
+/// Makes a clickable element a real control: Tab reaches it, Return and Space press it (GPUI turns
+/// them into clicks), a ring shows while the keyboard is in use, and a screen reader gets a role
+/// and a name.
+pub fn control(
+    el: Stateful<Div>,
+    role: Role,
+    name: impl Into<SharedString>,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    // inside the edge, so a clipped parent (a segmented choice, a list) still shows it whole
+    let ring = BoxShadow::new(px(0.), px(0.), t.accent)
+        .spread_radius(px(2.))
+        .inset();
+    el.tab_index(0)
+        .role(role)
+        .aria_label(name)
+        .focus_visible(move |s| s.shadow(vec![ring]))
+}
+
+/// A control that acts: a row, a link, an icon.
+pub fn press(el: Stateful<Div>, name: impl Into<SharedString>, t: &BagelTheme) -> Stateful<Div> {
+    control(el, Role::Button, name, t)
+}
+
 /// Plain bordered button on the panel colour: never filled, never a gradient.
 pub fn button(
     id: impl Into<ElementId>,
@@ -45,10 +72,35 @@ pub fn button(
     t: &BagelTheme,
 ) -> Stateful<Div> {
     base(id, glyph, label, t)
-        .border_color(t.line)
+        .border_color(t.line_strong)
         .bg(t.panel)
         .text_color(t.text)
-        .hover(|s| s.border_color(t.line_strong))
+        .hover(|s| s.border_color(t.faint))
+}
+
+/// A ghost button that is only an icon: `name` is its tooltip and what a screen reader says.
+pub fn icon_ghost(
+    id: impl Into<ElementId>,
+    glyph: &str,
+    name: &'static str,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    named(ghost(id, Some(glyph), "", t), name)
+}
+
+/// A bordered button that is only an icon: `name` is its tooltip and what a screen reader says.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: &str,
+    name: &'static str,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    named(button(id, Some(glyph), "", t), name)
+}
+
+fn named(b: Stateful<Div>, name: &'static str) -> Stateful<Div> {
+    b.aria_label(name)
+        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
 }
 
 /// Borderless until hovered; the title bar's and quiet actions' button.
@@ -71,8 +123,7 @@ fn base(
     t: &BagelTheme,
 ) -> Stateful<Div> {
     // 28 pt: macOS's regular control height, the smallest comfortable target (Fitts's law)
-    let mut b = div()
-        .id(id)
+    let mut b = press(div().id(id), label.to_owned(), t)
         .h(px(28.))
         .px(px(10.))
         .flex()
@@ -102,16 +153,18 @@ pub fn text_action(
     text: impl Into<SharedString>,
     t: &BagelTheme,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    let text = text.into();
+    press(div().id(id), text.clone(), t)
         .px(px(6.))
-        .py(px(3.))
+        // 28 px to hit, without making its row taller
+        .py(px(6.))
+        .my(px(-3.))
         .mx(px(-6.))
         .rounded(px(5.))
         .text_color(t.mute)
         .cursor_pointer()
         .hover(|s| s.bg(t.subtle).text_color(t.accent))
-        .child(text.into())
+        .child(text)
 }
 
 /// Section label above a panel (`.lab`).
@@ -136,6 +189,37 @@ pub fn panel(t: &BagelTheme) -> Div {
         .border_1()
         .border_color(t.line)
         .rounded(px(10.))
+}
+
+/// The sheet drawn over the page, if one is. The shell forgets it before every frame, as it does
+/// `Busy`, and gives it the keyboard whenever the focused control goes away.
+#[derive(Default)]
+pub struct OpenSheet(pub Option<FocusHandle>);
+impl Global for OpenSheet {}
+
+/// The box around a sheet's card. Tab stays inside it: everything on the page behind is a Tab
+/// stop too, and the scrim only stops the mouse. A sheet with no field of its own to start in
+/// gets the keyboard as it opens.
+pub fn sheet_card(
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl gpui_kit::ParentElement + gpui_kit::Styled + IntoElement + use<> {
+    let focus = window
+        .use_keyed_state((ElementId::from(id), "focus"), cx, |window, cx| {
+            let focus = cx.focus_handle();
+            let mine = focus.clone();
+            window.defer(cx, move |window, cx| {
+                if active_focus_trap(window, cx).is_none() {
+                    mine.focus(window, cx);
+                }
+            });
+            focus
+        })
+        .read(cx)
+        .clone();
+    cx.set_global(OpenSheet(Some(focus.clone())));
+    div().occlude().focus_trap(id, &focus)
 }
 
 /// One row of a panel; the caller drops the bottom border on the last row with `last`.
@@ -241,24 +325,27 @@ pub fn seg(
         .flex()
         .flex_none()
         .border_1()
-        .border_color(t.line)
+        .border_color(t.line_strong)
         .rounded(px(8.))
         .overflow_hidden()
         .bg(t.panel)
         .children(items.iter().enumerate().map(|(i, item)| {
             let on = i == selected;
             let f = on_pick.clone();
-            div()
-                .id((id, i))
+            let name = SharedString::from((*item).to_owned());
+            control(div().id((id, i)), Role::RadioButton, name.clone(), t)
+                .aria_toggled(on.into())
+                .min_h(px(28.))
                 .px(px(11.))
-                .py(px(3.))
+                .flex()
+                .items_center()
                 .text_size(px(12.))
                 .cursor_pointer()
                 .when(on, |s| {
                     s.bg(sel).text_color(text).font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!on, |s| s.text_color(mute).hover(|s| s.bg(sel)))
-                .child(SharedString::from((*item).to_owned()))
+                .child(name)
                 .on_click(move |_: &ClickEvent, w, cx| f(i, w, cx))
         }))
 }
@@ -363,7 +450,6 @@ pub fn kind_icon(kind: &str) -> &str {
     }
 }
 
-/// "Assignment" from "assignment".
 /// "Project", "Society" or "Competition".
 pub fn project_word(kind: &str) -> &'static str {
     match kind {
@@ -373,6 +459,7 @@ pub fn project_word(kind: &str) -> &'static str {
     }
 }
 
+/// "Assignment" from "assignment".
 pub fn kind_word(kind: &str) -> String {
     let mut c = kind.chars();
     c.next()

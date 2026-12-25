@@ -2,7 +2,6 @@
 
 use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
 use bagel_core::{Error, import};
-use gpui_kit::InteractiveElement as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -15,7 +14,21 @@ use crate::theme::BagelTheme;
 use crate::ui;
 use gpui_kit::prelude::FluentBuilder as _;
 
+/// The add row's time until another is typed.
+pub(super) const DUE_TIME: &str = "23:59";
+
 impl CoursePage {
+    /// Ready to type a new assessment ("Add assessment" in the palette).
+    pub fn new_assessment(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add[0].update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Whether anything is typed in the add row.
+    pub(super) fn adding(&self, cx: &Context<Self>) -> bool {
+        let empty = ["", "", "", DUE_TIME];
+        (self.add.iter().zip(empty)).any(|(input, empty)| input.read(cx).value() != empty)
+    }
+
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let [title, weight, date, time] = self
             .add
@@ -57,7 +70,7 @@ impl CoursePage {
             for i in &self.add[..3] {
                 i.update(cx, |s, cx| s.set_value("", window, cx));
             }
-            self.add[3].update(cx, |s, cx| s.set_value("23:59", window, cx));
+            self.add[3].update(cx, |s, cx| s.set_value(DUE_TIME, window, cx));
         }
     }
 
@@ -240,9 +253,10 @@ impl CoursePage {
         let open = self.due_cal.is_some();
         div()
             .relative()
-            .child(ui::button("due-cal-btn", Some("cal"), "", t).on_mouse_down(
-                gpui_kit::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+            .child(calendar::button(
+                "due-cal-btn",
+                t,
+                cx.listener(move |this, (), _, cx| {
                     this.due_cal = if open {
                         None
                     } else {

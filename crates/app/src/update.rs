@@ -27,6 +27,9 @@ pub enum State {
 #[derive(Default)]
 pub struct Updates {
     pub state: State,
+    /// The release whose download failed: the status bar keeps offering it until a retry starts
+    /// or a check succeeds.
+    failed: Option<Release>,
 }
 
 struct Shared(Entity<Updates>);
@@ -88,11 +91,19 @@ impl Updates {
                 .into(),
             ),
             State::Ready(_) => Some("The update is downloaded · Open the installer".into()),
-            _ => None,
+            // A failed check stays quiet here (being offline is normal); a failed download doesn't.
+            State::Failed(_) => self
+                .failed
+                .as_ref()
+                .map(|r| format!("Bagel {} didn't download · Try again", r.version).into()),
+            State::Idle | State::Checking | State::UpToDate => None,
         }
     }
 
     fn settle(&mut self, r: bagel_core::Result<Option<Release>>, cx: &mut Context<Self>) {
+        if r.is_ok() {
+            self.failed = None;
+        }
         self.state = match r {
             Ok(Some(release)) => State::Available(release),
             Ok(None) => State::UpToDate,
@@ -112,13 +123,18 @@ impl Updates {
         .detach();
     }
 
-    /// The status bar's and Settings' one action: download, open the installer, or check again.
+    /// The status bar's and Settings' one action: download (again), open the installer,
+    /// or check again.
     pub fn act(&mut self, cx: &mut Context<Self>) {
         match self.state.clone() {
             State::Available(r) => self.download(&r, cx),
             State::Ready(path) => cx.open_with_system(&path),
             State::Downloading(..) | State::Checking => {}
-            _ => self.check(cx),
+            State::Failed(_) => match self.failed.clone() {
+                Some(r) => self.download(&r, cx),
+                None => self.check(cx),
+            },
+            State::Idle | State::UpToDate => self.check(cx),
         }
     }
 
@@ -127,10 +143,12 @@ impl Updates {
             cx.open_url(update::RELEASES);
             return;
         };
+        self.failed = None;
         self.state = State::Downloading(release.clone(), 0);
         cx.notify();
         let got = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let seen = got.clone();
+        let release = release.clone();
         let dir = std::env::temp_dir().join("bagel-update");
         let task = cx.background_executor().spawn(async move {
             update::download(&asset, &dir, |n| seen.store(n, Ordering::Relaxed))
@@ -163,11 +181,30 @@ impl Updates {
                         cx.open_with_system(&path);
                         State::Ready(path)
                     }
-                    Err(e) => State::Failed(e.to_string()),
+                    Err(e) => {
+                        this.failed = Some(release);
+                        State::Failed(e.to_string())
+                    }
                 };
                 cx.notify();
             })
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_download_stays_in_the_status_bar_and_a_failed_check_does_not() {
+        let mut u = Updates {
+            state: State::Failed("No connection.".into()),
+            failed: None,
+        };
+        assert!(u.notice().is_none());
+        u.failed = Some(Release::default());
+        assert!(u.notice().is_some_and(|n| n.contains("Try again")));
     }
 }

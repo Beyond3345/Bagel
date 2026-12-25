@@ -192,6 +192,7 @@ impl CvPage {
             p = p.child(
                 ui::row(t, false)
                     .id(("letter", uid(id)))
+                    .map(|d| ui::press(d, format!("Letter from {}", l.referee), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
                     .child(ui::badge_at(assets::ui_icon("mail"), Hue::Emerald, 24., t))
@@ -288,6 +289,7 @@ impl CvPage {
             p = p.child(
                 ui::row(t, false)
                     .id(("app", uid(id)))
+                    .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
                     .child(ui::badge_at(assets::ui_icon("award"), Hue::Emerald, 24., t))
@@ -413,6 +415,7 @@ impl CvPage {
             p = p.child(
                 ui::row(t, false)
                     .id(("person", uid(id)))
+                    .map(|d| ui::press(d, person.name.clone(), t))
                     .cursor_pointer()
                     .when(editing == Some(Some(id)), |r| r.bg(t.subtle))
                     .hover(|r| r.bg(t.subtle))

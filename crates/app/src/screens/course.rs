@@ -120,8 +120,8 @@ impl CoursePage {
             input("Due, e.g. 11 Dec", window, cx),
             cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("23:59")
-                    .default_value("23:59")
+                    .placeholder(forms::DUE_TIME)
+                    .default_value(forms::DUE_TIME)
             }),
         ];
         let edit =
@@ -266,6 +266,16 @@ impl Render for CoursePage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < px(1000.);
+        if self.panel != Panel::None
+            || self.sheet.is_some()
+            || self.picker.is_some()
+            || self.pending_file.is_some()
+            || self.confirm_remove.is_some()
+            || self.trial.is_some()
+            || self.adding(cx)
+        {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let Some(c) = self.course.clone() else {
             return main_column()

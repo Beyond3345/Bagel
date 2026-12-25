@@ -158,7 +158,7 @@ impl Root {
         let me = cx.weak_entity();
         cx.set_global(Handle(me));
         match backup::recover(&self.dir).and_then(|()| lock::lock_state(&self.dir)) {
-            Ok(state) if state.on => self.show_lock(window, cx),
+            Ok(state) if state.on => self.show_lock(true, window, cx),
             Ok(_) => self.open(None, window, cx),
             // a lock file that can't be read doesn't mean there is no lock
             Err(e) => self.fail(&e, None, window, cx),
@@ -294,10 +294,9 @@ impl Root {
         let told = cx.new(|_| told);
         let sub = cx.subscribe_in(&told, window, |this, _, _: &Closed, window, cx| {
             this.data.told = None;
+            // with none left, the keyboard goes back by itself (`take_focus`)
             if let Some(next) = this.data.waiting.pop_front() {
                 this.tell(next, window, cx);
-            } else if let Some(shell) = &this.shell {
-                shell.update(cx, |s, cx| s.focus(window, cx));
             }
             cx.notify();
         });

@@ -158,6 +158,7 @@ impl CoursesPage {
         );
         div()
             .id(("course", u64::try_from(id).unwrap_or_default()))
+            .map(|d| ui::press(d, format!("{} {}", c.code, c.name), t))
             .cursor_pointer()
             .hover(|s| s.bg(t.subtle))
             .child(
@@ -298,6 +299,7 @@ impl CoursesPage {
         let credits: u32 = list.iter().map(|c| c.credits).sum();
         div()
             .id(("fold", u64::try_from(id).unwrap_or_default()))
+            .map(|d| ui::press(d, format!("{} {}", term.year, term.name), t))
             .cursor_pointer()
             .child(
                 ui::row(t, is_last)
@@ -339,6 +341,9 @@ fn tile(label: String, value: String, detail: &str, t: &BagelTheme) -> Div {
 impl Render for CoursesPage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.form != Form::None {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         let current = self.current;
         let head = heading("Courses", "", &t)
