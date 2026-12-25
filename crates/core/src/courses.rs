@@ -45,6 +45,8 @@ pub struct Course {
     pub grade: Option<String>,
     pub icon: Option<String>,
     pub hue: Option<String>,
+    /// A project put away; see `set_archived`.
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +117,7 @@ pub(crate) fn course_row(r: &Row) -> rusqlite::Result<Course> {
         icon: r.get(7)?,
         hue: r.get(8)?,
         kind: r.get(9)?,
+        archived: r.get(10)?,
     })
 }
 
@@ -133,7 +136,7 @@ fn assessment_row(r: &Row) -> rusqlite::Result<Assessment> {
 }
 
 pub(crate) const COURSE_COLS: &str =
-    "id, term_id, code, name, credits, target, grade, icon, hue, kind";
+    "id, term_id, code, name, credits, target, grade, icon, hue, kind, archived";
 const ASSESSMENT_COLS: &str = "id, course_id, kind, title, weight, due, score, max_score, status";
 
 /// Maps a UNIQUE failure to the plain message; other errors pass through.
@@ -406,7 +409,7 @@ pub fn assessments(conn: &Connection, course_id: i64) -> Result<Vec<Assessment>>
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The term's assessments and every project's deadlines, which belong to no term.
+/// The term's assessments and the deadlines of every project not archived, which belong to no term.
 pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessment>> {
     let cols = ASSESSMENT_COLS
         .split(", ")
@@ -414,7 +417,7 @@ pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessmen
         .collect::<Vec<_>>()
         .join(", ");
     let mut st = conn.prepare(&format!(
-        "SELECT {cols} FROM assessments a JOIN courses c ON c.id = a.course_id WHERE c.term_id = ?1 OR c.term_id IS NULL ORDER BY a.due, a.id"
+        "SELECT {cols} FROM assessments a JOIN courses c ON c.id = a.course_id WHERE c.term_id = ?1 OR (c.term_id IS NULL AND c.archived = 0) ORDER BY a.due, a.id"
     ))?;
     Ok(st
         .query_map([term_id], assessment_row)?

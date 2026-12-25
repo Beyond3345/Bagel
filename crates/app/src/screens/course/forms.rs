@@ -73,6 +73,7 @@ impl CoursePage {
     pub(super) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.course.clone() else { return };
         self.confirm_remove = None;
+        self.moving = false;
         self.project_kind = PROJECT_KINDS.iter().position(|k| *k == c.kind).unwrap_or(0);
         let values = [
             c.code,
@@ -404,6 +405,7 @@ impl CoursePage {
                         )),
                     )
                     .child(div().flex_grow(1.))
+                    .child(self.archive_button(t, cx))
                     .child(self.remove_row("Remove", t, cx)),
             )
     }
@@ -457,6 +459,7 @@ impl CoursePage {
                 ),
             )
             .child(ui::muted(about, t))
+            .children(self.move_row(t, cx))
             .child(
                 div()
                     .flex()

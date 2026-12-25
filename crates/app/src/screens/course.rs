@@ -5,6 +5,7 @@ mod folder;
 mod forms;
 mod material;
 mod picker;
+mod place;
 mod shelf;
 mod standing;
 mod table;
@@ -78,6 +79,8 @@ pub struct CoursePage {
     original: bool,
     /// Remove was clicked on a course with this many assessments: asking before removing them.
     confirm_remove: Option<usize>,
+    /// The terms to move the course to are shown in the edit panel.
+    moving: bool,
     /// The row just acted on (marked done, added): its icon pops once.
     pulse: Option<i64>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
@@ -172,6 +175,7 @@ impl CoursePage {
             scroll: ScrollHandle::new(),
             original: false,
             confirm_remove: None,
+            moving: false,
             pulse: None,
             project_kind: 0,
             importance: 1,
@@ -282,7 +286,11 @@ impl Render for CoursePage {
         let left = self.list.iter().filter(|a| a.status == "pending").count();
         let detail = if c.is_project() {
             vec![
-                ui::project_word(&c.kind).to_owned(),
+                format!(
+                    "{}{}",
+                    if c.archived { "Archived " } else { "" },
+                    ui::project_word(&c.kind)
+                ),
                 format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
             ]
         } else {

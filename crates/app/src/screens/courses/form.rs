@@ -220,6 +220,38 @@ impl CoursesPage {
         .detach();
     }
 
+    /// Under a term's form: Remove for an empty term, else what to do first.
+    fn remove_term_row(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let Form::EditTerm(id) = self.form else {
+            return None;
+        };
+        let (_, list) = self.terms.iter().find(|(x, _)| x.id == id)?;
+        Some(if list.is_empty() {
+            div()
+                .flex()
+                .child(
+                    ui::ghost("remove-term", None, "Remove term", t).on_click(cx.listener(
+                        move |this, _, _, cx| match bagel_core::files::remove_term(&db(cx), id) {
+                            Ok(()) => {
+                                this.form = Form::None;
+                                this.problem = None;
+                                this.load(cx);
+                                cx.emit(Nav::Say("Term removed.".into()));
+                                cx.emit(Nav::Changed);
+                                cx.notify();
+                            }
+                            Err(e) => this.fail(e, cx),
+                        },
+                    )),
+                )
+        } else {
+            ui::muted(
+                "To remove this term, first move its courses to another one (open a course, then Edit) or remove them.",
+                t,
+            )
+        })
+    }
+
     pub(super) fn form_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let target = if Self::on_wam(cx) {
             "Target %"
@@ -289,6 +321,7 @@ impl CoursesPage {
                         },
                     ))),
             )
+            .children(self.remove_term_row(t, cx))
     }
 }
 

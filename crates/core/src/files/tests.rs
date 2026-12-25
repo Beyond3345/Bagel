@@ -1,3 +1,5 @@
+mod moving;
+
 use super::*;
 use crate::courses::{self, CourseInput};
 use crate::{db, links};

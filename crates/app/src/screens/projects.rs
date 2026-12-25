@@ -127,10 +127,18 @@ impl Render for ProjectsPage {
             panel = panel.child(ui::row(&t, true).child(ui::muted("No projects yet.", &t)));
         }
         for (i, (p, next, left)) in self.list.iter().enumerate() {
+            let next = next.as_ref().filter(|_| !p.archived);
             let id = p.id;
             let (k, _) = t.hue(hue_of(p.hue.as_deref()));
-            let when = next.as_ref().map_or_else(
-                || "No deadlines to go".to_owned(),
+            let when = next.map_or_else(
+                || {
+                    if p.archived {
+                        "Archived: off the sidebar and Today"
+                    } else {
+                        "No deadlines to go"
+                    }
+                    .to_owned()
+                },
                 |a| {
                     let day = a
                         .due_at()

@@ -248,6 +248,12 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
         "unweighted deadlines still rank"
     );
 
+    set_archived(&c, robocon, true).unwrap();
+    assert_eq!(term_assessments(&c, term).unwrap(), []);
+    assert_eq!(projects(&c).unwrap()[1].id, robocon, "kept, at the end");
+    set_archived(&c, robocon, false).unwrap();
+    assert_eq!(term_assessments(&c, term).unwrap().len(), 1);
+
     // importance has no 100% cap, a Critical deadline beats a Low one on the same day, and
     // the last three days double a deadline's score
     let at = |title: &str, weight: f64, due: &str| {

@@ -397,39 +397,11 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
         conn.execute(sql, params![id, new])?;
         return Ok(new);
     };
-    if let Some(root) = root(conn)?.filter(|r| !r.is_dir()) {
-        return Err(Error::Rule(format!(
-            "The University folder {} can't be reached. Connect its drive, or choose it again in Settings › Files.",
-            root.display()
-        )));
-    }
     let (from, to) = (parent.join(&old), parent.join(&new));
-    let on_disk = from.exists();
-    // a change of case only: both names are the one folder on macOS and Windows
-    let same = on_disk && from.canonicalize().ok() == to.canonicalize().ok();
-    if on_disk && to.exists() && !same {
-        return Err(Error::Rule(format!(
-            "{} already exists on this computer. Choose another name.",
-            to.display()
-        )));
-    }
-    if on_disk {
-        std::fs::rename(&from, &to)?;
-    }
-    // the name and every link inside change together, or the folder goes back
-    let saved = links::atomic(conn, || {
+    relocate(conn, &from, &to, || {
         conn.execute(sql, params![id, new])?;
-        links::repoint(conn, &[(from.clone(), to.clone())])
-    });
-    if let Err(e) = saved {
-        if on_disk && std::fs::rename(&to, &from).is_err() {
-            return Err(Error::Rule(format!(
-                "Bagel couldn't save the new name ({e}), and the folder is now called {}. Rename it back to {old}.",
-                to.display()
-            )));
-        }
-        return Err(e);
-    }
+        Ok(())
+    })?;
     Ok(new)
 }
 
@@ -486,7 +458,10 @@ pub fn place(
 
 pub mod adopt;
 mod clean;
+mod relocate;
 pub use clean::*;
+pub use relocate::move_course;
+use relocate::relocate;
 
 #[cfg(test)]
 mod tests;
