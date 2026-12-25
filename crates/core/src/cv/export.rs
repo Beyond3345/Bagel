@@ -177,11 +177,26 @@ pub struct Export<'a> {
 }
 
 /// Writes the export and returns the data file's path. The style is copied only on the first
-/// export into the folder (no data file there yet), and never over a file already there.
+/// export into the folder (no data file there yet), and never over a file already there. When it
+/// fails, a folder it made goes again, so that the next try gets the same name.
 pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
     let doc = document(conn, e.application, e.today)?;
     folder::refuse_taken(conn, e.application, e.folder)?;
-    std::fs::create_dir_all(e.folder)?;
+    if let Some(parent) = e.folder.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let made = std::fs::create_dir(e.folder).is_ok();
+    if !made {
+        std::fs::create_dir_all(e.folder)?; // it is there already, or this says why it can't be
+    }
+    let written = write(conn, e, &doc);
+    if made && written.is_err() {
+        let _ = std::fs::remove_dir_all(e.folder);
+    }
+    written
+}
+
+fn write(conn: &Connection, e: &Export, doc: &Document) -> Result<PathBuf> {
     let data = e.folder.join(e.format.data_file());
     if !data.exists() {
         if let Some(style) = e.style {
@@ -209,8 +224,8 @@ pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
         write_new(&e.folder.join(e.format.body_file()), body.as_bytes())?;
     }
     let text = match e.format {
-        Format::Latex => render::latex(&doc, photo_sha.as_deref()),
-        Format::Typst => render::json(&doc, photo_sha.as_deref()),
+        Format::Latex => render::latex(doc, photo_sha.as_deref()),
+        Format::Typst => render::json(doc, photo_sha.as_deref()),
     };
     std::fs::write(&data, text)?;
     if let Some(id) = e.application {

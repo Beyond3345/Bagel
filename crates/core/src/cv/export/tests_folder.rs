@@ -102,6 +102,19 @@ fn each_application_gets_its_own_folder() {
     crate::cv::set_application_folder(&c, b, &out).unwrap();
     export(&c, &plain(&out, Some(b))).unwrap();
 
+    // An export that fails leaves nothing behind, or its own folder would count as taken.
+    let first = suggest_folder(&c, Some(again), &dir).unwrap();
+    let missing = dir.join("no-style");
+    let job = Export {
+        style: Some(&missing),
+        ..plain(&first, Some(again))
+    };
+    assert!(export(&c, &job).is_err());
+    assert_eq!(suggest_folder(&c, Some(again), &dir).unwrap(), first);
+    std::fs::create_dir(&first).unwrap();
+    assert!(export(&c, &job).is_err());
+    assert!(first.is_dir(), "a folder that was there before stays");
+
     assert_eq!(name(None), "full-cv");
     std::fs::create_dir_all(dir.join("full-cv")).unwrap();
     assert_eq!(name(None), "full-cv-2", "a folder of yours is left alone");
