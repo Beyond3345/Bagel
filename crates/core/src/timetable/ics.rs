@@ -161,7 +161,8 @@ fn meetings(
     let excepted = |at: Stamp| {
         e.except.iter().any(|x| {
             if x.day {
-                x.at.date() == at.at.date() || x.at.date() == here(at).date()
+                // the day as the user sees it; the file's own (UTC) day may be the next class
+                x.at.date() == here(at).date()
             } else {
                 here(*x) == here(at)
             }

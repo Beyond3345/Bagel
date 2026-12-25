@@ -84,6 +84,12 @@ fn a_utc_class_lands_on_its_local_day() {
         starts(&[&format!("{weekly}\nEXDATE;VALUE=DATE:20270308")]),
         [at(3, 1, 10, 30), at(3, 15, 10, 30)]
     );
+    // classes on two days in a row: the holiday takes only its own day's
+    let two = "DTSTART:20270307T233000Z\nRRULE:FREQ=WEEKLY;BYDAY=SU,MO;COUNT=4\nEXDATE;VALUE=DATE:20270315";
+    assert_eq!(
+        starts(&[two]),
+        [at(3, 8, 10, 30), at(3, 9, 10, 30), at(3, 16, 10, 30)]
+    );
 }
 
 #[test]
