@@ -10,12 +10,11 @@ use crate::links::{self, Owner};
 use crate::{Error, Result, search};
 
 mod bib;
+mod follow;
 mod view;
 
-pub use bib::{
-    Pasted, Synced, add_reference_to_project, forget_bib_reads, paste_bibtex, save_item,
-    set_bibtex, sync_project_bib,
-};
+pub use bib::{Pasted, add_reference_to_project, paste_bibtex, save_item, set_bibtex};
+pub use follow::{Synced, forget_bib_reads, sync_project_bib};
 pub use view::{CourseGroup, Filter, Reference, by_course, matching, reference_count, references};
 
 /// Stored as written here; the UI shows `past_paper` as "past paper".

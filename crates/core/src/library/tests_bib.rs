@@ -176,6 +176,101 @@ fn a_renamed_bib_takes_its_references_along() {
 }
 
 #[test]
+fn a_second_bib_in_the_project_never_goes_stale() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("second");
+    let (old, new) = (dir.join("references.bib"), dir.join("sources.bib"));
+    let (a, b) = (
+        "@article{a, title={Alpha beams}, year={2001}}",
+        "@article{b, title={Beta slabs}, year={2002}}",
+    );
+    let row = |t: &str, f: &str, on| (t.to_owned(), Some(f.to_owned()), on);
+    put(&c, truss, &old, &format!("{a}\n{b}"));
+    // the project moves to another .bib and the old one stays: a shared entry is listed once
+    put(&c, truss, &new, a);
+    assert_eq!(
+        card(&c, truss),
+        [
+            row("Alpha beams", "sources.bib", true),
+            row("Beta slabs", "references.bib", true)
+        ]
+    );
+    assert!(!sync_project_bib(&c, truss, &new).unwrap().changed);
+
+    // an entry deleted from the old file is noticed, and its item can go; a new one isn't added
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    std::fs::write(&old, format!("{a}\n@misc{{z, title={{Zeta}}}}")).unwrap();
+    let s = sync_project_bib(&c, truss, &new).unwrap();
+    assert_eq!((s.added, s.matched, s.removed), (0, 1, 1));
+    assert_eq!(
+        card(&c, truss)[1],
+        row("Beta slabs", "references.bib", false)
+    );
+    let beta = items(&c)
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "Beta slabs")
+        .unwrap();
+    remove_item(&c, beta.id).unwrap();
+    assert_eq!(titles(&c), ["Alpha beams"]);
+
+    // followed again, the old file is read in full
+    let s = sync_project_bib(&c, truss, &old).unwrap();
+    assert_eq!((s.added, s.matched, s.removed), (1, 1, 0));
+    assert_eq!(
+        card(&c, truss)[0],
+        row("Alpha beams", "references.bib", true)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_bib_renamed_and_corrected_keeps_its_items() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("renamed-corrected");
+    let (old, new) = (dir.join("references.bib"), dir.join("sources.bib"));
+    let entry = |t: &str| format!("@article{{r, title={{{t}}}, author={{Aa, B}}, year={{2001}}}}");
+    put(&c, truss, &old, &entry("Alpha beems"));
+    let id = items(&c).unwrap()[0].id;
+    set_notes(&c, id, "mine").unwrap();
+    std::fs::remove_file(&old).unwrap();
+    let s = put(&c, truss, &new, &entry("Alpha beams"));
+    assert_eq!((s.added, s.matched, s.removed), (0, 1, 0));
+    let it = item(&c, id).unwrap();
+    assert_eq!(
+        (it.title.as_str(), it.notes.as_deref()),
+        ("Alpha beams", Some("mine"))
+    );
+    assert_eq!(card(&c, truss).len(), 1);
+
+    // renamed again, with the key given to another work: a new item
+    std::fs::remove_file(&new).unwrap();
+    let s = put(&c, truss, &old, &entry("Omega soils"));
+    assert_eq!((s.added, s.matched, s.removed), (1, 0, 1));
+    assert_eq!(item(&c, id).unwrap().title, "Alpha beams");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn one_bad_byte_in_a_bib_changes_no_other_entry() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("bad-byte");
+    let bib = dir.join("references.bib");
+    let good = "@article{g, title={Gödel – beams}, author={Müller, A}, year={2001}}\n@book{z, title={钢筋混凝土结构}}\n";
+    put(&c, truss, &bib, good);
+    let before = titles(&c);
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    std::fs::write(&bib, [good.as_bytes(), b"% caf\xe9\n"].concat()).unwrap();
+    let s = sync_project_bib(&c, truss, &bib).unwrap();
+    assert_eq!((s.added, s.matched, s.removed), (0, 2, 0));
+    assert_eq!(titles(&c), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_entry_can_be_edited_by_hand_unless_a_bib_has_it() {
     let c = db::open_in_memory().unwrap();
     let (_, truss, ..) = setup(&c);

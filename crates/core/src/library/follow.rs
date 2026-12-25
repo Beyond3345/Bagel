@@ -1,0 +1,256 @@
+//! Following a project's `.bib`: reading it brings the Library in step with its entries.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, params};
+
+use super::bib::{Known, bib_index, file_name, record_bib_use, save_entry};
+use super::reindex;
+use crate::bibtex::{self, Entry, Identity};
+use crate::{Result, links, settings};
+
+/// What a sync did. `changed` is false when the file's modified time had not moved since the last read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Synced {
+    pub changed: bool,
+    pub added: usize,
+    pub matched: usize,
+    /// Uses whose entry has gone from the file (marked, not deleted).
+    pub removed: usize,
+}
+
+/// The setting that keeps when this device last read a `.bib`, up to the file's path.
+fn read_stamps(assessment_id: i64) -> String {
+    format!("bib_read.{assessment_id}.")
+}
+
+/// Makes the next sync read the assessment's `.bib` even if it hasn't changed ("Sync now"). The paths
+/// stay: they are how `other_bibs` knows a file that was renamed.
+pub fn forget_bib_reads(conn: &Connection, assessment_id: i64) -> Result<()> {
+    let at = read_stamps(assessment_id);
+    conn.execute(
+        "UPDATE settings SET value = '' WHERE substr(key, 1, length(?1)) = ?1",
+        [at],
+    )?;
+    Ok(())
+}
+
+/// When a `.bib` was last changed, as kept after a read. The 2 is the reader's version: a newer one
+/// reads every file once more.
+fn stamp_of(bib: &Path) -> Result<String> {
+    match std::fs::metadata(bib).and_then(|m| m.modified()) {
+        Ok(t) => Ok(format!(
+            "2:{}",
+            t.duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("2:missing".into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Every other `.bib` this device has read for the assessment, with its stamp while it is still in the
+/// project. `None` is one left behind: renamed, deleted, or in a project that isn't linked any more.
+/// The stamp says `other`, so a file followed again later is read in full.
+fn other_bibs(
+    conn: &Connection,
+    assessment_id: i64,
+    bib: &Path,
+) -> Result<Vec<(PathBuf, Option<String>)>> {
+    let at = read_stamps(assessment_id);
+    let mut read: Vec<PathBuf> = conn
+        .prepare("SELECT substr(key, length(?1) + 1) FROM settings WHERE substr(key, 1, length(?1)) = ?1")?
+        .query_map([&at], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    read.retain(|p| p != bib);
+    if read.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut homes: Vec<PathBuf> = links::assessment_links(conn, assessment_id)?
+        .into_iter()
+        .filter(|l| l.from_course.is_none() && !l.missing)
+        .map(|l| l.path)
+        .collect();
+    homes.extend(bib.parent().map(Path::to_path_buf));
+    Ok(read
+        .into_iter()
+        .map(|p| {
+            let here = p.is_file() && homes.iter().any(|h| p.starts_with(h));
+            // one that can't be looked at is tried again next time
+            let stamp =
+                here.then(|| stamp_of(&p).map_or_else(|_| String::new(), |s| format!("other:{s}")));
+            (p, stamp)
+        })
+        .collect())
+}
+
+fn entries_of(bib: &Path) -> Result<Vec<(Entry, Identity)>> {
+    Ok(bibtex::parse(&bibtex::read(bib)?)
+        .into_iter()
+        .map(|e| {
+            let ident = bibtex::identity(&e);
+            (e, ident)
+        })
+        .collect())
+}
+
+/// A use whose entry was in a `.bib` at the last read.
+struct InBib {
+    item: i64,
+    key: Option<String>,
+    file: String,
+}
+
+/// Marks the uses whose entry has gone from one of the `others`, and returns their items. One of these
+/// files is only checked for that: what is new in it isn't added. One that can't be read keeps its
+/// uses, and its stamp is emptied so it is tried again.
+fn mark_gone(
+    conn: &Connection,
+    assessment_id: i64,
+    uses: &[InBib],
+    index: &[Known],
+    others: &mut [(PathBuf, Option<String>)],
+) -> Result<HashSet<i64>> {
+    // by name, as uses are; `None` can't be read
+    let mut held: HashMap<String, Option<Vec<(Entry, Identity)>>> = HashMap::new();
+    for (path, stamp) in others {
+        let found = held
+            .entry(file_name(path))
+            .or_insert_with(|| Some(Vec::new()));
+        if stamp.is_none() {
+            continue;
+        }
+        if let Ok(more) = entries_of(path) {
+            if let Some(found) = found {
+                found.extend(more);
+            }
+        } else {
+            *found = None;
+            *stamp = Some(String::new());
+        }
+    }
+    let mut gone = HashSet::new();
+    for u in uses {
+        let Some(Some(entries)) = held.get(&u.file) else {
+            continue;
+        };
+        let known = index.iter().find(|k| k.id == u.item);
+        let there = entries.iter().any(|(e, ident)| {
+            known.is_some_and(|k| k.is(e, ident))
+                || (u.key.as_ref() == Some(&e.key)
+                    && known.is_none_or(|k| !bibtex::key_reused(&k.ident, ident)))
+        });
+        if !there {
+            conn.execute(
+                "UPDATE library_uses SET in_bib = 0 WHERE item_id = ?1 AND assessment_id = ?2 AND bib_file = ?3",
+                params![u.item, assessment_id, u.file],
+            )?;
+            gone.insert(u.item);
+        }
+    }
+    Ok(gone)
+}
+
+/// The item an entry of a file belongs to. First the same work: the one this key has here, else any in
+/// the Library. Else the one this key has here, corrected since; unless the key was given to another
+/// work, or that work is still in the file under another key.
+fn item_of(
+    index: &[Known],
+    under_key: &[i64],
+    e: &Entry,
+    ident: &Identity,
+    in_file: &[(Entry, Identity)],
+) -> Option<i64> {
+    let here = || index.iter().filter(|k| under_key.contains(&k.id));
+    here()
+        .chain(index)
+        .find(|k| k.is(e, ident))
+        .or_else(|| {
+            here().find(|k| {
+                !bibtex::key_reused(&k.ident, ident) && !in_file.iter().any(|(x, i)| k.is(x, i))
+            })
+        })
+        .map(|k| k.id)
+}
+
+/// Reads an assessment's `.bib` and brings the Library in step: each entry becomes (or matches, see
+/// `item_of`) an item used by the assessment; a use whose entry has gone is marked `in_bib = 0` and the
+/// item stays. So are the uses from a `.bib` the assessment has left, or gone from another one still in
+/// the project. Skipped when no file's modified time has moved. A missing file reads as empty.
+pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Result<Synced> {
+    crate::courses::assessment(conn, assessment_id)?;
+    let at = read_stamps(assessment_id);
+    let mut stamps = other_bibs(conn, assessment_id, bib)?;
+    let ours = stamps.len();
+    stamps.push((bib.to_path_buf(), Some(stamp_of(bib)?)));
+    let mut same = true;
+    for (p, s) in &stamps {
+        same &= s.is_some() && settings::get(conn, &format!("{at}{}", p.display()))? == *s;
+    }
+    if same {
+        return Ok(Synced::default());
+    }
+    let entries = entries_of(bib)?;
+    let file = file_name(bib);
+    let tx = conn.unchecked_transaction()?;
+    let mut index = bib_index(conn)?;
+    let mut out = Synced {
+        changed: true,
+        ..Synced::default()
+    };
+    // before anything is marked: a renamed file's keys still say whose entry one is
+    let uses: Vec<InBib> = conn
+        .prepare(
+            "SELECT item_id, cite_key, bib_file FROM library_uses \
+             WHERE assessment_id = ?1 AND bib_file IS NOT NULL AND in_bib = 1 ORDER BY id",
+        )?
+        .query_map([assessment_id], |r| {
+            Ok(InBib {
+                item: r.get(0)?,
+                key: r.get(1)?,
+                file: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let (here, elsewhere): (Vec<InBib>, Vec<InBib>) =
+        uses.into_iter().partition(|u| u.file == file);
+    let mut before = mark_gone(conn, assessment_id, &elsewhere, &index, &mut stamps[..ours])?;
+    before.extend(here.iter().map(|u| u.item));
+    let mut now = HashSet::new();
+    for (e, ident) in &entries {
+        let under_key: Vec<i64> = here
+            .iter()
+            .chain(&elsewhere)
+            .filter(|u| u.key.as_ref() == Some(&e.key))
+            .map(|u| u.item)
+            .collect();
+        let found = item_of(&index, &under_key, e, ident, &entries);
+        let id = save_entry(conn, e, found)?;
+        if found.is_some() {
+            out.matched += 1;
+        } else {
+            out.added += 1;
+        }
+        index.retain(|k| k.id != id);
+        index.push(Known::new(id, e));
+        record_bib_use(conn, id, assessment_id, &e.key, &file)?;
+        now.insert(id);
+    }
+    for id in before.difference(&now) {
+        conn.execute(
+            "UPDATE library_uses SET in_bib = 0 WHERE item_id = ?1 AND assessment_id = ?2 AND bib_file = ?3",
+            params![id, assessment_id, file],
+        )?;
+        out.removed += 1;
+    }
+    for id in before.union(&now) {
+        reindex(conn, *id)?;
+    }
+    for (p, s) in &stamps {
+        settings::set(conn, &format!("{at}{}", p.display()), s.as_deref())?;
+    }
+    tx.commit()?;
+    Ok(out)
+}
