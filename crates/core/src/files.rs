@@ -485,7 +485,9 @@ pub fn place(
 }
 
 pub mod adopt;
+mod bin;
 mod clean;
+pub(crate) use bin::Trashed;
 pub use clean::*;
 
 #[cfg(test)]

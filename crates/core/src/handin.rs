@@ -456,10 +456,11 @@ pub fn same_page(conn: &Connection, id: i64, url: &str) -> Result<Option<String>
 }
 
 /// The student saw the page accept the file: keeps the copy, records it and marks the assessment
-/// submitted. One that already has a mark keeps it. The earlier kept copy goes only after the
+/// submitted. One that already has a mark keeps it. Older kept copies go only after the
 /// database names the new one, so a failure at any point leaves the record and its file agreeing.
 pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> Result<()> {
     courses::assessment(conn, id)?; // removed meanwhile: nothing is copied
+    let before = get(conn, id)?.sha;
     let all = kept_folder(data_dir, id);
     let dir = all.join(&staged.sha);
     let copy = dir.join(&staged.name);
@@ -483,7 +484,8 @@ pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> R
     )?;
     // recorded: tidying up may fail without harm, the next hand-in does it again
     for e in std::fs::read_dir(&all).into_iter().flatten().flatten() {
-        if e.path() != dir {
+        // the one before stays until the next hand-in: Undo goes back to it
+        if e.path() != dir && before.as_deref().is_none_or(|sha| e.file_name() != sha) {
             let _ = clear(&e.path());
         }
     }

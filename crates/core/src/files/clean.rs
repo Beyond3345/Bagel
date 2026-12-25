@@ -8,39 +8,9 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
 
+use super::bin::trash;
 use super::{Folder, root};
 use crate::{Error, Result, courses, library, links};
-
-fn trash(path: &Path) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    to_trash(path).map_err(|e| {
-        Error::Rule(format!(
-            "{} couldn't be moved to the Trash ({e}). Nothing was removed. Close it if it is open in another app, then try again.",
-            path.display()
-        ))
-    })
-}
-
-#[cfg(not(test))]
-fn to_trash(path: &Path) -> std::result::Result<(), String> {
-    trash::delete(path).map_err(|e| e.to_string())
-}
-
-/// Tests never touch the real Trash: the file is deleted, or refused beside a `no-trash` file.
-#[cfg(test)]
-fn to_trash(path: &Path) -> std::result::Result<(), String> {
-    if path.with_file_name("no-trash").exists() {
-        return Err("refused".into());
-    }
-    if path.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    }
-    .map_err(|e| e.to_string())
-}
 
 /// Where every link and Library file is, read once: to ask about many files, off the UI thread.
 pub struct Uses {
@@ -183,7 +153,7 @@ pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Resu
                 d.display()
             ));
         } else {
-            trash(&d)?;
+            trash(conn, &d)?;
             gone = Some(d);
         }
     }
@@ -213,7 +183,7 @@ pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
     links::atomic(conn, || {
         courses::remove_term(conn, id)?;
         match dir {
-            Some(d) if !has_files(&d) => trash(&d),
+            Some(d) if !has_files(&d) => trash(conn, &d),
             _ => Ok(()),
         }
     })
@@ -243,7 +213,7 @@ pub fn remove_link(conn: &Connection, id: i64, with_file: bool) -> Result<()> {
     let takes = with_file && uses(conn)?.takes(&l);
     links::atomic(conn, || {
         links::remove_link(conn, id)?;
-        if takes { trash(&l.path) } else { Ok(()) }
+        if takes { trash(conn, &l.path) } else { Ok(()) }
     })
 }
 
@@ -259,7 +229,7 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
         // the item's own row is gone already
         let uses = uses(conn)?;
         if uses.in_course_folder(&f) && !uses.has(&f, None) {
-            trash(&f)
+            trash(conn, &f)
         } else {
             Ok(())
         }

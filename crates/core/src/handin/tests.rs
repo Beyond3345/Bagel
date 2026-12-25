@@ -230,7 +230,11 @@ fn record_keeps_the_name_time_and_hash() {
     assert_eq!((a.status.as_str(), a.score), ("graded", Some(80.0)));
     let second = kept(&root, one, &get(&c, one).unwrap()).unwrap();
     assert_eq!(std::fs::read(&second).unwrap(), b"abcd");
-    assert!(!first.exists());
+    assert!(first.exists(), "for Undo, until the next hand-in");
+    file(&report, "abcde", 0);
+    let third = stage(&root, one, &report).unwrap();
+    record(&c, &root, one, &third).unwrap();
+    assert!(!first.exists() && second.exists());
 
     let last = stage(&root, one, &report).unwrap();
     courses::remove_assessment(&c, one).unwrap();

@@ -29,6 +29,13 @@ pub use join::{add_device, can_join, join};
 pub use round::{Peer, Report, peers_seen, run, unsent};
 use vault::Device;
 
+/// Reading and writing any synced row by its table's name: Undo does too.
+pub(crate) mod rows {
+    pub(crate) use super::apply::{broke, insert, update};
+    pub(crate) use super::capture::{TABLES, columns, read_row, to_json};
+    pub(crate) use super::reindex::reindex;
+}
+
 /// This device's latest clock stamp (local or seen).
 pub(crate) const HLC: &str = "sync.hlc";
 /// The folder `.bagelSync` sits in, on this device.
