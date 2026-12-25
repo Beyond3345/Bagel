@@ -45,6 +45,21 @@ impl Format {
     }
 }
 
+/// What an export adds to its style, and what Spectrum builds from it. A style folder may be an
+/// earlier export, or hold a sample: another company's letter or another person's photo must not
+/// come along with the style.
+const NOT_STYLE: [&str; 9] = [
+    DATA_LATEX,
+    DATA_TYPST,
+    "letter-body.tex",
+    "letter-body.typ",
+    "photo.jpg",
+    "photo.png",
+    "cv.pdf",
+    "letter.pdf",
+    "letter-cv.pdf",
+];
+
 /// Bagel's plain one-column style, one per format: `cv`, `letter` and `letter-cv` main files
 /// that share `style`.
 const BUILT_IN_LATEX: [(&str, &str); 4] = [
@@ -200,7 +215,7 @@ fn write(conn: &Connection, e: &Export, doc: &Document) -> Result<PathBuf> {
     let data = e.folder.join(e.format.data_file());
     if !data.exists() {
         if let Some(style) = e.style {
-            copy_new(style, e.folder, &e.folder.canonicalize()?)?;
+            copy_new(style, e.folder, &e.folder.canonicalize()?, &NOT_STYLE)?;
         } else {
             let files = match e.format {
                 Format::Latex => &BUILT_IN_LATEX,
@@ -272,7 +287,8 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Copies a style folder into `to`, keeping every file already there. `out` is the export's own
 /// folder: it may be inside the style's, and so may earlier exports; neither is part of the style.
-fn copy_new(from: &Path, to: &Path, out: &Path) -> Result<()> {
+/// Nor are the names in `skip`, at the top level.
+fn copy_new(from: &Path, to: &Path, out: &Path, skip: &[&str]) -> Result<()> {
     let list = std::fs::read_dir(from).map_err(|_| {
         Error::Rule(format!(
             "The style folder {} was not found. Choose the style again.",
@@ -291,8 +307,12 @@ fn copy_new(from: &Path, to: &Path, out: &Path) -> Result<()> {
                 continue;
             }
             std::fs::create_dir_all(&target)?;
-            copy_new(&path, &target, out)?;
-        } else if !target.exists() {
+            copy_new(&path, &target, out, &[])?;
+        } else if !target.exists()
+            && !skip
+                .iter()
+                .any(|s| item.file_name().eq_ignore_ascii_case(s))
+        {
             std::fs::copy(path, &target)?;
         }
     }

@@ -193,3 +193,58 @@ fn brackets_skill_notes_and_bare_links() {
     assert!(tex.contains(r"\providecommand{\skillnote}[1]{}"));
     assert!(render::json(&doc, None).contains("https://www.example.com"));
 }
+
+#[test]
+fn an_earlier_export_as_the_style_brings_only_its_style() {
+    let c = db::open_in_memory().unwrap();
+    named(&c);
+    let dir = temp("reuse");
+    let add = |title: &str| {
+        add_application(
+            &c,
+            &ApplicationInput {
+                kind: "job".into(),
+                title: title.into(),
+                status: "planning".into(),
+                ..ApplicationInput::default()
+            },
+        )
+        .unwrap()
+    };
+    let (a, b) = (add("Company A"), add("Company B"));
+    let (first, second) = (dir.join("a"), dir.join("b"));
+    export(&c, &plain(&first, Some(a))).unwrap();
+    std::fs::write(first.join("cv.tex"), "% my style").unwrap();
+    for (name, text) in [
+        ("letter-body.tex", "Dear Company A"),
+        ("letter-body.typ", "Dear Company A"),
+        ("letter.pdf", "built for Company A"),
+        ("cv.json", "{}"),
+        ("Photo.jpg", "a sample person"),
+    ] {
+        std::fs::write(first.join(name), text).unwrap();
+    }
+    let job = Export {
+        style: Some(&first),
+        ..plain(&second, Some(b))
+    };
+    let mut photo = b"\xFF\xD8\xFF one".to_vec();
+    let file = dir.join("me.jpg");
+    std::fs::write(&file, &photo).unwrap();
+    set_photo(&c, Some(&file)).unwrap();
+    export(&c, &job).unwrap();
+    let read = |name: &str| std::fs::read(second.join(name)).unwrap();
+    assert_eq!(read("cv.tex"), b"% my style");
+    assert_eq!(read("letter-body.tex"), render::LATEX_BODY.as_bytes());
+    for name in ["letter-body.typ", "letter.pdf", "cv.json"] {
+        assert!(!second.join(name).exists(), "{name}");
+    }
+    // the photo is the profile's, not the sample's, and goes on following the profile
+    assert_eq!(read("photo.jpg"), photo);
+    photo.extend(b" two");
+    std::fs::write(&file, &photo).unwrap();
+    set_photo(&c, Some(&file)).unwrap();
+    export(&c, &job).unwrap();
+    assert_eq!(read("photo.jpg"), photo);
+    std::fs::remove_dir_all(dir).unwrap();
+}
