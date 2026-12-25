@@ -11,6 +11,9 @@ use crate::{Error, Result};
 /// The lock's 32-byte key, wiped from memory when dropped.
 pub type Key = Zeroizing<[u8; 32]>;
 
+/// The database's file name in Bagel's data folder.
+pub const FILE: &str = "bagel.db";
+
 /// Ordered migrations; index + 1 is the `user_version` each one leaves behind.
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/001_schema.sql"),
@@ -40,35 +43,39 @@ pub fn is_encrypted(path: &Path) -> Result<bool> {
     Ok(n > 0 && head[..n] != b"SQLite format 3\0"[..n])
 }
 
+fn unreadable(e: &Error) -> bool {
+    matches!(e, Error::Sql(rusqlite::Error::SqliteFailure(f, _))
+        if matches!(f.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt))
+}
+
 /// Turns "file is not a database" into what it means for the person at the keyboard.
 fn plain_open_error(e: Error, path: &Path, key: Option<&Key>) -> Error {
-    let not_a_db = matches!(&e, Error::Sql(rusqlite::Error::SqliteFailure(f, _))
-        if f.code == ErrorCode::NotADatabase);
-    if !not_a_db {
+    if !unreadable(&e) {
         return e;
     }
     let encrypted = is_encrypted(path).unwrap_or(false);
     Error::Rule(
         match (key.is_some(), encrypted) {
             (true, true) => {
-                "That key does not open the data file. Unlock with your password or \
-                recovery key; after restoring a backup, use the password from when it was made."
+                "Your key does not open the data file. The file is damaged, or bagel-lock.json \
+                 belongs to another one. Restore a backup."
             }
             (false, true) => {
-                "The data file is encrypted and needs your password. Keep \
-                bagel-lock.json beside it: it holds the key."
+                "The data file can't be read. Either it is damaged, or it is encrypted and its \
+                 lock file (bagel-lock.json) is missing. Put the lock file back beside it, or \
+                 restore a backup."
             }
-            _ => "The data file is damaged or is not a Bagel database. Restore it from a backup.",
+            _ => "The data file is damaged or is not a Bagel database. Restore a backup.",
         }
         .into(),
     )
 }
 
-/// Checks a file opens with `key` and was made by this Bagel or an older one, without
-/// migrating or writing to it. Used before a restore.
-pub(crate) fn check_readable(path: &Path, key: Option<&Key>) -> Result<()> {
+/// Opens a backup read-only, after checking that it is whole, a Bagel database, and from this
+/// Bagel or an older one. Nothing is migrated or written.
+pub(crate) fn open_backup(path: &Path, key: Option<&Key>) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let probe = || -> Result<()> {
+    let probe = || -> Result<bool> {
         if let Some(key) = key {
             conn.execute_batch(&Zeroizing::new(format!(
                 "PRAGMA key = \"{}\";",
@@ -82,15 +89,38 @@ pub(crate) fn check_readable(path: &Path, key: Option<&Key>) -> Result<()> {
                 "This backup is damaged. Choose another backup.".into(),
             ));
         }
-        Ok(())
+        Ok(conn.query_row(
+            "SELECT count(*) = 2 FROM sqlite_master WHERE type = 'table' AND name IN ('terms', 'courses')",
+            [],
+            |r| r.get(0),
+        )?)
     };
-    probe().map_err(|e| plain_open_error(e, path, key))?;
-    if user_version(&conn)? > MIGRATIONS.len() {
+    let ours = probe().map_err(|e| {
+        if !unreadable(&e) {
+            return e;
+        }
+        Error::Rule(
+            if key.is_some() {
+                "This backup can't be opened. It is damaged, or the lock file beside it belongs \
+                 to another backup. Choose another backup."
+            } else {
+                "This file is damaged or isn't a Bagel backup. Choose another file."
+            }
+            .into(),
+        )
+    })?;
+    let version = user_version(&conn)?;
+    if !ours || version == 0 {
+        return Err(Error::Rule(
+            "This file isn't a Bagel backup. Choose another file.".into(),
+        ));
+    }
+    if version > MIGRATIONS.len() {
         return Err(Error::Rule(
             "This backup was made by a newer Bagel. Update Bagel, then restore it.".into(),
         ));
     }
-    Ok(())
+    Ok(conn)
 }
 
 fn user_version(conn: &Connection) -> Result<usize> {
@@ -218,9 +248,13 @@ pub fn set_encryption(path: &Path, from: Option<&Key>, to: Option<&Key>) -> Resu
             MIGRATIONS.len(),
         )))?;
     }
-    verify(&copy, to, path, from)?;
-    std::fs::rename(&copy, path)?;
-    Ok(())
+    // a failed copy may be readable where the data isn't, so it never stays
+    verify(&copy, to, path, from)
+        .and_then(|()| flush(&copy))
+        .and_then(|()| Ok(std::fs::rename(&copy, path)?))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&copy);
+        })
 }
 
 /// The copy must open with its new key, pass the integrity check and hold the same rows.
@@ -237,7 +271,6 @@ fn verify(
         || user_version(&new)? != user_version(&old)?
         || row_counts(&new)? != row_counts(&old)?
     {
-        let _ = std::fs::remove_file(copy);
         return Err(Error::Rule(
             "The converted copy did not match. Nothing was changed; your data is as it was.".into(),
         ));
@@ -261,6 +294,16 @@ fn row_counts(conn: &Connection) -> Result<Vec<(String, i64)>> {
             Ok((n, count))
         })
         .collect()
+}
+
+/// Waits until the file is on the disk, so a power cut after the swap can't leave half of it.
+pub(crate) fn flush(path: &Path) -> Result<()> {
+    // Windows flushes only a file opened for writing
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {

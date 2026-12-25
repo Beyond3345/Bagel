@@ -109,3 +109,33 @@ fn hex_and_recovery_format() {
     assert!(r.chars().all(|c| c == '-' || BASE32.contains(&(c as u8))));
     assert_eq!(*normalise(&r), r.replace('-', ""));
 }
+
+#[test]
+fn the_password_and_the_recovery_key_both_confirm() {
+    let dir = temp_dir("any");
+    let recovery = turn_on_lock(&dir, "pw").unwrap();
+    let key = unlock_any(&dir, "pw").unwrap();
+    assert_eq!(*unlock_any(&dir, &recovery.to_lowercase()).unwrap(), *key);
+    assert!(unlock_any(&dir, "pW").is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_flag_left_wrong_by_a_crash_locks_nobody_out() {
+    let dir = temp_dir("flag");
+    let db_path = dir.join(db::FILE);
+    drop(open_data(&dir, None).unwrap());
+    turn_on_lock(&dir, "pw").unwrap();
+    let key = unlock(&dir, "pw").unwrap();
+    // decrypted, or an early lock file from an old restore: the flag says encrypted, the file isn't
+    mark_encrypted(&lock_path(&dir), true).unwrap();
+    drop(open_data(&dir, Some(&key)).unwrap());
+    assert!(!lock_state(&dir).unwrap().encrypted);
+    // encrypted, then a crash before the flag was written
+    encrypt_db(&db_path, &key).unwrap();
+    mark_encrypted(&lock_path(&dir), false).unwrap();
+    assert!(turn_off_lock(&dir).is_err(), "the only key thrown away");
+    drop(open_data(&dir, Some(&key)).unwrap());
+    assert!(lock_state(&dir).unwrap().encrypted);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
