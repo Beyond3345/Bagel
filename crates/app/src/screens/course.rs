@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
-use super::main_column;
+use super::{final_words, main_column};
 use crate::shell::{Nav, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
@@ -292,7 +292,7 @@ impl Render for CoursePage {
                 Some(format!("{} credits", c.credits)),
                 c.target
                     .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
-                c.grade.as_ref().map(|g| format!("final {g}")),
+                c.grade.as_deref().map(final_words),
             ]
             .into_iter()
             .flatten()

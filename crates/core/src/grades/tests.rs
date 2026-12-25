@@ -220,6 +220,35 @@ fn final_grade_as_letter_or_points() {
     assert!(parse_final("B+", &[]).is_err());
 }
 
+#[test]
+fn pass_fail_and_withdrawn() {
+    let (four, seven) = (Scale::Four.preset_bands(), Scale::Seven.preset_bands());
+    for (typed, bands, stored) in [
+        ("pass", &four[..], PASS),
+        ("P", &four, PASS),
+        ("p", &seven, "P"),
+        ("Pass", &seven, PASS),
+        ("failed", &four, "F"),
+        ("fail", &[], FAIL),
+        ("W", &four, WITHDRAWN),
+        ("withdrawn", &[], WITHDRAWN),
+    ] {
+        assert_eq!(parse_final(typed, bands).unwrap(), stored, "{typed}");
+    }
+    let course = |grade| GpaCourse {
+        credits: 3.0,
+        final_grade: Some(grade),
+        projected: Some(90.0),
+    };
+    let without = [course("A"), course(PASS), course(WITHDRAWN)];
+    let g = gpa(&without, &four).unwrap();
+    assert_eq!((g.value, g.projected), (4.0, false));
+    // a fail entered on WAM, then a scale that has a failing grade
+    assert_eq!(gpa(&[course("A"), course(FAIL)], &four).unwrap().value, 2.0);
+    let marks = [course("70"), course(PASS), course(FAIL), course(WITHDRAWN)];
+    assert_eq!(wam(&marks).unwrap().value, 70.0);
+}
+
 /// The same mark on every piece of work earns the band that starts there, whatever the weights.
 #[test]
 fn a_mark_on_a_band_edge_is_in_the_band() {
@@ -339,13 +368,15 @@ fn final_grades_across_a_change_of_scale() {
     add(0, "CC100", "F");
     add(1, "CC100", "B"); // retaken after the fail
     add(1, "AA100", "A"); // passed twice
+    add(1, "DD100", "pass");
+    add(1, "EE100", "withdrawn");
     let all = || -> Vec<_> {
         terms
             .iter()
             .flat_map(|t| courses::courses(&conn, t.id).unwrap())
             .collect()
     };
-    assert_eq!(credits(&conn, &all()).unwrap(), (9.0, true));
+    assert_eq!(credits(&conn, &all()).unwrap(), (12.0, true));
 
     let changed = scale_change(&conn, Scale::Seven).unwrap();
     let of = |code: &str, grade: &str| {
@@ -359,6 +390,7 @@ fn final_grades_across_a_change_of_scale() {
     );
     assert_eq!(of("BB100", "D"), Some((Some(1.0), Some(6.0))), "worth more");
     assert_eq!(of("CC100", "F"), None, "0 points in both");
+    assert_eq!(of("DD100", PASS), None, "left out in both");
 
     crate::study::set_scale(&conn, Scale::Seven).unwrap();
     assert_eq!(
@@ -367,7 +399,7 @@ fn final_grades_across_a_change_of_scale() {
     );
     assert_eq!(
         credits(&conn, &all()).unwrap(),
-        (15.0, false),
+        (18.0, false),
         "passes unknown"
     );
 

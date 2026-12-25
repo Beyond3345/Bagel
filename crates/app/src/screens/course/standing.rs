@@ -65,10 +65,15 @@ impl CoursePage {
         let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
         // often the only result a university gives: no marks needed
         if let Some(g) = self.course.as_ref().and_then(|c| c.grade.clone()) {
-            let points = bands.iter().find(|b| b.grade == g).map_or_else(
-                || "final mark".to_owned(),
-                |b| format!("{:.1} points", b.points),
-            );
+            let points = match bands.iter().find(|b| b.grade == g) {
+                Some(b) => format!("{:.1} points", b.points),
+                None if g == grades::PASS => "earns its credits, not in the average".into(),
+                None if g == grades::FAIL && bands.iter().any(|b| b.points <= 0.0) => {
+                    "0 points, no credits".into()
+                }
+                None if grades::ungraded(&g) => "no credits, not in the average".into(),
+                None => "final mark".into(),
+            };
             return div().flex().child(div().w(px(280.)).flex().child(tile(
                 "Final grade",
                 g,

@@ -138,7 +138,7 @@ target: 85%
 | `name:` | The course's full name. Without it, the code is used. |
 | `credits:` | A number above 0, such as `3` or `7.5`. Without it, the course gets 3. |
 | `target:` | The grade the user is aiming for: `85`, `85%`, a GPA such as `3.7`, or a letter such as `A-`. Ask the user. |
-| `grade:` | The final grade of a finished course, as the university gave it: a letter (`B+`, any case) or its grade points (`3.3`); on WAM, the mark (`78`). |
+| `grade:` | The final grade of a finished course, as the university gave it: a letter (`B+`, any case) or its grade points (`3.3`); on WAM, the mark (`78`). `Pass`, `Fail` and `Withdrawn` work too, for a course without a grade. |
 
 ### Rules for the table
 

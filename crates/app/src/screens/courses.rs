@@ -14,7 +14,7 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
-use super::{heading, main_column, percent};
+use super::{final_words, heading, main_column, percent};
 use crate::shell::{Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem, hue_of};
@@ -168,7 +168,7 @@ impl CoursesPage {
                     .flatten()
                     .map_or("not yet".into(), |p| format!("{} so far", percent(p)))
             },
-            |g| format!("Final {g}"),
+            |g| final_words(g),
         );
         div()
             .id(("course", u64::try_from(id).unwrap_or_default()))

@@ -417,13 +417,13 @@ impl CoursePage {
             (
                 "Target %",
                 "Final mark",
-                "Enter the final mark when the term is over, for example 78. The WAM then uses it instead of the marks so far.",
+                "Enter the final mark when the term is over, for example 78, or Pass, Fail or Withdrawn. The WAM then uses it instead of the marks so far.",
             )
         } else {
             (
                 "Target (% / GPA)",
                 "Final grade",
-                "Enter the final grade when the term is over: a letter such as B+, or its points. The GPA then uses it instead of the marks so far.",
+                "Enter the final grade when the term is over: a letter such as B+, its points, or Pass, Fail or Withdrawn. The GPA then uses it instead of the marks so far.",
             )
         };
         let names = ["Code", "Name", "Credits", target, last];

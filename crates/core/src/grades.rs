@@ -169,16 +169,16 @@ pub struct Gpa {
 pub fn gpa(courses: &[GpaCourse], scale: &[Band]) -> Option<Gpa> {
     let (mut points, mut credits, mut projected) = (0.0, 0.0, false);
     for c in courses {
-        let band = match (c.final_grade, c.projected) {
-            (Some(g), _) => scale.iter().find(|b| b.grade == g),
+        let worth = match (c.final_grade, c.projected) {
+            (Some(g), _) => finals::worth(g, scale),
             (None, Some(p)) => {
                 projected = true;
-                band_at(scale, p)
+                band_at(scale, p).map(|b| b.points)
             }
             (None, None) => None,
         };
-        if let Some(b) = band {
-            points += b.points * c.credits;
+        if let Some(p) = worth {
+            points += p * c.credits;
             credits += c.credits;
         }
     }
@@ -281,7 +281,7 @@ pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
     let (mut sum, mut credits, mut projected) = (0.0, 0.0, false);
     for c in courses {
         let mark = match (c.final_grade, c.projected) {
-            (Some(g), _) => g.trim().parse().ok(),
+            (Some(g), _) => finals::worth(g, &[]),
             (None, Some(p)) => {
                 projected = true;
                 Some(p)
@@ -296,36 +296,6 @@ pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
         value: sum / credits,
         projected,
     })
-}
-
-/// Reads a course's final grade as the university gives it: a grade (`B+`, any case) or its
-/// points (`3.3`), stored as the grade so the GPA counts it; on WAM, the mark (`78`).
-pub fn parse_final(input: &str, bands: &[Band]) -> Result<String> {
-    let s = input.trim().trim_end_matches('%').trim();
-    if bands.is_empty() {
-        return s
-            .parse::<f64>()
-            .ok()
-            .filter(|m| (0.0..=100.0).contains(m))
-            .map(|_| s.to_owned())
-            .ok_or_else(|| Error::Rule("The final mark is a number from 0 to 100.".into()));
-    }
-    let by_points = || {
-        let v = s.parse::<f64>().ok()?;
-        bands.iter().find(|b| (b.points - v).abs() < 0.05)
-    };
-    bands
-        .iter()
-        .find(|b| b.grade.eq_ignore_ascii_case(s))
-        .or_else(by_points)
-        .map(|b| b.grade.clone())
-        .ok_or_else(|| {
-            let grades: Vec<&str> = bands.iter().map(|b| b.grade.as_str()).collect();
-            Error::Rule(format!(
-                "\u{201c}{s}\u{201d} isn't a grade here. Enter one of {} or its points.",
-                grades.join(", ")
-            ))
-        })
 }
 
 /// Parses a course target entered as a percentage (`80`, `80%`), a target GPA (`4.0`, `3.7`),
