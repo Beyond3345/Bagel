@@ -262,7 +262,20 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.status = SharedString::default();
-        if window.focused(cx).is_none_or(|f| f == self.focus) {
+        self.replace(route, start, window, cx);
+    }
+
+    /// Opens a page in place of the one showing, once that one has saved. Where the focus is now
+    /// says nothing: a quick click takes it from a field before the field hears of it.
+    fn replace(
+        &mut self,
+        route: Route,
+        start: Option<Start>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // nothing to save at launch or in the first-run questions
+        if self.route.is_none() {
             return self.open(route, start, window, cx);
         }
         let me = cx.entity();
@@ -429,16 +442,6 @@ impl Shell {
         );
         self.palette = Some((palette, sub));
         cx.notify();
-    }
-
-    fn pick_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.term = Some(id);
-        self.reload(cx);
-        let route = match self.route {
-            Some(Route::Courses) => Route::Courses,
-            _ => Route::Today,
-        };
-        self.go(route, window, cx);
     }
 
     /// The course or project the page showing belongs to.

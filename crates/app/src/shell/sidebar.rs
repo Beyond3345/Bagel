@@ -5,7 +5,7 @@ use bagel_core::courses;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{CvAt, Route, Shell};
@@ -13,6 +13,16 @@ use crate::theme::BagelTheme;
 use crate::ui::{self, hue_of};
 
 impl Shell {
+    fn pick_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.term = Some(id);
+        self.reload(cx);
+        let route = match self.route {
+            Some(Route::Courses) => Route::Courses,
+            _ => Route::Today,
+        };
+        self.go(route, window, cx);
+    }
+
     #[allow(clippy::too_many_lines)] // the sidebar's items, read top to bottom
     pub(super) fn sidebar(
         &self,

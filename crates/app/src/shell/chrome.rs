@@ -25,7 +25,7 @@ impl Shell {
             self.stale = true;
             return cx.notify();
         }
-        self.open(route, None, window, cx);
+        self.replace(route, None, window, cx);
     }
 
     pub(super) fn crumb(&self, cx: &App) -> SharedString {
