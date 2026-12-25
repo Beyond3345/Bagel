@@ -189,6 +189,8 @@ impl ReferencesPage {
             };
             chips = chips.child(
                 ui::press(div().id(("chip", j)), label.clone(), t)
+                    .py(px(5.))
+                    .my(px(-5.))
                     .max_w(px(200.))
                     .cursor_pointer()
                     .child(ui::tag(label, hue, t).flex_shrink(1.))

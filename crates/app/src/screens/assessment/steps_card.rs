@@ -148,8 +148,7 @@ impl AssessmentPage {
             };
         ui::row(t, false)
             .child(
-                ui::press(div().id(("step", key)), format!("{} done", s.text), t)
-                    .aria_toggled(done.into())
+                ui::check(div().id(("step", key)), done, s.text.clone(), t)
                     .cursor_pointer()
                     .p(px(6.))
                     .m(px(-6.))

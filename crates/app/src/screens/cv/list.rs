@@ -106,6 +106,9 @@ impl CvPage {
                 div()
                     .id(("cv-sec", uid(id)))
                     .map(|d| ui::press(d, s.title.clone(), t))
+                    // 28 px to hit, without spreading the list
+                    .min_h(px(28.))
+                    .my(px(-4.))
                     .flex()
                     .items_center()
                     .gap(px(6.))
