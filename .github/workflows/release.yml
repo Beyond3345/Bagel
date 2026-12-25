@@ -1,5 +1,7 @@
 # Builds and tests Bagel on macOS, Windows and Linux for a `v*` tag, then makes a DRAFT release
 # with the three installers and the signed `latest.json`. Publishing the draft is done by hand.
+# Actions are pinned to a commit: a tag can be moved to other code, a commit can't. To update one,
+# look its tag up with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`.
 name: Release
 
 on:
@@ -7,8 +9,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# each job gets no more than it needs; only the last one may write
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -33,9 +36,13 @@ jobs:
               dist/*.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -49,41 +56,72 @@ jobs:
         run: |
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Package
-        run: cargo xtask ${{ matrix.package }}
-      - uses: actions/upload-artifact@v4
+        run: cargo --locked xtask ${{ matrix.package }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ runner.os }}
           path: ${{ matrix.files }}
           if-no-files-found: error
 
-  release:
+  manifest:
     # a manual run only builds and tests; a tag also makes the draft release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/download-artifact@v4
+      # no build cache here: this job handles the signing key
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      # built before the key is given out, so no dependency's code compiles while it is there
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
-      - name: Signed latest.json
-        env:
-          BAGEL_UPDATE_KEY: ${{ secrets.BAGEL_UPDATE_KEY }}
+      - name: latest.json
         run: |
           v="${GITHUB_REF_NAME#v}"
-          cargo xtask make-manifest --version "$v" --out dist/latest.json --notes docs/release-notes.md \
-            --mac dist/Bagel-$v.dmg --win dist/Bagel-$v-setup.exe --linux dist/bagel_${v}_amd64.deb
-          cargo xtask sign-manifest dist/latest.json
-          ls -la dist
+          ./target/debug/xtask make-manifest --version "$v" --out dist/latest.json --notes docs/release-notes.md \
+            --mac "dist/Bagel-$v.dmg" --win "dist/Bagel-$v-setup.exe" --linux "dist/bagel_${v}_amd64.deb"
+      - name: Sign latest.json
+        env:
+          BAGEL_UPDATE_KEY: ${{ secrets.BAGEL_UPDATE_KEY }}
+        run: ./target/debug/xtask sign-manifest dist/latest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: manifest
+          path: |
+            dist/latest.json
+            dist/latest.json.sig
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: manifest
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      # runs no code from this repository or its dependencies: only the release notes are read
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -la dist
           pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
           gh release create "$GITHUB_REF_NAME" --draft $pre --title "Bagel ${GITHUB_REF_NAME#v}" \
             --notes-file docs/release-notes.md dist/*
