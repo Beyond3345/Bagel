@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use chrono::NaiveDateTime;
 use rusqlite::Connection;
@@ -15,6 +16,8 @@ use crate::db::{self, Key};
 use crate::{Error, Result, lock, settings, sync};
 
 pub mod auto;
+mod find;
+pub use find::{folders, readable_copies, recent};
 
 const STAMP: &str = "%Y-%m-%d-%H%M";
 /// A stamp's length: `2026-12-26-1405`.
@@ -69,13 +72,17 @@ fn ready_to_copy(conn: &Connection) -> Result<()> {
 /// Copies `from` to `target` with `lock_file` beside it; `target` appears only once it is whole.
 fn write_copy(from: &Path, lock_file: Option<&[u8]>, target: &Path) -> Result<()> {
     let partial = db::sibling(target, "partial");
-    let copied = fs::copy(from, &partial).map(|_| ());
-    copied.inspect_err(|_| {
+    let copied = fs::copy(from, &partial).map_err(Error::from);
+    // on the disk before anything relies on it: a restore replaces the original next
+    copied.and_then(|_| db::flush(&partial)).inspect_err(|_| {
         let _ = fs::remove_file(&partial);
     })?;
     let beside = lock_beside(target);
     match lock_file {
-        Some(bytes) => fs::write(&beside, bytes)?,
+        Some(bytes) => {
+            fs::write(&beside, bytes)?;
+            db::flush(&beside)?;
+        }
         None if beside.exists() => fs::remove_file(&beside)?,
         None => {}
     }
@@ -92,7 +99,8 @@ pub enum LockAfter {
     Removed,
     /// The lock stays on with its current password; the restored data is not encrypted.
     KeptPlain,
-    /// The lock stays on with its current password and the data stays encrypted.
+    /// The lock stays on with its current password; the restored data is encrypted, whether or not
+    /// the current data is.
     KeptEncrypted,
     /// The backup brings its own lock: its password replaces any current one.
     FromBackup,
@@ -110,12 +118,38 @@ pub struct Checked {
     pub lock: LockAfter,
 }
 
-/// Checks that `backup_file` can be restored into `dir`, changing nothing: it opens with `key`
+/// Checks that `backup_file` can be restored into `dir`, changing neither: it opens with `key`
 /// (from [`lock::unlock_backup`], needed when it is encrypted), is whole, and isn't from a newer
 /// Bagel.
 pub fn check(backup_file: &Path, dir: &Path, key: Option<&Key>) -> Result<Checked> {
+    // a cancelled check may still be running, and both would use the one name for the copy
+    static COPY: Mutex<()> = Mutex::new(());
     let key = needed_key(backup_file, key)?;
-    let conn = db::open_backup(backup_file, key)?;
+    if !JOURNALS.iter().any(|j| suffixed(backup_file, j).exists()) {
+        return describe(
+            backup_file,
+            dir,
+            key,
+            &db::open_backup(backup_file, key, false)?,
+        );
+    }
+    // kept after a crash: SQLite has to undo the unfinished change first, so it gets a copy
+    let _one = COPY.lock().unwrap_or_else(PoisonError::into_inner);
+    let copy = db::sibling(&dir.join(db::FILE), CHECKING);
+    remove_half(&copy);
+    let checked = copy_with_journals(backup_file, &copy)
+        .and_then(|()| db::open_backup(&copy, key, true))
+        .and_then(|conn| describe(backup_file, dir, key, &conn));
+    remove_half(&copy);
+    checked
+}
+
+fn describe(
+    backup_file: &Path,
+    dir: &Path,
+    key: Option<&Key>,
+    conn: &Connection,
+) -> Result<Checked> {
     let count = |sql: &str| -> Result<usize> {
         let n: i64 = conn.query_row(sql, [], |r| r.get(0))?;
         Ok(usize::try_from(n).unwrap_or(0))
@@ -125,9 +159,7 @@ pub fn check(backup_file: &Path, dir: &Path, key: Option<&Key>) -> Result<Checke
     Ok(Checked {
         made: made(backup_file),
         // the oldest backups have no settings table
-        version: settings::get(&conn, settings::BACKUP_VERSION)
-            .ok()
-            .flatten(),
+        version: settings::get(conn, settings::BACKUP_VERSION).ok().flatten(),
         terms: count("SELECT count(*) FROM terms")?,
         courses: count(if projects > 0 {
             "SELECT count(*) FROM courses WHERE kind = 'course'"
@@ -223,13 +255,9 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
     let (current_lock, staged) = (lock::lock_path(dir), staged_lock(dir));
 
     let prepare = || -> Result<Restored> {
-        // not `fs::copy`: a read-only backup would become a read-only database
-        std::io::copy(
-            &mut fs::File::open(backup_file)?,
-            &mut fs::File::create(&incoming)?,
-        )?;
+        copy_with_journals(backup_file, &incoming)?;
         // the copy is checked, not the backup: this is the file that will be used
-        db::open_backup(&incoming, key)?;
+        db::open_backup(&incoming, key, true)?;
         let conn = db::open(&incoming, key)?;
         let sync_was_on = sync::is_on(&conn)?;
         forget_sync(&conn)?;
@@ -243,11 +271,18 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
             lock::stage(&lock_beside(backup_file), &staged)?;
         }
         // a journal left by a crash belongs to the old file (it is kept with it) and would be
-        // replayed onto the new one
+        // replayed onto the new one; until the swap the old file still needs it
         for j in JOURNALS {
-            remove_if_there(&suffixed(db_path, j))?;
+            let journal = suffixed(db_path, j);
+            if journal.exists() {
+                fs::rename(&journal, parked(&journal))?;
+            }
         }
         fs::rename(&incoming, db_path)?;
+        for j in JOURNALS {
+            // `recover` tries again
+            let _ = fs::remove_file(parked(&suffixed(db_path, j)));
+        }
         Ok(Restored {
             kept,
             lock: lock_state,
@@ -255,9 +290,8 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
         })
     };
     let done = prepare().inspect_err(|_| {
-        // the lock first: alone, it would look like a restore to finish
-        let _ = fs::remove_file(&staged);
-        let _ = fs::remove_file(&incoming);
+        // nothing was swapped, so this undoes it; what fails here is tried again at the next start
+        let _ = recover(dir);
     })?;
     match lock_state {
         LockAfter::FromBackup => lock::install(&staged, &current_lock).map_err(|_| {
@@ -278,10 +312,41 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
 }
 
 const INCOMING: &str = "restoring";
+const CHECKING: &str = "checking";
 const JOURNALS: [&str; 2] = ["-journal", "-wal"];
 
 fn staged_lock(dir: &Path) -> PathBuf {
     db::sibling(&lock::lock_path(dir), INCOMING)
+}
+
+/// Where the old data's journal waits while the new file is swapped in.
+fn parked(journal: &Path) -> PathBuf {
+    db::sibling(journal, INCOMING)
+}
+
+/// Copies a backup and any journal left with it, for `SQLite` to work on.
+fn copy_with_journals(from: &Path, to: &Path) -> Result<()> {
+    // not `fs::copy`: a read-only backup would become a read-only database
+    let copy = |from: &Path, to: &Path| -> Result<()> {
+        std::io::copy(&mut fs::File::open(from)?, &mut fs::File::create(to)?)?;
+        Ok(())
+    };
+    copy(from, to)?;
+    for j in JOURNALS {
+        let journal = suffixed(from, j);
+        if journal.exists() {
+            copy(&journal, &suffixed(to, j))?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes a half-made copy and its journals.
+fn remove_half(copy: &Path) {
+    for j in JOURNALS {
+        let _ = fs::remove_file(suffixed(copy, j));
+    }
+    let _ = fs::remove_file(copy);
 }
 
 fn suffixed(path: &Path, suffix: &str) -> PathBuf {
@@ -299,10 +364,20 @@ fn remove_if_there(path: &Path) -> Result<()> {
 
 /// Finishes or undoes what a crash interrupted, before the lock or the data is read. The new
 /// database is renamed into place after the backup's lock file is staged and before that is
-/// installed, so a staged lock with no database waiting means the data is already swapped.
+/// installed, so a staged lock with no database waiting means the data is already swapped. The
+/// same goes for the old data's journal: it goes back while the new database still waits.
 pub fn recover(dir: &Path) -> Result<()> {
     let db_path = dir.join(db::FILE);
     let (incoming, staged) = (db::sibling(&db_path, INCOMING), staged_lock(dir));
+    for j in JOURNALS {
+        let journal = suffixed(&db_path, j);
+        let parked = parked(&journal);
+        if incoming.exists() && parked.exists() {
+            fs::rename(&parked, &journal)?;
+        } else {
+            remove_if_there(&parked)?;
+        }
+    }
     if staged.exists() {
         if incoming.exists() {
             fs::remove_file(&staged)?;
@@ -311,12 +386,8 @@ pub fn recover(dir: &Path) -> Result<()> {
         }
     }
     // half-made copies, of no use and perhaps readable
-    for name in [INCOMING, "converting", auto::SNAPSHOT] {
-        let half = db::sibling(&db_path, name);
-        for j in JOURNALS {
-            let _ = fs::remove_file(suffixed(&half, j));
-        }
-        let _ = fs::remove_file(half);
+    for name in [INCOMING, CHECKING, "converting", auto::SNAPSHOT] {
+        remove_half(&db::sibling(&db_path, name));
     }
     Ok(())
 }
@@ -340,7 +411,9 @@ fn keep_current(db_path: &Path) -> Result<Option<PathBuf>> {
     for j in JOURNALS {
         let journal = suffixed(db_path, j);
         if journal.exists() {
-            fs::copy(&journal, suffixed(&kept, j))?;
+            let copy = suffixed(&kept, j);
+            fs::copy(&journal, &copy)?;
+            db::flush(&copy)?;
         }
     }
     Ok(Some(kept))
@@ -360,70 +433,6 @@ fn forget_sync(conn: &Connection) -> Result<()> {
          DELETE FROM sync_fields;",
     )?;
     Ok(())
-}
-
-/// The folders Bagel knows backups may be in: its own data folder, the default one, and the
-/// chosen one.
-pub fn folders(conn: Option<&Connection>, dir: &Path) -> Vec<PathBuf> {
-    let chosen = conn.and_then(|c| settings::get(c, settings::BACKUP_FOLDER).ok().flatten());
-    let mut out = vec![dir.to_owned(), default_folder(dir)];
-    out.extend(chosen.map(PathBuf::from));
-    // the same folder may be written in two ways
-    let mut seen = Vec::new();
-    out.retain(|f| {
-        let real = f.canonicalize().unwrap_or_else(|_| f.clone());
-        let new = !seen.contains(&real);
-        seen.push(real);
-        new
-    });
-    out
-}
-
-/// The files in `folders` that Bagel made as copies of its data, by name.
-fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
-    folders
-        .iter()
-        .filter_map(|f| fs::read_dir(f).ok())
-        .flat_map(Iterator::flatten)
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            let db = p.extension().is_some_and(|e| e == "db");
-            (db && (name.starts_with("Bagel-") || name.starts_with(KEPT)))
-                // the name older versions kept the data under
-                || name == "bagel.db.before-restore"
-        })
-        .collect()
-}
-
-/// The newest backups in `folders`, to offer for a restore.
-pub fn recent(folders: &[PathBuf], most: usize) -> Vec<(PathBuf, NaiveDateTime)> {
-    let mut found: Vec<_> = copies(folders)
-        .into_iter()
-        .filter_map(|p| made(&p).map(|t| (p, t)))
-        .collect();
-    found.sort_by_key(|(_, made)| std::cmp::Reverse(*made));
-    found.truncate(most);
-    found
-}
-
-/// Copies of the data that can be read without a password, plus the folder of handed-in files
-/// when it holds any: what stays readable after encryption is turned on.
-pub fn readable_copies(dir: &Path, folders: &[PathBuf]) -> Vec<PathBuf> {
-    let mut found = copies(folders);
-    found.retain(|p| matches!(db::is_encrypted(p), Ok(false)));
-    found.sort();
-    let hand_in = dir.join("hand-in");
-    if holds_a_file(&hand_in) {
-        found.push(hand_in);
-    }
-    found
-}
-
-fn holds_a_file(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|mut entries| {
-        entries.any(|e| e.is_ok_and(|e| e.path().is_file() || holds_a_file(&e.path())))
-    })
 }
 
 #[cfg(test)]

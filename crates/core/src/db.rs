@@ -71,10 +71,16 @@ fn plain_open_error(e: Error, path: &Path, key: Option<&Key>) -> Error {
     )
 }
 
-/// Opens a backup read-only, after checking that it is whole, a Bagel database, and from this
-/// Bagel or an older one. Nothing is migrated or written.
-pub(crate) fn open_backup(path: &Path, key: Option<&Key>) -> Result<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+/// Opens a backup after checking that it is whole, a Bagel database, and from this Bagel or an
+/// older one. Nothing is migrated. The backup itself is opened read-only; a working copy (`copy`)
+/// may be written, so that `SQLite` can undo what a journal beside it says was unfinished.
+pub(crate) fn open_backup(path: &Path, key: Option<&Key>, copy: bool) -> Result<Connection> {
+    let flags = if copy {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    let conn = Connection::open_with_flags(path, flags)?;
     let probe = || -> Result<bool> {
         if let Some(key) = key {
             conn.execute_batch(&Zeroizing::new(format!(
@@ -296,14 +302,28 @@ fn row_counts(conn: &Connection) -> Result<Vec<(String, i64)>> {
         .collect()
 }
 
+/// The system's codes for "this drive can't flush" (`EINVAL`, `ENODEV`, `ENOTTY`, `ENOTSUP`
+/// and the like).
+const CANT_FLUSH: &[i32] = if cfg!(windows) {
+    &[1, 50]
+} else if cfg!(target_os = "macos") {
+    &[19, 22, 25, 45, 102]
+} else {
+    &[22, 38, 95]
+};
+
 /// Waits until the file is on the disk, so a power cut after the swap can't leave half of it.
 pub(crate) fn flush(path: &Path) -> Result<()> {
-    // Windows flushes only a file opened for writing
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)?
-        .sync_all()?;
-    Ok(())
+    // Windows flushes only a file opened for writing; elsewhere a read-only copy is flushed too
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(cfg!(windows))
+        .open(path)?;
+    match file.sync_all() {
+        // some network drives can't be asked to flush, which says nothing about the copy
+        Err(e) if e.raw_os_error().is_some_and(|n| CANT_FLUSH.contains(&n)) => Ok(()),
+        r => Ok(r?),
+    }
 }
 
 pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -321,6 +341,13 @@ mod tests {
         let ids: Vec<i64> = (0..10_000).map(|_| new_id()).collect();
         assert!(ids.windows(2).all(|w| w[0] < w[1]));
         assert!(ids.iter().all(|&i| (1 << 32..1 << 53).contains(&i)));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_drive_that_cannot_flush_is_no_error() {
+        flush(Path::new("/dev/null")).unwrap();
+        assert!(flush(Path::new("/dev/null/none")).is_err());
     }
 
     #[test]

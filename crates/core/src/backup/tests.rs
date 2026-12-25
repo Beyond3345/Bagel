@@ -1,5 +1,7 @@
 use super::*;
 
+mod journal;
+
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -295,17 +297,6 @@ fn a_crash_during_a_restore_is_finished_or_undone() {
     recover(&dir).unwrap();
     let key = lock::unlock(&dir, "old").unwrap();
     lock::open_data(&dir, Some(&key)).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_journal_of_the_old_data_is_not_replayed_onto_the_restored() {
-    let (dir, db_path) = data("journal");
-    let file = back_up(&db_path, None, &dir.join("b"));
-    let journal = suffixed(&db_path, "-journal");
-    fs::write(&journal, b"left by a crash").unwrap();
-    let kept = restore(&file, &db_path, None).unwrap().kept.unwrap();
-    assert!(!journal.exists() && suffixed(&kept, "-journal").exists());
     fs::remove_dir_all(&dir).unwrap();
 }
 

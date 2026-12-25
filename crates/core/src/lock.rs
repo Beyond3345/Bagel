@@ -344,6 +344,7 @@ fn read(path: &Path) -> Result<LockFile> {
 fn write(path: &Path, f: &mut LockFile) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(f)?)?;
+    db::flush(&tmp)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
