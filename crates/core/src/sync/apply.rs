@@ -3,8 +3,10 @@
 //! whose row or parent hasn't arrived waits in `sync_pending`, and a clashing name is settled in
 //! `clash`.
 
+use std::cmp::Ordering;
+
 use rusqlite::types::Value;
-use rusqlite::{Connection, ErrorCode, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde_json::{Map, Value as Json};
 
 use super::capture::{
@@ -131,24 +133,30 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
         .and_then(Json::as_str)
         .or_else(|| (natural(t) && op.at.is_empty() && whole()).then_some(op.h.as_str()));
     let here = stamp(conn, t, &id, "+")?;
-    if back < here.as_deref() {
-        return Ok(Done::Applied); // an edit of the row as it was before it was brought back
+    let since = back.cmp(&here.as_deref());
+    let current = read_row(conn, t, pk, &id, &known)?;
+    if since == Ordering::Less {
+        // an edit of the row as it was before it was brought back: dropped, but not in silence
+        // (a setting or band that lost is listed where the one that won arrives)
+        if !natural(t) {
+            found.extend(newer(conn, (t, &id), op, &known, current.as_ref(), since)?.1);
+        }
+        return Ok(Done::Applied);
     }
-    let afresh = back > here.as_deref();
-    if let Some(back) = back {
-        raise(conn, t, &id, "+", back)?;
-    }
-    if dead(conn, t, &id)? {
+    let gone = stamp(conn, t, &id, "-")?;
+    if gone.is_some() && gone.as_deref() >= back {
+        if let Some(back) = back {
+            raise(conn, t, &id, "+", back)?;
+        }
         return Ok(Done::Applied); // deleted: stays deleted
     }
-    let current = read_row(conn, t, pk, &id, &known)?;
-    let (mut win, mut clashes) = newer(conn, (t, &id), op, &known, current.as_ref(), afresh)?;
-    if afresh {
-        conn.execute(
-            "DELETE FROM sync_fields WHERE tbl = ?1 AND id = ?2 AND col NOT IN ('-', '+')",
-            params![t, id],
-        )?;
-    }
+    // brought back over a row removed here: an edit only that one had is listed too
+    let saved = match &current {
+        None => last_removed(conn, t, &id)?,
+        Some(_) => None,
+    };
+    let local = current.as_ref().or(saved.as_ref());
+    let (mut win, mut clashes) = newer(conn, (t, &id), op, &known, local, since)?;
     if !win.is_empty() {
         let put = |win: &Map<String, Json>| {
             if current.is_some() {
@@ -188,6 +196,16 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
         }
         r?;
     }
+    // only now that the row is written: one that waits is compared again next time
+    if since == Ordering::Greater {
+        conn.execute(
+            "DELETE FROM sync_fields WHERE tbl = ?1 AND id = ?2 AND col NOT IN ('-', '+')",
+            params![t, id],
+        )?;
+    }
+    if let Some(back) = back {
+        raise(conn, t, &id, "+", back)?;
+    }
     if current.is_none() {
         // back, or added again: no longer something to restore
         conn.execute(
@@ -202,15 +220,16 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
     Ok(Done::Applied)
 }
 
-/// The fields of `op` newer than what is here (all of them for a row brought back since), and
-/// the fields both sides changed.
+/// The fields of `op` newer than what is here, and the fields both sides changed. `since` is how
+/// the row's last return known to `op` compares with the one known here: a later one brings
+/// every field, an earlier one none.
 fn newer(
     conn: &Connection,
     (t, id): (&str, &Value),
     op: &Op,
     known: &[String],
     current: Option<&Map<String, Json>>,
-    afresh: bool,
+    since: Ordering,
 ) -> Result<(Map<String, Json>, Vec<Conflict>)> {
     let (mut win, mut clashes) = (Map::new(), Vec::new());
     for (c, v) in op.set.iter().flatten() {
@@ -224,7 +243,9 @@ fn newer(
         let unseen = mine.as_deref().is_some_and(|m| {
             op.was.get(c).and_then(Json::as_str) != Some(m) && hlc::device(m) != hlc::device(theirs)
         });
-        let wins = afresh || mine.as_deref().is_none_or(|m| m < theirs);
+        let wins = since
+            .then_with(|| Some(theirs).cmp(&mine.as_deref()))
+            .is_gt();
         if let Some(l) = local.filter(|l| unseen && l != v) {
             let (kept, lost) = if wins { (v.clone(), l) } else { (l, v.clone()) };
             clashes.push(conflict(t, &op.id, c, kept, lost));
@@ -245,6 +266,18 @@ pub(super) fn parents(conn: &Connection, child: &str) -> Result<Vec<(String, Str
     Ok(st
         .query_map([child], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The row as it was when sync last removed it here, while it can still be restored.
+fn last_removed(conn: &Connection, t: &str, id: &Value) -> Result<Option<Map<String, Json>>> {
+    let data: Option<String> = conn
+        .query_row(
+            "SELECT data FROM sync_removed WHERE tbl = ?1 AND row_id = ?2 ORDER BY id DESC LIMIT 1",
+            params![t, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
 }
 
 fn keep_removed(conn: &Connection, t: &str, id: &Value, row: Map<String, Json>) -> Result<()> {

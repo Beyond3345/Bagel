@@ -12,6 +12,7 @@ use serde_json::{Map, Value as Json};
 
 use super::hlc;
 use crate::Result;
+use crate::grades::Scale;
 
 /// Synced tables and their key column. `classes`, `study` and the one-row tables sync like any
 /// other row; `search_index` never syncs (rebuilt after applying).
@@ -238,10 +239,32 @@ fn parent_back(conn: &Connection, t: &str, set: &Map<String, Json>) -> Result<bo
     Ok(false)
 }
 
+/// When the grading system changed, notes all its bands as changed, and every other band as
+/// removed. Under one stamp with the scale itself, they win or lose together: when two
+/// computers each choose a system, the bands of both must not mix. Returns whether it did.
+fn whole_scale(conn: &Connection) -> Result<bool> {
+    let changed: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sync_dirty WHERE tbl = 'study' AND col IN ('*', 'scale'))",
+        [],
+        |r| r.get(0),
+    )?;
+    if changed {
+        conn.execute(
+            "INSERT OR IGNORE INTO sync_dirty SELECT 'grade_bands', grade, '*' FROM grade_bands",
+            [],
+        )?;
+        for b in Scale::ALL.iter().flat_map(|s| s.preset_bands()) {
+            super::apply::tell(conn, "grade_bands", &Value::Text(b.grade), "-")?;
+        }
+    }
+    Ok(changed)
+}
+
 /// Turns what changed since the last flush into stamped operations and records each field's
 /// stamp in `sync_fields`. Several edits of one field before a flush leave one value: its last.
 /// Run it in a transaction with whatever keeps the operations.
 pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
+    let new_scale = whole_scale(conn)?;
     let dirty: Vec<(String, Value, String)> = {
         let mut st = conn.prepare("SELECT tbl, id, col FROM sync_dirty ORDER BY tbl, id")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -252,14 +275,22 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
         return Ok(ops);
     }
     let mut last = super::state(conn, super::HLC)?.unwrap_or_default();
+    let scale_h = hlc::next(&last, now_ms, device);
+    if new_scale {
+        last.clone_from(&scale_h);
+    }
     for row in dirty.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
         let (t, id) = (&row[0].0, &row[0].1);
         let has = |c: &str| row.iter().any(|(_, _, x)| x == c);
         let Some(&(_, pk)) = TABLES.iter().find(|(x, _)| x == t) else {
             continue;
         };
-        last = hlc::next(&last, now_ms, device);
-        let h = last.clone();
+        let h = if new_scale && matches!(t.as_str(), "study" | "grade_bands") {
+            scale_h.clone()
+        } else {
+            last = hlc::next(&last, now_ms, device);
+            last.clone()
+        };
         let all: Vec<String> = columns(conn, t)?.into_iter().filter(|c| c != pk).collect();
         // removed and added again under the same key: it is there, so it goes out whole
         let whole = has("*") || has("-");
@@ -271,7 +302,7 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
             if has("-") {
                 // one that sync removed here with its parent keeps the stamp of that removal
                 let h = match stamp(conn, t, id, "-")? {
-                    Some(gone) if dead(conn, t, id)? => gone,
+                    Some(gone) if !natural(t) && dead(conn, t, id)? => gone,
                     _ => h,
                 };
                 raise(conn, t, id, "-", &h)?;

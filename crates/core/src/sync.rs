@@ -225,9 +225,9 @@ pub fn stopped(conn: &Connection) -> Result<Option<String>> {
 
 fn stop_words(why: &str) -> &'static str {
     if why == REMOVED {
-        "This computer was removed from sync on another computer, so its changes no longer go out. To sync again, choose Add a device there, then join again here."
+        "This computer was removed from sync on another computer, so its changes no longer go out. To sync again, choose Add a device there, then join again here. That replaces this computer's data: changes made here since it was removed stay only in a backup made first."
     } else {
-        "This computer's data is older than what it already synced, for example after restoring a copy, so it can't go on from here. Choose Add a device on another computer, then join again here."
+        "This computer's data is older than what it already synced, for example after restoring a copy, so it can't go on from here. Choose Add a device on another computer, then join again here. That replaces this computer's data: changes made here since then stay only in a backup made first."
     }
 }
 
@@ -252,6 +252,8 @@ pub fn turn_off(conn: &Connection) -> Result<()> {
 mod tests;
 #[cfg(test)]
 mod tests_folder;
+#[cfg(test)]
+mod tests_merge;
 #[cfg(test)]
 mod tests_rows;
 #[cfg(test)]

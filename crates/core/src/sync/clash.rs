@@ -36,31 +36,33 @@ pub(super) fn rename(
     };
     let name = name.to_owned();
     let scope = within.and_then(field).map_or(Value::Null, from_json);
-    let holder = |n: &str| -> Result<Option<i64>> {
+    // who has the name now, `but` aside
+    let holder = |n: &str, but: i64| -> Result<Option<i64>> {
         Ok(conn
             .query_row(
                 &format!(
                     "SELECT {pk} FROM main.{t} WHERE \"{col}\" = ?1 AND {pk} <> ?2 AND {} IS ?3",
                     within.unwrap_or("NULL")
                 ),
-                params![n, mine, scope],
+                params![n, but, scope],
                 |r| r.get(0),
             )
             .optional()?)
     };
-    let Some(other) = holder(&name)? else {
+    let Some(other) = holder(&name, mine)? else {
         return Ok(None);
     };
+    let row = mine.max(other);
     let mut free = None;
     for i in 2..100 {
         let n = format!("{name} ({i})");
-        if holder(&n)?.is_none() {
+        // a name the arriving row is about to give up is still taken
+        if holder(&n, row)?.is_none() {
             free = Some(n);
             break;
         }
     }
     let Some(new) = free else { return Ok(None) };
-    let row = mine.max(other);
     if row == mine {
         win.insert(col.to_owned(), Json::from(new.clone()));
     } else {

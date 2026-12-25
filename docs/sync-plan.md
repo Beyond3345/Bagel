@@ -115,13 +115,16 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 - **Brought back** (Restore, or a setting or grade band removed and added again): the row keeps
   its id. Its change carries `"at":{"+":"<hlc>"}`, a second stamp next to the deletion's; the
   later of the two decides on every device. Later changes of that row and of what is added under
-  it carry the stamp too, and an edit without it (made before the row came back) is dropped.
+  it carry the stamp too, and an edit without it (made before the row came back) is dropped on every device
+  and listed under Conflicts when it differs from what came back.
 - **Clashing names** (`terms(year, name)`, `courses(term_id, code)`, `cv_sections.title`): the
   larger id gets a suffix, "Semester 1 (2)", and is listed for the user to merge. The new name,
   and any row that went because its parent did, also goes out as a change, so devices that saw
   things in another order end up the same.
-- **One-row tables** (`study`, `cv_profile`, `grade_bands`): fixed keys, so plain per-field
-  newest-wins.
+- **One-row tables** (`study`, `cv_profile`): fixed keys, so plain per-field newest-wins.
+- **`grade_bands`** go with their scale: a new scale sends all its bands, and a removal of every
+  band it doesn't have, under one stamp. Of two scales chosen at once, one wins with its bands.
+  An edit of one band is per field.
 - **`classes`:** synced as one unit; the newest import wins whole.
 - **`search_index`:** never synced; touched rows are re-indexed after applying.
 
@@ -156,7 +159,10 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   registered device came from) or while a device's entry can't be read (for up to 30 days).
 - Each device's entry says how far it has deleted its log (`gone`) and which snapshot it joined
   from (`from`). A reader that is behind `gone` can't catch up: Bagel says so and asks to join
-  again. A batch missing for more than a day is said too.
+  again. A batch missing for more than a day is said too, but not in the first hour after Bagel
+  was closed or the computer asleep.
+- Joining again first sends what is waiting. A device that was stopped can't: the question before
+  joining says those changes stay only in the backup.
 - Changes are numbered into `sync_outbox` first and leave it once their file is written, so a
   failed write or a crash sends the same batch again.
 - Blobs are deleted once every device has read the change that references them and no live row

@@ -44,7 +44,8 @@ pub fn clear_conflicts(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Rows another device removed in the last 30 days: (id, table, its name, when).
+/// Rows another device removed in the last 30 days: (id, table, its name, when). Grade bands go
+/// and come with their grading system, never one by one.
 pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> {
     conn.execute(
         "DELETE FROM sync_removed WHERE at < ?1",
@@ -52,7 +53,9 @@ pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> 
             .format("%Y-%m-%dT%H:%M")
             .to_string()],
     )?;
-    let mut st = conn.prepare("SELECT id, tbl, data, at FROM sync_removed ORDER BY id DESC")?;
+    let mut st = conn.prepare(
+        "SELECT id, tbl, data, at FROM sync_removed WHERE tbl <> 'grade_bands' ORDER BY id DESC",
+    )?;
     Ok(st
         .query_map([], |r| {
             let data: String = r.get(2)?;

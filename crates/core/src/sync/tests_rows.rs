@@ -6,13 +6,13 @@ use super::*;
 use crate::courses::{self, AssessmentInput, CourseInput, TermInput};
 use crate::{db, grades, search, study};
 
-fn device() -> Connection {
+pub(super) fn device() -> Connection {
     let c = db::open_in_memory().unwrap();
     install(&c).unwrap();
     c
 }
 
-fn course(c: &Connection, term: i64, code: &str) -> i64 {
+pub(super) fn course(c: &Connection, term: i64, code: &str) -> i64 {
     let input = CourseInput {
         code: code.into(),
         name: "Hydraulics".into(),
@@ -33,7 +33,7 @@ fn quiz(c: &Connection, course: i64) -> i64 {
     courses::add_assessment(c, course, &input).unwrap()
 }
 
-fn removed_id(c: &Connection, table: &str) -> i64 {
+pub(super) fn removed_id(c: &Connection, table: &str) -> i64 {
     let all = removed(c).unwrap();
     all.iter().find(|r| r.1 == table).unwrap().0
 }
@@ -41,6 +41,10 @@ fn removed_id(c: &Connection, table: &str) -> i64 {
 fn grades_of(c: &Connection) -> Vec<String> {
     let bands = study::bands(c).unwrap();
     bands.into_iter().map(|b| b.grade).collect()
+}
+
+pub(super) fn bands_of(c: &Connection) -> String {
+    format!("{:?}", study::bands(c).unwrap())
 }
 
 #[test]
@@ -307,7 +311,7 @@ fn any_order_of_edits_and_rounds_ends_the_same() {
                 c.query_row(&sql, [], |r| r.get(0)).ok()
             };
             // a refusal (a name taken, a parent in use) is a normal answer here
-            match pick(14) {
+            match pick(17) {
                 0 => {
                     let _ = courses::add_term(c, "Year 1", &format!("T{}", pick(4)), None, None);
                 }
@@ -347,6 +351,24 @@ fn any_order_of_edits_and_rounds_ends_the_same() {
                     let scales = [grades::Scale::Four, grades::Scale::FourThree];
                     study::set_scale(c, scales[pick(2)]).unwrap();
                 }
+                // names taken from the same few, "(2)" included, so clashes meet renames
+                11 => {
+                    let name = ["T0", "T0 (2)", "T1", "T1 (2)"][pick(4)];
+                    let id = one("terms");
+                    let _ = c.execute("UPDATE terms SET name = ?1 WHERE id = ?2", (name, id));
+                }
+                12 => {
+                    let code = ["AA0", "AA0 (2)", "AA1", "AA1 (2)"][pick(4)];
+                    let id = one("courses");
+                    let _ = c.execute("UPDATE courses SET code = ?1 WHERE id = ?2", (code, id));
+                }
+                13 => {
+                    let title = ["S0", "S0 (2)", "S1", "S1 (2)"][pick(4)];
+                    let _ = match one("cv_sections").filter(|_| pick(2) == 0) {
+                        Some(id) => crate::cv::update_section(c, id, title, false),
+                        None => crate::cv::add_section(c, title, "entries", false).map(drop),
+                    };
+                }
                 _ => {
                     run(c).unwrap();
                 }
@@ -360,6 +382,12 @@ fn any_order_of_edits_and_rounds_ends_the_same() {
         }
         assert_eq!(dump(&all[0]), dump(&all[1]), "seed {seed}");
         assert_eq!(dump(&all[0]), dump(&all[2]), "seed {seed}");
+        let scale = study::scale(&all[0]).unwrap().unwrap();
+        assert_eq!(bands_of(&all[0]), format!("{:?}", scale.preset_bands()));
+        assert_eq!(
+            super::tests_folder::count(&all[0], "SELECT count(*) FROM sync_pending"),
+            0
+        );
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }
