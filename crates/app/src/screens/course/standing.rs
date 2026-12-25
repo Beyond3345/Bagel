@@ -1,7 +1,11 @@
-//! The course page's three tiles: so far, needed on the rest, banked, with a trial score.
+//! The course page's three tiles: so far, needed on the rest, banked, with trial scores, and what each grade needs.
 
-use bagel_core::grades::{self, Need, Standing};
-use gpui_kit::{Context, Div, FontWeight, ParentElement as _, Styled as _, div, px};
+use bagel_core::grades::{self, Band, Need, Standing};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::{
+    AppContext as _, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
+};
 
 use super::CoursePage;
 use crate::screens::percent;
@@ -10,52 +14,118 @@ use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursePage {
-    /// Standing with the trial score in place, when one is typed, and what to say about it.
+    /// Opens a box for a pretend score on a "not yet" row, beside any already open.
+    pub(super) fn try_score(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Score"));
+        input.update(cx, |s, cx| s.focus(window, cx));
+        self.subs
+            .push(cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify()));
+        self.trials.push((id, input));
+        cx.notify();
+    }
+
+    /// Standing with the trial scores in place, when any is typed, and what to say about it.
     fn shown_standing(&self, cx: &Context<Self>) -> Option<(Standing, String)> {
         let c = self.course.as_ref()?;
-        let typed = self.trial_input.read(cx).value().trim().to_owned();
-        let trial = self
-            .trial
-            .and_then(|id| self.list.iter().find(|a| a.id == id))
-            .filter(|_| !typed.is_empty())
+        let (mut tried, mut wrong) = (0, None);
+        let marks: Vec<_> = self
+            .list
+            .iter()
             .map(|a| {
-                let v = typed.parse::<f64>().ok();
-                v.filter(|v| (0.0..=a.max_score).contains(v))
-                    .map(|v| (a.id, v))
-                    .ok_or(a.max_score)
-            });
-        match trial {
-            Some(Err(max)) => self.standing.as_ref().map(|s| {
-                (
-                    Standing { ..*s },
-                    format!(" · try a score from 0 to {}", trim(max)),
-                )
-            }),
-            Some(Ok((id, v))) => {
-                let marks: Vec<_> = self
-                    .list
-                    .iter()
-                    .map(|a| {
-                        if a.id == id {
-                            grades::Mark {
-                                score: Some(v),
-                                ..a.mark()
+                let mut mark = a.mark();
+                if let Some((_, input)) = self.trials.iter().find(|(id, _)| *id == a.id) {
+                    let typed = input.read(cx).value();
+                    if !typed.trim().is_empty() {
+                        match grades::parse_score(&typed, a.max_score) {
+                            Ok(v) => {
+                                mark.score = Some(v);
+                                tried += 1;
                             }
-                        } else {
-                            a.mark()
+                            Err(_) => wrong = Some(a),
                         }
-                    })
-                    .collect();
-                Some((
-                    grades::standing(&marks, c.target),
-                    " · trying a score, not saved".into(),
+                    }
+                }
+                mark
+            })
+            .collect();
+        let note = match (wrong, tried) {
+            (Some(a), _) => format!(
+                " · for {}, try a score from 0 to {}",
+                a.title,
+                trim(a.max_score)
+            ),
+            (None, 0) => String::new(),
+            (None, 1) => " · trying a score, not saved".into(),
+            (None, n) => format!(" · trying {n} scores, not saved"),
+        };
+        Some((grades::standing(&marks, c.target), note))
+    }
+
+    /// Under the table while scores are being tried: the way back to the real ones.
+    pub(super) fn trying(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        (!self.trials.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(ui::muted(
+                    "Scores you try are not saved. Click another \"not yet\" to try more.",
+                    t,
                 ))
-            }
-            None => self
-                .standing
-                .as_ref()
-                .map(|s| (Standing { ..*s }, String::new())),
+                .child(
+                    ui::text_action("trials-clear", "Clear them", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.trials.clear();
+                            cx.notify();
+                        },
+                    )),
+                )
+        })
+    }
+
+    /// What each grade of the scale asks of the work still to be marked, trial scores included.
+    pub(super) fn each_grade(
+        &self,
+        bands: &[Band],
+        t: &BagelTheme,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let c = self.course.as_ref()?;
+        if c.is_project() || c.grade.is_some() {
+            return None;
         }
+        let (s, _) = self.shown_standing(cx)?;
+        let needs = grades::each_grade(&s, bands);
+        if needs.is_empty() {
+            return None;
+        }
+        let cells = needs.into_iter().map(|(b, need)| {
+            let need = match need {
+                Need::Percent(n) => percent(n),
+                Need::Reached => "reached".into(),
+                Need::OutOfReach => "out of reach".into(),
+            };
+            div()
+                .w(px(84.))
+                .flex_none()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(b.grade.clone()),
+                )
+                .child(ui::muted(need, t))
+        });
+        Some(
+            ui::panel(t)
+                .px(px(12.))
+                .py(px(10.))
+                .gap(px(6.))
+                .child(ui::muted(
+                    format!("Needed on the remaining {}% for each grade", s.remaining),
+                    t,
+                ))
+                .child(div().flex().flex_wrap().gap(px(8.)).children(cells)),
+        )
     }
 
     pub(super) fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {

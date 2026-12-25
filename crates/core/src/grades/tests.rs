@@ -419,3 +419,39 @@ fn final_grades_across_a_change_of_scale() {
     assert_eq!(left_out(&conn, &one).unwrap(), [one[0].code.as_str()]);
     assert_eq!(crate::study::gpa(&conn, &one).unwrap(), None);
 }
+
+#[test]
+fn scores_as_typed() {
+    for (typed, max, score) in [
+        ("17", 20.0, 17.0),
+        (" 17,5 ", 20.0, 17.5),
+        ("8/10", 10.0, 8.0),
+        ("8 / 10", 100.0, 80.0),
+        ("85%", 20.0, 17.0),
+        ("85 ％", 100.0, 85.0),
+        ("2/3", 100.0, 66.67),
+        ("100%", 33.336, 33.336),
+    ] {
+        assert_eq!(parse_score(typed, max).unwrap(), score, "{typed}");
+    }
+    for typed in [
+        "", "21", "-1", "11/10", "101%", "8/0", "8/", "/", "%", "1/2/3", "NaN",
+    ] {
+        assert!(parse_score(typed, 20.0).is_err(), "{typed}");
+    }
+}
+
+#[test]
+fn what_each_grade_needs() {
+    let scale = Scale::Seven.preset_bands();
+    // 54 of 60 banked: a P is safe, an HD needs 31 of the last 40
+    let s = standing(&[m(60.0, Some(90.0)), m(40.0, None)], None);
+    let needs = each_grade(&s, &scale);
+    let grades: Vec<_> = needs.iter().map(|(b, _)| b.grade.as_str()).collect();
+    assert_eq!(grades, ["HD", "D", "C", "P"]);
+    assert!(matches!(needs[0].1, Need::Percent(n) if (n - 77.5).abs() < 1e-9));
+    assert_eq!(needs[3].1, Need::Reached);
+    let s = standing(&[m(60.0, Some(50.0)), m(40.0, None)], None);
+    assert_eq!(each_grade(&s, &scale)[0].1, Need::OutOfReach);
+    assert!(each_grade(&standing(&[m(100.0, Some(90.0))], None), &scale).is_empty());
+}

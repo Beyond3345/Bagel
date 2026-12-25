@@ -38,16 +38,37 @@ pub enum Need {
 
 impl Standing {
     pub fn need(&self) -> Option<Need> {
-        self.needed.map(|n| {
-            if n <= EDGE {
-                Need::Reached
-            } else if n > 100.0 + EDGE {
-                Need::OutOfReach
-            } else {
-                Need::Percent(n)
-            }
-        })
+        self.needed.map(Need::of)
     }
+}
+
+impl Need {
+    fn of(percent: f64) -> Self {
+        if percent <= EDGE {
+            Self::Reached
+        } else if percent > 100.0 + EDGE {
+            Self::OutOfReach
+        } else {
+            Self::Percent(percent)
+        }
+    }
+}
+
+/// What each grade asks of the work still to be marked, from the highest down to the first one
+/// already reached. Empty with nothing left to mark, or without a scale.
+pub fn each_grade<'a>(s: &Standing, scale: &'a [Band]) -> Vec<(&'a Band, Need)> {
+    let mut out = Vec::new();
+    if s.remaining <= 0.0 {
+        return out;
+    }
+    for b in scale {
+        let need = Need::of((b.from - s.banked) / s.remaining * 100.0);
+        out.push((b, need));
+        if need == Need::Reached {
+            break;
+        }
+    }
+    out
 }
 
 /// Sums of marks land a hair off (89.999…9 for 90): closer than this counts as on the edge.
@@ -69,8 +90,12 @@ pub fn total(values: impl IntoIterator<Item = f64>) -> f64 {
 
 /// A number as typed, with a point or a comma (`7.5`, `7,5`), to two decimals.
 fn parse_decimal(s: &str) -> Option<f64> {
+    parse_number(s).map(round2)
+}
+
+fn parse_number(s: &str) -> Option<f64> {
     let v: f64 = s.trim().replace(',', ".").parse().ok()?;
-    v.is_finite().then(|| round2(v))
+    v.is_finite().then_some(v)
 }
 
 pub fn standing(marks: &[Mark], target: Option<u32>) -> Standing {
@@ -118,6 +143,32 @@ pub fn parse_weight(input: &str) -> Result<f64> {
                     .into(),
             )
         })
+}
+
+/// A score as typed, out of `max`: `17`, `17,5`, `8/10` or `85%`. A fraction or a percentage of
+/// another total is turned into marks out of `max`.
+pub fn parse_score(input: &str, max: f64) -> Result<f64> {
+    let s = input.trim();
+    let share = if let Some(p) = s.strip_suffix(['%', '％']) {
+        Some(parse_number(p).map(|p| p / 100.0))
+    } else {
+        s.split_once('/').map(|(got, of)| {
+            let of = parse_number(of).filter(|of| *of > 0.0)?;
+            parse_number(got).map(|got| got / of)
+        })
+    };
+    let score = match share {
+        None => parse_number(s),
+        // rounded, but never past full marks
+        Some(share) => share
+            .filter(|v| (0.0..=1.0).contains(v))
+            .map(|v| round2(v * max).min(max)),
+    };
+    score.filter(|v| (0.0..=max).contains(v)).ok_or_else(|| {
+        Error::Rule(format!(
+            "Enter the score as a number from 0 to {max}, or like 8/10 or 85%."
+        ))
+    })
 }
 
 /// A course's credits as typed: `3`, `7.5` or `7,5`.
