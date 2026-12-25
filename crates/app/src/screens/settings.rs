@@ -333,6 +333,8 @@ impl Render for SettingsPage {
                     .child(SharedString::from(*name))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pane = i;
+                        this.problem = None;
+                        this.sync.leave(window, cx);
                         this.search.update(cx, |s, cx| s.set_value("", window, cx));
                         cx.notify();
                     }))

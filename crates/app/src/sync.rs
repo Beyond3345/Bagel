@@ -95,20 +95,40 @@ pub fn now(cx: &mut App) {
     });
 }
 
-/// The status bar's words, when sync is on.
+/// The status bar's words, when sync is on: the first thing that is wrong, or when it last synced.
 pub fn notice(cx: &App) -> Option<SharedString> {
-    if !cx.has_global::<Shared>() || !sync::is_on(&db(cx)).unwrap_or(false) {
+    let conn = db(cx);
+    if !cx.has_global::<Shared>() || !sync::is_on(&conn).unwrap_or(false) {
         return None;
     }
     let s = syncer(cx).read(cx);
+    let see = |what: &str| Some(format!("{what} · see Settings › Sync").into());
     if s.error.is_some() {
-        return Some("Sync failed · see Settings › Sync".into());
+        let stopped = sync::stopped(&conn).ok().flatten().is_some();
+        return see(if stopped {
+            "Sync stopped"
+        } else {
+            "Sync failed"
+        });
     }
-    let r = s.report.as_ref();
-    if r.is_some_and(|r| r.update_needed) {
-        return Some("Update Bagel to keep syncing".into());
+    if let Some(r) = &s.report {
+        if !r.lost.is_empty() {
+            return see("Changes are missing");
+        }
+        if r.update_needed {
+            return Some("Update Bagel to keep syncing".into());
+        }
+        if !r.late.is_empty() {
+            return see("Some changes haven't arrived");
+        }
+        if r.unreadable {
+            return see("A sync file can't be read");
+        }
+        if r.clock.is_some() {
+            return see("The computers' clocks differ");
+        }
     }
-    let conflicts = sync::conflicts(&db(cx)).map_or(0, |c| c.len());
+    let conflicts = sync::conflicts(&conn).map_or(0, |c| c.len());
     let when = s.last.map_or_else(
         || "Syncing…".to_owned(),
         |t| format!("Synced {}", t.format("%H:%M")),
@@ -118,4 +138,90 @@ pub fn notice(cx: &App) -> Option<SharedString> {
         1 => format!("{when} · 1 conflict").into(),
         n => format!("{when} · {n} conflicts").into(),
     })
+}
+
+/// Why this computer has to join again, or may have to, when a peer's changes are missing.
+pub fn join_again(r: &Report) -> Option<String> {
+    if !r.lost.is_empty() {
+        let from = r.lost.join(", ");
+        return Some(format!(
+            "Changes from {from} were deleted before this computer read them, so it can't catch up. Choose Add a device on {from}, then join again here."
+        ));
+    }
+    let from = r.late.first()?;
+    Some(format!(
+        "Changes from {from} haven't arrived for more than a day. First check that the sync drive is running and up to date on both computers. If it is, choose Add a device on {from}, then join again here."
+    ))
+}
+
+/// What else Settings › Sync says is wrong, each with what to do.
+pub fn problems(r: &Report) -> Vec<String> {
+    let mut out = Vec::new();
+    if r.update_needed {
+        out.push("Another computer has a newer Bagel. Update Bagel here to receive its changes. Yours still go out.".into());
+    }
+    if r.unreadable {
+        out.push("One computer's file in the sync folder can't be read. Open Bagel on your other computers so each writes its file again. Until then no sync files are deleted.".into());
+    }
+    if let Some((name, ahead)) = &r.clock {
+        out.push(format!(
+            "The clock of {name} is {} ahead of this computer's, so the wrong one of two edits may win. Check the date and time on both.",
+            span(*ahead)
+        ));
+    }
+    out
+}
+
+/// "25 minutes", "3 hours", "2 days".
+fn span(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    let (n, unit) = match minutes {
+        0..120 => (minutes, "minute"),
+        120..2_880 => (minutes / 60, "hour"),
+        _ => (minutes / 1_440, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+/// When something happened, in plain words, from Unix milliseconds: "today at 14:02",
+/// "yesterday", "5 days ago". A time ahead of this clock counts as today.
+pub fn when(ms: u64, now: chrono::DateTime<chrono::Local>) -> String {
+    let at = i64::try_from(ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .unwrap_or_default()
+        .with_timezone(&chrono::Local);
+    match (now.date_naive() - at.date_naive()).num_days() {
+        ..=0 => format!("today at {}", at.format("%H:%M")),
+        1 => "yesterday".into(),
+        n => format!("{n} days ago"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_problems_in_plain_words() {
+        use chrono::TimeZone as _;
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 20, 14, 2, 0)
+            .unwrap();
+        let ago = |h| u64::try_from((now - chrono::Duration::hours(h)).timestamp_millis()).unwrap();
+        assert_eq!(when(ago(0), now), "today at 14:02");
+        assert_eq!(when(ago(15), now), "yesterday");
+        assert_eq!(when(ago(24 * 5), now), "5 days ago");
+        assert_eq!(span(25 * 60_000), "25 minutes");
+        assert_eq!(span(3 * 3_600_000), "3 hours");
+        assert_eq!(problems(&Report::default()).len(), 0);
+        let late = Report {
+            late: vec!["Desk".into()],
+            clock: Some(("Laptop".into(), 7_200_000)),
+            ..Report::default()
+        };
+        assert!(problems(&late)[0].contains("Laptop is 2 hours ahead"));
+        assert!(join_again(&late).unwrap().contains("Add a device on Desk"));
+        assert_eq!(join_again(&Report::default()), None);
+    }
 }

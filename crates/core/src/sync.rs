@@ -193,6 +193,11 @@ pub fn this_device(conn: &Connection) -> Result<Option<String>> {
     state(conn, DEVICE)
 }
 
+/// What this computer is called on the others.
+pub fn this_name(conn: &Connection) -> Result<Option<String>> {
+    state(conn, NAME)
+}
+
 /// The sync code again (Settings › Sync › Show sync code).
 pub fn code(conn: &Connection) -> Result<Option<Zeroizing<String>>> {
     Ok(state(conn, CODE)?.map(Zeroizing::new))
