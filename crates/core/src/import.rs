@@ -154,8 +154,8 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
             weight = Some(w);
         } else if let Some(d) = parse_date(cell) {
             due = Some(d);
-        } else if dates::parse_time(cell).is_some() {
-            time = Some(*cell);
+        } else if let Some(t) = time_cell(cell) {
+            time = Some(t);
         } else if title.is_none() {
             title = Some((*cell).to_owned());
         }
@@ -173,10 +173,9 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
     let header = weight.is_none()
         && due.is_none()
         && cells.iter().any(|c| {
-            is(
-                c.split('(').next().unwrap_or(c),
-                &["weight", "weighting", "weightage", "weight %"],
-            )
+            // "Assessment weight", "Weights (%)"; a title may have the word in it
+            let named = c.to_lowercase().contains("weight");
+            named && (*c != title || is(c, &["weight", "weights", "weighting", "weightage"]))
         });
     if header || is(&title, &["total"]) {
         return None;
@@ -195,7 +194,7 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
         )));
     };
     let due = match (due, time) {
-        (Some(d), Some(t)) => match dates::join(&d, t) {
+        (Some(d), Some(t)) => match t.and_then(|t| dates::join(&d, t)) {
             Ok(d) => d,
             Err(e) => return Some(Err(format!("\u{201c}{title}\u{201d}: {e}"))),
         },
@@ -212,6 +211,32 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
 
 fn weight_cell(cell: &str) -> Option<f64> {
     cell.strip_suffix('%')?.trim().parse().ok()
+}
+
+/// A cell that is only a time: the time, or the start of a range such as `09:30-11:30`. `12.50`
+/// alone is more likely a number of points, so it isn't one. A range whose start isn't certain
+/// (`2-4pm`, `9.30-11.30`) is an error rather than a guess.
+pub(crate) fn time_cell(cell: &str) -> Option<Result<&str>> {
+    let half = |s: &str| s.to_lowercase().ends_with('m');
+    let certain = |s: &str| (s.contains(':') || half(s)) && dates::parse_time(s).is_some();
+    if certain(cell) {
+        return Some(Ok(cell));
+    }
+    let (start, end) = cell
+        .split_once(['-', '\u{2013}', '\u{2014}'])
+        .or_else(|| cell.split_once(" to "))?;
+    let (start, end) = (start.trim(), end.trim());
+    dates::parse_time(end)?;
+    if dates::parse_time(start).is_none() && start.parse::<u8>().is_err() {
+        return None;
+    }
+    Some(if certain(start) && half(start) == half(end) {
+        Ok(start)
+    } else {
+        Err(Error::Rule(format!(
+            "it isn't clear when \u{201c}{cell}\u{201d} starts. Write only the start, like 14:00."
+        )))
+    })
 }
 
 /// A line's cells without the empty ones, and without a row number in front of the title.
@@ -257,15 +282,24 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<usize>
             Some(Err(e)) => wrong.push(e),
             Some(Ok(row)) if row.due.is_empty() => {
                 // what stands where the date should be: "TBA", "Week 5", "5/10/2026"
-                let said = split_cells(line)
+                let said: Vec<String> = split_cells(line)
                     .into_iter()
-                    .rfind(|c| *c != row.title && weight_cell(c).is_none());
-                wrong.push(match said {
-                    Some(c) => format!(
-                        "\u{201c}{}\u{201d}: \u{201c}{c}\u{201d} isn't a date Bagel can read.",
+                    .filter(|c| {
+                        *c != row.title && weight_cell(c).is_none() && time_cell(c).is_none()
+                    })
+                    .map(|c| format!("\u{201c}{c}\u{201d}"))
+                    .collect();
+                wrong.push(match said.as_slice() {
+                    [] => format!("\u{201c}{}\u{201d} has no due date.", row.title),
+                    [one] => format!(
+                        "\u{201c}{}\u{201d}: {one} isn't a date Bagel can read.",
                         row.title
                     ),
-                    None => format!("\u{201c}{}\u{201d} has no due date.", row.title),
+                    many => format!(
+                        "\u{201c}{}\u{201d}: Bagel can't read a date in {}.",
+                        row.title,
+                        many.join(" or ")
+                    ),
                 });
             }
             Some(Ok(row)) => match courses::add_assessment(&tx, course_id, &row) {

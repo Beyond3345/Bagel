@@ -123,6 +123,8 @@ fn pasted_rows_are_read_or_reported() {
         "|---|---|",
         "",
         "Task | Weight (%) | Due",
+        "Assessment | Assessment weight | Due date",
+        "Task | Weights | Due",
     ] {
         assert!(parse_row(dropped).is_none(), "{dropped}");
     }
@@ -140,8 +142,38 @@ fn pasted_rows_are_read_or_reported() {
     let id = courses::add_course(&c, term, &input).unwrap();
     let refused = |text: &str| add_table(&c, id, text).unwrap_err().to_string();
     assert!(refused("Exam | 50% | TBA").contains("\u{201c}TBA\u{201d} isn't a date"));
+    assert!(
+        refused("Exam | 50% | TBA | Hall 3 | 17:00")
+            .contains("in \u{201c}TBA\u{201d} or \u{201c}Hall 3\u{201d}.")
+    );
+    assert!(refused("Weight training log | TBA").contains("has no weight"));
     let over = refused("A | 60% | 2026-10-01\nB | 60% | 2026-10-02");
     assert!(over.contains("\u{201c}B\u{201d}: The weights would add up to 120%"));
     assert!(refused("Total | 100%").starts_with("No assessments found"));
     assert_eq!(courses::assessments(&c, id).unwrap(), Vec::new());
+}
+
+#[test]
+fn a_time_cell_is_only_a_certain_time() {
+    let due = |time: &str| {
+        parse_row(&format!("Exam | 50% | 14 Dec 2026 | {time}"))
+            .unwrap()
+            .map(|r| r.due)
+    };
+    for points in ["12.50", "20.00", "Hall 3", "10-12"] {
+        assert_eq!(due(points).unwrap(), "2026-12-14", "{points}");
+    }
+    for (time, want) in [
+        ("17:00", "2026-12-14T17:00"),
+        ("5.30 pm", "2026-12-14T17:30"),
+        ("09:30-11:30", "2026-12-14T09:30"),
+        ("9:30 \u{2013} 11:30", "2026-12-14T09:30"),
+        ("2pm to 4pm", "2026-12-14T14:00"),
+    ] {
+        assert_eq!(due(time).unwrap(), want, "{time}");
+    }
+    for unclear in ["2-4pm", "2:00-4:00pm", "9.30-11.30"] {
+        let e = due(unclear).unwrap_err();
+        assert!(e.contains("isn't clear when"), "{e}");
+    }
 }
