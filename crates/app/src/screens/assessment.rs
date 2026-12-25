@@ -74,6 +74,11 @@ impl AssessmentPage {
             cx.new(|cx| InputState::new(window, cx).placeholder("Add a step and press Return"));
         let score = cx.new(|cx| InputState::new(window, cx).placeholder("Score"));
         let subs = vec![
+            cx.on_release(Self::keep_step),
+            cx.on_app_quit(|this, cx| {
+                this.keep_step(cx);
+                async {}
+            }),
             cx.subscribe_in(
                 &new_step,
                 window,

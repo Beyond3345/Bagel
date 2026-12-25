@@ -4,7 +4,7 @@ use bagel_core::steps::{self, Step};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     px,
 };
@@ -55,6 +55,21 @@ impl AssessmentPage {
             self.step_edit = Some(edit);
         }
         self.done(r, cx);
+    }
+
+    /// The page is going away (a shortcut, a lock, quitting) with no click elsewhere first.
+    pub(super) fn keep_step(&mut self, cx: &mut App) {
+        let Some(edit) = self.step_edit.take() else {
+            return;
+        };
+        let text = edit.input.read(cx).value();
+        let old = self.steps.iter().find(|s| s.id == edit.id);
+        if text.trim().is_empty() || old.is_none_or(|s| s.text == text.trim()) {
+            return;
+        }
+        if let Err(e) = steps::rename_step(&db(cx), edit.id, &text) {
+            tracing::error!(%e, "can't save the renamed step");
+        }
     }
 
     pub(super) fn steps_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
