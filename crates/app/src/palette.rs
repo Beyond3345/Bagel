@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use bagel_core::{courses, cv, library, links, search};
+use bagel_core::search::{self, title_rank as rank};
+use bagel_core::{courses, cv, library, links};
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -47,19 +48,6 @@ struct Item {
 /// Records looked up for a query, then shown of them.
 const HITS: usize = 40;
 const SHOWN: usize = 12;
-
-/// How well a title answers a lowercase query: 0 starts with it, 1 has every word, 2 neither (the
-/// match is in the notes or another field).
-fn rank(title: &str, q: &str) -> u8 {
-    let title = title.to_lowercase();
-    if title.starts_with(q) {
-        0
-    } else if q.split_whitespace().all(|w| title.contains(w)) {
-        1
-    } else {
-        2
-    }
-}
 
 pub struct Palette {
     input: Entity<InputState>,
@@ -230,7 +218,7 @@ impl Palette {
             };
             items.extend(item);
         }
-        // a match in the title comes before one in the notes, and only the best records show
+        // search ranked them by title already; the titles shown here can differ ("Open ...")
         items.sort_by_key(|i| rank(&i.title, &q));
         items.truncate(SHOWN);
         let commands = self.commands(!q.is_empty());
@@ -422,20 +410,5 @@ impl Render for Palette {
                     .child(card)
                     .focus_trap("palette-card", &self.trap),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rank;
-
-    #[test]
-    fn title_matches_come_first() {
-        assert_eq!(rank("Quiz 2", "quiz"), 0);
-        assert_eq!(rank("COMP1010 Quiz 2", "quiz comp"), 1);
-        assert_eq!(rank("Essay", "quiz"), 2);
-        assert_eq!(rank("Add course", "course add"), 1);
-        // nothing typed: every command shows, in its own order
-        assert_eq!(rank("Go to Today", ""), 0);
     }
 }

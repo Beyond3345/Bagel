@@ -206,7 +206,7 @@ pub fn set_label(conn: &Connection, id: i64, label: Option<&str>, tags: &[String
     crate::search::index(conn, "link", id, text.trim())
 }
 
-fn file_name(stored: &str) -> &str {
+pub(crate) fn file_name(stored: &str) -> &str {
     stored.rsplit(['/', '\\']).next().unwrap_or(stored)
 }
 

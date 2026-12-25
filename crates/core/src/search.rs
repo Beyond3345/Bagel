@@ -24,7 +24,36 @@ pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<(
     Ok(())
 }
 
-/// Rows that hold every word of the query, in any order, best match first.
+/// The title a hit is shown with. An unlabelled link has none here: its file name ends its text.
+const TITLE: &str = "CASE area
+    WHEN 'course' THEN (SELECT CASE WHEN term_id IS NULL THEN name ELSE code || ' ' || name END
+                        FROM courses WHERE id = row_id)
+    WHEN 'assessment' THEN (SELECT title FROM assessments WHERE id = row_id)
+    WHEN 'library' THEN (SELECT title FROM library_items WHERE id = row_id)
+    WHEN 'link' THEN (SELECT label FROM links WHERE id = row_id)
+    WHEN 'cv_entry' THEN (SELECT title FROM cv_entries WHERE id = row_id)
+    WHEN 'cv_skill' THEN (SELECT name FROM cv_skills WHERE id = row_id)
+    WHEN 'person' THEN (SELECT name FROM people WHERE id = row_id)
+    WHEN 'letter' THEN (SELECT 'Letter from ' || p.name FROM letters l
+                        JOIN people p ON p.id = l.referee_id WHERE l.id = row_id)
+    WHEN 'application' THEN (SELECT title FROM applications WHERE id = row_id)
+    END";
+
+/// How well a title answers a lowercase query: 0 starts with it, 1 has every word, 2 neither (the
+/// match is in the notes or another field).
+pub fn title_rank(title: &str, query: &str) -> u8 {
+    let title = title.to_lowercase();
+    if title.starts_with(query) {
+        0
+    } else if query.split_whitespace().all(|w| title.contains(w)) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Rows that hold every word of the query, in any order: matches in the title first, then the
+/// index's own order.
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
     // the trigram index answers words of three letters or more; shorter ones are checked by LIKE
     let (long, short): (Vec<&str>, Vec<&str>) = query
@@ -53,18 +82,23 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
     }
     let order = if long.is_empty() { "rowid" } else { "rank" };
     let mut stmt = conn.prepare(&format!(
-        "SELECT area, row_id FROM search_index WHERE {} ORDER BY {order}",
+        "SELECT area, row_id, text, {TITLE} FROM search_index WHERE {} ORDER BY {order}",
         tests.join(" AND ")
     ))?;
-    let hits = stmt
+    let query = query.trim().to_lowercase();
+    let mut hits = stmt
         .query_map(rusqlite::params_from_iter(args), |r| {
-            Ok(Hit {
+            let (text, title): (String, Option<String>) = (r.get(2)?, r.get(3)?);
+            let title = title.unwrap_or_else(|| crate::links::file_name(&text).to_owned());
+            let hit = Hit {
                 area: r.get(0)?,
                 row_id: r.get(1)?,
-            })
+            };
+            Ok((title_rank(&title, &query), hit))
         })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(hits)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    hits.sort_by_key(|(rank, _)| *rank);
+    Ok(hits.into_iter().map(|(_, hit)| hit).collect())
 }
 
 #[cfg(test)]
@@ -118,5 +152,46 @@ mod tests {
         assert_eq!(ids("9 2"), vec![1]);
         assert_eq!(ids("comp"), vec![1, 2]);
         assert_eq!(ids("comp hibbeler"), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn title_ranks() {
+        assert_eq!(title_rank("Quiz 2", "quiz"), 0);
+        assert_eq!(title_rank("COMP1010 Quiz 2", "quiz comp"), 1);
+        assert_eq!(title_rank("Essay", "quiz"), 2);
+        assert_eq!(title_rank("Add course", "course add"), 1);
+        // nothing typed: every command shows, in its own order
+        assert_eq!(title_rank("Go to Today", ""), 0);
+    }
+
+    /// The palette looks up only the first hits, so an older row with the letters somewhere in its
+    /// notes must not come before a title.
+    #[test]
+    fn title_matches_come_first() {
+        let conn = db::open_in_memory().unwrap();
+        for id in 1..=50 {
+            conn.execute(
+                "INSERT INTO library_items (id, kind, title) VALUES (?1, 'book', 'Handbook')",
+                [id],
+            )
+            .unwrap();
+            index(&conn, "library", id, "Handbook, the main quiz email").unwrap();
+        }
+        conn.execute(
+            "INSERT INTO people (id, name) VALUES (60, 'Dr Ai Quiz'), (61, 'Ai Example')",
+            [],
+        )
+        .unwrap();
+        index(&conn, "person", 60, "Dr Ai Quiz").unwrap();
+        index(&conn, "person", 61, "Ai Example").unwrap();
+        // a link without a label is named by its file
+        index(&conn, "link", 70, "/work/main/ai notes.txt").unwrap();
+        let first = |q, n| -> Vec<i64> {
+            let hits = search(&conn, q).unwrap();
+            assert!(hits.len() > 50, "{q}");
+            hits.iter().take(n).map(|h| h.row_id).collect()
+        };
+        assert_eq!(first("AI", 4), vec![61, 70, 60, 1]);
+        assert_eq!(first("quiz", 1), vec![60]);
     }
 }
