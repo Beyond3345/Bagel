@@ -46,7 +46,7 @@ fn course(c: &Connection, term: i64, code: &str) -> i64 {
     let input = CourseInput {
         code: code.into(),
         name: "Structures".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     courses::add_course(c, term, &input).unwrap()
@@ -83,7 +83,11 @@ fn edits_on_two_devices_merge_per_field() {
     let on_b = apply(&b, &ops_a, "bbbb").unwrap();
     let on_a = apply(&a, &ops_b, "aaaa").unwrap();
     assert_eq!(dump(&a), dump(&b));
-    assert_eq!(courses::course(&a, id).unwrap().credits, 6, "b edited last");
+    assert_eq!(
+        courses::course(&a, id).unwrap().credits,
+        6.0,
+        "b edited last"
+    );
     assert_eq!((on_a.len(), on_b.len()), (1, 1));
 
     // applying the same batch twice changes nothing
@@ -103,7 +107,7 @@ fn deletes_win_and_late_children_stay_restorable() {
     let input = AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         ..Default::default()
     };
@@ -170,7 +174,7 @@ fn a_hand_in_reaches_the_other_device() {
     let input = AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         ..Default::default()
     };
@@ -199,7 +203,7 @@ fn clearing_a_grade_keeps_work_submitted_on_the_other_device() {
         let input = AssessmentInput {
             kind: "quiz".into(),
             title: "Quiz 1".into(),
-            weight: 10,
+            weight: 10.0,
             due: "2027-03-01".into(),
             ..Default::default()
         };
@@ -228,7 +232,7 @@ fn conflicts_are_listed_whatever_their_key() {
     let input = AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         ..Default::default()
     };

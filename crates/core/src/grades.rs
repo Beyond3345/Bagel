@@ -8,7 +8,7 @@ pub use finals::*;
 /// One assessment as the maths sees it. `score` is `None` until marked ("not yet", never 0).
 #[derive(Clone, Copy, Debug)]
 pub struct Mark {
-    pub weight: u32,
+    pub weight: f64,
     pub score: Option<f64>,
     pub max_score: f64,
 }
@@ -20,7 +20,7 @@ pub struct Standing {
     /// Marks secured out of 100: the sum of score / max × weight.
     pub banked: f64,
     /// Weight not yet marked, in percent.
-    pub remaining: u32,
+    pub remaining: f64,
     /// Percent needed on the remaining weight to reach the target. `None` without a target or
     /// with nothing left to mark.
     pub needed: Option<f64>,
@@ -53,30 +53,51 @@ impl Standing {
 /// Sums of marks land a hair off (89.999…9 for 90): closer than this counts as on the edge.
 const EDGE: f64 = 1e-9;
 
+/// Equal parts are rounded as the outline prints them, so a course's weights may add up to
+/// 99.9 (3 × 33.3) or 100.1 (7 × 14.3): that close to 100% is all of it.
+const ROUNDED: f64 = 0.2 + EDGE;
+
+/// Two decimals, as weights and credits are kept: sums of them drift (0.1 + 0.2).
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// The sum of weights or credits, without the drift of adding decimals.
+pub fn total(values: impl IntoIterator<Item = f64>) -> f64 {
+    round2(values.into_iter().fold(0.0, |sum, v| sum + v))
+}
+
+/// A number as typed, with a point or a comma (`7.5`, `7,5`), to two decimals.
+fn parse_decimal(s: &str) -> Option<f64> {
+    let v: f64 = s.trim().replace(',', ".").parse().ok()?;
+    v.is_finite().then(|| round2(v))
+}
+
 pub fn standing(marks: &[Mark], target: Option<u32>) -> Standing {
-    let (mut banked, mut marked) = (0.0, 0u32);
+    let (mut banked, mut marked) = (0.0, 0.0);
     for m in marks {
         if let Some(score) = m.score {
-            banked += score / m.max_score * f64::from(m.weight);
+            banked += score / m.max_score * m.weight;
             marked += m.weight;
         }
     }
-    let remaining = 100u32.saturating_sub(marked);
+    let left = round2(100.0 - marked);
+    let remaining = if left > ROUNDED { left } else { 0.0 };
     Standing {
-        so_far: (marked > 0).then(|| banked / f64::from(marked) * 100.0),
+        so_far: (marked > 0.0).then(|| banked / marked * 100.0),
         banked,
         remaining,
         needed: target
-            .filter(|_| remaining > 0)
-            .map(|t| (f64::from(t) - banked) / f64::from(remaining) * 100.0),
+            .filter(|_| remaining > 0.0)
+            .map(|t| (f64::from(t) - banked) / remaining * 100.0),
     }
 }
 
 /// Refuses a weight that would take a course past 100%. Weight 0 is allowed.
-pub fn check_weight(existing: &[u32], new: u32) -> Result<()> {
-    let have: u32 = existing.iter().sum();
-    let total = have + new;
-    if new > 100 || total > 100 {
+pub fn check_weight(existing: &[f64], new: f64) -> Result<()> {
+    let have = total(existing.iter().copied());
+    let total = round2(have + new);
+    if !(0.0..=100.0).contains(&new) || total > 100.0 + ROUNDED {
         return Err(Error::Rule(format!(
             "The weights would add up to {total}%. This course already has {have}% entered. \
              Lower another assessment first, or enter 0 if this assessment does not count \
@@ -86,14 +107,23 @@ pub fn check_weight(existing: &[u32], new: u32) -> Result<()> {
     Ok(())
 }
 
-/// A weight as typed: `15`, `15%` or `15 %`.
-pub fn parse_weight(input: &str) -> Result<u32> {
+/// A weight as typed: `15`, `15%`, `12.5 %` or `12,5`.
+pub fn parse_weight(input: &str) -> Result<f64> {
     let s = input.trim();
-    s.strip_suffix('%').unwrap_or(s).trim_end().parse().map_err(|_| {
-        Error::Rule(
-            "Enter the weight as a whole percentage, for example 15. Use 0 for work that does not count."
-                .into(),
-        )
+    parse_decimal(s.strip_suffix('%').unwrap_or(s))
+        .filter(|w| (0.0..=100.0).contains(w))
+        .ok_or_else(|| {
+            Error::Rule(
+                "Enter the weight as a percentage from 0 to 100, for example 15 or 12.5. Use 0 for work that does not count."
+                    .into(),
+            )
+        })
+}
+
+/// A course's credits as typed: `3`, `7.5` or `7,5`.
+pub fn parse_credits(input: &str) -> Result<f64> {
+    parse_decimal(input).filter(|c| *c > 0.0).ok_or_else(|| {
+        Error::Rule("Credits must be a number above 0, for example 3 or 7.5.".into())
     })
 }
 
@@ -122,7 +152,7 @@ fn band_at(scale: &[Band], percent: f64) -> Option<&Band> {
 
 /// A course in a GPA sum: its credits and either its final grade or a projected percentage.
 pub struct GpaCourse<'a> {
-    pub credits: u32,
+    pub credits: f64,
     pub final_grade: Option<&'a str>,
     pub projected: Option<f64>,
 }
@@ -137,7 +167,7 @@ pub struct Gpa {
 /// Credit-weighted GPA over the courses that have a final or projected grade.
 /// `scale` is ordered from the highest band down.
 pub fn gpa(courses: &[GpaCourse], scale: &[Band]) -> Option<Gpa> {
-    let (mut points, mut credits, mut projected) = (0.0, 0u32, false);
+    let (mut points, mut credits, mut projected) = (0.0, 0.0, false);
     for c in courses {
         let band = match (c.final_grade, c.projected) {
             (Some(g), _) => scale.iter().find(|b| b.grade == g),
@@ -148,12 +178,12 @@ pub fn gpa(courses: &[GpaCourse], scale: &[Band]) -> Option<Gpa> {
             (None, None) => None,
         };
         if let Some(b) = band {
-            points += b.points * f64::from(c.credits);
+            points += b.points * c.credits;
             credits += c.credits;
         }
     }
-    (credits > 0).then(|| Gpa {
-        value: points / f64::from(credits),
+    (credits > 0.0).then(|| Gpa {
+        value: points / credits,
         projected,
     })
 }
@@ -248,7 +278,7 @@ impl Scale {
 /// "78") or else a projected percentage. A final grade that isn't a mark (a letter from an earlier
 /// grading system) leaves its course out, as `gpa` does.
 pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
-    let (mut sum, mut credits, mut projected) = (0.0, 0u32, false);
+    let (mut sum, mut credits, mut projected) = (0.0, 0.0, false);
     for c in courses {
         let mark = match (c.final_grade, c.projected) {
             (Some(g), _) => g.trim().parse().ok(),
@@ -259,11 +289,11 @@ pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
             (None, None) => None,
         };
         let Some(mark) = mark else { continue };
-        sum += mark * f64::from(c.credits);
+        sum += mark * c.credits;
         credits += c.credits;
     }
-    (credits > 0).then(|| Gpa {
-        value: sum / f64::from(credits),
+    (credits > 0.0).then(|| Gpa {
+        value: sum / credits,
         projected,
     })
 }

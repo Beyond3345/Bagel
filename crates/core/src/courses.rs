@@ -39,7 +39,8 @@ pub struct Course {
     pub kind: String,
     pub code: String,
     pub name: String,
-    pub credits: u32,
+    /// Whole, or with decimals (7.5). See `Assessment::weight` for how it is stored.
+    pub credits: f64,
     pub target: Option<u32>,
     pub grade: Option<String>,
     pub icon: Option<String>,
@@ -52,7 +53,10 @@ pub struct Assessment {
     pub course_id: i64,
     pub kind: String,
     pub title: String,
-    pub weight: u32,
+    /// Percent, with up to two decimals. The column is an INTEGER one, which in `SQLite` keeps
+    /// 12.5 as it is and 12.0 as 12, so whole weights stay as 1.0.0-beta.3 wrote and compares
+    /// them. That version can't read a decimal; sync's schema check keeps it from getting one.
+    pub weight: f64,
     /// `YYYY-MM-DDTHH:MM`
     pub due: String,
     pub score: Option<f64>,
@@ -79,7 +83,7 @@ impl Assessment {
 pub struct CourseInput {
     pub code: String,
     pub name: String,
-    pub credits: u32,
+    pub credits: f64,
     pub target: Option<u32>,
     pub icon: Option<String>,
     pub hue: Option<String>,
@@ -89,7 +93,7 @@ pub struct CourseInput {
 pub struct AssessmentInput {
     pub kind: String,
     pub title: String,
-    pub weight: u32,
+    pub weight: f64,
     /// As typed: `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
     pub due: String,
     pub max_score: Option<f64>,
@@ -162,7 +166,7 @@ fn check_course(c: &CourseInput) -> Result<String> {
     if c.name.trim().is_empty() {
         return Err(Error::Rule("Enter the course name.".into()));
     }
-    if c.credits == 0 {
+    if !c.credits.is_finite() || c.credits <= 0.0 {
         return Err(Error::Rule("Credits must be more than 0.".into()));
     }
     if c.target.is_some_and(|t| t > 100) {
@@ -279,13 +283,16 @@ fn check_assessment(a: &AssessmentInput) -> Result<String> {
     if a.title.trim().is_empty() {
         return Err(Error::Rule("Enter a title for the assessment.".into()));
     }
+    if !(0.0..=100.0).contains(&a.weight) {
+        return Err(Error::Rule("The weight must be from 0% to 100%.".into()));
+    }
     if a.max_score.is_some_and(|m| m <= 0.0 || !m.is_finite()) {
         return Err(Error::Rule("The maximum score must be more than 0.".into()));
     }
     dates::parse_due(&a.due)
 }
 
-fn other_weights(conn: &Connection, course_id: i64, except: Option<i64>) -> Result<Vec<u32>> {
+fn other_weights(conn: &Connection, course_id: i64, except: Option<i64>) -> Result<Vec<f64>> {
     let mut st =
         conn.prepare("SELECT weight FROM assessments WHERE course_id = ?1 AND id IS NOT ?2")?;
     Ok(st

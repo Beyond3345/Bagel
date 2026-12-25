@@ -66,7 +66,7 @@ fn pasted_tables() {
     let rows = parse_table(text);
     assert_eq!(rows.len(), 4);
     let ok: Vec<_> = rows.iter().filter_map(|r| r.as_ref().ok()).collect();
-    assert_eq!(ok[0].weight, 10);
+    assert_eq!(ok[0].weight, 10.0);
     assert_eq!(ok[1].due, "2026-11-02");
     assert_eq!((ok[2].kind.as_str(), ok[2].due.as_str()), ("exam", ""));
     assert!(rows[3].as_ref().unwrap_err().contains("no weight"));
@@ -79,7 +79,7 @@ fn pasted_tables() {
         &CourseInput {
             code: "X1".into(),
             name: "X".into(),
-            credits: 3,
+            credits: 3.0,
             ..Default::default()
         },
     )
@@ -105,7 +105,7 @@ fn pasted_rows_are_read_or_reported() {
     let r = row("1\tQuiz 1\t15 %\t5 Oct 2026 17:00");
     assert_eq!(
         (r.title.as_str(), r.weight, r.due.as_str()),
-        ("Quiz 1", 15, "2026-10-05 17:00"),
+        ("Quiz 1", 15.0, "2026-10-05 17:00"),
         "a row number is not the title"
     );
     let r = row("| 2. | Report | 20% | Mon 5 Oct 2026 | 5pm |");
@@ -128,7 +128,9 @@ fn pasted_rows_are_read_or_reported() {
     ] {
         assert_eq!(row(line).title, title, "{line}");
     }
-    assert_eq!(row("Total station survey | 20% | 2027-10-01").weight, 20);
+    assert_eq!(row("Total station survey | 20% | 2027-10-01").weight, 20.0);
+    assert_eq!(row("Lab reports | 12.5% | 2027-10-01").weight, 12.5);
+    assert_eq!(row("Lab reports | 12,5 % | 2027-10-01").weight, 12.5);
     assert!(
         !row("Quiz 2  10%  11 Dec").due.is_empty(),
         "no year: the next one"
@@ -152,7 +154,7 @@ fn pasted_rows_are_read_or_reported() {
     let input = CourseInput {
         code: "X1".into(),
         name: "X".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let id = courses::add_course(&c, term, &input).unwrap();
@@ -201,7 +203,7 @@ fn cells_a_row_did_not_use_are_named() {
     let input = CourseInput {
         code: "X1".into(),
         name: "X".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let id = courses::add_course(&c, term, &input).unwrap();

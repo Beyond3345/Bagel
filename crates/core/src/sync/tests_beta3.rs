@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::tests::dump;
 use super::tests_folder::{count, folder};
+use rusqlite::params;
+
 use super::*;
 use crate::{courses, db, search, settings, study};
 
@@ -126,7 +128,86 @@ fn changes_written_by_beta3_arrive_and_both_end_the_same() {
         .unwrap();
     run(&laptop).unwrap();
     assert_eq!(run(&desk).unwrap().conflicts.len(), 0);
-    assert_eq!(statics(&desk).credits, 6);
+    assert_eq!(statics(&desk).credits, 6.0);
+    drop((desk, laptop));
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// 12.5% and 7.5 credits while the laptop still has 1.0.0-beta.3, which can read only whole ones.
+#[test]
+fn decimals_wait_until_beta3_is_updated() {
+    let dir = folder("beta3-decimals");
+    sync_folder(&dir);
+    let desk = db::open(&data_file(&dir, "desk.db", DESK), None).unwrap();
+    let laptop = db::open(&data_file(&dir, "laptop.db", LAPTOP), None).unwrap();
+    // beta.3 stops at a batch by this number, in the same words as here
+    let version = |v: usize| {
+        let v = i64::try_from(v).unwrap();
+        laptop.pragma_update(None, "user_version", v).unwrap();
+    };
+    let new = schema(&laptop).unwrap();
+    assert!(new > SCHEMA);
+    version(SCHEMA);
+    run(&laptop).unwrap();
+    run(&desk).unwrap();
+
+    let (quiz, course): (i64, i64) = desk
+        .query_row("SELECT id, course_id FROM assessments LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    let set = |c: &Connection, weight: f64, credits: f64| {
+        c.execute(
+            "UPDATE assessments SET weight = ?1 WHERE id = ?2",
+            params![weight, quiz],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE courses SET credits = ?1 WHERE id = ?2",
+            params![credits, course],
+        )
+        .unwrap();
+    };
+    let kinds = |c: &Connection| -> (String, String) {
+        c.query_row(
+            "SELECT typeof(a.weight), typeof(c.credits) FROM assessments a
+             JOIN courses c ON c.id = a.course_id WHERE a.id = ?1",
+            [quiz],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    set(&desk, 12.5, 7.5);
+    run(&desk).unwrap();
+    let before = dump(&laptop);
+    let got = run(&laptop).unwrap();
+    assert!(got.update_needed && got.received == 0);
+    assert_eq!(dump(&laptop), before, "nothing it can't read got in");
+
+    // what beta.3 writes still arrives; its older whole number loses to the later decimal
+    laptop
+        .execute(
+            "UPDATE courses SET name = 'Renamed' WHERE id = ?1",
+            [course],
+        )
+        .unwrap();
+    run(&laptop).unwrap();
+    run(&desk).unwrap();
+    let c = courses::course(&desk, course).unwrap();
+    assert_eq!((&*c.name, c.credits), ("Renamed", 7.5));
+
+    // updated, it gets everything, and a whole number is still stored as one
+    version(new);
+    run(&laptop).unwrap();
+    assert_eq!(dump(&laptop), dump(&desk));
+    assert_eq!(courses::assessment(&laptop, quiz).unwrap().weight, 12.5);
+    assert_eq!(kinds(&laptop), ("real".into(), "real".into()));
+    set(&laptop, 10.0, 6.0);
+    run(&laptop).unwrap();
+    assert_eq!(run(&desk).unwrap().conflicts, []);
+    assert_eq!(kinds(&desk), ("integer".into(), "integer".into()));
+    set(&desk, 10.0, 6.0);
+    assert_eq!(run(&desk).unwrap().sent, 0, "10.0 over 10 is no change");
     drop((desk, laptop));
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }

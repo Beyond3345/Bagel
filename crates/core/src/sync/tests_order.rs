@@ -88,7 +88,7 @@ fn edit(c: &Connection, what: usize, mut pick: impl FnMut(u64) -> usize) {
             let input = CourseInput {
                 code: format!("AA{}", pick(4)),
                 name: "Sample".into(),
-                credits: 3,
+                credits: 3.0,
                 ..Default::default()
             };
             let _ = one("terms").map(|t| courses::add_course(c, t, &input));

@@ -26,7 +26,7 @@ fn course(c: &Connection, term: i64, code: &str) -> i64 {
     let input = CourseInput {
         code: code.into(),
         name: code.into(),
-        credits: 3,
+        credits: 3.0,
         ..CourseInput::default()
     };
     courses::add_course(c, term, &input).unwrap()
@@ -36,7 +36,7 @@ fn task(c: &Connection, course: i64, title: &str) -> i64 {
     let input = AssessmentInput {
         kind: "assignment".into(),
         title: title.into(),
-        weight: 5,
+        weight: 5.0,
         due: "2026-12-11".into(),
         max_score: None,
     };

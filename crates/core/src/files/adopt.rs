@@ -137,7 +137,7 @@ pub struct PlanCourse {
     pub folder: String,
     pub code: String,
     pub name: String,
-    pub credits: u32,
+    pub credits: f64,
 }
 
 #[derive(Clone, Debug, Default)]

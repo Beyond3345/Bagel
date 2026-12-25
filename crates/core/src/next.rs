@@ -24,20 +24,24 @@ pub struct DoNext {
 }
 
 /// The score for one pending assessment. `boost_pts` is the course's `needed − target`, if known.
-pub fn score(weight: u32, hours_left: f64, boost_pts: Option<f64>) -> f64 {
+pub fn score(weight: f64, hours_left: f64, boost_pts: Option<f64>) -> f64 {
     let days = (hours_left / 24.0).max(0.5);
-    f64::from(weight) / days * (1.0 + boost_pts.unwrap_or(0.0).max(0.0) / 100.0)
+    weight / days * (1.0 + boost_pts.unwrap_or(0.0).max(0.0) / 100.0)
 }
 
 /// A project deadline's importance, chosen when it is set and stored in its weight column: the
 /// weight it ranks with. Ranking already divides by the days left, so a deadline climbs as it
 /// nears; `URGENT_DAYS` before it, the score is doubled on top.
-pub const IMPORTANCE: [(&str, u32); 4] =
-    [("Low", 5), ("Normal", 10), ("High", 20), ("Critical", 40)];
+pub const IMPORTANCE: [(&str, f64); 4] = [
+    ("Low", 5.0),
+    ("Normal", 10.0),
+    ("High", 20.0),
+    ("Critical", 40.0),
+];
 pub const URGENT_DAYS: f64 = 3.0;
 
 /// The level a stored weight stands for; deadlines made before levels existed are Normal.
-pub fn importance(weight: u32) -> usize {
+pub fn importance(weight: f64) -> usize {
     IMPORTANCE
         .iter()
         .rposition(|(_, w)| weight >= *w)
@@ -95,22 +99,25 @@ mod tests {
     fn plan_example_order() {
         // the plan's Today render: Quiz 4 (5%, tomorrow) before the truss report (15%, ~3.4 days)
         // and the exam (50%, ~13.4 days, CIVL2101 needs 82.3 for 80)
-        let quiz = score(5, 24.0, None);
-        let truss = score(15, 3.4 * 24.0, Some(2.3));
-        let exam = score(50, 13.4 * 24.0, Some(2.3));
+        let quiz = score(5.0, 24.0, None);
+        let truss = score(15.0, 3.4 * 24.0, Some(2.3));
+        let exam = score(50.0, 13.4 * 24.0, Some(2.3));
         assert!(quiz > truss && truss > exam, "{quiz} {truss} {exam}");
-        assert!((score(10, 1.0, None) - 20.0).abs() < 1e-9, "half-day floor");
         assert!(
-            (score(10, 48.0, Some(-5.0)) - 5.0).abs() < 1e-9,
+            (score(10.0, 1.0, None) - 20.0).abs() < 1e-9,
+            "half-day floor"
+        );
+        assert!(
+            (score(10.0, 48.0, Some(-5.0)) - 5.0).abs() < 1e-9,
             "ahead never sinks"
         );
     }
 
     #[test]
     fn importance_levels() {
-        assert_eq!(importance(0), 1, "old deadlines are Normal");
-        assert_eq!(importance(5), 0);
-        assert_eq!(importance(20), 2);
-        assert_eq!(importance(40), 3);
+        assert_eq!(importance(0.0), 1, "old deadlines are Normal");
+        assert_eq!(importance(5.0), 0);
+        assert_eq!(importance(20.0), 2);
+        assert_eq!(importance(40.0), 3);
     }
 }

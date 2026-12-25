@@ -136,7 +136,7 @@ target: 85%
 | Line | Meaning |
 |---|---|
 | `name:` | The course's full name. Without it, the code is used. |
-| `credits:` | A whole number above 0. Without it, the course gets 3. |
+| `credits:` | A number above 0, such as `3` or `7.5`. Without it, the course gets 3. |
 | `target:` | The grade the user is aiming for: `85`, `85%`, a GPA such as `3.7`, or a letter such as `A-`. Ask the user. |
 | `grade:` | The final grade of a finished course, as the university gave it: a letter (`B+`, any case) or its grade points (`3.3`); on WAM, the mark (`78`). |
 
@@ -154,7 +154,7 @@ target: 85%
   - presentation;
   - test or midterm;
   - anything else is an assignment.
-- **Weight:** a whole number followed by `%`. It is required; use `0%` for work that doesn't count.
+- **Weight:** a number followed by `%`, such as `15%` or `12.5%`. It is required; use `0%` for work that doesn't count.
   A course's weights must add up to 100% or less, and any row that would take the total past 100%
   is skipped.
 - **Due:** `YYYY-MM-DD`, also required. Bagel sets the time to 23:59. If the guide gives only a week

@@ -80,7 +80,7 @@ impl CoursePage {
             return div();
         };
         let target = self.course.as_ref().and_then(|c| c.target);
-        let marked = 100 - s.remaining;
+        let marked = grades::total([100.0, -s.remaining]);
         let goal = target.map_or("set a target to see this".into(), |tg| {
             format!("to finish on {}", grades::target_label(tg, &bands))
         });

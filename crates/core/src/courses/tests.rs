@@ -5,12 +5,12 @@ fn course_input(code: &str, name: &str) -> CourseInput {
     CourseInput {
         code: code.into(),
         name: name.into(),
-        credits: 3,
+        credits: 3.0,
         ..CourseInput::default()
     }
 }
 
-fn task(kind: &str, title: &str, weight: u32, due: &str) -> AssessmentInput {
+fn task(kind: &str, title: &str, weight: f64, due: &str) -> AssessmentInput {
     AssessmentInput {
         kind: kind.into(),
         title: title.into(),
@@ -52,21 +52,25 @@ fn readme_tc1_courses_and_assessments() {
         "a retake is a new course"
     );
 
-    let quiz = add_assessment(&c, comp, &task("quiz", "Quiz 1", 20, "2026-10-25")).unwrap();
+    let quiz = add_assessment(&c, comp, &task("quiz", "Quiz 1", 20.0, "2026-10-25")).unwrap();
     add_assessment(
         &c,
         comp,
-        &task("project", "Group Project", 50, "2026-12-05 23:59"),
+        &task("project", "Group Project", 50.0, "2026-12-05 23:59"),
     )
     .unwrap();
     assert_eq!(assessment(&c, quiz).unwrap().due, "2026-10-25T23:59");
-    let over =
-        add_assessment(&c, comp, &task("exam", "Overweight Exam", 40, "2026-12-15")).unwrap_err();
+    let over = add_assessment(
+        &c,
+        comp,
+        &task("exam", "Overweight Exam", 40.0, "2026-12-15"),
+    )
+    .unwrap_err();
     assert!(
         over.to_string()
             .starts_with("The weights would add up to 110%. This course already has 70%")
     );
-    assert!(add_assessment(&c, 9999, &task("quiz", "Ghost Task", 10, "2026-12-10")).is_err());
+    assert!(add_assessment(&c, 9999, &task("quiz", "Ghost Task", 10.0, "2026-12-10")).is_err());
 
     let listed = assessments(&c, comp).unwrap();
     assert_eq!(listed.len(), 2);
@@ -103,9 +107,9 @@ fn marks_and_standing() {
         },
     )
     .unwrap();
-    let a = add_assessment(&c, id, &task("assignment", "Truss", 15, "2026-12-11")).unwrap();
-    let b = add_assessment(&c, id, &task("test", "Midterm", 20, "2026-11-01")).unwrap();
-    add_assessment(&c, id, &task("exam", "Final", 65, "2026-12-21")).unwrap();
+    let a = add_assessment(&c, id, &task("assignment", "Truss", 15.0, "2026-12-11")).unwrap();
+    let b = add_assessment(&c, id, &task("test", "Midterm", 20.0, "2026-11-01")).unwrap();
+    add_assessment(&c, id, &task("exam", "Final", 65.0, "2026-12-21")).unwrap();
     assert!(set_score(&c, a, Some(101.0)).is_err());
     set_score(&c, a, Some(70.0)).unwrap();
     set_score(&c, b, Some(80.0)).unwrap();
@@ -116,8 +120,8 @@ fn marks_and_standing() {
     assert_eq!(assessment(&c, a).unwrap().status, "submitted");
     assert!(set_status(&c, a, "graded").is_err());
     let moved = AssessmentInput {
-        weight: 16,
-        ..task("assignment", "Truss", 0, "2026-12-11")
+        weight: 16.0,
+        ..task("assignment", "Truss", 0.0, "2026-12-11")
     };
     assert!(update_assessment(&c, a, &moved).is_err(), "would make 101%");
     assert!(
@@ -137,10 +141,10 @@ fn do_next_lists() {
     let c = db::open_in_memory().unwrap();
     let term = add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
     let id = add_course(&c, term, &course_input("CIVL2305", "Hydraulics")).unwrap();
-    add_assessment(&c, id, &task("quiz", "Quiz 4", 5, "2026-12-09")).unwrap();
-    add_assessment(&c, id, &task("exam", "Final", 50, "2026-12-21")).unwrap();
-    let late = add_assessment(&c, id, &task("assignment", "Sheet 9", 0, "2026-12-05")).unwrap();
-    let done = add_assessment(&c, id, &task("lab", "Lab", 10, "2026-12-10")).unwrap();
+    add_assessment(&c, id, &task("quiz", "Quiz 4", 5.0, "2026-12-09")).unwrap();
+    add_assessment(&c, id, &task("exam", "Final", 50.0, "2026-12-21")).unwrap();
+    let late = add_assessment(&c, id, &task("assignment", "Sheet 9", 0.0, "2026-12-05")).unwrap();
+    let done = add_assessment(&c, id, &task("lab", "Lab", 10.0, "2026-12-10")).unwrap();
     set_status(&c, done, "submitted").unwrap();
     let now = NaiveDateTime::parse_from_str("2026-12-08T22:00", "%Y-%m-%dT%H:%M").unwrap();
     let n = crate::next::do_next(&c, term, now).unwrap();
@@ -185,7 +189,7 @@ fn remove_course_with_its_assessments() {
         let a = AssessmentInput {
             kind: "quiz".into(),
             title: title.into(),
-            weight: 10,
+            weight: 10.0,
             due: "2026-10-01".into(),
             max_score: None,
         };
@@ -215,7 +219,7 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
     assert!(add_project(&c, "club", "Chess", None, None).is_err());
 
     let p = course(&c, robocon).unwrap();
-    assert!(p.is_project() && p.short() == "Robocon" && p.credits == 0);
+    assert!(p.is_project() && p.short() == "Robocon" && p.credits == 0.0);
     assert_eq!(
         courses(&c, term).unwrap().len(),
         1,
@@ -226,7 +230,7 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
     let deadline = AssessmentInput {
         kind: "project".into(),
         title: "Robot design report".into(),
-        weight: 0,
+        weight: 0.0,
         due: "2026-12-20".into(),
         max_score: None,
     };
@@ -246,7 +250,7 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
 
     // importance has no 100% cap, a Critical deadline beats a Low one on the same day, and
     // the last three days double a deadline's score
-    let at = |title: &str, weight: u32, due: &str| {
+    let at = |title: &str, weight: f64, due: &str| {
         let d = AssessmentInput {
             kind: "project".into(),
             title: title.into(),
@@ -256,10 +260,10 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
         };
         add_assessment(&c, robocon, &d).unwrap()
     };
-    at("Low", 5, "2026-12-20");
-    let critical = at("Critical", 40, "2026-12-20");
-    at("Critical 2", 40, "2026-12-21");
-    at("Critical 3", 40, "2026-12-22");
+    at("Low", 5.0, "2026-12-20");
+    let critical = at("Critical", 40.0, "2026-12-20");
+    at("Critical 2", 40.0, "2026-12-21");
+    at("Critical 3", 40.0, "2026-12-22");
     let ranked = crate::next::do_next(&c, term, now).unwrap().ranked;
     let pos = |t: &str| ranked.iter().position(|r| r.assessment.title == t).unwrap();
     assert!(pos("Critical") < pos("Low"));
@@ -315,7 +319,8 @@ fn clearing_a_final_grade_puts_back_only_what_it_submitted() {
     let c = db::open_in_memory().unwrap();
     let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
     let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
-    let add = |title: &str| add_assessment(&c, id, &task("quiz", title, 10, "2026-10-01")).unwrap();
+    let add =
+        |title: &str| add_assessment(&c, id, &task("quiz", title, 10.0, "2026-10-01")).unwrap();
     let [waiting, sent, marked, later, handed] =
         ["Waiting", "Sent", "Marked", "Later", "Handed"].map(add);
     set_status(&c, sent, "submitted").unwrap();
@@ -352,7 +357,7 @@ fn clearing_a_final_grade_goes_by_the_latest_hand_in() {
     let c = db::open_in_memory().unwrap();
     let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
     let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
-    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10, "2026-10-01")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10.0, "2026-10-01")).unwrap();
     let hand_in = |at: &str| {
         c.execute(
             "UPDATE assessments SET handed_file = 'quiz.pdf', handed_at = ?2, \
@@ -381,7 +386,7 @@ fn saving_an_unchanged_final_grade_keeps_the_statuses() {
     let c = db::open_in_memory().unwrap();
     let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
     let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
-    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10, "2026-10-01")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10.0, "2026-10-01")).unwrap();
     set_final_grade(&c, id, Some("78")).unwrap();
     set_status(&c, a, "pending").unwrap();
     save_course(&c, id, &course_input("AA100", "Renamed"), Some("78")).unwrap();
@@ -393,14 +398,14 @@ fn over_100_after_a_merge_can_still_be_edited() {
     let c = db::open_in_memory().unwrap();
     let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
     let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
-    let a = add_assessment(&c, id, &task("exam", "A", 60, "2026-12-01")).unwrap();
-    let b = add_assessment(&c, id, &task("exam", "B", 40, "2026-12-02")).unwrap();
+    let a = add_assessment(&c, id, &task("exam", "A", 60.0, "2026-12-01")).unwrap();
+    let b = add_assessment(&c, id, &task("exam", "B", 40.0, "2026-12-02")).unwrap();
     // merged from another device
     c.execute("UPDATE assessments SET weight = 60 WHERE id = ?1", [b])
         .unwrap();
-    update_assessment(&c, a, &task("exam", "A renamed", 60, "2026-12-03")).unwrap();
-    update_assessment(&c, a, &task("exam", "A", 50, "2026-12-03")).unwrap();
-    assert!(update_assessment(&c, a, &task("exam", "A", 55, "2026-12-03")).is_err());
+    update_assessment(&c, a, &task("exam", "A renamed", 60.0, "2026-12-03")).unwrap();
+    update_assessment(&c, a, &task("exam", "A", 50.0, "2026-12-03")).unwrap();
+    assert!(update_assessment(&c, a, &task("exam", "A", 55.0, "2026-12-03")).is_err());
 }
 
 #[test]

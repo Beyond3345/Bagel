@@ -17,7 +17,7 @@ pub const COURSE_FILE: &str = "bagel-course.txt";
 #[derive(Clone, Debug, Default)]
 pub struct CourseFile {
     pub name: Option<String>,
-    pub credits: Option<u32>,
+    pub credits: Option<f64>,
     /// As written: `85`, `85%`, `3.7` or `A-`, read with the grading system at import.
     pub target: Option<String>,
     /// The final grade, when the course is over.
@@ -74,11 +74,11 @@ pub fn parse_course_file(text: &str) -> CourseFile {
             let value = value.trim().to_owned();
             match key.trim().to_lowercase().as_str() {
                 "name" => f.name = Some(value).filter(|v| !v.is_empty()),
-                "credits" => match value.parse::<u32>() {
-                    Ok(n) if n > 0 => f.credits = Some(n),
-                    _ => f
+                "credits" => match crate::grades::parse_credits(&value) {
+                    Ok(n) => f.credits = Some(n),
+                    Err(_) => f
                         .problems
-                        .push(format!("credits: {value} is not a whole number above 0")),
+                        .push(format!("credits: {value} is not a number above 0")),
                 },
                 "target" => f.target = Some(value).filter(|v| !v.is_empty()),
                 "grade" => f.grade = Some(value).filter(|v| !v.is_empty()),

@@ -112,13 +112,7 @@ impl CoursePage {
             return self.done(r, cx);
         }
         let r = (|| -> bagel_core::Result<()> {
-            let credits = credits
-                .parse::<u32>()
-                .ok()
-                .filter(|c| *c > 0)
-                .ok_or_else(|| {
-                    Error::Rule("Credits must be a whole number above 0, for example 3.".into())
-                })?;
+            let credits = grades::parse_credits(&credits)?;
             let bands = bagel_core::study::bands(&conn).unwrap_or_default();
             let target = grades::parse_target(&target, &bands)?;
             courses::save_course(

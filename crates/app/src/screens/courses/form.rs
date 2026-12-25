@@ -299,13 +299,7 @@ fn course_input(
     target: &str,
     bands: &[grades::Band],
 ) -> bagel_core::Result<CourseInput> {
-    let credits = credits
-        .parse::<u32>()
-        .ok()
-        .filter(|c| *c > 0)
-        .ok_or_else(|| {
-            Error::Rule("Credits must be a whole number above 0, for example 3.".into())
-        })?;
+    let credits = grades::parse_credits(credits)?;
     let target = grades::parse_target(target, bands)?;
     let icon = bagel_core::icons::suggest(name).into_iter().next();
     let hue = icon.as_deref().and_then(bagel_core::icons::hue_of);

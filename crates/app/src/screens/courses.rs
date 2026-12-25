@@ -90,11 +90,8 @@ impl CoursesPage {
         let conn = db(cx);
         let all: Vec<Course> = self.terms.iter().flat_map(|(_, c)| c.clone()).collect();
         let (credits, earned) = grades::credits(&conn, &all).unwrap_or_default();
-        let in_progress: u32 = all
-            .iter()
-            .filter(|c| c.grade.is_none())
-            .map(|c| c.credits)
-            .sum();
+        let in_progress =
+            grades::total(all.iter().filter(|c| c.grade.is_none()).map(|c| c.credits));
         let current: Vec<Course> = self
             .terms
             .iter()
@@ -203,7 +200,7 @@ impl CoursesPage {
                     )
                     .child(
                         div()
-                            .w(px(62.))
+                            .w(px(74.))
                             .flex_none()
                             .text_size(px(11.5))
                             .text_color(t.mute)
@@ -229,7 +226,7 @@ impl CoursesPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let id = term.id;
-        let credits: u32 = list.iter().map(|c| c.credits).sum();
+        let credits = grades::total(list.iter().map(|c| c.credits));
         let dates = match (term.starts, term.ends) {
             (Some(s), Some(e)) => format!("{} to {} · ", s.format("%-d %b"), e.format("%-d %b %Y")),
             _ => String::new(),
@@ -304,7 +301,7 @@ impl CoursesPage {
             .map_or_else(String::new, |(s, g)| {
                 format!("{} {}", s.word(), average(s, &g))
             });
-        let credits: u32 = list.iter().map(|c| c.credits).sum();
+        let credits = grades::total(list.iter().map(|c| c.credits));
         div()
             .id(("fold", u64::try_from(id).unwrap_or_default()))
             .map(|d| ui::press(d, format!("{} {}", term.year, term.name), t))
@@ -438,7 +435,7 @@ impl Render for CoursesPage {
                     col = col.child(self.term_block(term, list, &t, cx));
                 }
             } else {
-                let credits: u32 = list.iter().map(|c| c.credits).sum();
+                let credits = grades::total(list.iter().map(|c| c.credits));
                 let gpa = study::gpa(&db(cx), &list)
                     .ok()
                     .flatten()

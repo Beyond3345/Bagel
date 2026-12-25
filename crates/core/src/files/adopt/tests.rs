@@ -64,7 +64,7 @@ fn import_an_existing_university_folder() {
                 folder: "ELEC 1010SEF".into(),
                 code: "ELEC1010SEF".into(),
                 name: "Electronics".into(),
-                credits: 3,
+                credits: 3.0,
             }],
         }],
         projects: vec![PlanProject {
@@ -161,7 +161,7 @@ fn plan(root: &Path, folder: &str, courses: &[&str], organise: bool) -> Plan {
                     folder: (*c).into(),
                     code: course_code(c).unwrap(),
                     name: "Course".into(),
-                    credits: 3,
+                    credits: 3.0,
                 })
                 .collect(),
         }],
@@ -274,9 +274,9 @@ fn reading_a_course_file_again_only_adds() {
     assert_eq!(
         marks,
         [
-            (10, Some(8.0), 10.0),
-            (10, Some(15.0), 20.0),
-            (50, None, 100.0)
+            (10.0, Some(8.0), 10.0),
+            (10.0, Some(15.0), 20.0),
+            (50.0, None, 100.0)
         ]
     );
     assert_eq!(courses::course(&c, course).unwrap().target, Some(80));
@@ -314,7 +314,7 @@ fn linked_course(c: &Connection, uni: &Path) -> (i64, i64) {
     let input = CourseInput {
         code: "ENGG1010".into(),
         name: "Course".into(),
-        credits: 3,
+        credits: 3.0,
         ..CourseInput::default()
     };
     let course = courses::add_course(c, term, &input).unwrap();

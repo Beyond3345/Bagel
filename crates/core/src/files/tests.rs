@@ -52,7 +52,7 @@ fn organised_folders_are_made_named_and_renamed() {
     let input = |code: &str| CourseInput {
         code: code.into(),
         name: "Course".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let comp = courses::add_course(&c, t2, &input("COMP1080ABC")).unwrap();
@@ -110,7 +110,7 @@ fn deleting_clears_only_inside_course_folders() {
     let input = CourseInput {
         code: "COMP1080ABC".into(),
         name: "Course".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let comp = courses::add_course(&c, t, &input).unwrap();
@@ -168,7 +168,7 @@ fn add(c: &Connection, term: i64, code: &str) -> i64 {
     let input = CourseInput {
         code: code.into(),
         name: "Course".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     courses::add_course(c, term, &input).unwrap()
@@ -178,7 +178,7 @@ fn quiz(c: &Connection, course: i64) -> i64 {
     let input = courses::AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         max_score: None,
     };

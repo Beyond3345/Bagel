@@ -159,7 +159,7 @@ impl ImportFolder {
                                         .min_w(px(140.))
                                         .child(Input::new(&c.name)),
                                 )
-                                .child(div().w(px(48.)).child(Input::new(&c.credits)))
+                                .child(div().w(px(60.)).child(Input::new(&c.credits)))
                         }),
                 );
                 for n in c.notes.iter().filter(|_| c.add) {

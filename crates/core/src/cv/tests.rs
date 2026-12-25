@@ -402,7 +402,7 @@ fn save_a_graded_assessment_as_a_record() {
         &CourseInput {
             code: "CIVL2101".into(),
             name: "Structures".into(),
-            credits: 3,
+            credits: 3.0,
             ..CourseInput::default()
         },
     )
@@ -413,7 +413,7 @@ fn save_a_graded_assessment_as_a_record() {
         &AssessmentInput {
             kind: "assignment".into(),
             title: "Truss analysis report".into(),
-            weight: 30,
+            weight: 30.0,
             due: "2026-12-11".into(),
             max_score: None,
         },

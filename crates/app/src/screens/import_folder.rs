@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use bagel_core::courses::PROJECT_KINDS;
 use bagel_core::files::{self, adopt};
-use bagel_core::{Error, settings};
+use bagel_core::{Error, grades, settings};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -158,15 +158,11 @@ impl ImportFolder {
             let name = Some(value(&c.name))
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| code.clone());
-            let credits = value(&c.credits)
-                .parse::<u32>()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| {
-                    Error::Rule(format!(
-                        "Give {code} its credits as a whole number, for example 3."
-                    ))
-                })?;
+            let credits = grades::parse_credits(&value(&c.credits)).map_err(|_| {
+                Error::Rule(format!(
+                    "Give {code} its credits as a number above 0, for example 3 or 7.5."
+                ))
+            })?;
             terms[c.term].courses.push(adopt::PlanCourse {
                 folder: c.folder.clone(),
                 code,
@@ -193,7 +189,7 @@ impl ImportFolder {
                             name: file
                                 .and_then(|f| f.name.clone())
                                 .unwrap_or_else(|| o.name.clone()),
-                            credits: file.and_then(|f| f.credits).unwrap_or(3),
+                            credits: file.and_then(|f| f.credits).unwrap_or(3.0),
                         });
                     }
                 }

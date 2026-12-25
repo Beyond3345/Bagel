@@ -19,7 +19,7 @@ pub(super) fn setup(c: &Connection) -> (i64, i64, i64, i64) {
             &CourseInput {
                 code: code.into(),
                 name: name.into(),
-                credits: 3,
+                credits: 3.0,
                 ..CourseInput::default()
             },
         )
@@ -32,7 +32,7 @@ pub(super) fn setup(c: &Connection) -> (i64, i64, i64, i64) {
             &AssessmentInput {
                 kind: "assignment".into(),
                 title: title.into(),
-                weight: 20,
+                weight: 20.0,
                 due: "2026-12-11".into(),
                 max_score: None,
             },
@@ -273,7 +273,7 @@ fn library_screens_group_filter_and_search() {
         &AssessmentInput {
             kind: "lab".into(),
             title: "Retaining wall lab".into(),
-            weight: 20,
+            weight: 20.0,
             due: "2026-12-11".into(),
             max_score: None,
         },
