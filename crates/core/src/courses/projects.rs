@@ -61,9 +61,22 @@ pub(super) fn update_project(conn: &Connection, id: i64, c: &CourseInput) -> Res
     library::reindex_users(conn, Owner::Course(id))
 }
 
+/// Puts a project away, or brings it back. Nothing in it changes.
+pub fn set_archived(conn: &Connection, id: i64, archived: bool) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE courses SET archived = ?2 WHERE id = ?1 AND term_id IS NULL",
+        params![id, archived],
+    )?;
+    if n == 0 {
+        return Err(Error::Rule("That project no longer exists.".into()));
+    }
+    Ok(())
+}
+
+/// Every project, the archived ones last.
 pub fn projects(conn: &Connection) -> Result<Vec<Course>> {
     let mut st = conn.prepare(&format!(
-        "SELECT {COURSE_COLS} FROM courses WHERE term_id IS NULL ORDER BY lower(name)"
+        "SELECT {COURSE_COLS} FROM courses WHERE term_id IS NULL ORDER BY archived, lower(name)"
     ))?;
     Ok(st
         .query_map([], course_row)?

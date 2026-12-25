@@ -1,7 +1,7 @@
 //! Icon and colour for a course (render 10): suggestions from the course name first, a search
 //! over every icon, the twelve hues, and a preview drawn as lists draw it.
 
-use bagel_core::courses::Course;
+use bagel_core::courses::{self, Course, CourseInput};
 use bagel_core::icons::{self, Icon};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,6 +11,8 @@ use gpui_kit::{
     div, hsla, px,
 };
 
+use super::CoursePage;
+use crate::shell::db;
 use crate::theme::Hue;
 use crate::ui::{self, hue_of};
 
@@ -206,5 +208,27 @@ impl Render for Picker {
             .items_center()
             .justify_center()
             .child(ui::sheet_card("picker-card", window, cx).child(card))
+    }
+}
+
+impl CoursePage {
+    pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.course.clone() else { return };
+        let picker = cx.new(|cx| Picker::new(&c, window, cx));
+        let sub = cx.subscribe(&picker, |this, _, (icon, hue): &(String, Hue), cx| {
+            if let Some(c) = this.course.clone() {
+                let input = CourseInput {
+                    icon: Some(icon.clone()),
+                    hue: Some(hue.slot().into()),
+                    ..courses::input_of(&c)
+                };
+                let r = courses::update_course(&db(cx), c.id, &input);
+                this.picker = None;
+                this.done(r, cx);
+            }
+        });
+        self.subs.push(sub);
+        self.picker = Some(picker);
+        cx.notify();
     }
 }

@@ -107,7 +107,7 @@ impl ImportFolder {
                 let credits = course
                     .map(|c| c.credits)
                     .or_else(|| file?.credits)
-                    .unwrap_or(3);
+                    .unwrap_or(3.0);
                 self.courses.push(CourseQ {
                     term: ti,
                     folder: f.folder.clone(),

@@ -182,6 +182,7 @@ impl Shell {
             .and_then(|id| courses::courses(&conn, id).ok())
             .unwrap_or_default();
         self.projects = courses::projects(&conn).unwrap_or_default();
+        self.projects.retain(|p| !p.archived);
         self.records = conn
             .query_row(
                 "SELECT (SELECT count(*) FROM courses) + (SELECT count(*) FROM assessments)",

@@ -28,7 +28,7 @@ fn two_devices_through_the_folder() {
     let input = CourseInput {
         code: "COMP1080ABC".into(),
         name: "Programming".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let course = courses::add_course(&a, term, &input).unwrap();

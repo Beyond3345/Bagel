@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/009_projects.sql"),
     include_str!("migrations/010_handin.sql"),
     include_str!("migrations/011_sync_safety.sql"),
+    include_str!("migrations/012_archive.sql"),
 ];
 
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.

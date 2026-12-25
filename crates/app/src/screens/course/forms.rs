@@ -66,6 +66,7 @@ impl CoursePage {
             return;
         }
         self.confirm_remove = None;
+        self.moving = false;
         self.project_kind = PROJECT_KINDS.iter().position(|k| *k == c.kind).unwrap_or(0);
         let values = [
             c.code,
@@ -100,13 +101,7 @@ impl CoursePage {
             return self.done(r, cx);
         }
         let r = (|| -> bagel_core::Result<()> {
-            let credits = credits
-                .parse::<u32>()
-                .ok()
-                .filter(|c| *c > 0)
-                .ok_or_else(|| {
-                    Error::Rule("Credits must be a whole number above 0, for example 3.".into())
-                })?;
+            let credits = grades::parse_credits(&credits)?;
             let bands = bagel_core::study::bands(&conn).unwrap_or_default();
             let target = grades::parse_target(&target, &bands)?;
             courses::save_course(
@@ -412,6 +407,7 @@ impl CoursePage {
                             .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
                     )
                     .child(div().flex_grow(1.))
+                    .child(self.archive_button(t, cx))
                     .child(self.remove_row("Remove", t, cx)),
             )
     }
@@ -425,13 +421,13 @@ impl CoursePage {
             (
                 "Target %",
                 "Final mark",
-                "Enter the final mark when the term is over, for example 78. The WAM then uses it instead of the marks so far.",
+                "Enter the final mark when the term is over, for example 78, or Pass, Fail or Withdrawn. The WAM then uses it instead of the marks so far.",
             )
         } else {
             (
                 "Target (% / GPA)",
                 "Final grade",
-                "Enter the final grade when the term is over: a letter such as B+, or its points. The GPA then uses it instead of the marks so far.",
+                "Enter the final grade when the term is over: a letter such as B+, its points, or Pass, Fail or Withdrawn. The GPA then uses it instead of the marks so far.",
             )
         };
         let names = ["Code", "Name", "Credits", target, last];
@@ -465,6 +461,7 @@ impl CoursePage {
                 ),
             )
             .child(ui::muted(about, t))
+            .children(self.move_row(t, cx))
             .child(
                 div()
                     .flex()

@@ -258,6 +258,40 @@ impl CoursesPage {
         .detach();
     }
 
+    /// Under a term's form: Remove for an empty term, else what to do first.
+    fn remove_term_row(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let Form::EditTerm(id) = self.form else {
+            return None;
+        };
+        let (_, list) = self.terms.iter().find(|(x, _)| x.id == id)?;
+        Some(if list.is_empty() {
+            div()
+                .flex()
+                .child(
+                    ui::ghost("remove-term", None, "Remove term", t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let gone = |c: &_| bagel_core::files::remove_term(c, id);
+                            match crate::undo::record("Term removed", cx, gone) {
+                                Ok(()) => {
+                                    this.form = Form::None;
+                                    this.problem = None;
+                                    this.load(cx);
+                                    cx.emit(Nav::Changed);
+                                    cx.notify();
+                                }
+                                Err(e) => this.fail(e, cx),
+                            }
+                        },
+                    )),
+                )
+        } else {
+            ui::muted(
+                "To remove this term, first move its courses to another one (open a course, then Edit) or remove them.",
+                t,
+            )
+        })
+    }
+
     pub(super) fn form_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let target = if Self::on_wam(cx) {
             "Target %"
@@ -329,6 +363,7 @@ impl CoursesPage {
                     ),
             )
             .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(self.remove_term_row(t, cx))
     }
 }
 
@@ -339,13 +374,7 @@ fn course_input(
     target: &str,
     bands: &[grades::Band],
 ) -> bagel_core::Result<CourseInput> {
-    let credits = credits
-        .parse::<u32>()
-        .ok()
-        .filter(|c| *c > 0)
-        .ok_or_else(|| {
-            Error::Rule("Credits must be a whole number above 0, for example 3.".into())
-        })?;
+    let credits = grades::parse_credits(credits)?;
     let target = grades::parse_target(target, bands)?;
     let icon = bagel_core::icons::suggest(name).into_iter().next();
     let hue = icon.as_deref().and_then(bagel_core::icons::hue_of);

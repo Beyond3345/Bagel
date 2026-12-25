@@ -1,6 +1,6 @@
 use super::*;
 
-fn m(weight: u32, score: Option<f64>) -> Mark {
+fn m(weight: f64, score: Option<f64>) -> Mark {
     Mark {
         weight,
         score,
@@ -12,27 +12,27 @@ fn m(weight: u32, score: Option<f64>) -> Mark {
 fn standing_matches_the_plan_example() {
     // Plan: 75.7% on 35% marked, 26.5 banked, 82.3% needed on the remaining 65% for 80.
     let marks = [
-        m(15, Some(70.0)),
-        m(20, Some(80.0)),
-        m(25, None),
-        m(40, None),
+        m(15.0, Some(70.0)),
+        m(20.0, Some(80.0)),
+        m(25.0, None),
+        m(40.0, None),
     ];
     let s = standing(&marks, Some(80));
     assert!((s.banked - 26.5).abs() < 1e-9);
-    assert_eq!(s.remaining, 65);
+    assert_eq!(s.remaining, 65.0);
     assert!((s.so_far.unwrap() - 75.714).abs() < 1e-3);
     assert!((s.needed.unwrap() - 82.307).abs() < 1e-3);
 }
 
 #[test]
 fn unmarked_work_is_not_zero() {
-    let s = standing(&[m(30, None)], None);
+    let s = standing(&[m(30.0, None)], None);
     assert_eq!(s.so_far, None);
     assert!(s.banked.abs() < f64::EPSILON);
     assert_eq!(s.needed, None);
     let out_of_20 = standing(
         &[Mark {
-            weight: 10,
+            weight: 10.0,
             score: Some(15.0),
             max_score: 20.0,
         }],
@@ -43,11 +43,11 @@ fn unmarked_work_is_not_zero() {
 
 #[test]
 fn weight_check() {
-    assert!(check_weight(&[20, 50], 30).is_ok());
-    assert!(check_weight(&[100], 0).is_ok());
-    let e = check_weight(&[60, 40], 5).unwrap_err().to_string();
+    assert!(check_weight(&[20.0, 50.0], 30.0).is_ok());
+    assert!(check_weight(&[100.0], 0.0).is_ok());
+    let e = check_weight(&[60.0, 40.0], 5.0).unwrap_err().to_string();
     assert!(e.starts_with("The weights would add up to 105%. This course already has 100%"));
-    assert!(check_weight(&[], 101).is_err());
+    assert!(check_weight(&[], 101.0).is_err());
 }
 
 #[test]
@@ -76,12 +76,12 @@ fn term_and_cumulative_gpa() {
     ];
     let term = [
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: Some("A"),
             projected: None,
         },
         GpaCourse {
-            credits: 5,
+            credits: 5.0,
             final_grade: Some("C"),
             projected: None,
         },
@@ -92,17 +92,17 @@ fn term_and_cumulative_gpa() {
 
     let with_projection = [
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: Some("A"),
             projected: Some(10.0),
         },
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: None,
             projected: Some(72.0),
         },
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: None,
             projected: None,
         },
@@ -130,12 +130,12 @@ fn preset_scales() {
     }
     let courses = [
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: Some("A+"),
             projected: None,
         },
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: None,
             projected: Some(71.0),
         },
@@ -144,7 +144,7 @@ fn preset_scales() {
     assert!((g.value - 3.65).abs() < 1e-9);
     let g = gpa(
         &[GpaCourse {
-            credits: 6,
+            credits: 6.0,
             final_grade: None,
             projected: Some(80.0),
         }],
@@ -165,17 +165,17 @@ fn preset_scales() {
 fn weighted_average_mark() {
     let courses = [
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: Some("78"),
             projected: None,
         },
         GpaCourse {
-            credits: 6,
+            credits: 6.0,
             final_grade: None,
             projected: Some(70.0),
         },
         GpaCourse {
-            credits: 3,
+            credits: 3.0,
             final_grade: None,
             projected: None,
         },
@@ -185,7 +185,7 @@ fn weighted_average_mark() {
     assert!(w.projected);
     assert_eq!(wam(&courses[2..]), None);
     let letter = GpaCourse {
-        credits: 3,
+        credits: 3.0,
         final_grade: Some("A"),
         projected: Some(50.0),
     };
@@ -220,6 +220,35 @@ fn final_grade_as_letter_or_points() {
     assert!(parse_final("B+", &[]).is_err());
 }
 
+#[test]
+fn pass_fail_and_withdrawn() {
+    let (four, seven) = (Scale::Four.preset_bands(), Scale::Seven.preset_bands());
+    for (typed, bands, stored) in [
+        ("pass", &four[..], PASS),
+        ("P", &four, PASS),
+        ("p", &seven, "P"),
+        ("Pass", &seven, PASS),
+        ("failed", &four, "F"),
+        ("fail", &[], FAIL),
+        ("W", &four, WITHDRAWN),
+        ("withdrawn", &[], WITHDRAWN),
+    ] {
+        assert_eq!(parse_final(typed, bands).unwrap(), stored, "{typed}");
+    }
+    let course = |grade| GpaCourse {
+        credits: 3.0,
+        final_grade: Some(grade),
+        projected: Some(90.0),
+    };
+    let without = [course("A"), course(PASS), course(WITHDRAWN)];
+    let g = gpa(&without, &four).unwrap();
+    assert_eq!((g.value, g.projected), (4.0, false));
+    // a fail entered on WAM, then a scale that has a failing grade
+    assert_eq!(gpa(&[course("A"), course(FAIL)], &four).unwrap().value, 2.0);
+    let marks = [course("70"), course(PASS), course(FAIL), course(WITHDRAWN)];
+    assert_eq!(wam(&marks).unwrap().value, 70.0);
+}
+
 /// The same mark on every piece of work earns the band that starts there, whatever the weights.
 #[test]
 fn a_mark_on_a_band_edge_is_in_the_band() {
@@ -229,8 +258,8 @@ fn a_mark_on_a_band_edge_is_in_the_band() {
             for w1 in 1..100u32 {
                 for w2 in 1..=(100 - w1) {
                     for max_score in [100.0, 50.0, 20.0, 10.0] {
-                        let mark = |weight| Mark {
-                            weight,
+                        let mark = |weight: u32| Mark {
+                            weight: f64::from(weight),
                             score: Some(b.from * max_score / 100.0),
                             max_score,
                         };
@@ -257,22 +286,60 @@ fn a_target_from_a_grade_reaches_that_grade() {
 
 #[test]
 fn needed_says_reached_or_out_of_reach() {
-    let need = |score, target| standing(&[m(50, Some(score))], Some(target)).need();
+    let need = |score, target| standing(&[m(50.0, Some(score))], Some(target)).need();
     assert_eq!(need(90.0, 40), Some(Need::Reached));
     assert_eq!(need(80.0, 40), Some(Need::Reached), "exactly there");
     assert_eq!(need(40.0, 70), Some(Need::Percent(100.0)));
     assert_eq!(need(20.0, 70), Some(Need::OutOfReach));
-    assert_eq!(standing(&[m(50, None)], None).need(), None);
+    assert_eq!(standing(&[m(50.0, None)], None).need(), None);
 }
 
 #[test]
 fn weights_as_typed() {
     for typed in ["15", "15%", "15 %", " 15 % "] {
-        assert_eq!(parse_weight(typed).unwrap(), 15, "{typed}");
+        assert_eq!(parse_weight(typed).unwrap(), 15.0, "{typed}");
     }
-    for bad in ["", "%", "-5", "15%%", "12.5"] {
+    for bad in ["", "%", "-5", "15%%", "101", "nan", "x"] {
         assert!(parse_weight(bad).is_err(), "{bad}");
     }
+    for typed in ["12.5", "12.5%", "12,5 %", "12.499999"] {
+        assert_eq!(parse_weight(typed).unwrap(), 12.5, "{typed}");
+    }
+    assert_eq!(parse_credits(" 7,5 ").unwrap(), 7.5);
+    for bad in ["", "0", "-3", "0.001", "inf", "three"] {
+        assert!(parse_credits(bad).is_err(), "{bad}");
+    }
+}
+
+/// Weights as outlines round them, and sums that binary fractions get slightly wrong.
+#[test]
+fn decimal_weights_add_up() {
+    assert_eq!(total([0.1, 0.2]), 0.3);
+    for (weight, times) in [(33.3, 3), (33.33, 3), (14.3, 7), (16.67, 6), (12.5, 8)] {
+        let mut have = Vec::new();
+        for _ in 0..times {
+            check_weight(&have, weight).unwrap();
+            have.push(weight);
+        }
+        let marks: Vec<_> = have.iter().map(|w| m(*w, Some(70.0))).collect();
+        let s = standing(&marks, Some(80));
+        assert_eq!((s.remaining, s.needed), (0.0, None), "{weight}");
+        assert!((s.so_far.unwrap() - 70.0).abs() < 1e-9);
+        assert!(check_weight(&have, 0.5).is_err());
+    }
+    assert!(check_weight(&[], -1.0).is_err() && check_weight(&[], f64::NAN).is_err());
+    let s = standing(&[m(12.5, Some(80.0)), m(87.5, None)], Some(80));
+    assert_eq!((s.banked, s.remaining), (10.0, 87.5));
+    let course = |credits, grade| GpaCourse {
+        credits,
+        final_grade: Some(grade),
+        projected: None,
+    };
+    let g = gpa(
+        &[course(7.5, "A"), course(2.5, "F")],
+        &Scale::Four.preset_bands(),
+    );
+    assert_eq!(g.unwrap().value, 3.0);
 }
 
 #[test]
@@ -290,7 +357,7 @@ fn final_grades_across_a_change_of_scale() {
         let input = CourseInput {
             code: code.into(),
             name: code.into(),
-            credits: 3,
+            credits: 3.0,
             ..CourseInput::default()
         };
         let id = courses::add_course(&conn, terms[term].id, &input).unwrap();
@@ -301,13 +368,15 @@ fn final_grades_across_a_change_of_scale() {
     add(0, "CC100", "F");
     add(1, "CC100", "B"); // retaken after the fail
     add(1, "AA100", "A"); // passed twice
+    add(1, "DD100", "pass");
+    add(1, "EE100", "withdrawn");
     let all = || -> Vec<_> {
         terms
             .iter()
             .flat_map(|t| courses::courses(&conn, t.id).unwrap())
             .collect()
     };
-    assert_eq!(credits(&conn, &all()).unwrap(), (9, true));
+    assert_eq!(credits(&conn, &all()).unwrap(), (12.0, true));
 
     let changed = scale_change(&conn, Scale::Seven).unwrap();
     let of = |code: &str, grade: &str| {
@@ -321,6 +390,7 @@ fn final_grades_across_a_change_of_scale() {
     );
     assert_eq!(of("BB100", "D"), Some((Some(1.0), Some(6.0))), "worth more");
     assert_eq!(of("CC100", "F"), None, "0 points in both");
+    assert_eq!(of("DD100", PASS), None, "left out in both");
 
     crate::study::set_scale(&conn, Scale::Seven).unwrap();
     assert_eq!(
@@ -329,7 +399,7 @@ fn final_grades_across_a_change_of_scale() {
     );
     assert_eq!(
         credits(&conn, &all()).unwrap(),
-        (15, false),
+        (18.0, false),
         "passes unknown"
     );
 
@@ -338,7 +408,7 @@ fn final_grades_across_a_change_of_scale() {
     let quiz = courses::AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2026-10-01".into(),
         ..Default::default()
     };
@@ -348,4 +418,40 @@ fn final_grades_across_a_change_of_scale() {
     let one = [marked];
     assert_eq!(left_out(&conn, &one).unwrap(), [one[0].code.as_str()]);
     assert_eq!(crate::study::gpa(&conn, &one).unwrap(), None);
+}
+
+#[test]
+fn scores_as_typed() {
+    for (typed, max, score) in [
+        ("17", 20.0, 17.0),
+        (" 17,5 ", 20.0, 17.5),
+        ("8/10", 10.0, 8.0),
+        ("8 / 10", 100.0, 80.0),
+        ("85%", 20.0, 17.0),
+        ("85 ％", 100.0, 85.0),
+        ("2/3", 100.0, 66.67),
+        ("100%", 33.336, 33.336),
+    ] {
+        assert_eq!(parse_score(typed, max).unwrap(), score, "{typed}");
+    }
+    for typed in [
+        "", "21", "-1", "11/10", "101%", "8/0", "8/", "/", "%", "1/2/3", "NaN",
+    ] {
+        assert!(parse_score(typed, 20.0).is_err(), "{typed}");
+    }
+}
+
+#[test]
+fn what_each_grade_needs() {
+    let scale = Scale::Seven.preset_bands();
+    // 54 of 60 banked: a P is safe, an HD needs 31 of the last 40
+    let s = standing(&[m(60.0, Some(90.0)), m(40.0, None)], None);
+    let needs = each_grade(&s, &scale);
+    let grades: Vec<_> = needs.iter().map(|(b, _)| b.grade.as_str()).collect();
+    assert_eq!(grades, ["HD", "D", "C", "P"]);
+    assert!(matches!(needs[0].1, Need::Percent(n) if (n - 77.5).abs() < 1e-9));
+    assert_eq!(needs[3].1, Need::Reached);
+    let s = standing(&[m(60.0, Some(50.0)), m(40.0, None)], None);
+    assert_eq!(each_grade(&s, &scale)[0].1, Need::OutOfReach);
+    assert!(each_grade(&standing(&[m(100.0, Some(90.0))], None), &scale).is_empty());
 }

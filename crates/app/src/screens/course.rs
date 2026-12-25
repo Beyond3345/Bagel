@@ -5,12 +5,13 @@ mod folder;
 mod forms;
 mod material;
 mod picker;
+mod place;
 mod shelf;
 mod standing;
 mod table;
 mod unsaved;
 
-use bagel_core::courses::{self, Assessment, Course, CourseInput};
+use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
 use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
@@ -24,10 +25,9 @@ use gpui_kit::{
 };
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
-use super::{cv, main_column};
+use super::{cv, final_words, main_column};
 use crate::form::{self, Unsaved};
 use crate::shell::{Nav, db};
-use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 use picker::Picker;
 use standing::trim;
@@ -58,9 +58,8 @@ pub struct CoursePage {
     edit: [Entity<InputState>; 5],
     paste: Entity<TextareaState>,
     panel: Panel,
-    /// A pretend score being tried on one "not yet" row; never saved.
-    trial: Option<i64>,
-    trial_input: Entity<InputState>,
+    /// Pretend scores being tried on "not yet" rows, by assessment; never saved.
+    trials: Vec<(i64, Entity<InputState>)>,
     picker: Option<Entity<Picker>>,
     tab: Tab,
     links: Vec<Link>,
@@ -81,6 +80,8 @@ pub struct CoursePage {
     original: bool,
     /// Remove was clicked on a course with this many assessments: asking before removing them.
     confirm_remove: Option<usize>,
+    /// The terms to move the course to are shown in the edit panel.
+    moving: bool,
     /// The row just acted on (marked done, added): its icon pops once.
     pulse: Option<i64>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
@@ -136,12 +137,8 @@ impl CoursePage {
         let edit =
             ["Code", "Name", "Credits", "80 or 4.0", "Final grade"].map(|ph| input(ph, window, cx));
         let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
-        let trial_input = input("Score", window, cx);
         let lib_search = input("Search the Library to add", window, cx);
-        let subs = vec![
-            cx.subscribe(&trial_input, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
-        ];
+        let subs = vec![cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify())];
         let mut me = Self {
             course: None,
             list: Vec::new(),
@@ -152,8 +149,7 @@ impl CoursePage {
             edit,
             paste,
             panel: Panel::None,
-            trial: None,
-            trial_input,
+            trials: Vec::new(),
             picker: None,
             tab: Tab::Assessments,
             links: Vec::new(),
@@ -171,6 +167,7 @@ impl CoursePage {
             scroll: ScrollHandle::new(),
             original: false,
             confirm_remove: None,
+            moving: false,
             pulse: None,
             project_kind: 0,
             importance: 1,
@@ -197,6 +194,9 @@ impl CoursePage {
         let r = (|| -> bagel_core::Result<()> {
             self.course = Some(courses::course(&conn, id)?);
             self.list = courses::assessments(&conn, id)?;
+            // a row marked or removed meanwhile has nothing to try
+            let open = |id| self.list.iter().any(|a| a.id == id && a.score.is_none());
+            self.trials.retain(|(id, _)| open(*id));
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
             (self.lectures, self.tutorials) = shelf::load(&conn, id, &self.links);
@@ -235,26 +235,6 @@ impl CoursePage {
         }
         cx.notify();
     }
-
-    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = self.course.clone() else { return };
-        let picker = cx.new(|cx| Picker::new(&c, window, cx));
-        let sub = cx.subscribe(&picker, |this, _, (icon, hue): &(String, Hue), cx| {
-            if let Some(c) = this.course.clone() {
-                let input = CourseInput {
-                    icon: Some(icon.clone()),
-                    hue: Some(hue.slot().into()),
-                    ..courses::input_of(&c)
-                };
-                let r = courses::update_course(&db(cx), c.id, &input);
-                this.picker = None;
-                this.done(r, cx);
-            }
-        });
-        self.subs.push(sub);
-        self.picker = Some(picker);
-        cx.notify();
-    }
 }
 
 impl Render for CoursePage {
@@ -267,7 +247,7 @@ impl Render for CoursePage {
             || self.pending_file.is_some()
             || self.pending_read.is_some()
             || self.confirm_remove.is_some()
-            || self.trial.is_some()
+            || !self.trials.is_empty()
             || self.adding.changed(&form::values(&self.add, cx))
         {
             crate::shell::busy(cx);
@@ -282,7 +262,11 @@ impl Render for CoursePage {
         let left = self.list.iter().filter(|a| a.status == "pending").count();
         let detail = if c.is_project() {
             vec![
-                ui::project_word(&c.kind).to_owned(),
+                format!(
+                    "{}{}",
+                    if c.archived { "Archived " } else { "" },
+                    ui::project_word(&c.kind)
+                ),
                 format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
             ]
         } else {
@@ -291,7 +275,7 @@ impl Render for CoursePage {
                 Some(format!("{} credits", c.credits)),
                 c.target
                     .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
-                c.grade.as_ref().map(|g| format!("final {g}")),
+                c.grade.as_deref().map(final_words),
             ]
             .into_iter()
             .flatten()
@@ -438,7 +422,9 @@ impl Render for CoursePage {
             )))
             .when(self.tab == Tab::Assessments, |m| {
                 m.child(self.table(narrow, &t, cx))
+                    .children(self.trying(&t, cx))
                     .child(self.add_row(&t, cx))
+                    .children(self.each_grade(&bands, &t, cx))
             })
             .when(self.tab == Tab::Lectures, |m| {
                 m.child(self.shelf_tab(links::LECTURES, "lectures", &t, cx))

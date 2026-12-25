@@ -37,7 +37,7 @@ fn import_links_courses_and_replaces() {
     let input = crate::courses::CourseInput {
         code: "CIVL2101".into(),
         name: "Structures".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let civl = crate::courses::add_course(&conn, term, &input).unwrap();
@@ -151,7 +151,7 @@ fn a_class_goes_to_the_course_it_names() {
         let input = courses::CourseInput {
             code: code.into(),
             name: "N".into(),
-            credits: 3,
+            credits: 3.0,
             ..Default::default()
         };
         courses::add_course(&conn, term, &input).unwrap()

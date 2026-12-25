@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::courses::{self, AssessmentInput, CourseInput};
-use crate::{Error, Result, dates};
+use crate::{Error, Result, dates, grades};
 
 #[derive(Deserialize)]
 struct File<T> {
@@ -18,7 +18,7 @@ struct File<T> {
 struct OldCourse {
     id: String,
     name: String,
-    credits: u32,
+    credits: f64,
     target: Option<u32>,
 }
 
@@ -26,7 +26,7 @@ struct OldCourse {
 struct OldAssignment {
     course_id: String,
     title: String,
-    weight: u32,
+    weight: f64,
     due: String,
     score: Option<f64>,
     max_score: Option<f64>,
@@ -180,12 +180,9 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
             "\u{201c}{title}\u{201d} has no weight (a cell like 20%)."
         )));
     };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // checked to 0..=100 first
-    let weight = if (0.0..=100.0).contains(&weight) && weight.fract() == 0.0 {
-        weight as u32
-    } else {
+    let Ok(weight) = weight else {
         return Some(Err(format!(
-            "\u{201c}{title}\u{201d}: the weight must be a whole number from 0 to 100."
+            "\u{201c}{title}\u{201d}: the weight must be from 0% to 100%."
         )));
     };
     let due = match (due, time) {
@@ -208,7 +205,8 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
 #[derive(Default)]
 struct Read<'a> {
     title: Option<&'a str>,
-    weight: Option<f64>,
+    /// `Err` for a percentage no weight can be, such as 120%.
+    weight: Option<Result<f64>>,
     due: Option<String>,
     time: Option<Result<&'a str>>,
     unused: Vec<&'a str>,
@@ -248,8 +246,11 @@ fn is_week(cell: &str) -> bool {
     })
 }
 
-fn weight_cell(cell: &str) -> Option<f64> {
-    cell.strip_suffix('%')?.trim().parse().ok()
+fn weight_cell(cell: &str) -> Option<Result<f64>> {
+    let number = cell.strip_suffix('%')?.trim();
+    // words before the sign ("top 20%") make it a title
+    number.replace(',', ".").parse::<f64>().ok()?;
+    Some(grades::parse_weight(number))
 }
 
 /// A cell that is only a time: the time, or the start of a range such as `09:30-11:30`. `12.50`

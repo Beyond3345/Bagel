@@ -18,7 +18,7 @@ fn course(c: &Connection, term: i64) -> i64 {
     let input = CourseInput {
         code: "COMP1080".into(),
         name: "Hydraulics".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     courses::add_course(c, term, &input).unwrap()
@@ -28,7 +28,7 @@ fn quiz(c: &Connection, course: i64) -> i64 {
     let input = AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         ..Default::default()
     };

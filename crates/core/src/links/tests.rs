@@ -27,7 +27,7 @@ fn setup(c: &Connection) -> (i64, i64, i64) {
         &CourseInput {
             code: "CIVL2101".into(),
             name: "Structures".into(),
-            credits: 3,
+            credits: 3.0,
             ..CourseInput::default()
         },
     )
@@ -38,7 +38,7 @@ fn setup(c: &Connection) -> (i64, i64, i64) {
         &AssessmentInput {
             kind: "assignment".into(),
             title: "Truss report".into(),
-            weight: 15,
+            weight: 15.0,
             due: "2026-12-11".into(),
             max_score: None,
         },

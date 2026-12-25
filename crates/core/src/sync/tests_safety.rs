@@ -16,7 +16,7 @@ fn first(dir: &Path) -> (Connection, i64, Zeroizing<String>) {
     let input = CourseInput {
         code: "AA100".into(),
         name: "Sample".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     let course = courses::add_course(&a, term, &input).unwrap();
@@ -361,7 +361,7 @@ fn a_stopped_computer_can_still_be_edited_and_join_again() {
     let input = courses::AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         ..Default::default()
     };

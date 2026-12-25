@@ -21,17 +21,7 @@ impl AssessmentPage {
             return None;
         }
         let max = self.a.as_ref().map_or(100.0, |a| a.max_score);
-        Some(
-            text.parse::<f64>()
-                .ok()
-                .filter(|v| (0.0..=max).contains(v))
-                .ok_or_else(|| {
-                    Error::Rule(format!(
-                        "Enter the score as a number from 0 to {}.",
-                        trim(max)
-                    ))
-                }),
-        )
+        Some(grades::parse_score(&text, max))
     }
 
     /// A score typed but not saved; the field keeps a saved one.

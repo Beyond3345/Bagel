@@ -114,14 +114,14 @@ mod tests {
         let course = CourseInput {
             code: "AA100".into(),
             name: "Sample".into(),
-            credits: 3,
+            credits: 3.0,
             ..CourseInput::default()
         };
         let course = courses::add_course(&c, term, &course).unwrap();
         let work = AssessmentInput {
             kind: "quiz".into(),
             title: "Quiz".into(),
-            weight: 10,
+            weight: 10.0,
             due: "2027-03-01".into(),
             max_score: None,
         };

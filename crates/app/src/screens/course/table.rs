@@ -107,24 +107,19 @@ impl CoursePage {
                     .into_any_element(),
                 // a final grade with no released marks: nothing more is coming
                 None if graded => div().text_color(t.mute).child("–").into_any_element(),
-                None if self.trial == Some(id) => div()
+                None if let Some((_, input)) = self.trials.iter().find(|(a, _)| *a == id) => div()
                     .w(px(70.))
                     // the row opens the assessment: a click in the box must not reach it
                     .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
-                    .child(Input::new(&self.trial_input))
+                    .child(Input::new(input))
                     .into_any_element(),
                 None => {
                     ui::text_action(("try", u64::try_from(id).unwrap_or_default()), "not yet", t)
                         .on_click(cx.listener(move |this, _, w, cx| {
-                            this.trial = Some(id);
-                            this.trial_input.update(cx, |s, cx| {
-                                s.set_value("", w, cx);
-                                s.focus(w, cx);
-                            });
+                            this.try_score(id, w, cx);
                             cx.stop_propagation();
-                            cx.notify();
                         }))
                         .into_any_element()
                 }

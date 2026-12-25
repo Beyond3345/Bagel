@@ -16,7 +16,7 @@ pub(super) fn course(c: &Connection, term: i64, code: &str) -> i64 {
     let input = CourseInput {
         code: code.into(),
         name: "Hydraulics".into(),
-        credits: 3,
+        credits: 3.0,
         ..Default::default()
     };
     courses::add_course(c, term, &input).unwrap()
@@ -26,7 +26,7 @@ pub(super) fn quiz(c: &Connection, course: i64) -> i64 {
     let input = AssessmentInput {
         kind: "quiz".into(),
         title: "Quiz 1".into(),
-        weight: 10,
+        weight: 10.0,
         due: "2027-03-01".into(),
         ..Default::default()
     };
@@ -218,6 +218,33 @@ fn a_name_freed_in_the_same_batch_is_no_clash() {
     }
     let found = apply(&b, &flush(&a, "aaaa", 2_000).unwrap(), "bbbb").unwrap();
     assert_eq!((dump(&b), found), (dump(&a), vec![]));
+}
+
+#[test]
+fn names_that_change_places_are_no_clash() {
+    let (a, b) = (device(), device());
+    let term = |n| courses::add_term(&a, "Year 1", n, None, None).unwrap();
+    let ids = ["T1", "T2", "T3"].map(term);
+    apply(&b, &flush(&a, "aaaa", 1_000).unwrap(), "bbbb").unwrap();
+    // two swap, then all three go round, one way and the other
+    for (at, names) in [
+        (2_000, ["T2", "T1", "T3"]),
+        (3_000, ["T1", "T3", "T2"]),
+        (4_000, ["T3", "T2", "T1"]),
+    ] {
+        a.execute("UPDATE terms SET name = 'renaming ' || id", [])
+            .unwrap();
+        for (id, name) in ids.iter().zip(names) {
+            a.execute(
+                "UPDATE terms SET name = ?1 WHERE id = ?2",
+                rusqlite::params![name, id],
+            )
+            .unwrap();
+        }
+        let found = apply(&b, &flush(&a, "aaaa", at).unwrap(), "bbbb").unwrap();
+        assert_eq!((dump(&b), found), (dump(&a), vec![]));
+        assert_eq!(flush(&b, "bbbb", at + 1).unwrap(), [], "nothing to add");
+    }
 }
 
 #[test]

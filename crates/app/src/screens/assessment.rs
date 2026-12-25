@@ -45,6 +45,8 @@ pub struct AssessmentPage {
     pulse_step: Option<i64>,
     /// A project deadline's importance while editing, an index into `next::IMPORTANCE`.
     importance: usize,
+    /// The kind chosen while editing, an index into `courses::KINDS`.
+    kind: usize,
     handin: handin::State,
     /// Remove was clicked: asking before it goes.
     confirm_remove: bool,
@@ -121,6 +123,7 @@ impl AssessmentPage {
             pulse_status: false,
             pulse_step: None,
             importance: 1,
+            kind: 0,
             handin: handin::State::default(),
             confirm_remove: false,
             problem: None,

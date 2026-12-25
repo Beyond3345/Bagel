@@ -14,6 +14,7 @@ pub mod settings;
 pub mod setup;
 pub mod today;
 
+use bagel_core::grades;
 use chrono::{NaiveDate, NaiveDateTime};
 use gpui_kit::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
 
@@ -102,6 +103,16 @@ pub fn main_column() -> Div {
         .py(px(18.))
 }
 
+/// A course's final grade in words: "final B+", or how a course without a grade ended.
+pub fn final_words(grade: &str) -> String {
+    match grade {
+        grades::PASS => "passed".into(),
+        grades::FAIL => "failed".into(),
+        grades::WITHDRAWN => "withdrawn".into(),
+        _ => format!("final {grade}"),
+    }
+}
+
 /// "75.7%" or "74%".
 pub fn percent(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
@@ -130,5 +141,7 @@ mod tests {
         assert_eq!(short_date(d("2026-12-09T23:59").date()), "Wed 9 Dec");
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
+        assert_eq!(final_words("B+"), "final B+");
+        assert_eq!(final_words(grades::PASS), "passed");
     }
 }
