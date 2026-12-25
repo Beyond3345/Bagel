@@ -133,7 +133,7 @@ impl ExportSheet {
 
 impl Render for ExportSheet {
     #[allow(clippy::too_many_lines)] // the sheet read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let me = cx.entity();
         let toggle = {
@@ -330,9 +330,7 @@ impl Render for ExportSheet {
             .justify_center()
             .p(px(16.))
             .child(
-                div()
-                    .id("export-card")
-                    .occlude()
+                ui::sheet_card("export-card", window, cx)
                     .max_h_full()
                     .flex()
                     .child(card),

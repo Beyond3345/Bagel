@@ -321,6 +321,7 @@ impl SettingsPage {
     pub(super) fn safety_sheet(
         &mut self,
         t: &BagelTheme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::Stateful<Div>> {
         let (red, _) = t.hue(Hue::Red);
@@ -426,7 +427,7 @@ impl SettingsPage {
                 .pt(px(60.))
                 .px(px(16.))
                 .child(
-                    div().id("safety-card").occlude().child(
+                    ui::sheet_card("safety-card", window, cx).child(
                         ui::panel(t)
                             .w(px(440.))
                             .max_w_full()

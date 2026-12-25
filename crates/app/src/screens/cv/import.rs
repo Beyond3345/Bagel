@@ -90,7 +90,7 @@ impl ImportSheet {
 
 impl Render for ImportSheet {
     #[allow(clippy::too_many_lines)] // the sheet read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
@@ -228,9 +228,7 @@ impl Render for ImportSheet {
             .justify_center()
             .p(px(16.))
             .child(
-                div()
-                    .id("import-card")
-                    .occlude()
+                ui::sheet_card("import-card", window, cx)
                     .max_h_full()
                     .flex()
                     .child(card),

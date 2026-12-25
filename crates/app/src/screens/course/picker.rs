@@ -78,7 +78,7 @@ impl Picker {
 
 impl Render for Picker {
     #[allow(clippy::too_many_lines)] // one sheet's layout, read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let (k, fill) = t.hue(self.hue);
         let shown = self.shown(cx);
@@ -204,6 +204,6 @@ impl Render for Picker {
             .flex()
             .items_center()
             .justify_center()
-            .child(div().id("picker-card").occlude().child(card))
+            .child(ui::sheet_card("picker-card", window, cx).child(card))
     }
 }

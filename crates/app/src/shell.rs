@@ -280,11 +280,15 @@ impl Shell {
         self.jump(Route::Settings, window, cx);
     }
 
-    /// Gives the keyboard to the shell, or to the palette while it is open.
+    /// Gives the keyboard to the palette while it is open, else to an open sheet, else to the shell.
     pub fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match &self.palette {
             Some((palette, _)) => palette.focus_handle(cx),
-            None => self.focus.clone(),
+            None => cx
+                .default_global::<ui::OpenSheet>()
+                .0
+                .clone()
+                .unwrap_or_else(|| self.focus.clone()),
         };
         window.focus(&focus, cx);
     }
@@ -372,8 +376,11 @@ impl Shell {
     }
 
     pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.route.is_none() || self.palette.is_some() {
+        if self.route.is_none() {
             return;
+        }
+        if self.palette.is_some() {
+            return self.take_focus(window, cx);
         }
         let here = self.open_course(cx);
         let courses: Vec<(i64, String)> = self
@@ -389,7 +396,7 @@ impl Shell {
             window,
             |this, _, Chosen(act): &Chosen, window, cx| {
                 this.palette = None;
-                window.focus(&this.focus, cx);
+                this.take_focus(window, cx);
                 match act {
                     Some(Act::Go(route)) => this.go(*route, window, cx),
                     Some(Act::Start(route, start)) => {
@@ -448,6 +455,7 @@ impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // the page draws after this and says so again if it is
         cx.default_global::<Busy>().0 = false;
+        cx.default_global::<ui::OpenSheet>().0 = None;
         let t = ui::theme(cx);
         let set_up = self.route.is_some();
         let body = div()

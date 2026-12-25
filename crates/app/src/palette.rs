@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use bagel_core::{courses, cv, library, links, search};
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -69,6 +70,8 @@ pub struct Palette {
     items: Vec<Item>,
     selected: usize,
     scroll: ScrollHandle,
+    /// The card's: Tab stays inside it.
+    trap: FocusHandle,
     _sub: Subscription,
 }
 
@@ -96,6 +99,7 @@ impl Palette {
             items: Vec::new(),
             selected: 0,
             scroll: ScrollHandle::new(),
+            trap: cx.focus_handle(),
             _sub: sub,
         };
         me.refresh(cx);
@@ -410,8 +414,13 @@ impl Render for Palette {
                 div()
                     .id("palette-card")
                     .occlude()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(card),
+                    // a click beside the field: typing still goes to it
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.input.update(cx, |s, cx| s.focus(window, cx));
+                    }))
+                    .child(card)
+                    .focus_trap("palette-card", &self.trap),
             )
     }
 }

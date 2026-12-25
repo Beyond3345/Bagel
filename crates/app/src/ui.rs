@@ -2,11 +2,12 @@
 //! rows, tags, course badges, segmented choices and the plain-language error box.
 
 use gpui_kit::accesskit::Role;
+use gpui_kit::base::{FocusTrapElement as _, active_focus_trap};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, BoxShadow, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, SharedString, Stateful,
+    App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Svg, Window, div, px, svg,
 };
 
@@ -188,6 +189,37 @@ pub fn panel(t: &BagelTheme) -> Div {
         .border_1()
         .border_color(t.line)
         .rounded(px(10.))
+}
+
+/// The sheet drawn over the page, if one is. The shell forgets it before every frame, as it does
+/// `Busy`, and gives it the keyboard whenever the focused control goes away.
+#[derive(Default)]
+pub struct OpenSheet(pub Option<FocusHandle>);
+impl Global for OpenSheet {}
+
+/// The box around a sheet's card. Tab stays inside it: everything on the page behind is a Tab
+/// stop too, and the scrim only stops the mouse. A sheet with no field of its own to start in
+/// gets the keyboard as it opens.
+pub fn sheet_card(
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl gpui_kit::ParentElement + gpui_kit::Styled + IntoElement + use<> {
+    let focus = window
+        .use_keyed_state((ElementId::from(id), "focus"), cx, |window, cx| {
+            let focus = cx.focus_handle();
+            let mine = focus.clone();
+            window.defer(cx, move |window, cx| {
+                if active_focus_trap(window, cx).is_none() {
+                    mine.focus(window, cx);
+                }
+            });
+            focus
+        })
+        .read(cx)
+        .clone();
+    cx.set_global(OpenSheet(Some(focus.clone())));
+    div().occlude().focus_trap(id, &focus)
 }
 
 /// One row of a panel; the caller drops the bottom border on the last row with `last`.

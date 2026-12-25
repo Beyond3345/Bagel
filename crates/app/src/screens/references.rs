@@ -222,6 +222,7 @@ impl ReferencesPage {
         &self,
         area: &Entity<TextareaState>,
         t: &BagelTheme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let card = ui::panel(t)
@@ -266,7 +267,11 @@ impl ReferencesPage {
             .flex()
             .items_center()
             .justify_center()
-            .child(div().id("paste-card").occlude().max_w_full().child(card))
+            .child(
+                ui::sheet_card("paste-card", window, cx)
+                    .max_w_full()
+                    .child(card),
+            )
     }
 
     fn toggle(
@@ -358,7 +363,7 @@ impl Render for ReferencesPage {
             .relative()
             .child(page)
             .when_some(self.paste.clone(), |d, area| {
-                d.child(self.sheet(&area, &t, cx))
+                d.child(self.sheet(&area, &t, window, cx))
             })
     }
 }

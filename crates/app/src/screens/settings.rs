@@ -388,7 +388,7 @@ impl Render for SettingsPage {
                 m.child(ui::error_box("settings-err", p, self.original, &t, toggle))
             })
             .children(cards);
-        let sheet = self.safety_sheet(&t, cx);
+        let sheet = self.safety_sheet(&t, window, cx);
         if sheet.is_some() || self.scale_pending.is_some() || self.sync.shown.is_some() {
             crate::shell::busy(cx);
         }

@@ -257,7 +257,7 @@ impl RefSheet {
 
 impl Render for RefSheet {
     #[allow(clippy::too_many_lines)] // the sheet, read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let q = self.search.read(cx).value().trim().to_lowercase();
         let rows: Vec<_> = self
@@ -395,6 +395,6 @@ impl Render for RefSheet {
             .justify_center()
             .pt(px(40.))
             .px(px(16.))
-            .child(div().id("ref-card").occlude().child(card))
+            .child(ui::sheet_card("ref-card", window, cx).child(card))
     }
 }

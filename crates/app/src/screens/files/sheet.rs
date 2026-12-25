@@ -298,7 +298,7 @@ impl LinkSheet {
 
 impl Render for LinkSheet {
     #[allow(clippy::too_many_lines)] // the sheet's two steps, read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let rows: Vec<_> = self
             .ordered(cx)
@@ -451,6 +451,6 @@ impl Render for LinkSheet {
             .flex()
             .justify_center()
             .pt(px(60.))
-            .child(div().id("sheet-card").occlude().child(card))
+            .child(ui::sheet_card("sheet-card", window, cx).child(card))
     }
 }
