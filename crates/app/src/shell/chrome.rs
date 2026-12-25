@@ -222,20 +222,23 @@ impl Shell {
                         .on_click(move |_, _, cx| update.update(cx, crate::update::Updates::act)),
                 )
             })
-            .child(match self.records {
+            .child(div().flex_none().child(match self.records {
                 1 => SharedString::from("1 record"),
                 n => format!("{n} records").into(),
-            })
+            }))
     }
 }
 
+/// A status bar item that only informs: in a narrow window it is cut short, so that the links and
+/// the record count stay whole.
 fn item(glyph: &str, text: &'static str, t: &BagelTheme) -> gpui_kit::Div {
     div()
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(5.))
         .child(ui::ui_icon(glyph, 13., t.faint))
-        .child(text)
+        .child(div().min_w_0().truncate().child(text))
 }
 
 /// A status bar item that does something when pressed.
