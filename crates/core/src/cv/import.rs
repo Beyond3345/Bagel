@@ -1,16 +1,26 @@
 //! Import an existing CV from .txt, .md or .docx: headings become sections, other lines become
-//! records, and bullets become a record's lines. The result is shown before it is added.
+//! records with the dates at their end, and bullets become a record's lines. Under a skills or
+//! languages heading each line is a skill. The result is shown before it is added.
 
 use std::path::Path;
 
 use rusqlite::Connection;
 
-use super::{EntryInput, add_entry, add_section, sections};
+use super::months::trailing;
+use super::{
+    Entry, EntryInput, Section, add_entry, add_section, add_skill, entries, roles, sections, skills,
+};
 use crate::{Error, Result};
+
+mod docx;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedRecord {
     pub title: String,
+    /// `YYYY-MM`, when the line ended in clear dates.
+    pub starts: Option<String>,
+    /// `YYYY-MM` or `present`.
+    pub ends: Option<String>,
     pub lines: Vec<String>,
 }
 
@@ -24,7 +34,10 @@ pub struct Imported {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub sections: usize,
+    /// Records and skills added.
     pub records: usize,
+    /// Left out: the CV has the same one already.
+    pub skipped: usize,
 }
 
 /// Reads a CV file by its extension.
@@ -32,44 +45,81 @@ pub fn parse_file(path: &Path) -> Result<Vec<Imported>> {
     let ext = path
         .extension()
         .map_or_default(|e| e.to_string_lossy().to_lowercase());
-    let unreadable = || {
+    if !["txt", "md", "markdown", "docx"].contains(&ext.as_str()) {
+        return Err(Error::Rule(
+            "Bagel imports .txt, .md and .docx files. Save the CV as one of those first.".into(),
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|_| {
         Error::Rule(format!(
             "{} could not be read. Check it still exists and choose it again.",
             path.display()
         ))
+    })?;
+    let text = if ext == "docx" {
+        docx::read(&bytes).ok_or_else(|| {
+            Error::Rule(
+                "This .docx could not be opened. Open it in Word, save it again as .docx, and \
+                 import that copy."
+                    .into(),
+            )
+        })?
+    } else {
+        decode(&bytes).ok_or_else(|| {
+            Error::Rule(
+                "This file is not in UTF-8, so its text can't be read safely. Save it again with \
+                 the encoding UTF-8 and import that copy."
+                    .into(),
+            )
+        })?
     };
-    match ext.as_str() {
-        "txt" | "md" | "markdown" => Ok(parse_text(
-            &std::fs::read_to_string(path).map_err(|_| unreadable())?,
-        )),
-        "docx" => {
-            let bytes = std::fs::read(path).map_err(|_| unreadable())?;
-            let xml = zip_entry(&bytes, "word/document.xml").ok_or_else(|| {
-                Error::Rule(
-                    "This .docx could not be opened. Open it in Word, save it again as .docx, and \
-                     import that copy."
-                        .into(),
-                )
-            })?;
-            Ok(parse_text(&docx_text(&String::from_utf8_lossy(&xml))))
-        }
-        _ => Err(Error::Rule(
-            "Bagel imports .txt, .md and .docx files. Save the CV as one of those first.".into(),
-        )),
+    Ok(parse_text(&text))
+}
+
+/// UTF-8, or UTF-16 with its mark, as Windows Notepad writes them.
+fn decode(bytes: &[u8]) -> Option<String> {
+    let wide = |of: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].as_chunks().0.iter().map(|b| of(*b)).collect();
+        String::from_utf16(&units).ok()
+    };
+    match bytes {
+        [0xFF, 0xFE, ..] => wide(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
     }
 }
 
-/// A Markdown heading (`#`), a heading underlined with `===` or `---`, or a line in capitals.
-fn heading(line: &str, next: Option<&str>) -> Option<String> {
+enum Heading {
+    /// `#` or underlined: a heading for certain.
+    Marked(String),
+    /// A line in capitals: a heading only if something follows it.
+    Capitals(String),
+}
+
+/// A Markdown heading (`#`), a heading underlined with `===` or `---`, or a line in capitals. A
+/// capital line with a number in it is a fact ("GPA 3.85/4.30"), not a heading.
+fn heading(line: &str, next: Option<&str>) -> Option<Heading> {
     if let Some(h) = line.strip_prefix('#') {
-        return Some(h.trim_start_matches('#').trim().to_owned());
+        return Some(Heading::Marked(h.trim_start_matches('#').trim().to_owned()));
     }
     if bullet(line).is_some() {
         return None;
     }
     let underline = |l: &str| rule(l) && !l.starts_with('*');
-    let capitals = line.chars().any(char::is_uppercase) && !line.chars().any(char::is_lowercase);
-    (next.is_some_and(underline) || capitals).then(|| line.to_owned())
+    if next.is_some_and(underline) {
+        return Some(Heading::Marked(line.to_owned()));
+    }
+    let capitals = line.chars().any(char::is_uppercase)
+        && !line.chars().any(|c| c.is_lowercase() || c.is_ascii_digit());
+    capitals.then(|| Heading::Capitals(line.to_owned()))
+}
+
+/// A heading for skills or languages, whose lines become skills.
+fn is_skills(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.split(|c: char| !c.is_alphanumeric())
+        .any(|w| ["skill", "skills", "language", "languages"].contains(&w))
+        || ["技能", "語言", "语言"].iter().any(|w| t.contains(w))
 }
 
 /// `===`, `---` or `***`: an underline or a horizontal rule.
@@ -95,224 +145,219 @@ fn bullet(line: &str) -> Option<&str> {
     None
 }
 
+/// The lines read so far, by section.
+#[derive(Default)]
+struct Reading {
+    out: Vec<Imported>,
+    /// The last heading was only a line in capitals.
+    capitals: bool,
+}
+
+impl Reading {
+    /// The section being filled; lines before any heading go under "Imported".
+    fn section(&mut self) -> &mut Imported {
+        if self.out.is_empty() {
+            self.start("Imported".into());
+        }
+        let last = self.out.len() - 1;
+        &mut self.out[last]
+    }
+
+    fn start(&mut self, title: String) {
+        self.out.push(Imported {
+            title,
+            records: Vec::new(),
+        });
+    }
+
+    /// A line in capitals with nothing under it was no heading (a name at the top): it is kept as
+    /// a record of the section before it.
+    fn end_heading(&mut self) {
+        if std::mem::take(&mut self.capitals)
+            && let Some(s) = self.out.pop_if(|s| s.records.is_empty())
+        {
+            self.section().records.push(ImportedRecord {
+                title: s.title,
+                ..ImportedRecord::default()
+            });
+        }
+    }
+}
+
 pub fn parse_text(text: &str) -> Vec<Imported> {
     let lines: Vec<&str> = text
+        .trim_start_matches('\u{feff}')
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    let mut out: Vec<Imported> = Vec::new();
-    let mut i = 0;
+    let mut r = Reading::default();
     let mut bullet_records = false;
-    while i < lines.len() {
-        let line = lines[i];
-        let next = lines.get(i + 1).copied();
-        i += 1;
+    for (i, line) in lines.iter().copied().enumerate() {
         if rule(line) {
             continue; // an underline or a horizontal rule
         }
-        if let Some(title) = heading(line, next) {
+        let found = heading(line, lines.get(i + 1).copied());
+        if let Some(h) = found {
+            r.end_heading();
+            let (Heading::Marked(title) | Heading::Capitals(title)) = &h;
             if !title.is_empty() {
-                out.push(Imported {
-                    title,
-                    records: Vec::new(),
-                });
+                r.start(title.clone());
+                r.capitals = matches!(h, Heading::Capitals(_));
             }
             continue;
         }
-        if out.is_empty() {
-            out.push(Imported {
-                title: "Imported".into(),
-                records: Vec::new(),
-            });
-        }
-        let Some(section) = out.last_mut() else {
-            continue;
-        };
+        let section = r.section();
+        let skills = is_skills(&section.title);
         // A bullet is a line of the record above; bullets with no titled record above them (a list
         // of skills under a heading) are records of their own.
         match (bullet(line), section.records.last_mut()) {
             (Some(b), Some(record)) if !bullet_records => record.lines.push(b.to_owned()),
-            (b, _) => {
+            (b, last) => {
                 bullet_records = b.is_some();
-                section.records.push(ImportedRecord {
-                    title: b.unwrap_or(line).to_owned(),
-                    lines: Vec::new(),
-                });
+                let text = b.unwrap_or(line);
+                let dates = trailing(text).filter(|_| !skills);
+                match (dates, last) {
+                    // dates on a line of their own belong to the record above
+                    (Some((title, starts, ends)), Some(last))
+                        if title.is_empty() && last.starts.is_none() && last.lines.is_empty() =>
+                    {
+                        (last.starts, last.ends) = (Some(starts), ends);
+                    }
+                    (Some((title, starts, ends)), _) if !title.is_empty() => {
+                        section.records.push(ImportedRecord {
+                            title,
+                            starts: Some(starts),
+                            ends,
+                            lines: Vec::new(),
+                        });
+                    }
+                    _ => section.records.push(ImportedRecord {
+                        title: text.to_owned(),
+                        ..ImportedRecord::default()
+                    }),
+                }
             }
         }
     }
-    out.retain(|s| !s.records.is_empty());
-    out
+    r.end_heading();
+    r.out.retain(|s| !s.records.is_empty());
+    r.out
 }
 
-/// Adds what was parsed: a section of the same name (case ignored) is reused, others are added to
-/// the main column.
+/// The section a heading's records go to: one of the same name (case ignored).
+fn target(existing: &[Section], title: &str) -> Option<Section> {
+    existing
+        .iter()
+        .find(|e| e.title.to_lowercase() == title.trim().to_lowercase())
+        .cloned()
+}
+
+/// A line under a skills heading as a name and a note: `English: IELTS 8` or lines under the name.
+fn skill(r: &ImportedRecord) -> (String, Option<String>) {
+    let (name, note) = match r.title.split_once([':', '：']) {
+        Some((n, rest)) if !n.trim().is_empty() => (n.trim(), rest.trim()),
+        _ => (r.title.trim(), ""),
+    };
+    let notes: Vec<&str> = std::iter::once(note)
+        .chain(r.lines.iter().map(|l| l.trim()))
+        .filter(|n| !n.is_empty())
+        .collect();
+    (
+        name.to_owned(),
+        (!notes.is_empty()).then(|| notes.join(", ")),
+    )
+}
+
+/// Which records the CV has already, for each section and record in `parsed`: the same title,
+/// dates and lines (or the same skill and note) in the section it would go to.
+pub fn already_there(conn: &Connection, parsed: &[Imported]) -> Result<Vec<Vec<bool>>> {
+    let existing = sections(conn)?;
+    parsed
+        .iter()
+        .map(|s| {
+            let Some(to) = target(&existing, &s.title) else {
+                return Ok(vec![false; s.records.len()]);
+            };
+            if to.kind == "skills" {
+                let there = skills(conn, to.id)?;
+                return Ok(s
+                    .records
+                    .iter()
+                    .map(|r| {
+                        let (name, note) = skill(r);
+                        there.iter().any(|k| k.name == name && k.note == note)
+                    })
+                    .collect());
+            }
+            let mut there = entries(conn, to.id)?;
+            for e in there.clone() {
+                there.extend(roles(conn, e.id)?);
+            }
+            let same = |r: &ImportedRecord, e: &Entry| {
+                e.title == r.title.trim()
+                    && e.starts == r.starts
+                    && e.ends == r.ends
+                    && e.bullets == r.lines
+            };
+            Ok(s.records
+                .iter()
+                .map(|r| there.iter().any(|e| same(r, e)))
+                .collect())
+        })
+        .collect()
+}
+
+/// Adds what was parsed, except what the CV has already. A section of the same name (case ignored)
+/// is reused; others are added to the main column, as skills under a skills heading.
 pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportReport> {
     let tx = conn.unchecked_transaction()?;
+    let there = already_there(&tx, parsed)?;
     let mut report = ImportReport::default();
-    for s in parsed {
-        let existing = sections(&tx)?
-            .into_iter()
-            .find(|e| e.title.to_lowercase() == s.title.trim().to_lowercase());
-        let id = match existing {
-            Some(e) if e.kind == "entries" => e.id,
-            Some(_) => add_section(&tx, &format!("{} (imported)", s.title), "entries", false)?,
-            None => {
-                report.sections += 1;
-                add_section(&tx, &s.title, "entries", false)?
-            }
+    for (s, there) in parsed.iter().zip(there) {
+        let new: Vec<_> = s
+            .records
+            .iter()
+            .zip(&there)
+            .filter_map(|(r, there)| (!there).then_some(r))
+            .collect();
+        report.skipped += s.records.len() - new.len();
+        report.records += new.len();
+        if new.is_empty() {
+            continue;
+        }
+        let (id, kind) = if let Some(e) = target(&sections(&tx)?, &s.title) {
+            (e.id, e.kind)
+        } else {
+            report.sections += 1;
+            let kind = if is_skills(&s.title) {
+                "skills"
+            } else {
+                "entries"
+            };
+            (add_section(&tx, &s.title, kind, false)?, kind.to_owned())
         };
-        for r in &s.records {
-            add_entry(
-                &tx,
-                id,
-                &EntryInput {
-                    title: r.title.clone(),
-                    bullets: r.lines.clone(),
-                    ..EntryInput::default()
-                },
-            )?;
-            report.records += 1;
+        for r in new {
+            if kind == "skills" {
+                let (name, note) = skill(r);
+                add_skill(&tx, id, &name, None, note.as_deref())?;
+            } else {
+                add_entry(
+                    &tx,
+                    id,
+                    &EntryInput {
+                        title: r.title.clone(),
+                        starts: r.starts.clone(),
+                        ends: r.ends.clone(),
+                        bullets: r.lines.clone(),
+                        ..EntryInput::default()
+                    },
+                )?;
+            }
         }
     }
     tx.commit()?;
     Ok(report)
-}
-
-// ---- .docx: a zip holding word/document.xml
-
-fn le(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
-    let b = bytes.get(at..at + len)?;
-    Some(b.iter().rev().fold(0, |n, &x| (n << 8) | usize::from(x)))
-}
-
-/// One file out of a zip: stored or deflated, found through the central directory.
-fn zip_entry(bytes: &[u8], want: &str) -> Option<Vec<u8>> {
-    let end = (0..=bytes.len().checked_sub(22)?)
-        .rev()
-        .find(|&i| bytes[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])?;
-    let mut p = le(bytes, end + 16, 4)?;
-    for _ in 0..le(bytes, end + 10, 2)? {
-        if le(bytes, p, 4)? != 0x0201_4b50 {
-            return None;
-        }
-        let (name_len, extra, comment) = (
-            le(bytes, p + 28, 2)?,
-            le(bytes, p + 30, 2)?,
-            le(bytes, p + 32, 2)?,
-        );
-        if bytes.get(p + 46..p + 46 + name_len)? == want.as_bytes() {
-            let (method, size, local) = (
-                le(bytes, p + 10, 2)?,
-                le(bytes, p + 20, 4)?,
-                le(bytes, p + 42, 4)?,
-            );
-            let start = local + 30 + le(bytes, local + 26, 2)? + le(bytes, local + 28, 2)?;
-            let data = bytes.get(start..start + size)?;
-            return match method {
-                0 => Some(data.to_vec()),
-                8 => miniz_oxide::inflate::decompress_to_vec(data).ok(),
-                _ => None,
-            };
-        }
-        p += 46 + name_len + extra + comment;
-    }
-    None
-}
-
-fn unescape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        rest = &rest[amp..];
-        let Some(semi) = rest.find(';') else { break };
-        let entity = &rest[1..semi];
-        let c = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => entity
-                .strip_prefix("#x")
-                .map_or_else(
-                    || entity.strip_prefix('#').and_then(|d| d.parse().ok()),
-                    |h| u32::from_str_radix(h, 16).ok(),
-                )
-                .and_then(char::from_u32),
-        };
-        if let Some(c) = c {
-            out.push(c);
-            rest = &rest[semi + 1..];
-        } else {
-            out.push('&');
-            rest = &rest[1..];
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The paragraphs of `document.xml` as Markdown lines: a Heading style becomes `# `, a numbered or
-/// bulleted paragraph `- `.
-fn docx_text(xml: &str) -> String {
-    let (mut out, mut para, mut style) = (String::new(), String::new(), String::new());
-    let (mut list, mut in_text) = (false, false);
-    let mut rest = xml;
-    while let Some(lt) = rest.find('<') {
-        if in_text {
-            para.push_str(&unescape(&rest[..lt]));
-        }
-        let Some(gt) = rest[lt..].find('>') else {
-            break;
-        };
-        let tag = &rest[lt + 1..lt + gt];
-        rest = &rest[lt + gt + 1..];
-        let name = tag
-            .trim_end_matches('/')
-            .split_whitespace()
-            .next()
-            .unwrap_or_default();
-        match name {
-            "w:p" => {
-                para.clear();
-                style.clear();
-                list = false;
-            }
-            "/w:p" => {
-                let text = para.trim();
-                if !text.is_empty() {
-                    let lower = style.to_lowercase();
-                    if lower.starts_with("heading") {
-                        out.push_str("# ");
-                    } else if list || lower.starts_with("list") {
-                        out.push_str("- ");
-                    }
-                    out.push_str(text);
-                    out.push('\n');
-                }
-                para.clear();
-            }
-            "w:pStyle" => {
-                style.clear();
-                style.push_str(
-                    tag.split("w:val=\"")
-                        .nth(1)
-                        .and_then(|v| v.split('"').next())
-                        .unwrap_or_default(),
-                );
-            }
-            "w:numPr" => list = true,
-            "w:t" => in_text = !tag.ends_with('/'),
-            "/w:t" => in_text = false,
-            "w:tab" => para.push('\t'),
-            "w:br" => para.push(' '),
-            _ => {}
-        }
-    }
-    out
 }
 
 #[cfg(test)]

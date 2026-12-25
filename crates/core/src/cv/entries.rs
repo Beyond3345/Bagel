@@ -3,6 +3,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use super::months::{is_present, parse_month};
 use super::{found, section};
 use crate::library::opt;
 use crate::{Error, Result, courses, search};
@@ -39,7 +40,8 @@ impl Entry {
     }
 }
 
-/// What a user typed. `ends` is `present` when "now" is ticked.
+/// What a user typed: months in any reasonable form (`Sep 2026`, `2026-09`). `ends` is `present`
+/// when "now" is ticked.
 #[derive(Clone, Debug, Default)]
 pub struct EntryInput {
     pub title: String,
@@ -88,14 +90,6 @@ fn lines(s: Option<&str>) -> impl Iterator<Item = &str> {
         .filter(|l| !l.is_empty())
 }
 
-/// `YYYY-MM` with a real month.
-fn is_month(s: &str) -> bool {
-    s.len() == 7
-        && s.as_bytes()[4] == b'-'
-        && s[..4].bytes().all(|b| b.is_ascii_digit())
-        && s[5..].parse::<u8>().is_ok_and(|m| (1..=12).contains(&m))
-}
-
 /// The checked row: title, place, starts, ends, bullets, links.
 type Checked = (
     String,
@@ -113,22 +107,18 @@ fn check(e: &EntryInput) -> Result<Checked> {
             "Enter a title, for example Engineering intern.".into(),
         ));
     }
-    let starts = opt(e.starts.as_deref());
-    let ends = opt(e.ends.as_deref()).map(|s| {
-        if s.eq_ignore_ascii_case("present") {
-            "present".to_owned()
-        } else {
-            s
-        }
-    });
-    let hint = "Enter dates as a year and month, YYYY-MM, for example 2026-09.";
-    if starts.as_deref().is_some_and(|s| !is_month(s))
-        || ends
-            .as_deref()
-            .is_some_and(|s| s != "present" && !is_month(s))
-    {
-        return Err(Error::Rule(hint.into()));
-    }
+    let month = |s: &Option<String>, ends: bool| {
+        opt(s.as_deref())
+            .map(|s| match parse_month(&s) {
+                Some(m) => Ok(m),
+                None if ends && is_present(&s) => Ok("present".to_owned()),
+                None => Err(Error::Rule(
+                    "Enter dates as a month and a year, for example Sep 2026 or 2026-09.".into(),
+                )),
+            })
+            .transpose()
+    };
+    let (starts, ends) = (month(&e.starts, false)?, month(&e.ends, true)?);
     match (&starts, &ends) {
         (None, Some(_)) => {
             return Err(Error::Rule(
@@ -225,6 +215,25 @@ pub fn update_entry(conn: &Connection, id: i64, e: &EntryInput) -> Result<()> {
         "That record",
     )?;
     reindex(conn, id)
+}
+
+/// Moves a record to another section of records; its earlier roles go with it.
+pub fn move_entry(conn: &Connection, id: i64, section_id: i64) -> Result<()> {
+    if section(conn, section_id)?.kind != "entries" {
+        return Err(Error::Rule(
+            "Records go in a section of records, not of skills. Choose another section.".into(),
+        ));
+    }
+    if entry(conn, id)?.parent_id.is_some() {
+        return Err(Error::Rule(
+            "An earlier role stays with the newest one. Move that record instead.".into(),
+        ));
+    }
+    conn.execute(
+        "UPDATE cv_entries SET section_id = ?2 WHERE id = ?1 OR parent_id = ?1",
+        [id, section_id],
+    )?;
+    Ok(())
 }
 
 /// Removes a record with its earlier roles and files.

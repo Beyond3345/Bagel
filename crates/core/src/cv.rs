@@ -16,26 +16,30 @@ mod export;
 mod files;
 mod import;
 mod matching;
+mod months;
 mod people;
 
 pub use applications::{
     APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, add_application,
     application, application_entries, application_folder, application_letters, applications,
-    include_entry, include_letter, remove_application, set_application_folder, upcoming_deadlines,
-    update_application, used_in,
+    duplicate_application, include_entry, include_letter, remove_application,
+    set_application_folder, upcoming_deadlines, update_application, used_in,
 };
 pub use entries::{
-    Entry, EntryInput, EntryLink, add_entry, add_role, entries, entry, remove_entry, roles,
-    save_assessment, update_entry,
+    Entry, EntryInput, EntryLink, add_entry, add_role, entries, entry, move_entry, remove_entry,
+    roles, save_assessment, update_entry,
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
     suggest_folder,
 };
 pub use files::{
-    Attachment, FileOwner, attach_file, attachments, remove_attachment, write_attachment,
+    Attachment, FileOwner, MAX_FILE, attach_file, attach_files, attachments, clear_copies,
+    remove_attachment, write_attachment,
 };
-pub use import::{ImportReport, Imported, ImportedRecord, add_imported, parse_file, parse_text};
+pub use import::{
+    ImportReport, Imported, ImportedRecord, add_imported, already_there, parse_file, parse_text,
+};
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,
@@ -313,7 +317,13 @@ pub fn remove_section(conn: &Connection, id: i64) -> Result<()> {
     )?;
     if n > 0 {
         return Err(Error::Rule(format!(
-            "This section still holds {n} item(s). Move or remove them first."
+            "This section still holds {}. Move or remove {} first.",
+            if n == 1 {
+                "1 item".to_owned()
+            } else {
+                format!("{n} items")
+            },
+            if n == 1 { "it" } else { "them" }
         )));
     }
     found(

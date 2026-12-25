@@ -36,8 +36,38 @@ pub struct Attachment {
     pub added: String,
 }
 
-/// Copies `file` into the database.
+/// The largest file kept inside Bagel: every one is in each backup and goes to your other computers.
+pub const MAX_FILE: u64 = 20 * 1024 * 1024;
+
+/// Attaches every file it can. The error names the ones that failed; choosing them all again adds
+/// only what is missing.
+pub fn attach_files(conn: &Connection, owner: FileOwner, files: &[PathBuf]) -> Result<()> {
+    let failed: Vec<String> = files
+        .iter()
+        .filter_map(|f| attach_file(conn, owner, f).err())
+        .map(|e| e.to_string())
+        .collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let rest = match files.len() - failed.len() {
+        0 => "",
+        1 => " The other file was added.",
+        _ => " The other files were added.",
+    };
+    Err(Error::Rule(format!("{}{rest}", failed.join(" "))))
+}
+
+/// Copies `file` into the database. The same file on the same owner is kept once.
 pub fn attach_file(conn: &Connection, owner: FileOwner, file: &Path) -> Result<i64> {
+    // the size first: a huge file is never read
+    if std::fs::metadata(file).is_ok_and(|m| m.len() > MAX_FILE) {
+        return Err(Error::Rule(format!(
+            "{} is larger than 20 MB, the most Bagel keeps inside. Make it smaller, for example \
+             by exporting the PDF at a lower quality, and choose it again.",
+            file.file_name().unwrap_or(file.as_os_str()).display()
+        )));
+    }
     let bytes = std::fs::read(file).map_err(|_| {
         Error::Rule(format!(
             "The file {} could not be read. Check it still exists and choose it again.",
@@ -48,6 +78,16 @@ pub fn attach_file(conn: &Connection, owner: FileOwner, file: &Path) -> Result<i
         .file_name()
         .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
     let (column, id) = owner.column();
+    let same = conn
+        .query_row(
+            &format!("SELECT id FROM attachments WHERE {column} = ?1 AND name = ?2 AND bytes = ?3"),
+            params![id, name, bytes],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(same) = same {
+        return Ok(same);
+    }
     let new_id = crate::db::new_id();
     conn.execute(
         &format!(
@@ -72,7 +112,7 @@ pub fn attach_file(conn: &Connection, owner: FileOwner, file: &Path) -> Result<i
         }
         e => e.into(),
     })?;
-    Ok(conn.last_insert_rowid())
+    Ok(new_id)
 }
 
 pub fn attachments(conn: &Connection, owner: FileOwner) -> Result<Vec<Attachment>> {
@@ -92,8 +132,8 @@ pub fn attachments(conn: &Connection, owner: FileOwner) -> Result<Vec<Attachment
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Writes a copy into `dir` (a cache folder the app opens it from) and returns its path. An
-/// existing copy of the same name is replaced.
+/// Writes a read-only copy into a folder of its own under `dir`, which only this user can open,
+/// and returns its path. Read-only, so an edit there fails at once and isn't lost later.
 pub fn write_attachment(conn: &Connection, id: i64, dir: &Path) -> Result<PathBuf> {
     let (name, bytes): (String, Vec<u8>) = conn
         .query_row(
@@ -108,10 +148,65 @@ pub fn write_attachment(conn: &Connection, id: i64, dir: &Path) -> Result<PathBu
         || format!("file-{id}"),
         |n| n.to_string_lossy().into_owned(),
     );
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(name);
+    let own = dir.join(id.to_string());
+    private_dir(dir)?;
+    private_dir(&own)?;
+    let path = own.join(name);
+    if std::fs::read(&path).is_ok_and(|there| there == bytes) {
+        return Ok(path); // open already
+    }
+    if path.exists() {
+        std::fs::remove_file(&path)?;
+    }
     std::fs::write(&path, bytes)?;
+    let mut only_read = std::fs::metadata(&path)?.permissions();
+    only_read.set_readonly(true);
+    std::fs::set_permissions(&path, only_read)?;
     Ok(path)
+}
+
+fn private_dir(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Deletes the copies `write_attachment` made in `dir`. One still open in another app on Windows
+/// can't be deleted; the next call tries again.
+pub fn clear_copies(dir: &Path) -> Result<()> {
+    let folders = match std::fs::read_dir(dir) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut kept = None;
+    for folder in folders.flatten() {
+        #[cfg(windows)]
+        for file in std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            // Windows refuses to delete a read-only file
+            if let Ok(m) = file.metadata() {
+                let mut p = m.permissions();
+                #[allow(clippy::permissions_set_readonly_false)] // Windows only
+                p.set_readonly(false);
+                let _ = std::fs::set_permissions(file.path(), p);
+            }
+        }
+        if let Err(e) = std::fs::remove_dir_all(folder.path()) {
+            kept = Some(e);
+        }
+    }
+    match kept {
+        Some(e) => Err(e.into()),
+        None => Ok(std::fs::remove_dir(dir)?),
+    }
 }
 
 pub fn remove_attachment(conn: &Connection, id: i64) -> Result<()> {

@@ -286,3 +286,5 @@ fn copy_new(from: &Path, to: &Path, out: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_folder;

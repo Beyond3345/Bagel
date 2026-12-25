@@ -1,11 +1,12 @@
 use super::*;
-use crate::cv::{entries, sections};
+use crate::cv::{entries, sections, skills};
 use crate::db;
 
 fn rec(title: &str, lines: &[&str]) -> ImportedRecord {
     ImportedRecord {
         title: title.into(),
         lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+        ..ImportedRecord::default()
     }
 }
 
@@ -63,36 +64,48 @@ fn markdown_and_plain_text() {
 fn imported_sections_and_records_are_added() {
     let c = db::open_in_memory().unwrap();
     let exp = crate::cv::add_section(&c, "Experience", "entries", false).unwrap();
-    crate::cv::add_section(&c, "Skills", "skills", true).unwrap();
+    let tech = crate::cv::add_section(&c, "Skills", "skills", true).unwrap();
     let parsed = parse_text(
-        "# experience\nTutor\n- Taught maths.\n# Skills\nAutoCAD\n# Awards\nDean's list",
+        "# experience\nTutor\n- Taught maths.\n# Skills\nAutoCAD\n# Awards\nDean's list\n\
+         # Languages\nEnglish: IELTS 8\nCantonese",
     );
     let report = add_imported(&c, &parsed).unwrap();
     assert_eq!(
         report,
         ImportReport {
-            sections: 1,
-            records: 3
+            sections: 2,
+            records: 5,
+            skipped: 0
         }
     );
     let tutor = &entries(&c, exp).unwrap()[0];
     assert_eq!((tutor.title.as_str(), tutor.bullets.len()), ("Tutor", 1));
     let titles: Vec<String> = sections(&c).unwrap().into_iter().map(|s| s.title).collect();
+    assert_eq!(titles, ["Experience", "Skills", "Awards", "Languages"]);
+    // A skills heading fills a skills section, there already or new.
+    assert_eq!(skills(&c, tech).unwrap()[0].name, "AutoCAD");
+    let languages = skills(&c, sections(&c).unwrap()[3].id).unwrap();
+    assert_eq!(languages[0].name, "English");
+    assert_eq!(languages[0].note.as_deref(), Some("IELTS 8"));
+
+    // The same CV again adds nothing; one that changed adds only the change.
+    let again = add_imported(&c, &parsed).unwrap();
+    assert_eq!((again.records, again.skipped, again.sections), (0, 5, 0));
+    let changed = parse_text("# Experience\nTutor\n- Taught physics.\n# Skills\nAutoCAD");
     assert_eq!(
-        titles,
-        ["Experience", "Skills", "Skills (imported)", "Awards"]
+        already_there(&c, &changed).unwrap(),
+        [vec![false], vec![true]]
     );
+    assert_eq!(add_imported(&c, &changed).unwrap().records, 1);
 }
 
-/// A minimal zip: `[Content_Types].xml` stored, `word/document.xml` deflated.
-fn docx(document: &str) -> Vec<u8> {
-    let files: [(&str, u16, Vec<u8>); 2] = [
+/// A minimal zip: `[Content_Types].xml` stored, the document and its styles deflated.
+fn docx(document: &str, styles: &str) -> Vec<u8> {
+    let deflate = |s: &str| miniz_oxide::deflate::compress_to_vec(s.as_bytes(), 6);
+    let files: [(&str, u16, Vec<u8>); 3] = [
         ("[Content_Types].xml", 0, b"<Types/>".to_vec()),
-        (
-            "word/document.xml",
-            8,
-            miniz_oxide::deflate::compress_to_vec(document.as_bytes(), 6),
-        ),
+        ("word/styles.xml", 8, deflate(styles)),
+        ("word/document.xml", 8, deflate(document)),
     ];
     let (mut out, mut central) = (Vec::new(), Vec::new());
     for (name, method, data) in &files {
@@ -125,8 +138,8 @@ fn docx(document: &str) -> Vec<u8> {
     out.extend(central);
     out.extend(0x0605_4b50_u32.to_le_bytes());
     out.extend([0; 4]);
-    out.extend(2u16.to_le_bytes());
-    out.extend(2u16.to_le_bytes());
+    out.extend(3u16.to_le_bytes());
+    out.extend(3u16.to_le_bytes());
     out.extend(len.to_le_bytes());
     out.extend(at.to_le_bytes());
     out.extend([0, 0]);
@@ -146,7 +159,7 @@ fn word_documents() {
     let dir = std::env::temp_dir().join(format!("bagel-import-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("CV.docx");
-    std::fs::write(&file, docx(xml)).unwrap();
+    std::fs::write(&file, docx(xml, "")).unwrap();
     let parsed = parse_file(&file).unwrap();
     assert_eq!(parsed.len(), 2);
     assert_eq!(parsed[0].records, [rec("Chan Tai Man", &[])]);
@@ -167,4 +180,75 @@ fn word_documents() {
     assert!(parse_file(&dir.join("cv.pdf")).is_err());
     assert!(parse_file(&dir.join("missing.txt")).is_err());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn capital_lines_dates_and_encodings() {
+    let text = "\u{feff}CHAN TAI MAN\nEDUCATION\nBEng Civil Engineering, Sep 2024 – present\n\
+                GPA 3.85/4.30\nWORK\nSite intern\nJun 2026 - Aug 2026\n- Surveyed.\nHKU";
+    let parsed = parse_text(text);
+    let dated = |title: &str, starts: &str, ends: &str, lines: &[&str]| ImportedRecord {
+        starts: Some(starts.into()),
+        ends: Some(ends.into()),
+        ..rec(title, lines)
+    };
+    let section = |title: &str, records| Imported {
+        title: title.into(),
+        records,
+    };
+    // Nothing is lost: a line in capitals with nothing under it stays as a record.
+    let want = [
+        section("Imported", vec![rec("CHAN TAI MAN", &[])]),
+        section(
+            "EDUCATION",
+            vec![
+                dated("BEng Civil Engineering", "2024-09", "present", &[]),
+                rec("GPA 3.85/4.30", &[]),
+            ],
+        ),
+        section(
+            "WORK",
+            vec![
+                dated("Site intern", "2026-06", "2026-08", &["Surveyed."]),
+                rec("HKU", &[]),
+            ],
+        ),
+    ];
+    assert_eq!(parsed, want);
+
+    let wide: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain("技能\nAI".encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    assert_eq!(decode(&wide).unwrap(), "技能\nAI");
+    assert!(decode(b"caf\xe9").is_none());
+}
+
+#[test]
+fn word_text_boxes_and_chinese_headings() {
+    let boxed = r"<w:txbxContent><w:p><w:r><w:t>me@example.com</w:t></w:r></w:p></w:txbxContent>";
+    let xml = format!(
+        r#"<w:document><w:body>
+      <w:p><w:r><w:t>Chan </w:t></w:r><w:r><mc:AlternateContent>
+        <mc:Choice Requires="wps">{boxed}</mc:Choice><mc:Fallback>{boxed}</mc:Fallback>
+      </mc:AlternateContent></w:r><w:r><w:t>Tai Man</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="1"/></w:pPr><w:r><w:t>工作經驗</w:t></w:r></w:p>
+      <w:p><w:r><w:t>實習生</w:t></w:r><w:r><mc:AlternateContent>
+        <mc:Choice Requires="wpg"><w:drawing/></mc:Choice>
+        <mc:Fallback><w:p><w:r><w:t>Only here</w:t></w:r></w:p></mc:Fallback>
+      </mc:AlternateContent></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="a5"/></w:pPr><w:r><w:t>獎項</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="a"/></w:pPr><w:r><w:t>獎學金</w:t></w:r></w:p>
+    </w:body></w:document>"#
+    );
+    let styles = r#"<w:styles>
+      <w:style w:type="paragraph" w:styleId="a"><w:name w:val="Normal"/></w:style>
+      <w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/><w:basedOn w:val="a"/></w:style>
+      <w:style w:type="paragraph" w:styleId="a5"><w:name w:val="我的標題"/><w:basedOn w:val="1"/></w:style>
+    </w:styles>"#;
+    let text = docx::read(&docx(&xml, styles)).unwrap();
+    assert_eq!(
+        text,
+        "me@example.com\nChan Tai Man\n# 工作經驗\nOnly here\n實習生\n# 獎項\n獎學金\n"
+    );
 }
