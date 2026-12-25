@@ -73,9 +73,9 @@ const LIGHT: Palette = Palette {
     subtle: 0xf1efe9,
     text: 0x16181c,
     mute: 0x50545b,
-    faint: 0x6b6f77,
-    line: 0x0000_001a,
-    line_strong: 0x0000_002e,
+    faint: 0x646870,
+    line: 0x0000_001f,
+    line_strong: 0x0000_0047,
     hues: [
         (0xac4a42, 0xfee7e4),
         (0x955a29, 0xfee8d8),
@@ -99,9 +99,9 @@ const DARK: Palette = Palette {
     subtle: 0x252930,
     text: 0xeef0f2,
     mute: 0xa3a8b0,
-    faint: 0x868b94,
-    line: 0xffff_ff1a,
-    line_strong: 0xffff_ff2e,
+    faint: 0x9196a0,
+    line: 0xffff_ff1f,
+    line_strong: 0xffff_ff47,
     hues: [
         (0xd78076, 0x422825),
         (0xc68d62, 0x3e2c1f),
@@ -159,6 +159,25 @@ pub enum ColourStyle {
 pub const THEME: &str = "ui.theme";
 pub const STYLE: &str = "ui.style";
 pub const ERRORS: &str = "ui.errors";
+
+/// The theme and colour style again, as plain words beside the database: the lock screen shows
+/// before the database can be read.
+const REMEMBERED: &str = "bagel-theme.txt";
+
+/// The choices from their saved words; anything else is the default.
+fn choices(theme: &str, style: &str) -> (Appearance, ColourStyle) {
+    let appearance = match theme {
+        "light" => Appearance::Light,
+        "dark" => Appearance::Dark,
+        _ => Appearance::System,
+    };
+    let style = if style == "simple" {
+        ColourStyle::Simple
+    } else {
+        ColourStyle::Colour
+    };
+    (appearance, style)
+}
 
 #[derive(Clone)]
 pub struct BagelTheme {
@@ -291,19 +310,28 @@ impl BagelTheme {
                 .flatten()
                 .unwrap_or_default()
         };
-        let appearance = match get(THEME).as_str() {
-            "light" => Appearance::Light,
-            "dark" => Appearance::Dark,
-            _ => Appearance::System,
-        };
-        let style = if get(STYLE) == "simple" {
-            ColourStyle::Simple
-        } else {
-            ColourStyle::Colour
-        };
+        let (theme, style) = (get(THEME), get(STYLE));
+        if let Some(dir) = cx.try_global::<crate::root::DataDir>() {
+            let (file, words) = (dir.0.join(REMEMBERED), format!("{theme} {style}"));
+            if std::fs::read_to_string(&file).is_ok_and(|old| old == words) {
+                // as it was
+            } else if let Err(err) = std::fs::write(&file, words) {
+                tracing::warn!(%err, "can't remember the theme for the lock screen");
+            }
+        }
+        let (appearance, style) = choices(&theme, &style);
         let original = get(ERRORS) == "original";
         Self::apply(appearance, style, cx);
         cx.global_mut::<Self>().original_errors = original;
+    }
+
+    /// The last saved choices, before the database is open (the lock screen).
+    pub fn apply_remembered(dir: &std::path::Path, cx: &mut App) {
+        let words = std::fs::read_to_string(dir.join(REMEMBERED)).unwrap_or_default();
+        // "theme style", either of them empty when never chosen
+        let (theme, style) = words.split_once(' ').unwrap_or_default();
+        let (appearance, style) = choices(theme, style);
+        Self::apply(appearance, style, cx);
     }
 
     /// Re-applies after the system switches light and dark.
@@ -330,24 +358,55 @@ mod tests {
         assert_eq!(Hue::from_slot("#ff0000"), None);
     }
 
+    #[test]
+    fn saved_words() {
+        let both = |w: &str| {
+            let (a, b) = w.split_once(' ').unwrap_or_default();
+            choices(a, b)
+        };
+        assert_eq!(both("dark simple"), (Appearance::Dark, ColourStyle::Simple));
+        assert_eq!(both("light "), (Appearance::Light, ColourStyle::Colour));
+        assert_eq!(both(" simple"), (Appearance::System, ColourStyle::Simple));
+        assert_eq!(both(""), (Appearance::System, ColourStyle::Colour));
+    }
+
+    fn lum(v: u32) -> f64 {
+        let ch = |s: u32| {
+            let c = f64::from(s & 0xff) / 255.0;
+            if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(v >> 16) + 0.7152 * ch(v >> 8) + 0.0722 * ch(v)
+    }
+
+    fn ratio(a: u32, b: u32) -> f64 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Text and both greys: at least 4.5:1 on every surface, and on a hue's fill except the
+    /// lighter grey, which isn't used there.
+    #[test]
+    fn grey_text_contrast() {
+        for p in [&LIGHT, &DARK] {
+            let surfaces = [p.bg, p.panel, p.subtle];
+            let greys = surfaces.map(|on| (p.faint, on));
+            let fills = p.hues.iter().map(|(_, fill)| *fill);
+            let rest = surfaces.into_iter().chain(fills);
+            let rest = rest.flat_map(|on| [(p.text, on), (p.mute, on)]);
+            for (text, on) in rest.chain(greys) {
+                let r = ratio(text, on);
+                assert!(r >= 4.5, "{text:06x} on {on:06x}: {r:.2}");
+            }
+        }
+    }
+
     /// The plan asks for at least 4.6:1 for hue text on its fill and on the page.
     #[test]
     fn hue_text_contrast() {
-        fn lum(v: u32) -> f64 {
-            let ch = |s: u32| {
-                let c = f64::from(s & 0xff) / 255.0;
-                if c <= 0.039_28 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * ch(v >> 16) + 0.7152 * ch(v >> 8) + 0.0722 * ch(v)
-        }
-        let ratio = |a: u32, b: u32| {
-            let (x, y) = (lum(a), lum(b));
-            (x.max(y) + 0.05) / (x.min(y) + 0.05)
-        };
         for p in [&LIGHT, &DARK] {
             for (i, (text, fill)) in p.hues.iter().enumerate() {
                 let worst = ratio(*text, *fill)
