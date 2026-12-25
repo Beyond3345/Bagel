@@ -21,10 +21,16 @@ impl SettingsPage {
     pub(super) fn confirm_join(&self, t: &BagelTheme, cx: &Context<Self>) -> Option<Opt> {
         let j = self.sync.joining.clone()?;
         let code = j.code.clone();
+        // after a round just before asking: what is left can't go out
+        let lost = if sync::unsent(&db(cx)).unwrap_or(false) {
+            " Changes made here since the last sync haven't reached your other computers. They will be only in that backup."
+        } else {
+            ""
+        };
         Some(stacked(
             "Replace this computer's Bagel data?",
             format!(
-                "Joining puts the data from {} in place of what Bagel has here. A backup of this computer's data is made first, in {}.",
+                "Joining puts the data from {} in place of what Bagel has here. A backup of this computer's data is made first, in {}.{lost}",
                 short_path(&j.folder.join(sync::vault::DIR)),
                 short_path(&backup_folder(cx)),
             ),
@@ -39,6 +45,7 @@ impl SettingsPage {
                             let (code, name) = (Some(j.code.as_str()), j.name.as_str());
                             if this.sync_in(&j.folder, name, code, cx) {
                                 this.sync.leave(w, cx);
+                                this.load_bands(w, cx);
                             }
                         }),
                     ),
@@ -65,6 +72,8 @@ impl SettingsPage {
     fn ask_join(&mut self, folder: PathBuf, code: String, name: String, cx: &mut Context<Self>) {
         match sync::can_join(&db(cx), &folder, &code) {
             Ok(()) => {
+                // joining again: what waits here goes out now, if it still can
+                crate::sync::now(cx);
                 self.problem = None;
                 self.sync.joining = Some(Joining { folder, code, name });
             }

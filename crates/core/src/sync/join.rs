@@ -164,10 +164,18 @@ pub fn can_join(conn: &Connection, folder: &Path, code: &str) -> Result<()> {
 
 /// Joins a sync folder from this device: this device's Bagel data is replaced by the newest
 /// snapshot (the app backs it up first), all of it or nothing. Settings that belong to this
-/// device stay. Also how a device that fell behind or was removed starts again.
+/// device stay. Also how a device that fell behind or was removed starts again: what it hasn't
+/// sent goes out first, unless it was stopped (`unsent` says whether something would be lost).
 pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<()> {
     let s = snapshot(conn, folder, code)?;
     let before = super::me(conn)?;
+    if before
+        .as_ref()
+        .is_some_and(|m| m.root == vault::root(folder))
+    {
+        // whatever stops this round is why it joins again
+        let _ = run(conn);
+    }
     let tx = conn.unchecked_transaction()?;
     for (t, _) in capture::TABLES.iter().rev() {
         if *t == "settings" {

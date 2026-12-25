@@ -215,6 +215,55 @@ fn a_gap_is_reported_and_joining_again_mends_it() {
 }
 
 #[test]
+fn time_with_bagel_closed_is_not_a_delay() {
+    let dir = folder("closed");
+    let (a, course, code) = first(&dir);
+    let b = joined(&a, &dir, &code, "Laptop");
+    run(&a).unwrap();
+    target(&a, course, 70);
+    run(&a).unwrap();
+    let batch = log_of(&a, &dir).join("00000001.ops");
+    let away = dir.join("not yet delivered");
+    std::fs::rename(&batch, &away).unwrap();
+    assert_eq!(run(&b).unwrap().late.len(), 0);
+    // closed for two days
+    let hours = |h: i64| {
+        let sql = "UPDATE sync_peers SET stuck = stuck - ?1";
+        b.execute(sql, [h * 3_600_000]).unwrap();
+    };
+    hours(48);
+    let (root, key) = (vault::root(&dir), vault::key_of(&code).unwrap());
+    let mut d = vault::device(&root, &key, &this_device(&b).unwrap().unwrap()).unwrap();
+    d.seen -= 48 * 3_600_000;
+    vault::put_device(&root, &key, &d).unwrap();
+    assert_eq!(run(&b).unwrap().late.len(), 0);
+    assert_eq!(run(&b).unwrap().late.len(), 0);
+    // open for two hours since, and still missing
+    hours(2);
+    assert_eq!(run(&b).unwrap().late, ["Desk"]);
+    std::fs::rename(&away, &batch).unwrap();
+    assert_eq!(run(&b).unwrap().late.len(), 0);
+    assert_eq!(dump(&a), dump(&b));
+    done(&dir);
+}
+
+#[test]
+fn joining_again_sends_what_was_waiting() {
+    let dir = folder("rejoin");
+    let (a, course, code) = first(&dir);
+    let b = joined(&a, &dir, &code, "Laptop");
+    run(&a).unwrap();
+    target(&b, course, 55);
+    add_device(&a).unwrap();
+    join(&b, &dir, &code, "Laptop").unwrap();
+    for x in [&a, &b] {
+        run(x).unwrap();
+        assert_eq!(courses::course(x, course).unwrap().target, Some(55));
+    }
+    done(&dir);
+}
+
+#[test]
 fn a_removed_device_stops_until_it_joins_again() {
     let dir = folder("removed");
     let (a, course, code) = first(&dir);
@@ -230,6 +279,7 @@ fn a_removed_device_stops_until_it_joins_again() {
         assert!(run(&b).unwrap_err().to_string().contains("join again"));
     }
     assert!(stopped(&b).unwrap().is_some());
+    assert!(unsent(&b).unwrap(), "joining again asks about these first");
     assert_eq!(devices(&a).unwrap().len(), 2);
     // what it sent before still reaches the third device, and nobody waits for more
     for x in [&a, &c, &a] {

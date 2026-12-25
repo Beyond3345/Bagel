@@ -15,6 +15,10 @@ const DAY: Duration = Duration::from_hours(24);
 /// A device entry unreadable for this long no longer keeps this device's log from being deleted:
 /// a device in use writes its entry every minute.
 const GIVE_UP: Duration = Duration::from_hours(30 * 24);
+/// A gap this long between two rounds means Bagel was closed or the computer asleep.
+const AWAY_MS: u64 = 5 * 60 * 1000;
+/// How long the sync drive gets to catch up after that before a batch is called late.
+const CATCH_UP: Duration = Duration::from_hours(1);
 /// A clock further ahead than this decides which of two edits wins, wrongly.
 const CLOCK_MS: u64 = 10 * 60 * 1000;
 
@@ -200,6 +204,8 @@ fn receive(
     others: &[&Device],
     report: &mut Report,
 ) -> Result<BTreeMap<String, u64>> {
+    let last = vault::device(&m.root, &m.key, &m.id).map_or(0, |d| d.seen);
+    let away = now_ms().saturating_sub(last) > AWAY_MS;
     let mut read = peers(conn)?;
     let mut ids: BTreeSet<String> = vault::log_devices(&m.root, &m.id).into_iter().collect();
     ids.extend(others.iter().map(|d| d.id.clone()));
@@ -234,7 +240,7 @@ fn receive(
         if let Some(d) = others.iter().find(|d| d.id == peer).filter(|_| !newer) {
             if d.gone > at {
                 report.lost.push(d.name.clone());
-            } else if late(conn, m, d, at)? {
+            } else if late(conn, m, d, at, away)? {
                 report.late.push(d.name.clone());
             }
         }
@@ -244,8 +250,9 @@ fn receive(
 }
 
 /// Whether a peer's next batch has been missing for more than a day although it wrote it. A
-/// sync drive may deliver files in any order, so a short wait is normal.
-fn late(conn: &Connection, m: &Me, d: &Device, at: u64) -> Result<bool> {
+/// sync drive may deliver files in any order, so a short wait is normal, and so is one after
+/// Bagel was closed (`away`) and the drive perhaps with it.
+fn late(conn: &Connection, m: &Me, d: &Device, at: u64, away: bool) -> Result<bool> {
     if at >= d.seq.max(vault::last_batch(&m.root, &d.id)) {
         conn.execute(
             "UPDATE sync_peers SET stuck = NULL WHERE device = ?1 AND stuck IS NOT NULL",
@@ -254,11 +261,17 @@ fn late(conn: &Connection, m: &Me, d: &Device, at: u64) -> Result<bool> {
         return Ok(false);
     }
     let now = i64::try_from(now_ms()).unwrap_or(0);
+    // what is still missing once the drive has had time to catch up is said then, not before
+    let latest = if away {
+        now - i64::try_from(DAY.saturating_sub(CATCH_UP).as_millis()).unwrap_or(0)
+    } else {
+        i64::MIN
+    };
     let since: i64 = conn.query_row(
         "INSERT INTO sync_peers (device, seq, stuck) VALUES (?1, ?2, ?3)
-         ON CONFLICT (device) DO UPDATE SET stuck = coalesce(stuck, excluded.stuck)
+         ON CONFLICT (device) DO UPDATE SET stuck = max(coalesce(stuck, excluded.stuck), ?4)
          RETURNING stuck",
-        params![d.id, i64::try_from(at).unwrap_or(0), now],
+        params![d.id, i64::try_from(at).unwrap_or(0), now, latest],
         |r| r.get(0),
     )?;
     Ok(Duration::from_millis(u64::try_from(now - since).unwrap_or(0)) > DAY)
