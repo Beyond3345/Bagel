@@ -91,17 +91,12 @@ impl LockScreen {
             if recovery {
                 lock::unlock_with_recovery(&dir, &text)
             } else {
-                lock::unlock(&dir, &text)
+                // the recovery key works here too
+                lock::unlock_any(&dir, &text)
             }
         });
         cx.spawn(async move |this, cx| {
-            let r = task.await.map_err(|_| {
-                if recovery {
-                    "That recovery key didn't work. Check each group of four and try again. Your data is unchanged.".to_owned()
-                } else {
-                    "That password didn't work. Check Caps Lock and try again. Your data is unchanged.".to_owned()
-                }
-            });
+            let r = task.await.map_err(|e| e.to_string());
             this.update(cx, |this, cx| this.done(r, cx)).ok();
         })
         .detach();

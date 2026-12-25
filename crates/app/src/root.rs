@@ -3,10 +3,8 @@
 //! "Lock now". The shell is kept while locked, so unlocking returns to the same screen.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bagel_core::db::Key;
 use bagel_core::lock;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -15,7 +13,13 @@ use gpui_kit::{
 };
 
 use crate::lock_screen::{LockScreen, Unlocked};
-use crate::shell::{Db, Shell};
+use crate::shell::Shell;
+
+mod data;
+mod open_error;
+mod told;
+pub use data::{Change, change, lock_words, say, tell};
+pub use told::Told;
 
 gpui_kit::actions!(bagel, [LockNow]);
 
@@ -31,40 +35,6 @@ pub fn is_locked(cx: &gpui_kit::App) -> bool {
 }
 
 impl gpui_kit::Global for DataDir {}
-
-/// A change that needs the database closed, written by Settings before Bagel quits and done at
-/// the next open, once the key is known: `encrypt`, `decrypt` or `restore <backup file>`.
-pub const PENDING: &str = "bagel-pending.txt";
-
-/// Does the pending change, if any; the message says what happened.
-fn finish_pending(dir: &std::path::Path, key: Option<&Key>) -> Option<String> {
-    let file = dir.join(PENDING);
-    let what = std::fs::read_to_string(&file).ok()?;
-    let _ = std::fs::remove_file(&file);
-    let db = dir.join("bagel.db");
-    let what = what.trim();
-    let r = match (what, key) {
-        ("encrypt", Some(k)) => {
-            lock::encrypt_db(&db, k).map(|()| "The data file is now encrypted.".to_owned())
-        }
-        ("decrypt", Some(k)) => {
-            lock::decrypt_db(&db, k).map(|()| "The data file is no longer encrypted.".to_owned())
-        }
-        (w, k) if w.starts_with("restore ") => {
-            bagel_core::backup::restore(std::path::Path::new(&w[8..]), &db, k).map(|()| {
-                "Restored from the backup. The data before it is kept as bagel.db.before-restore."
-                    .to_owned()
-            })
-        }
-        _ => {
-            return Some(
-                "A pending change needed the password and was skipped. Make it again in Settings."
-                    .into(),
-            );
-        }
-    };
-    Some(r.unwrap_or_else(|e| format!("{e} Nothing was changed.")))
-}
 
 /// The lock's current state (off when there is no lock file).
 pub fn lock_state(cx: &gpui_kit::App) -> lock::LockState {
@@ -97,6 +67,7 @@ pub struct Root {
     last_input: Moment,
     /// Whether the hand-in window was open at the last idle check.
     handing_in: bool,
+    data: data::Data,
 }
 
 impl Root {
@@ -109,12 +80,9 @@ impl Root {
             lock: None,
             last_input: now(),
             handing_in: false,
+            data: data::Data::default(),
         };
-        if lock::lock_state(&me.dir).unwrap_or_default().on {
-            me.show_lock(window, cx);
-        } else {
-            me.open(None, window, cx);
-        }
+        me.start(window, cx);
         // on wake, lock at once if the idle time passed asleep
         let (root, handle) = (cx.weak_entity(), window.window_handle());
         cx.on_system_wake(move |cx| {
@@ -142,58 +110,6 @@ impl Root {
         me
     }
 
-    /// Opens the database (first unlock only) and shows the shell.
-    fn open(&mut self, key: Option<Key>, window: &mut Window, cx: &mut Context<Self>) {
-        self.lock = None;
-        cx.set_global(Locked(false));
-        self.last_input = now();
-        if self.shell.is_none() {
-            let note = finish_pending(&self.dir, key.as_ref());
-            let state = lock::lock_state(&self.dir).unwrap_or_default();
-            let key = key.filter(|_| state.encrypted);
-            match bagel_core::db::open(&self.dir.join("bagel.db"), key.as_ref()) {
-                Ok(conn) => {
-                    crate::theme::BagelTheme::apply_saved(&conn, cx);
-                    cx.set_global(Db(Rc::new(conn)));
-                    crate::sync::start(cx);
-                    let shell = cx.new(|cx| Shell::new(window, cx));
-                    if let Some(note) = note {
-                        shell.update(cx, |s, cx| s.say(note, cx));
-                    }
-                    // the status bar shows the updater's notice
-                    let s = shell.clone();
-                    cx.observe(&crate::update::updates(cx), move |_, _, cx| {
-                        s.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
-                    self.shell = Some(shell.clone());
-                    // changes from another device: reload the sidebar and the open screen
-                    let seen = std::cell::Cell::new(0);
-                    cx.observe_in(
-                        &crate::sync::syncer(cx),
-                        window,
-                        move |_, syncer, window, cx| {
-                            let arrived = syncer.read(cx).arrived;
-                            shell.update(cx, |s, cx| {
-                                if arrived != seen.replace(arrived) {
-                                    s.refresh(window, cx);
-                                }
-                                cx.notify();
-                            });
-                        },
-                    )
-                    .detach();
-                }
-                Err(e) => {
-                    tracing::error!(%e, "can't open the database");
-                    self.show_lock(window, cx);
-                    return;
-                }
-            }
-        }
-        cx.notify();
-    }
-
     fn show_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.dir.clone();
         let screen = cx.new(|cx| LockScreen::new(dir, window, cx));
@@ -207,7 +123,10 @@ impl Root {
     }
 
     fn lock_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lock.is_none() && lock::lock_state(&self.dir).unwrap_or_default().on {
+        if self.lock.is_none()
+            && self.data.working.is_none()
+            && lock::lock_state(&self.dir).unwrap_or_default().on
+        {
             self.show_lock(window, cx);
         }
     }
@@ -256,11 +175,16 @@ impl Render for Root {
         let locked = self.lock.as_ref().map(|(s, _)| s.clone());
         div()
             .size_full()
+            .relative()
             .on_action(cx.listener(|this, _: &LockNow, window, cx| this.lock_now(window, cx)))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.input(window, cx)))
             .capture_key_down(cx.listener(|this, _, window, cx| this.input(window, cx)))
             .when_some(locked, gpui_kit::ParentElement::child)
-            .when(self.lock.is_none(), |d| d.children(self.shell.clone()))
+            .when(self.lock.is_none(), |d| {
+                d.children(self.shell.clone())
+                    .children(self.waiting(cx))
+                    .children(self.data.told.as_ref().map(|(told, _)| told.clone()))
+            })
     }
 }
 

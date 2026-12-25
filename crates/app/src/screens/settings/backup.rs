@@ -1,35 +1,59 @@
-//! Settings › Backup: back up to a folder now, and restore from a backup at the next open.
+//! Settings › Backup: back up to a folder now or automatically, and restore from a backup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use bagel_core::{backup, lock, settings};
+use bagel_core::backup::auto::{self, Every};
+use bagel_core::{backup, settings};
+use chrono::NaiveDateTime;
 use gpui_kit::{
-    Context, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, ParentElement as _, PathPromptOptions,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::safety::{Safety, dir};
 use super::{Opt, SettingsPage, opt};
-use crate::root::PENDING;
+use crate::restore::{Closed, RestoreSheet, when};
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
 
+const EVERY: [Every; 3] = [Every::Off, Every::Daily, Every::Weekly];
+
 impl SettingsPage {
     pub(super) fn backup(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
         let conn = db(cx);
-        let folder = settings::get(&conn, settings::BACKUP_FOLDER).ok().flatten();
-        let last = settings::get(&conn, settings::LAST_BACKUP).ok().flatten();
-        let about = match (&last, &folder) {
-            (Some(l), Some(f)) => format!("Last backup {} to {}.", l.replace('T', ", "), short_path(std::path::Path::new(f))),
-            (None, Some(f)) => format!("No backup yet. Backups go to {}.", short_path(std::path::Path::new(f))),
-            _ => "Copies the data file into a folder you choose, such as a cloud folder. An encrypted backup stays encrypted.".into(),
-        };
+        let get = |key| settings::get(&conn, key).ok().flatten();
+        let folder = get(settings::BACKUP_FOLDER);
+        let last = get(settings::LAST_BACKUP).map_or_else(
+            || "No backup yet.".to_owned(),
+            |l| {
+                let read = NaiveDateTime::parse_from_str(&l, "%Y-%m-%dT%H:%M");
+                format!("Last backup {}.", read.map_or(l, when))
+            },
+        );
+        let goes_to = folder.as_ref().map_or_else(
+            || "Choose a folder, such as a cloud folder, so that a broken disk doesn't take the backups too.".to_owned(),
+            |f| format!("Backups go to {}.", short_path(Path::new(f))),
+        );
+        let every = auto::every(&conn).unwrap_or(Every::Weekly);
+        let to = folder
+            .clone()
+            .map_or_else(|| backup::default_folder(&dir(cx)), PathBuf::from);
+        let about_auto = get(settings::AUTO_BACKUP_ERROR).map_or_else(
+            || {
+                format!(
+                    "Made while Bagel is open, in {}. The last {} automatic backups are kept; the ones you make yourself are never deleted.",
+                    short_path(&to),
+                    auto::KEEP
+                )
+            },
+            |e| format!("The last automatic backup failed. {e}"),
+        );
         vec![
             opt(
-                "Back up to folder",
-                about,
+                "Back up now",
+                format!("{last} {goes_to} An encrypted backup stays encrypted."),
                 div()
                     .flex()
                     .gap(px(8.))
@@ -40,48 +64,44 @@ impl SettingsPage {
                     )
                     .child(
                         ui::button("backup-now", Some("sync"), "Back up now", t).on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                let folder = settings::get(&db(cx), settings::BACKUP_FOLDER)
-                                    .ok()
-                                    .flatten();
-                                match folder {
-                                    Some(f) => this.back_up(&PathBuf::from(f), cx),
-                                    None => Self::choose_backup_folder(true, window, cx),
-                                }
+                            cx.listener(move |this, _, window, cx| match &folder {
+                                Some(f) => this.back_up(Path::new(f), cx),
+                                None => Self::choose_backup_folder(true, window, cx),
                             }),
                         ),
                     ),
             ),
             opt(
+                "Automatic backups",
+                about_auto,
+                ui::seg(
+                    "backup-auto",
+                    &["Off", "Daily", "Weekly"],
+                    EVERY.iter().position(|e| *e == every).unwrap_or(2),
+                    t,
+                    Self::pick(cx, |this, i, _, cx| {
+                        let r = auto::set_every(&db(cx), EVERY[i]);
+                        this.done(r, cx);
+                    }),
+                ),
+            ),
+            opt(
                 "Restore from a backup",
-                "Replaces your data with a backup. The data you have now is kept beside it as bagel.db.before-restore.",
-                ui::ghost("restore", None, "Choose backup", t).on_click(cx.listener(
-                    |_, _, window, cx| {
-                        let paths = cx.prompt_for_paths(PathPromptOptions {
-                            files: true,
-                            directories: false,
-                            multiple: false,
-                            prompt: Some("Restore".into()),
-                        });
-                        cx.spawn_in(window, async move |this, cx| {
-                            let Ok(Ok(Some(p))) = paths.await else { return };
-                            let Some(p) = p.into_iter().next() else {
-                                return;
-                            };
-                            this.update(cx, |this, cx| {
-                                this.safety = Safety {
-                                    restore_from: Some(p),
-                                    ..Safety::default()
-                                };
-                                cx.notify();
-                            })
-                            .ok();
-                        })
-                        .detach();
-                    },
-                )),
+                "Checks the backup and shows what is in it before anything changes. The data you have now is kept.",
+                ui::ghost("restore", None, "Choose backup", t)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_restore(window, cx))),
             ),
         ]
+    }
+
+    fn open_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| RestoreSheet::new(window, cx));
+        let sub = cx.subscribe(&sheet, |this, _, _: &Closed, cx| {
+            this.safety = Safety::default();
+            cx.notify();
+        });
+        self.safety = Safety::restoring(sheet, sub);
+        cx.notify();
     }
 
     fn choose_backup_folder(then_back_up: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -109,8 +129,8 @@ impl SettingsPage {
         .detach();
     }
 
-    fn back_up(&mut self, folder: &std::path::Path, cx: &mut Context<Self>) {
-        let db_path = dir(cx).join("bagel.db");
+    fn back_up(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        let db_path = dir(cx).join(bagel_core::db::FILE);
         let r = backup::backup(&db(cx), &db_path, folder);
         if let Ok(p) = &r {
             cx.emit(crate::shell::Nav::Say(
@@ -118,31 +138,5 @@ impl SettingsPage {
             ));
         }
         self.done(r.map(|_| ()), cx);
-    }
-
-    /// "Restore and close": the backup replaces the data at the next open.
-    pub(super) fn restore(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.safety.restore_from.clone() else {
-            return;
-        };
-        let d = dir(cx);
-        // ponytail: an encrypted backup restored where the lock is off brings its own lock file,
-        // so the next open asks for the password that was in use when the backup was made
-        let beside = backup::lock_beside(&file);
-        let r = (|| -> std::io::Result<()> {
-            if !lock::lock_state(&d).unwrap_or_default().on && beside.is_file() {
-                std::fs::copy(&beside, lock::lock_path(&d))?;
-            }
-            std::fs::write(d.join(PENDING), format!("restore {}", file.display()))
-        })();
-        match r {
-            Ok(()) => cx.quit(),
-            Err(e) => {
-                self.safety.error = Some(format!(
-                    "The restore could not be prepared: {e}. Nothing was changed."
-                ));
-                cx.notify();
-            }
-        }
     }
 }
