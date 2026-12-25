@@ -171,31 +171,42 @@ pub struct Contact {
 
 impl Contact {
     pub fn href(&self) -> String {
-        if let Some(url) = &self.url {
-            return with_scheme(url);
-        }
+        let to = self.url.as_deref().unwrap_or(&self.label).trim();
+        // "Where it points" may hold a plain address or number, or a web page ("wa.me/852...")
+        let plain = |web: fn(&str) -> bool| self.url.is_none() || !(has_scheme(to) || web(to));
         match self.kind.as_str() {
-            "email" => format!("mailto:{}", self.label),
-            "phone" => format!(
+            "email" if plain(|t| !t.contains('@') || t.contains('/')) => format!("mailto:{to}"),
+            "phone" if plain(|t| t.chars().any(char::is_alphabetic)) => format!(
                 "tel:{}",
-                self.label
-                    .chars()
+                to.chars()
                     .filter(|c| c.is_ascii_digit() || *c == '+')
                     .collect::<String>()
             ),
-            _ => with_scheme(&self.label),
+            _ => with_scheme(to),
         }
     }
+}
+
+/// `https:`, `mailto:`, `sms:`...; not the port of `localhost:8080/cv`.
+fn has_scheme(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let named = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let dials = ["tel", "sms"]
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s));
+    named && (dials || port.parse::<u16>().is_err())
 }
 
 /// A web address typed without `https://` gets it, or the link is dead in the PDF.
 pub(crate) fn with_scheme(url: &str) -> String {
     let url = url.trim();
-    if url.is_empty()
-        || url.contains("://")
-        || url.starts_with("mailto:")
-        || url.starts_with("tel:")
-    {
+    if url.is_empty() || has_scheme(url) {
         url.to_owned()
     } else {
         format!("https://{url}")

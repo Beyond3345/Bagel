@@ -88,6 +88,39 @@ fn profile_and_contacts() {
 }
 
 #[test]
+fn where_a_contact_line_points() {
+    let href = |kind: &str, url: &str| {
+        let label = "shown".to_owned();
+        let (kind, url) = (kind.to_owned(), Some(url.to_owned()));
+        Contact {
+            id: 1,
+            kind,
+            label,
+            url,
+        }
+        .href()
+    };
+    for (kind, url, want) in [
+        ("email", "me@example.com", "mailto:me@example.com"),
+        ("email", "mailto:me@example.com", "mailto:me@example.com"),
+        (
+            "email",
+            "example.com/contact",
+            "https://example.com/contact",
+        ),
+        ("phone", "+852 5555 0000", "tel:+85255550000"),
+        ("phone", "tel:999", "tel:999"),
+        ("phone", "sms:+85255550000", "sms:+85255550000"),
+        ("phone", "wa.me/85255550000", "https://wa.me/85255550000"),
+        ("link", "example.com/me", "https://example.com/me"),
+        ("link", "localhost:8080/cv", "https://localhost:8080/cv"),
+        ("link", "http://example.com", "http://example.com"),
+    ] {
+        assert_eq!(href(kind, url), want, "{kind} {url}");
+    }
+}
+
+#[test]
 fn sections_skills_and_languages() {
     let c = db::open_in_memory().unwrap();
     let exp = add_section(&c, "Experience", "entries", false).unwrap();
