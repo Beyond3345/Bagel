@@ -419,7 +419,7 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
     // the name and every link inside change together, or the folder goes back
     let saved = links::atomic(conn, || {
         conn.execute(sql, params![id, new])?;
-        links::repoint(conn, &from, &to)
+        links::repoint(conn, &[(from.clone(), to.clone())])
     });
     if let Err(e) = saved {
         if on_disk && std::fs::rename(&to, &from).is_err() {

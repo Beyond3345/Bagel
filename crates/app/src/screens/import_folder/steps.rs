@@ -97,7 +97,7 @@ impl ImportFolder {
             .gap(px(10.))
             .child(question("Which of these are courses?", t))
             .child(ui::muted(
-                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. Each also gets what is new in its bagel-course.txt: target, grade, assessments and marks. Nothing you have is changed.",
+                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. Each also gets what is new in its bagel-course.txt: target, grade, assessments, marks and files. A final grade marks unfinished assessments as handed in; nothing else you have is changed.",
                 t,
             ));
         if !self.unread.is_empty() {

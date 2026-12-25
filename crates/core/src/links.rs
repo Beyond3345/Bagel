@@ -49,7 +49,7 @@ pub struct Link {
     pub from_course: Option<String>,
 }
 
-fn base(conn: &Connection) -> Result<Option<PathBuf>> {
+pub(crate) fn base(conn: &Connection) -> Result<Option<PathBuf>> {
     Ok(settings::get(conn, settings::BASE_FOLDER)?.map(PathBuf::from))
 }
 
@@ -115,12 +115,17 @@ pub fn is_absolute_anywhere(s: &str) -> bool {
 
 /// A stored path made absolute again. A relative one with no base folder set stays relative (and missing).
 pub fn resolve(conn: &Connection, stored: &str) -> Result<PathBuf> {
+    Ok(resolve_in(&base(conn)?.unwrap_or_default(), stored))
+}
+
+/// `resolve` with the base folder already read, for many paths at once.
+pub(crate) fn resolve_in(base: &Path, stored: &str) -> PathBuf {
     if is_absolute_anywhere(stored) {
-        return Ok(PathBuf::from(stored));
+        return PathBuf::from(stored);
     }
-    let mut out = base(conn)?.unwrap_or_default();
+    let mut out = base.to_path_buf();
     out.extend(stored.split('/'));
-    Ok(out)
+    out
 }
 
 fn exists(kind: &str, path: &Path) -> bool {

@@ -20,8 +20,6 @@ use gpui_kit::{
 mod read;
 mod steps;
 
-pub(super) use read::new_rows;
-
 use super::main_column;
 use crate::shell::{Nav, Route, db};
 use crate::ui::{self, Problem};
@@ -286,8 +284,9 @@ impl Render for ImportFolder {
                     String::new()
                 }
             );
-            let from_files = (a.assessments + a.marks > 0)
-                .then(|| format!("From {} files: {}.", adopt::COURSE_FILE, a.from_files()));
+            let from_files = Some(a.from_files())
+                .filter(|l| !l.is_empty())
+                .map(|l| format!("From {} files: {l}.", adopt::COURSE_FILE));
             let skipped =
                 (!a.problems.is_empty()).then(|| format!("Skipped: {}", a.problems.join(" · ")));
             return main_column()

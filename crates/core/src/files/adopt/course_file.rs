@@ -39,6 +39,18 @@ pub struct FileRow {
     pub files: Vec<String>,
 }
 
+/// "Quiz 1 (10%, 2025-10-01, 8/10)".
+impl std::fmt::Display for FileRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let a = &self.assessment;
+        write!(f, "{} ({}%, {}", a.title, a.weight, a.due)?;
+        if let Some((s, m)) = self.score {
+            write!(f, ", {s}/{m}")?;
+        }
+        write!(f, ")")
+    }
+}
+
 /// `8/10` → (8, 10).
 fn score_cell(cell: &str) -> Option<(f64, f64)> {
     let (s, m) = cell.split_once('/')?;
@@ -146,7 +158,7 @@ fn decode(bytes: &[u8]) -> Option<String> {
 }
 
 /// Each row of the file with the course's assessment of the same title, when it has one.
-pub fn matched_rows(
+fn matched_rows(
     conn: &Connection,
     course_id: i64,
     file: &CourseFile,
@@ -168,7 +180,7 @@ pub fn matched_rows(
 
 /// Adds what a course doesn't have yet from its file: the target, the final grade, assessments
 /// with their marks and files, and marks for assessments without one. Nothing the user has is
-/// changed. A row Bagel refuses (weights over 100%, a bad date) is skipped and listed, not fatal.
+/// changed, except that a final grade counts unfinished work as handed in. A row Bagel refuses (weights over 100%, a bad date) is skipped and listed, not fatal.
 pub(super) fn add_from_file(
     conn: &Connection,
     id: i64,
@@ -178,7 +190,8 @@ pub(super) fn add_from_file(
 ) -> Result<()> {
     let course = courses::course(conn, id)?;
     let bands = crate::study::bands(conn)?;
-    let mut problem = |what: String| added.problems.push(format!("{}: {what}", course.code));
+    let mut problems = Vec::new();
+    let mut problem = |what: String| problems.push(format!("{}: {what}", course.code));
     for p in &file.problems {
         problem(p.clone());
     }
@@ -189,11 +202,12 @@ pub(super) fn add_from_file(
                     "UPDATE courses SET target = ?2 WHERE id = ?1",
                     rusqlite::params![id, target],
                 )?;
+                added.targets += 1;
+                added.news.push(format!("target {t}"));
             }
             Err(e) => problem(format!("target {t}: {e}")),
         }
     }
-    let (mut rows, mut marks) = (0, 0);
     let known = matched_rows(conn, id, file)?;
     for (row, known) in file.rows.iter().zip(known) {
         let title = &row.assessment.title;
@@ -205,7 +219,12 @@ pub(super) fn add_from_file(
             Some(k) => k.id,
             None => match courses::add_assessment(conn, id, &row.assessment) {
                 Ok(aid) => {
-                    rows += 1;
+                    added.assessments += 1;
+                    added.news.push(row.to_string());
+                    if course.grade.is_some() {
+                        // the course is over: new work counts as handed in, the user's own stays
+                        courses::set_status(conn, aid, "submitted")?;
+                    }
                     aid
                 }
                 Err(e) => {
@@ -220,31 +239,44 @@ pub(super) fn add_from_file(
                 rusqlite::params![aid, max],
             )?;
             courses::set_score(conn, aid, Some(s))?;
-            marks += usize::from(had);
+            if had {
+                added.marks += 1;
+                added.news.push(format!("mark {s}/{max} for {title}"));
+            }
         }
         for f in &row.files {
             let path = dir.join(f);
             let kind = if path.is_dir() { "folder" } else { "file" };
             if !path.exists() {
                 problem(format!("{title}: {f} not found"));
-            } else if let Err(e) = links::add_link(conn, Owner::Assessment(aid), kind, &path, None)
-                && !had
-            {
+                continue;
+            }
+            match links::add_link(conn, Owner::Assessment(aid), kind, &path, None) {
+                Ok(_) => {
+                    added.files += 1;
+                    if had {
+                        added.news.push(format!("{f} for {title}"));
+                    }
+                }
                 // for one already in Bagel this only says it is linked
-                problem(format!("{title}: {f}: {e}"));
+                Err(e) if !had => problem(format!("{title}: {f}: {e}")),
+                Err(_) => {}
             }
         }
     }
-    added.assessments += rows;
-    added.marks += marks;
     // after the rows, so unmarked ones count as handed in; the grade the course has wins
-    let grade = course.grade.as_ref().filter(|_| rows > 0);
-    let grade = grade.or(file.grade.as_ref().filter(|_| course.grade.is_none()));
-    if let Some(g) = grade
-        && let Err(e) = courses::set_final_grade(conn, id, Some(g))
-    {
-        problem(format!("grade: {e}"));
+    if let Some(g) = file.grade.as_ref().filter(|_| course.grade.is_none()) {
+        match courses::set_final_grade(conn, id, Some(g)) {
+            Ok(()) => {
+                added.grades += 1;
+                added.news.push(format!(
+                    "final grade {g} (marks unfinished assessments as handed in)"
+                ));
+            }
+            Err(e) => problem(format!("grade: {e}")),
+        }
     }
+    added.problems.extend(problems);
     Ok(())
 }
 
@@ -262,8 +294,18 @@ pub fn file_of(conn: &Connection, course_id: i64) -> Result<(PathBuf, CourseFile
     Ok((dir, file))
 }
 
+/// What `file` would add to a course: added for real, then taken back, so it can't differ from
+/// what `import` and `reread` do.
+pub fn look(conn: &Connection, course_id: i64, dir: &Path, file: &CourseFile) -> Result<Added> {
+    let mut added = Added::default();
+    conn.execute_batch("SAVEPOINT bagel_look")?;
+    let r = add_from_file(conn, course_id, dir, file, &mut added);
+    conn.execute_batch("ROLLBACK TO bagel_look; RELEASE bagel_look")?;
+    r.map(|()| added)
+}
+
 /// Reads an organised course's `bagel-course.txt` again and adds what is new in it. Assessments
-/// are matched by title, so one renamed in Bagel comes back: ask first (`matched_rows`).
+/// are matched by title, so one renamed in Bagel comes back: ask first (`look`).
 pub fn reread(conn: &Connection, course_id: i64) -> Result<Added> {
     let (dir, file) = file_of(conn, course_id)?;
     let mut added = Added::default();

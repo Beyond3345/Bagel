@@ -160,26 +160,41 @@ pub struct Added {
     pub assessments: usize,
     /// Marks filled in from those files for assessments that had none.
     pub marks: usize,
+    /// Working files linked, targets and final grades set from those files.
+    pub files: usize,
+    pub targets: usize,
+    pub grades: usize,
+    /// All of these in words, one by one, for asking first (`look`).
+    pub news: Vec<String>,
     /// Rows or lines that were skipped, with the course they belong to, and files left behind.
     pub problems: Vec<String>,
 }
 
 impl Added {
-    /// "2 assessments and 1 mark": what came from `bagel-course.txt` files.
+    /// "2 assessments, 1 mark and 1 target": what came from `bagel-course.txt` files; empty for
+    /// nothing.
     pub fn from_files(&self) -> String {
         let count = |n: usize, what: &str| match n {
             0 => None,
             1 => Some(format!("1 {what}")),
             n => Some(format!("{n} {what}s")),
         };
-        [
+        let mut parts: Vec<String> = [
             count(self.assessments, "assessment"),
             count(self.marks, "mark"),
+            count(self.files, "linked file"),
+            count(self.targets, "target"),
+            count(self.grades, "final grade"),
         ]
         .into_iter()
         .flatten()
-        .collect::<Vec<_>>()
-        .join(" and ")
+        .collect();
+        let last = parts.pop().unwrap_or_default();
+        if parts.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", parts.join(", "))
+        }
     }
 }
 
@@ -217,6 +232,7 @@ fn same_name(a: &str, b: &str) -> bool {
 
 /// Records `found` as the folder of a term or course. A name Bagel had already chosen gives way
 /// when nothing is in that folder, or it isn't there: the user's own folder is the real one.
+/// Returns the replaced folder and the real one, for what was linked inside.
 fn adopt_folder(
     conn: &Connection,
     table: &str,
@@ -224,27 +240,23 @@ fn adopt_folder(
     parent: &Path,
     found: &str,
     ours: bool,
-) -> Result<()> {
+) -> Result<Option<(PathBuf, PathBuf)>> {
     let stored: Option<String> = conn.query_row(
         &format!("SELECT folder FROM {table} WHERE id = ?1"),
         [id],
         |r| r.get(0),
     )?;
-    if let Some(s) = &stored {
-        let old = parent.join(s);
-        if same_name(s, found) || !ours || super::has_files(&old) {
-            return Ok(());
-        }
-        if !old.exists() {
-            // renamed outside Bagel: the links inside it follow
-            links::repoint(conn, &old, &parent.join(found))?;
-        }
+    let old = stored.as_ref().map(|s| parent.join(s));
+    if let (Some(s), Some(old)) = (&stored, &old)
+        && (same_name(s, found) || !ours || super::has_files(old))
+    {
+        return Ok(None);
     }
     conn.execute(
         &format!("UPDATE {table} SET folder = ?2 WHERE id = ?1"),
         rusqlite::params![id, found],
     )?;
-    Ok(())
+    Ok(old.map(|old| (old, parent.join(found))))
 }
 
 /// The term a planned one means: the one with its folder, else the same year and name, else new.
@@ -267,15 +279,25 @@ fn term_for(conn: &Connection, t: &PlanTerm, added: &mut Added) -> Result<i64> {
 }
 
 /// Adds one planned term with its courses; returns each course with the folder it was found in.
+/// `ours`: the plan's root is the University folder now. `follow`: it was before too, perhaps in
+/// another place, so links go along when a folder in it turns out to have another name.
 fn add_term(
     conn: &Connection,
     plan: &Plan,
     t: &PlanTerm,
-    ours: bool,
+    (ours, follow): (bool, bool),
     added: &mut Added,
 ) -> Result<Vec<(i64, PathBuf)>> {
     let term = term_for(conn, t, added)?;
-    adopt_folder(conn, "terms", term, &plan.root, &t.folder, ours)?;
+    let mut moves = Vec::new();
+    moves.extend(adopt_folder(
+        conn, "terms", term, &plan.root, &t.folder, ours,
+    )?);
+    if follow {
+        links::repoint(conn, &moves)?;
+    }
+    // a term that keeps another folder keeps its courses' folders in there too
+    let ours = ours && same_name(&super::term_folder(conn, term)?, &t.folder);
     let parent = plan.root.join(&t.folder);
     let mut have: Vec<(String, i64)> = courses::courses(conn, term)?
         .into_iter()
@@ -308,7 +330,12 @@ fn add_term(
             ));
         } else {
             added.matched += usize::from(known.is_some());
-            adopt_folder(conn, "courses", id, &parent, &c.folder, ours)?;
+            if let Some(m) = adopt_folder(conn, "courses", id, &parent, &c.folder, ours)? {
+                moves.push(m);
+                if follow {
+                    links::repoint(conn, &moves)?;
+                }
+            }
         }
         if let Some(file) = read_course_file(&dir) {
             add_from_file(conn, id, &dir, &file, added)?;
@@ -326,16 +353,22 @@ pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
     let mut added = Added::default();
     // first, so links inside the folder are stored relative to it and survive a move or sync
     let base = settings::get(&tx, settings::BASE_FOLDER)?.map(PathBuf::from);
+    let same = base
+        .as_ref()
+        .is_none_or(|b| links::strip_base(b, &plan.root).is_some_and(|rest| rest.is_empty()));
+    // gone counts as moved here, as in `use_folder`; a different folder leaves the links to the
+    // old one alone: other computers may still use it
+    let follow = same || base.as_ref().is_some_and(|b| !b.is_dir());
     if plan.organise {
         let left = super::use_folder(&tx, &plan.root)?;
         added.problems.extend(links::left_behind(left));
     } else if base.is_none() {
         links::set_base(&tx, &plan.root, true)?;
     }
-    let ours = plan.organise || base.is_none_or(|b| b == plan.root);
+    let ours = plan.organise || same;
     let mut found = Vec::new();
     for t in &plan.terms {
-        found.extend(add_term(&tx, plan, t, ours, &mut added)?);
+        found.extend(add_term(&tx, plan, t, (ours, follow), &mut added)?);
     }
     if plan.organise {
         for (id, _) in &found {

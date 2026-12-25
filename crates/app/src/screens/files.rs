@@ -480,12 +480,14 @@ pub fn card_tagged<V: HasFiles>(
         };
         p = p
             .child(link_row(l, row, t))
-            .when_some(facts::problem(l.id, cx), |p, e| {
-                p.child(
-                    div()
-                        .p(px(8.))
-                        .child(ui::error_box("link-err", e, false, t, |_, _| {})),
-                )
+            .when_some(facts::problem(l.id, cx), |p, (e, original)| {
+                p.child(div().p(px(8.)).child(ui::error_box(
+                    "link-err",
+                    e,
+                    original,
+                    t,
+                    |_, cx| facts::toggle_original(cx),
+                )))
             });
     }
     p.child(

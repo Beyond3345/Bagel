@@ -1,6 +1,6 @@
 //! Every stored path at once: a renamed folder, or another University folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
 
@@ -61,13 +61,21 @@ fn write_path(conn: &Connection, table: usize, row: i64, stored: &str) -> Result
     }
 }
 
-/// The folder `from` is now `to`: every link and Library file at or inside it follows.
-pub(crate) fn repoint(conn: &Connection, from: &Path, to: &Path) -> Result<()> {
+/// Folders that are now elsewhere, as (from, to), a parent before what was in it: every link and
+/// Library file at or inside them follows. One that still opens where it is, and wouldn't at the
+/// new place, stays.
+pub(crate) fn repoint(conn: &Connection, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
     for (table, row, stored) in stored_paths(conn)? {
-        if let Some(rest) = strip_base(from, &resolve(conn, &stored)?) {
-            let mut path = to.to_path_buf();
-            path.extend(rest);
-            write_path(conn, table, row, &store_path(conn, &path)?)?;
+        let old = resolve(conn, &stored)?;
+        let mut new = old.clone();
+        for (from, to) in moves {
+            if let Some(rest) = strip_base(from, &new) {
+                new.clone_from(to);
+                new.extend(rest);
+            }
+        }
+        if new != old && (new.exists() || !old.exists()) {
+            write_path(conn, table, row, &store_path(conn, &new)?)?;
         }
     }
     Ok(())

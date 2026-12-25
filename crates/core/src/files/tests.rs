@@ -124,23 +124,25 @@ fn deleting_clears_only_inside_course_folders() {
     for f in [&inside, &outside] {
         std::fs::write(f, b"x").unwrap();
     }
-    assert!(in_course_folder(&c, &inside).unwrap());
+    assert!(uses(&c).unwrap().in_course_folder(&inside));
     assert!(
-        !in_course_folder(&c, &outside).unwrap(),
+        !uses(&c).unwrap().in_course_folder(&outside),
         "never outside the organised folder"
     );
     assert!(
-        !in_course_folder(&c, &uni.join("Y1T1").join("notes.pdf")).unwrap(),
+        !uses(&c)
+            .unwrap()
+            .in_course_folder(&uni.join("Y1T1").join("notes.pdf")),
         "term level isn't a course"
     );
 
     // an outside file is only unlinked
     let l = links::add_link(&c, links::Owner::Course(comp), "file", &outside, None).unwrap();
-    assert!(!link_takes_file(&c, &links::link(&c, l).unwrap()));
+    assert!(!uses(&c).unwrap().takes(&links::link(&c, l).unwrap()));
     remove_link(&c, l, true).unwrap();
     assert!(outside.is_file());
     let l = links::add_link(&c, links::Owner::Course(comp), "file", &inside, None).unwrap();
-    assert!(link_takes_file(&c, &links::link(&c, l).unwrap()));
+    assert!(uses(&c).unwrap().takes(&links::link(&c, l).unwrap()));
 
     // a term folder with a file left in it is kept; .DS_Store doesn't count
     assert!(has_files(&uni.join("Y1T1")));
@@ -249,7 +251,7 @@ fn a_file_something_else_uses_is_only_unlinked() {
     let task = quiz(&c, course);
     let home = course_dir(&c, course).unwrap().unwrap();
     let link = |owner, kind: &str, p: &Path| links::add_link(&c, owner, kind, p, None).unwrap();
-    let takes = |id| link_takes_file(&c, &links::link(&c, id).unwrap());
+    let takes = |id| uses(&c).unwrap().takes(&links::link(&c, id).unwrap());
     let file = home.join("Labs/w1.pdf");
     std::fs::write(&file, b"x").unwrap();
 
@@ -312,6 +314,15 @@ fn a_folder_something_else_uses_stays() {
     std::fs::remove_file(math.with_file_name("no-trash")).unwrap();
     assert_eq!(remove_course(&c, other, true).unwrap(), None);
     assert!(!math.exists());
+
+    links::remove_link(&c, l).unwrap();
+    // or links the whole term's folder
+    let owner = links::Owner::Course(project);
+    let l = links::add_link(&c, owner, "folder", &dir.join("uni/Y1T1"), None).unwrap();
+    let phys = add(&c, term, "PHYS1000");
+    let phys_dir = ensure_course(&c, phys).unwrap().unwrap();
+    assert!(remove_course(&c, phys, true).unwrap().is_some());
+    assert!(phys_dir.is_dir());
 
     links::remove_link(&c, l).unwrap();
     assert_eq!(remove_course(&c, course, true).unwrap(), None);
@@ -449,7 +460,7 @@ fn a_link_with_its_own_path_here_still_uses_the_shared_one() {
     std::fs::create_dir_all(&shared).unwrap();
     crate::sync::turn_on(&c, &shared, "A").unwrap();
     links::relink(&c, a, &own).unwrap();
-    assert!(!link_takes_file(&c, &links::link(&c, b).unwrap()));
+    assert!(!uses(&c).unwrap().takes(&links::link(&c, b).unwrap()));
     std::fs::remove_file(&own).unwrap();
     remove_link(&c, b, true).unwrap();
     let l = links::link(&c, a).unwrap();

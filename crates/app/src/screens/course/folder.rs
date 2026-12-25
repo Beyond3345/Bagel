@@ -13,17 +13,17 @@ use gpui_kit::{
 };
 
 use super::CoursePage;
-use crate::screens::import_folder::new_rows;
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursePage {
-    /// Asks before adding assessments or marks from bagel-course.txt; without any, reads it at once.
+    /// Asks before adding anything from bagel-course.txt; with nothing new, says so at once.
     fn ask_reread(&mut self, cx: &mut Context<Self>) {
         let conn = db(cx);
         let rows = adopt::file_of(&conn, self.id())
-            .and_then(|(_, f)| new_rows(&conn, Some(self.id()), &f));
+            .and_then(|(dir, f)| adopt::look(&conn, self.id(), &dir, &f))
+            .map(|a| a.news);
         match rows {
             Ok(rows) if rows.is_empty() => self.reread(cx),
             Ok(rows) => {
@@ -71,10 +71,11 @@ impl CoursePage {
         let added = r.as_ref().ok().cloned();
         self.done(r.map(|_| ()), cx);
         let Some(added) = added else { return };
-        let said = if added.assessments + added.marks > 0 {
-            format!("{} added.", added.from_files())
+        let from_file = added.from_files();
+        let said = if from_file.is_empty() {
+            format!("Nothing new in {}.", adopt::COURSE_FILE)
         } else {
-            format!("No new assessments or marks in {}.", adopt::COURSE_FILE)
+            format!("Added {from_file}.")
         };
         if !added.problems.is_empty() {
             self.problem = Some(

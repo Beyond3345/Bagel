@@ -37,6 +37,8 @@ struct Facts {
     asking: Option<i64>,
     /// Why the last relink or removal failed, shown under its row.
     failed: Option<(i64, Problem)>,
+    /// Its original message shows instead of the plain one.
+    original: bool,
 }
 
 impl Global for Facts {}
@@ -65,28 +67,22 @@ pub(super) fn read<V: 'static>(list: &[Link], cx: &mut Context<V>) {
         return;
     }
     facts.asked.extend(old.iter().map(|l| (l.id, now)));
-    let conn = db(cx);
-    let old: Vec<(Link, bool)> = old
-        .into_iter()
-        .map(|l| {
-            let takes = bagel_core::files::link_takes_file(&conn, &l);
-            (l, takes)
-        })
-        .collect();
+    // read once for the whole list, compared off the UI thread; unknown means only unlinked
+    let uses = bagel_core::files::uses(&db(cx)).ok();
     let task = cx.background_spawn(async move {
         old.into_iter()
-            .map(|(l, takes)| {
+            .map(|l| {
                 let fresh = if l.kind == "file" || l.missing {
                     Freshness::default()
                 } else {
                     links::freshness(&l.path)
                 };
                 let fact = Fact {
+                    takes: uses.as_ref().is_some_and(|u| u.takes(&l)),
                     name: link_name(&l),
                     glyph: glyph(&l.kind, &l.path),
                     path: l.path,
                     fresh,
-                    takes,
                 };
                 (l.id, fact)
             })
@@ -137,10 +133,19 @@ pub(super) fn answered(id: i64, e: Option<bagel_core::Error>, cx: &mut App) {
     let f = cx.default_global::<Facts>();
     f.asking = None;
     f.failed = e.map(|e| (id, e.into()));
+    f.original = false;
     clear(cx);
 }
 
-pub(super) fn problem(id: i64, cx: &App) -> Option<&Problem> {
-    let (failed, p) = cx.try_global::<Facts>()?.failed.as_ref()?;
-    (*failed == id).then_some(p)
+/// The link's problem, and whether to show its original message.
+pub(super) fn problem(id: i64, cx: &App) -> Option<(&Problem, bool)> {
+    let f = cx.try_global::<Facts>()?;
+    let (failed, p) = f.failed.as_ref()?;
+    (*failed == id).then_some((p, f.original))
+}
+
+pub(super) fn toggle_original(cx: &mut App) {
+    let f = cx.default_global::<Facts>();
+    f.original = !f.original;
+    cx.refresh_windows();
 }

@@ -208,7 +208,8 @@ bagel-course.txt** on the page of a course in an organised folder (Notes and fil
 
 - assessments whose title isn't there yet;
 - a score for an assessment that has none;
-- files that aren't linked, and a target or final grade when the course has none.
+- files that aren't linked, and a target or final grade when the course has none. A final grade
+  also marks the course's unfinished assessments as handed in.
 
 The button lists what is new and asks first. An assessment the user renamed in Bagel counts as
 new, so keep titles the same.

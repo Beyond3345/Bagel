@@ -306,3 +306,148 @@ fn importing_another_folder_says_what_stays_behind() {
     assert_eq!(added.problems, [links::left_behind(1).unwrap()]);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// ENGG1010 in Y1T1 of `uni`, with Labs/w1.pdf linked to it: the course and the link.
+fn linked_course(c: &Connection, uni: &Path) -> (i64, i64) {
+    std::fs::create_dir_all(uni).unwrap();
+    let term = courses::add_term(c, "Year 1", "Term 1", None, None).unwrap();
+    let input = CourseInput {
+        code: "ENGG1010".into(),
+        name: "Course".into(),
+        credits: 3,
+        ..CourseInput::default()
+    };
+    let course = courses::add_course(c, term, &input).unwrap();
+    turn_on(c, uni, &["Labs".into()]).unwrap();
+    let file = uni.join("Y1T1/ENGG1010/Labs/w1.pdf");
+    std::fs::write(&file, b"x").unwrap();
+    let link = links::add_link(c, Owner::Course(course), "file", &file, None).unwrap();
+    (course, link)
+}
+
+#[test]
+fn a_different_folder_leaves_the_shared_paths_alone() {
+    let root = temp("other-root", &["two/Y1-T1/ENGG 1010/Labs", "sync"]);
+    // the same file is there too, as in a copy of the old folder
+    std::fs::write(root.join("two/Y1-T1/ENGG 1010/Labs/w1.pdf"), b"x").unwrap();
+    let c = db::open_in_memory().unwrap();
+    let (_, link) = linked_course(&c, &root.join("uni"));
+    crate::sync::turn_on(&c, &root.join("sync"), "A").unwrap();
+    import(&c, &plan(&root.join("two"), "Y1-T1", &["ENGG 1010"], true)).unwrap();
+    let stored: String = c
+        .query_row("SELECT path FROM links WHERE id = ?1", [link], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, "Y1T1/ENGG1010/Labs/w1.pdf", "every computer's path");
+    let l = links::link(&c, link).unwrap();
+    assert!(!l.missing && l.path == root.join("uni/Y1T1/ENGG1010/Labs/w1.pdf"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn links_follow_although_the_old_folder_was_made_again() {
+    let root = temp("remade", &[]);
+    let c = db::open_in_memory().unwrap();
+    let (course, link) = linked_course(&c, &root);
+    let empty = root.join("Y1T1/ENGG1010/Lectures");
+    std::fs::create_dir_all(&empty).unwrap();
+    let kept = links::add_link(&c, Owner::Course(course), "folder", &empty, None).unwrap();
+    // the term and the course both renamed by hand, then Bagel makes its own again
+    std::fs::rename(root.join("Y1T1"), root.join("Y1-T1")).unwrap();
+    std::fs::rename(root.join("Y1-T1/ENGG1010"), root.join("Y1-T1/ENGG 1010")).unwrap();
+    std::fs::remove_dir(root.join("Y1-T1/ENGG 1010/Lectures")).unwrap();
+    crate::files::ensure_all(&c).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+    import(&c, &plan(&root, "Y1-T1", &["ENGG 1010"], true)).unwrap();
+    let l = links::link(&c, link).unwrap();
+    assert_eq!(l.path, root.join("Y1-T1/ENGG 1010/Labs/w1.pdf"));
+    assert!(!l.missing);
+    let k = links::link(&c, kept).unwrap();
+    assert!(!k.missing && k.path == empty, "only the old folder has it");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_term_that_keeps_its_folder_keeps_its_courses_folders() {
+    let root = temp("two-terms", &["Y1-T1/ENGG 1010"]);
+    let c = db::open_in_memory().unwrap();
+    let (course, link) = linked_course(&c, &root);
+    import(&c, &plan(&root, "Y1-T1", &["ENGG 1010"], true)).unwrap();
+    assert_eq!(
+        course_dir(&c, course).unwrap(),
+        Some(root.join("Y1T1/ENGG1010")),
+        "Y1T1 has files, so the course stays in it"
+    );
+    assert!(!links::link(&c, link).unwrap().missing);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_graded_course_keeps_its_pending_work() {
+    let root = temp("graded", &[]);
+    let c = db::open_in_memory().unwrap();
+    let (course, _) = linked_course(&c, &root);
+    courses::set_final_grade(&c, course, Some("78")).unwrap();
+    let resit = parse_course_file("| Resit | 10% | 2027-10-01 |")
+        .rows
+        .remove(0);
+    courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    std::fs::write(
+        root.join("Y1T1/ENGG1010/bagel-course.txt"),
+        "| New | 10% | 2027-11-01 | |\n",
+    )
+    .unwrap();
+    reread(&c, course).unwrap();
+    let status: Vec<_> = courses::assessments(&c, course)
+        .unwrap()
+        .into_iter()
+        .map(|a| (a.title, a.status))
+        .collect();
+    assert_eq!(
+        status,
+        [
+            ("Resit".to_owned(), "pending".to_owned()),
+            ("New".to_owned(), "submitted".to_owned())
+        ]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn everything_a_course_file_adds_is_listed_first() {
+    let root = temp("look", &[]);
+    let c = db::open_in_memory().unwrap();
+    let (course, _) = linked_course(&c, &root);
+    let row = "| Quiz 1 | 10% | 2027-10-01 | |";
+    let known = parse_course_file(row).rows.remove(0).assessment;
+    let quiz = courses::add_assessment(&c, course, &known).unwrap();
+    std::fs::write(
+        root.join("Y1T1/ENGG1010/bagel-course.txt"),
+        format!("target: 80%\ngrade: 78\n{row} Labs |\n"),
+    )
+    .unwrap();
+    let (dir, file) = file_of(&c, course).unwrap();
+    let seen = look(&c, course, &dir, &file).unwrap();
+    assert_eq!(
+        seen.news,
+        [
+            "target 80%",
+            "Labs for Quiz 1",
+            "final grade 78 (marks unfinished assessments as handed in)"
+        ]
+    );
+    let now = courses::course(&c, course).unwrap();
+    assert_eq!((now.target, now.grade), (None, None), "only looked");
+    assert_eq!(courses::assessment(&c, quiz).unwrap().status, "pending");
+    assert_eq!(links::links(&c, Owner::Assessment(quiz)).unwrap(), []);
+    assert!(c.is_autocommit());
+
+    let added = reread(&c, course).unwrap();
+    assert_eq!(added, seen);
+    assert_eq!(
+        added.from_files(),
+        "1 linked file, 1 target and 1 final grade"
+    );
+    let again = look(&c, course, &dir, &file).unwrap();
+    assert!(again.news.is_empty() && again.from_files().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}

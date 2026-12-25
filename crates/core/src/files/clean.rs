@@ -6,18 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension};
 
 use super::{Folder, root};
 use crate::{Error, Result, courses, library, links};
-
-/// Whether `path` is inside one of the organised course folders (`<root>/<term>/<course>/…`).
-pub fn in_course_folder(conn: &Connection, path: &Path) -> Result<bool> {
-    let Some(root) = root(conn)? else {
-        return Ok(false);
-    };
-    Ok(links::strip_base(&root, path).is_some_and(|rest| rest.len() >= 3))
-}
 
 fn trash(path: &Path) -> Result<()> {
     if !path.exists() {
@@ -50,36 +42,71 @@ fn to_trash(path: &Path) -> std::result::Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Every link and Library file except the one being removed: the course it belongs to (if any)
-/// and where it is. A link with a path of its own here counts at both places: other computers
-/// open the shared one, and so does this one when its own is gone.
-fn others(
-    conn: &Connection,
+/// Where every link and Library file is, read once: to ask about many files, off the UI thread.
+pub struct Uses {
+    root: Option<PathBuf>,
+    all: Vec<Use>,
+}
+
+struct Use {
+    /// The link; `None` for a Library file.
     link: Option<i64>,
-    item: Option<i64>,
-) -> Result<Vec<(Option<i64>, PathBuf)>> {
+    /// The course it belongs to, if any.
+    course: Option<i64>,
+    path: PathBuf,
+}
+
+/// Reads every use. A link with a path of its own here counts at both places: other computers
+/// open the shared one, and so does this one when its own is gone.
+pub fn uses(conn: &Connection) -> Result<Uses> {
+    let base = links::base(conn)?.unwrap_or_default();
     let mut st = conn.prepare(
-        "SELECT coalesce(l.course_id, a.course_id), p.path
+        "SELECT l.id, coalesce(l.course_id, a.course_id), p.path
            FROM (SELECT id, path FROM links UNION ALL SELECT link_id, path FROM link_local_paths) p
            JOIN links l ON l.id = p.id
            LEFT JOIN assessments a ON a.id = l.assessment_id
-         WHERE l.id IS NOT ?1
          UNION ALL
-         SELECT NULL, file_path FROM library_items WHERE file_path IS NOT NULL AND id IS NOT ?2",
+         SELECT NULL, NULL, file_path FROM library_items WHERE file_path IS NOT NULL",
     )?;
-    let rows: Vec<(Option<i64>, String)> = st
-        .query_map(params![link, item], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let all = st
+        .query_map([], |r| {
+            Ok(Use {
+                link: r.get(0)?,
+                course: r.get(1)?,
+                path: links::resolve_in(&base, &r.get::<_, String>(2)?),
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
-    rows.into_iter()
-        .map(|(course, stored)| Ok((course, links::resolve(conn, &stored)?)))
-        .collect()
+    Ok(Uses {
+        root: root(conn)?,
+        all,
+    })
 }
 
-/// Whether one of `others` is this file, or a linked folder it sits in.
-fn used(others: &[(Option<i64>, PathBuf)], file: &Path) -> bool {
-    others
-        .iter()
-        .any(|(_, p)| links::strip_base(p, file).is_some())
+impl Uses {
+    /// Whether `path` is inside one of the organised course folders (`<root>/<term>/<course>/…`).
+    pub(super) fn in_course_folder(&self, path: &Path) -> bool {
+        self.root
+            .as_ref()
+            .and_then(|root| links::strip_base(root, path))
+            .is_some_and(|rest| rest.len() >= 3)
+    }
+
+    /// Whether removing this link can also move its file to the Trash: a file in a course folder
+    /// that no other link, linked folder or Library item uses.
+    pub fn takes(&self, link: &links::Link) -> bool {
+        link.kind == "file"
+            && link.path.is_file()
+            && self.in_course_folder(&link.path)
+            && !self.has(&link.path, Some(link.id))
+    }
+
+    /// Whether anything but the link `except` is this file, or a linked folder it sits in.
+    fn has(&self, file: &Path, except: Option<i64>) -> bool {
+        self.all.iter().any(|u| {
+            (except.is_none() || u.link != except) && links::strip_base(&u.path, file).is_some()
+        })
+    }
 }
 
 /// The course's folder as already made (no name is chosen for a course that never had one).
@@ -129,14 +156,16 @@ pub fn folder_shared(conn: &Connection, which: Folder) -> Result<bool> {
 }
 
 /// Why a course's folder must stay when the course goes: another course has the same folder, or
-/// something outside the course links into it.
+/// something outside the course links into it, or to a folder it is in.
 fn folder_in_use(conn: &Connection, id: i64, dir: &Path) -> Result<bool> {
     if folder_shared(conn, Folder::Course(id))? {
         return Ok(true);
     }
-    Ok(others(conn, None, None)?
-        .iter()
-        .any(|(course, p)| *course != Some(id) && links::strip_base(dir, p).is_some()))
+    Ok(uses(conn)?.all.iter().any(|u| {
+        u.course != Some(id)
+            && (links::strip_base(dir, &u.path).is_some()
+                || links::strip_base(&u.path, dir).is_some())
+    }))
 }
 
 /// Removes a course or project (see `courses::remove_course`) and moves a course's organised
@@ -207,20 +236,11 @@ pub(super) fn has_files(dir: &Path) -> bool {
     })
 }
 
-/// Whether removing this link can also move its file to the Trash, for the button's wording: a
-/// file in a course folder that no other link, linked folder or Library item uses.
-pub fn link_takes_file(conn: &Connection, link: &links::Link) -> bool {
-    link.kind == "file"
-        && link.path.is_file()
-        && in_course_folder(conn, &link.path).unwrap_or(false)
-        && others(conn, Some(link.id), None).is_ok_and(|o| !used(&o, &link.path))
-}
-
 /// Removes a link. With `with_file`, a file only this link uses in a course folder goes to the
 /// Trash with it.
 pub fn remove_link(conn: &Connection, id: i64, with_file: bool) -> Result<()> {
     let l = links::link(conn, id)?;
-    let takes = with_file && link_takes_file(conn, &l);
+    let takes = with_file && uses(conn)?.takes(&l);
     links::atomic(conn, || {
         links::remove_link(conn, id)?;
         if takes { trash(&l.path) } else { Ok(()) }
@@ -233,15 +253,15 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
     let file = library::item(conn, id)?.file;
     links::atomic(conn, || {
         library::remove_item(conn, id)?;
-        match file {
-            Some(f)
-                if f.is_file()
-                    && in_course_folder(conn, &f)?
-                    && !used(&others(conn, None, Some(id))?, &f) =>
-            {
-                trash(&f)
-            }
-            _ => Ok(()),
+        let Some(f) = file.filter(|f| f.is_file()) else {
+            return Ok(());
+        };
+        // the item's own row is gone already
+        let uses = uses(conn)?;
+        if uses.in_course_folder(&f) && !uses.has(&f, None) {
+            trash(&f)
+        } else {
+            Ok(())
         }
     })
 }
