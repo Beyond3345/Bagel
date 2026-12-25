@@ -1,0 +1,251 @@
+//! Following a project's `.bib`: which item an entry belongs to, and what happens to its uses.
+
+use super::tests::{setup, temp};
+use super::*;
+use crate::db;
+use std::path::Path;
+
+/// Writes the file with a new modified time and reads it.
+fn put(c: &Connection, work: i64, file: &Path, text: &str) -> Synced {
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    std::fs::write(file, text).unwrap();
+    sync_project_bib(c, work, file).unwrap()
+}
+
+fn titles(c: &Connection) -> Vec<String> {
+    items(c).unwrap().into_iter().map(|i| i.title).collect()
+}
+
+/// The References card: (title, `.bib`, still in it).
+fn card(c: &Connection, work: i64) -> Vec<(String, Option<String>, bool)> {
+    assessment_references(c, work)
+        .unwrap()
+        .into_iter()
+        .map(|(i, u)| (i.title, u.bib_file, u.in_bib))
+        .collect()
+}
+
+#[test]
+fn a_reused_key_keeps_the_old_reference_and_its_notes() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("reused");
+    let bib = dir.join("references.bib");
+    put(
+        &c,
+        truss,
+        &bib,
+        "@article{ref1, title={Alpha beems}, author={Aa, B}, year={2001}}",
+    );
+    let old = items(&c).unwrap()[0].id;
+    set_notes(&c, old, "my notes on Alpha").unwrap();
+
+    // a typo corrected under the same key: the same item
+    let s = put(
+        &c,
+        truss,
+        &bib,
+        "@article{ref1, title={Alpha beams}, author={Aa, B}, year={2002}}",
+    );
+    assert_eq!((s.added, s.matched, s.removed), (0, 1, 0));
+    assert_eq!(items(&c).unwrap()[0].id, old);
+
+    // the key given to another work
+    let s = put(
+        &c,
+        truss,
+        &bib,
+        "@article{ref1, title={Omega soils}, author={Zz, Y}, year={2020}}",
+    );
+    assert_eq!((s.added, s.matched, s.removed), (1, 0, 1));
+    assert_eq!(titles(&c), ["Alpha beams", "Omega soils"]);
+    let kept = item(&c, old).unwrap();
+    assert_eq!(kept.notes.as_deref(), Some("my notes on Alpha"));
+    assert!(!uses(&c, old).unwrap()[0].in_bib);
+
+    // two volumes that swap keys: each keeps its own notes
+    let two = |a: &str, b: &str| {
+        format!(
+            "@book{{x, title={{Soil mechanics {a}}}, author={{Aa, B}}, year=2001}}\n@book{{y, title={{Soil mechanics {b}}}, author={{Aa, B}}, year=2001}}"
+        )
+    };
+    put(&c, truss, &bib, &two("1", "2"));
+    let first = items(&c)
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title.ends_with('1'))
+        .unwrap();
+    put(&c, truss, &bib, &two("2", "1"));
+    assert_eq!(item(&c, first.id).unwrap().title, "Soil mechanics 1");
+    assert_eq!(titles(&c).len(), 4);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn two_books_with_one_title_stay_two() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("one-title");
+    let bib = dir.join("references.bib");
+    put(
+        &c,
+        truss,
+        &bib,
+        "@book{h, title={Structural Analysis}, author={Aa, R}, year={2015}, isbn={9780306406157}}\n@book{k, title={Structural Analysis}, author={Bb, A}, year={2015}, isbn={9781133943891}}",
+    );
+    assert_eq!(titles(&c).len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unlinked_reference_still_in_the_bib_comes_back_once() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("unlink");
+    let bib = dir.join("references.bib");
+    // no year: only the entry itself says it is the same work
+    put(&c, truss, &bib, "@misc{r, title={Alpha beams}}");
+    let id = items(&c).unwrap()[0].id;
+    remove_use(&c, id, Owner::Assessment(truss)).unwrap();
+    assert_eq!(card(&c, truss), []);
+    // linked by hand meanwhile: the read takes that use over
+    add_use(&c, id, Owner::Assessment(truss), None).unwrap();
+    assert!(sync_project_bib(&c, truss, &bib).unwrap().changed);
+    let from = Some("references.bib".to_owned());
+    assert_eq!(card(&c, truss), [("Alpha beams".to_owned(), from, true)]);
+    assert_eq!(titles(&c).len(), 1);
+
+    assert!(!sync_project_bib(&c, truss, &bib).unwrap().changed);
+    forget_bib_reads(&c, truss).unwrap();
+    assert!(
+        sync_project_bib(&c, truss, &bib).unwrap().changed,
+        "Sync now"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_renamed_bib_takes_its_references_along() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("renamed");
+    let (old, new) = (dir.join("references.bib"), dir.join("sources.bib"));
+    let (r, s) = (
+        "@article{r, title={Alpha beams}, year={2001}}",
+        "@article{s, title={Beta slabs}, year={2002}}",
+    );
+    put(&c, truss, &old, &format!("{r}\n{s}"));
+    std::fs::remove_file(&old).unwrap();
+    assert_eq!(put(&c, truss, &new, r).removed, 1);
+    let row = |t: &str, f: &str, on| (t.to_owned(), Some(f.to_owned()), on);
+    assert_eq!(
+        card(&c, truss),
+        [
+            row("Alpha beams", "sources.bib", true),
+            row("Beta slabs", "references.bib", false)
+        ]
+    );
+
+    // a second .bib of the same project is read beside the first, and both stay
+    put(
+        &c,
+        truss,
+        &old,
+        "@article{t, title={Gamma walls}, year={2003}}",
+    );
+    assert!(card(&c, truss).contains(&row("Alpha beams", "sources.bib", true)));
+    assert!(card(&c, truss).contains(&row("Gamma walls", "references.bib", true)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_entry_can_be_edited_by_hand_unless_a_bib_has_it() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let id = add_item(
+        &c,
+        &ItemInput {
+            kind: "book".into(),
+            title: "Beams".into(),
+            url: Some("example.com/beams".into()),
+            ..ItemInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        item(&c, id).unwrap().url.as_deref(),
+        Some("https://example.com/beams")
+    );
+    set_bibtex(
+        &c,
+        id,
+        "@book{title = {Beams and slabs}, author = {G{\\\"o}del, K}, year = 1999}",
+    )
+    .unwrap();
+    let it = item(&c, id).unwrap();
+    assert_eq!(
+        (it.title.as_str(), it.creators.as_deref(), it.year),
+        ("Beams and slabs", Some("Gödel, K"), Some(1999))
+    );
+    assert!(it.bibtex.unwrap().starts_with("@book{godel1999, title"));
+    for q in ["Gödel", "godel", "godel1999"] {
+        assert_eq!(references(&c, Filter::All, q).unwrap().len(), 1, "{q}");
+    }
+    for bad in [
+        "@book{x, title = {open",
+        "@misc{a, title={A}} @misc{b, title={B}}",
+    ] {
+        assert!(set_bibtex(&c, id, bad).is_err());
+    }
+    let dir = temp("by-hand");
+    let bib = dir.join("references.bib");
+    add_reference_to_project(&c, id, truss, &bib).unwrap();
+    assert!(
+        set_bibtex(&c, id, "")
+            .unwrap_err()
+            .to_string()
+            .contains("references.bib")
+    );
+    remove_use(&c, id, Owner::Assessment(truss)).unwrap();
+    set_bibtex(&c, id, "").unwrap();
+    assert_eq!(item(&c, id).unwrap().bibtex, None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_item_whose_file_has_gone_can_still_be_edited() {
+    let c = db::open_in_memory().unwrap();
+    let dir = temp("gone").canonicalize().unwrap();
+    let file = dir.join("week1.pdf");
+    std::fs::write(&file, b"x").unwrap();
+    let mut input = ItemInput {
+        kind: "slides".into(),
+        title: "Week 1".into(),
+        file: Some(file.clone()),
+        ..ItemInput::default()
+    };
+    let id = add_item(&c, &input).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    input.title = "Week 1: loads".into();
+    update_item(&c, id, &input).unwrap();
+    let it = item(&c, id).unwrap();
+    assert_eq!(
+        (it.title.as_str(), it.file, it.file_missing),
+        ("Week 1: loads", Some(file), true)
+    );
+    input.file = Some(dir.join("other.pdf"));
+    assert!(
+        update_item(&c, id, &input).is_err(),
+        "another missing file is still refused"
+    );
+}
+
+#[test]
+fn typed_links_open_in_a_browser() {
+    let url = |s: &str| with_scheme(s).unwrap_or_default();
+    assert_eq!(url(" example.com/a "), "https://example.com/a");
+    assert_eq!(url("http://example.com"), "http://example.com");
+    assert_eq!(url("mailto:a@example.com"), "mailto:a@example.com");
+    assert_eq!(url("doi:10.1000/x"), "https://doi.org/10.1000/x");
+    assert_eq!(with_scheme("  "), None);
+}

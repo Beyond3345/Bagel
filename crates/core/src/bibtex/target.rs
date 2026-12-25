@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::Result;
+use crate::{Error, Result};
 
 /// The `.bib` an add to the project at `root` goes to, by Spectrum's rule (see [`pick_bib`]).
 pub fn choose_bib(root: &Path) -> PathBuf {
@@ -157,10 +157,47 @@ fn without_comments(text: &str) -> String {
     out
 }
 
+/// A `.bib` to read from: a missing one is empty, and one that isn't UTF-8 is read as UTF-16 when it says
+/// so, else as Latin-1, so its entries are found even if some letters come out wrong.
+pub fn read(file: &Path) -> Result<String> {
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let wide = |pair: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| pair(*c))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    Ok(match bytes.get(..2) {
+        Some([0xff, 0xfe]) => wide(u16::from_le_bytes),
+        Some([0xfe, 0xff]) => wide(u16::from_be_bytes),
+        _ => String::from_utf8(bytes)
+            .unwrap_or_else(|e| e.as_bytes().iter().map(|b| char::from(*b)).collect()),
+    })
+}
+
 /// Appends one entry as Spectrum does: every existing byte untouched, one blank line between entries, the
-/// file's own line ending. Creates the file (and its folder) when it is new.
+/// file's own line ending. Creates the file (and its folder) when it is new. Refused when the file isn't
+/// UTF-8: the entry's bytes would be in another encoding than the rest.
 pub fn append(file: &Path, entry: &str) -> Result<()> {
-    let existing = std::fs::read_to_string(file).unwrap_or_default();
+    let existing = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(Error::Rule(format!(
+                "{} isn't saved as UTF-8 text, so Bagel won't add to it. Save it as UTF-8 in your editor, \
+                 then add the reference again.",
+                file.file_name().unwrap_or_default().to_string_lossy()
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
     let eol = if existing.contains("\r\n") {
         "\r\n"
     } else {
