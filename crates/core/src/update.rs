@@ -18,6 +18,8 @@ use std::time::Duration;
 pub const RELEASES: &str = "https://github.com/Beyond3345/Bagel/releases/latest";
 const LATEST: &str = "https://github.com/Beyond3345/Bagel/releases/latest/download/latest.json";
 const PUBLIC_KEY: Option<&str> = option_env!("BAGEL_UPDATE_PUB");
+/// A connection that sends nothing for this long has stalled.
+const STALL: Duration = Duration::from_secs(30);
 /// The version this build is.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
@@ -34,7 +36,7 @@ const TARGET: &str = "x86_64-unknown-linux-gnu";
 )))]
 const TARGET: &str = "";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Release {
     pub version: String,
     #[serde(default)]
@@ -64,40 +66,51 @@ pub fn available() -> bool {
     PUBLIC_KEY.is_some()
 }
 
-fn agent() -> ureq::Agent {
+/// An installer may take as long as the connection needs, as long as something keeps arriving.
+fn agent(stall: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .timeout_resolve(Some(Duration::from_secs(15)))
         .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(stall))
+        .timeout_per_read(Some(stall))
         .build()
         .into()
 }
 
 fn offline(e: &ureq::Error) -> Error {
-    if matches!(e, ureq::Error::StatusCode(404)) {
-        return Error::Rule(
-            "The latest release has no update file yet. New versions are on the release page."
-                .into(),
-        );
-    }
     Error::Rule(format!(
-        "Bagel couldn't reach GitHub to check for updates ({e}). Check your connection and try again later."
+        "Bagel couldn't reach GitHub for updates ({e}). Check your connection, then try again."
     ))
 }
 
-fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
-    agent
+/// A small file, all of it within a minute. `None` when there is no such file.
+fn fetch(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>> {
+    let got = agent
         .get(url)
+        .config()
+        .timeout_global(Some(Duration::from_mins(1)))
+        .build()
         .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(1 << 20).read_to_vec())
-        .map_err(|e| offline(&e))
+        .and_then(|mut r| r.body_mut().with_config().limit(1 << 20).read_to_vec());
+    match got {
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
+        r => r.map(Some).map_err(|e| offline(&e)),
+    }
 }
 
 /// Ask GitHub for the latest release. `Ok(None)` means this build is up to date.
 pub fn check() -> Result<Option<Release>> {
     let key = PUBLIC_KEY.ok_or_else(|| Error::Rule("This build has no update key.".into()))?;
-    let agent = agent();
-    let manifest = fetch(&agent, LATEST)?;
-    let sig = fetch(&agent, &format!("{LATEST}.sig"))?;
+    check_at(LATEST, key)
+}
+
+fn check_at(url: &str, key: &str) -> Result<Option<Release>> {
+    let agent = agent(STALL);
+    // no full release yet (only drafts and betas), or one without an update file: nothing to offer
+    let Some(manifest) = fetch(&agent, url)? else {
+        return Ok(None);
+    };
+    let sig = fetch(&agent, &format!("{url}.sig"))?.unwrap_or_default();
     let release = verify(&manifest, &sig, key)?;
     Ok(newer(CURRENT, &release.version).then_some(release))
 }
@@ -125,11 +138,29 @@ fn verify(manifest: &[u8], sig: &[u8], key: &str) -> Result<Release> {
     Ok(serde_json::from_slice(manifest)?)
 }
 
-fn parts(v: &str) -> Option<(u64, u64, u64, Option<&str>)> {
+/// One dotted piece of a pre-release: numbers compare as numbers and come before words (semver).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Piece<'a> {
+    Number(u64),
+    Word(&'a str),
+}
+
+/// The three numbers, whether it is a full release (which sorts after its own pre-releases), and
+/// the pre-release's pieces.
+type Version<'a> = ([u64; 3], bool, Vec<Piece<'a>>);
+
+fn parts(v: &str) -> Option<Version<'_>> {
     let v = v.trim().trim_start_matches('v');
+    // `+build` says nothing about age
+    let v = v.split_once('+').map_or(v, |(v, _)| v);
     let (core, pre) = v.split_once('-').map_or((v, None), |(c, p)| (c, Some(p)));
     let mut n = core.split('.').map(|p| p.parse::<u64>().ok());
-    Some((n.next()??, n.next()??, n.next()??, pre))
+    let pieces = pre.map_or_default(|p| {
+        p.split('.')
+            .map(|x| x.parse().map_or(Piece::Word(x), Piece::Number))
+            .collect()
+    });
+    Some(([n.next()??, n.next()??, n.next()??], pre.is_none(), pieces))
 }
 
 /// Whether `candidate` is newer than `current`. A pre-release is offered only to a pre-release.
@@ -137,61 +168,127 @@ pub fn newer(current: &str, candidate: &str) -> bool {
     let (Some(a), Some(b)) = (parts(current), parts(candidate)) else {
         return false;
     };
-    if b.3.is_some() && a.3.is_none() {
-        return false;
-    }
-    // A release sorts after its own pre-releases.
-    let key =
-        |p: (u64, u64, u64, Option<&str>)| (p.0, p.1, p.2, p.3.is_none(), p.3.map(str::to_owned));
-    key(b) > key(a)
+    (b.1 || !a.1) && b > a
 }
 
-/// Download the installer into `dir`, checking its size and SHA-256 before it is kept.
-/// `progress` gets the bytes so far.
-pub fn download(asset: &Asset, dir: &Path, mut progress: impl FnMut(u64)) -> Result<PathBuf> {
+/// Where installers are kept: in Bagel's own data folder, which other users of this computer
+/// can't write to (a shared `/tmp` would let them swap the file after it was checked).
+fn folder(data_dir: &Path) -> PathBuf {
+    data_dir.join("update")
+}
+
+/// Deletes installers left by earlier runs. Called at launch, when none is in use.
+pub fn clean(data_dir: &Path) {
+    let _ = std::fs::remove_dir_all(folder(data_dir));
+}
+
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Download the installer into Bagel's data folder, checking its size and SHA-256 before it is
+/// kept. `go_on` gets the bytes so far, and stops the download by answering `false`.
+pub fn download(asset: &Asset, data_dir: &Path, go_on: impl FnMut(u64) -> bool) -> Result<PathBuf> {
+    download_with(&agent(STALL), asset, &folder(data_dir), go_on)
+}
+
+fn download_with(
+    agent: &ureq::Agent,
+    asset: &Asset,
+    dir: &Path,
+    mut go_on: impl FnMut(u64) -> bool,
+) -> Result<PathBuf> {
     let name = asset
         .url
         .rsplit('/')
         .next()
         .filter(|n| !n.is_empty() && !n.contains(['\\', ':']))
         .ok_or_else(|| Error::Rule("The update's file name isn't valid.".into()))?;
-    std::fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let path = dir.join(name);
     let part = dir.join(format!("{name}.part"));
-    let mut reader = agent()
+    let mut reader = agent
         .get(&asset.url)
         .call()
         .map_err(|e| offline(&e))?
         .into_body()
         .into_reader();
+    let stopped = || Error::Rule("The download was cancelled.".into());
+    if !go_on(0) {
+        return Err(stopped());
+    }
     let mut file = std::fs::File::create(&part)?;
     let (mut hash, mut got, mut buf) = (Sha256::new(), 0u64, vec![0; 64 * 1024]);
-    loop {
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
+    let copied = loop {
+        let read = reader.read(&mut buf);
+        // asked before anything else: once cancelled, the part file may be a newer download's
+        if !go_on(got) {
+            return Err(stopped());
         }
-        got += n as u64;
-        if got > asset.size {
-            break;
+        match read {
+            Ok(0) => break Ok(()),
+            Ok(n) => {
+                got += n as u64;
+                if got > asset.size {
+                    break Ok(());
+                }
+                hash.update(&buf[..n]);
+                if let Err(e) = file.write_all(&buf[..n]) {
+                    break Err(Error::Rule(format!(
+                        "Bagel couldn't save the update ({e}). Check that the disk has room, then try again."
+                    )));
+                }
+            }
+            Err(e) => {
+                break Err(Error::Rule(format!(
+                    "The download stopped part way ({e}). Check your connection, then try again."
+                )));
+            }
         }
-        hash.update(&buf[..n]);
-        file.write_all(&buf[..n])?;
-        progress(got);
-    }
+    };
     drop(file);
-    let hex = hash.finalize().iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
+    let whole = copied.and_then(|()| {
+        if got == asset.size && hex(hash).eq_ignore_ascii_case(&asset.sha256) {
+            Ok(())
+        } else {
+            Err(Error::Rule(
+                "The download didn't arrive whole, so Bagel deleted it. Try again.".into(),
+            ))
+        }
     });
-    if got != asset.size || !hex.eq_ignore_ascii_case(&asset.sha256) {
+    if let Err(e) = whole {
         let _ = std::fs::remove_file(&part);
-        return Err(Error::Rule(
-            "The download didn't arrive whole, so Bagel deleted it. Try again.".into(),
-        ));
+        return Err(e);
     }
     std::fs::rename(&part, &path)?;
     Ok(path)
+}
+
+/// Checks a downloaded installer again, right before it is opened: it may have waited for days.
+/// One that changed is deleted.
+pub fn recheck(asset: &Asset, installer: &Path) -> Result<()> {
+    let same = crate::handin::hash(installer).is_ok_and(|h| h.eq_ignore_ascii_case(&asset.sha256));
+    if same {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(installer);
+    Err(Error::Rule(
+        "The downloaded update is gone or was changed, so Bagel didn't open it. Download it again."
+            .into(),
+    ))
 }
 
 #[cfg(test)]
@@ -213,6 +310,11 @@ mod tests {
         assert!(newer("0.2.0-beta.1", "0.2.0-beta.2"));
         assert!(newer("0.2.0-beta.2", "0.2.0"));
         assert!(!newer("0.1.0", "nonsense"));
+        assert!(newer("1.0.0-beta.9", "1.0.0-beta.10"));
+        assert!(!newer("1.0.0-beta.10", "1.0.0-beta.9"));
+        assert!(newer("1.0.0-beta", "1.0.0-beta.1"));
+        assert!(newer("1.0.0-2", "1.0.0-beta"));
+        assert!(!newer("1.0.0", "1.0.0+rebuilt"));
     }
 
     #[test]
@@ -231,8 +333,9 @@ mod tests {
         assert!(verify(manifest, b"not base64", &public).is_err());
     }
 
-    /// Serves `body` once over plain HTTP on localhost and returns its address.
-    fn serve(body: &'static [u8]) -> String {
+    /// Answers one request on localhost with `reply`, keeps the connection open for `hold`, and
+    /// returns the address.
+    fn serve(reply: Vec<u8>, hold: Duration) -> String {
         use std::io::{BufRead, BufReader};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -243,41 +346,89 @@ mod tests {
             while r.read_line(&mut line).unwrap() > 2 {
                 line.clear();
             }
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            s.write_all(head.as_bytes()).unwrap();
-            s.write_all(body).unwrap();
+            s.write_all(&reply).unwrap();
+            std::thread::sleep(hold);
         });
         format!("http://{addr}/Bagel-9.0.0.dmg")
+    }
+
+    /// A whole reply that says it has `size` bytes.
+    fn reply(size: usize, body: &[u8]) -> Vec<u8> {
+        let mut r =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n")
+                .into_bytes();
+        r.extend(body);
+        r
+    }
+
+    fn sha(body: &[u8]) -> String {
+        let mut h = Sha256::new();
+        h.update(body);
+        hex(h)
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bagel-update-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
     }
 
     #[test]
     fn a_download_is_kept_only_when_its_hash_matches() {
         let body: &[u8] = b"installer bytes";
-        let sha = Sha256::digest(body).iter().fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        });
-        let dir = std::env::temp_dir().join(format!("bagel-update-test-{}", std::process::id()));
-        let good = Asset {
-            url: serve(b"installer bytes"),
-            sha256: sha.clone(),
+        let data = scratch("hash");
+        let asset = |served: &[u8]| Asset {
+            url: serve(reply(15, served), Duration::ZERO),
+            sha256: sha(body),
             size: 15,
         };
-        let path = download(&good, &dir, |_| {}).unwrap();
+        let good = asset(body);
+        let path = download(&good, &data, |_| true).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), body);
-        let bad = Asset {
-            url: serve(b"installer BYTES"),
-            sha256: sha,
-            size: 15,
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(folder(&data))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700, "nobody else can swap the file");
+        }
+        recheck(&good, &path).unwrap();
+        std::fs::write(&path, b"something else!").unwrap();
+        assert!(recheck(&good, &path).is_err());
+        assert!(!path.exists(), "a changed installer doesn't stay");
+
+        assert!(download(&asset(b"installer BYTES"), &data, |_| true).is_err());
+        assert_eq!(std::fs::read_dir(folder(&data)).unwrap().count(), 0);
+        clean(&data);
+        assert!(!folder(&data).exists());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_stalled_download_gives_up_and_a_cancelled_one_stops() {
+        let dir = scratch("stall");
+        let asset = || Asset {
+            url: serve(reply(1000, b"the first part"), Duration::from_secs(5)),
+            sha256: String::new(),
+            size: 1000,
         };
-        let other = dir.join("again");
-        assert!(download(&bad, &other, |_| {}).is_err());
-        assert!(
-            !other.join("Bagel-9.0.0.dmg").exists() && !other.join("Bagel-9.0.0.dmg.part").exists()
-        );
+        let agent = agent(Duration::from_millis(300));
+        let start = std::time::Instant::now();
+        let e = download_with(&agent, &asset(), &dir, |_| true).unwrap_err();
+        assert!(e.to_string().contains("stopped part way"), "{e}");
+        assert!(start.elapsed() < Duration::from_secs(4), "waited too long");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let e = download_with(&agent, &asset(), &dir, |_| false).unwrap_err();
+        assert!(e.to_string().contains("cancelled"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_full_release_yet_means_up_to_date() {
+        let gone = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let url = serve(gone.to_vec(), Duration::ZERO);
+        assert!(check_at(&url, "").unwrap().is_none());
     }
 }

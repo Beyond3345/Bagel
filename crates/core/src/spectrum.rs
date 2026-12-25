@@ -89,27 +89,46 @@ fn hand_to_running(folder: &Path) -> std::io::Result<()> {
     }
 }
 
+/// macOS's `open` answers at once whether Spectrum started. Elsewhere the program itself runs, so
+/// waiting for it would last until Spectrum closes.
 fn launch(folder: &Path) -> Result<()> {
-    let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
-        c.args(["-b", BUNDLE_ID]).arg(folder);
-        c
-    } else {
-        let mut c = std::process::Command::new("spectrum");
-        c.arg(folder);
-        c
-    };
+    if cfg!(target_os = "macos") {
+        let status = std::process::Command::new("open")
+            .args(["-b", BUNDLE_ID])
+            .arg(folder)
+            .status()?;
+        if !status.success() {
+            return Err(Error::Rule(
+                "Spectrum could not be started. Check that it is installed, then try again.".into(),
+            ));
+        }
+        return Ok(());
+    }
+    start("spectrum", folder)
+}
+
+fn start(program: &str, folder: &Path) -> Result<()> {
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let status = cmd.status()?;
-    if !status.success() {
-        return Err(Error::Rule(
-            "Spectrum could not be started. Check that it is installed, then try again.".into(),
-        ));
-    }
+    let mut child = cmd.spawn().map_err(|e| {
+        Error::Rule(if e.kind() == std::io::ErrorKind::NotFound {
+            "Spectrum was not found on this computer. Install it, or open the folder in your file manager."
+                .into()
+        } else {
+            format!("Spectrum could not be started ({e}). Open Spectrum yourself, then try again.")
+        })
+    })?;
+    // Linux keeps an ended program listed until someone asks how it went
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -126,5 +145,15 @@ mod tests {
         assert_eq!(r.projects[0].name, "Lab 2");
         assert!(parse_registry(r#"{"version":2,"projects":[]}"#).is_err());
         assert!(open_folder(Path::new("relative/path")).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn starting_spectrum_does_not_wait_for_it_to_close() {
+        let began = std::time::Instant::now();
+        // `sleep 5`: a program that stays open
+        start("sleep", Path::new("5")).unwrap();
+        assert!(began.elapsed() < std::time::Duration::from_secs(4));
+        let e = start("bagel-no-such-program", Path::new("/")).unwrap_err();
+        assert!(e.to_string().contains("not found"), "{e}");
     }
 }

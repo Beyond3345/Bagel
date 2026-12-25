@@ -261,7 +261,8 @@ fn file_name(p: &Path) -> String {
         .map_or_default(|n| n.to_string_lossy().into_owned())
 }
 
-fn hash(path: &Path) -> Result<String> {
+/// A file's SHA-256, in lower-case hex.
+pub(crate) fn hash(path: &Path) -> Result<String> {
     use std::fmt::Write as _;
     use std::io::Read as _;
     let mut f = std::fs::File::open(path)?;
