@@ -3,6 +3,7 @@
 //! data opens again, all in this process, so the key is never written anywhere. Automatic backups
 //! are started from here too.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,7 +11,7 @@ use std::time::Duration;
 use bagel_core::backup::{self, LockAfter, Restored};
 use bagel_core::db::{self, Key};
 use bagel_core::rusqlite::Connection;
-use bagel_core::{Error, lock, sync};
+use bagel_core::{Error, lock, settings, sync};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, IntoElement as _, ParentElement as _,
     Styled as _, Subscription, WeakEntity, Window, div, px,
@@ -44,6 +45,8 @@ pub(super) struct Data {
     pub(super) working: Option<&'static str>,
     /// A recovery key or the result of a change, over everything until it is closed.
     pub(super) told: Option<(Entity<Told>, Subscription)>,
+    /// Messages that came while another was shown.
+    waiting: VecDeque<Told>,
     backing_up: bool,
     /// The sync and backup rounds run once per process.
     rounds: bool,
@@ -73,7 +76,8 @@ pub fn change(change: Change, window: &mut Window, cx: &mut App) {
 }
 
 /// Shows a message or a recovery key over the window. It belongs to Root and not to a page, so
-/// neither leaving the page nor a sync refresh can lose it.
+/// neither leaving the page nor a sync refresh can lose it. One that comes while another is shown
+/// waits for it to be closed: that one may be a recovery key, which can't be shown again.
 pub fn tell(told: Told, window: &mut Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| root.tell(told, window, cx));
 }
@@ -104,6 +108,10 @@ fn sync_entry(conn: &Connection) -> Option<(PathBuf, String)> {
     Some((sync::vault::root(Path::new(&folder)), id))
 }
 
+/// What joining sync again after a restore does, and how to keep the restored data instead.
+pub const SYNC_JOIN: &str = "Joining the other computers again replaces the data on this one, the restored data included, with theirs.";
+pub const SYNC_KEEP: &str = "To keep the restored data for every computer, or if no other computer syncs: turn sync off on the others, move the folder .bagelSync (it may be hidden) out of your sync folder, then turn sync on here and join the others to it.";
+
 fn told_restored(done: &Restored, sync_was_on: bool) -> Told {
     let mut lines = Vec::new();
     if let Some(name) = done.kept.as_ref().and_then(|k| k.file_name()) {
@@ -114,10 +122,10 @@ fn told_restored(done: &Restored, sync_was_on: bool) -> Told {
     }
     lines.push(lock_words(done.lock).to_owned());
     if sync_was_on {
-        lines.push(
-            "Sync is off on this computer now. To sync again, choose Add a device on another computer, then join in Settings › Sync."
-                .into(),
-        );
+        lines.push(format!(
+            "Sync is off on this computer now, so check the restored data first. {SYNC_JOIN} To do that, choose Add a device on another computer, then join in Settings › Sync."
+        ));
+        lines.push(SYNC_KEEP.into());
     }
     Told::new("Backup restored", lines).with_copies(done.kept.clone().into_iter().collect())
 }
@@ -126,6 +134,9 @@ fn told_restored(done: &Restored, sync_was_on: bool) -> Told {
 pub fn lock_words(after: LockAfter) -> &'static str {
     match after {
         LockAfter::Off => "The lock stays off and the data is not encrypted.",
+        LockAfter::Removed => {
+            "Bagel can't read the lock's file, so the lock is removed. Bagel opens without a password and the data is not encrypted: turn the lock on again in Settings › Security."
+        }
         LockAfter::KeptPlain => {
             "The lock stays on with your current password. This backup is not encrypted, so your data won't be either: turn encryption on again in Settings › Security if you want it."
         }
@@ -263,23 +274,26 @@ impl Root {
         // no data, so nothing may sync or read it
         cx.set_global(Locked(true));
         let screen = cx.new(|cx| OpenError::new(self.dir.clone(), e, window, cx));
-        let sub = cx.subscribe_in(
-            &screen,
-            window,
-            |this, _, _: &TryAgain, window, cx| match this.data.key.clone() {
-                Some(key) => this.open(Some(key), window, cx),
-                None => this.start(window, cx),
-            },
-        );
+        let sub = cx.subscribe_in(&screen, window, |this, _, _: &TryAgain, window, cx| {
+            // from the beginning: the lock file or the data may have been put right meanwhile
+            this.data.key = None;
+            this.start(window, cx);
+        });
         self.data.failed = Some((screen, sub));
         cx.notify();
     }
 
     fn tell(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
+        if self.data.told.is_some() {
+            self.data.waiting.push_back(told);
+            return;
+        }
         let told = cx.new(|_| told);
         let sub = cx.subscribe_in(&told, window, |this, _, _: &Closed, window, cx| {
             this.data.told = None;
-            if let Some(shell) = &this.shell {
+            if let Some(next) = this.data.waiting.pop_front() {
+                this.tell(next, window, cx);
+            } else if let Some(shell) = &this.shell {
                 shell.update(cx, |s, cx| s.focus(window, cx));
             }
             cx.notify();
@@ -297,10 +311,13 @@ impl Root {
             let told = Told::new("Not yet", vec![busy.into()]);
             return self.tell(told, window, cx);
         }
-        let mut entry = None;
+        let (mut entry, mut tag) = (None, None);
         if cx.has_global::<Db>() {
             let Db(conn) = cx.remove_global::<Db>();
             entry = sync_entry(&conn);
+            tag = settings::get(&conn, settings::AUTO_BACKUP_TAG)
+                .ok()
+                .flatten();
             let closed = Rc::try_unwrap(conn)
                 .and_then(|conn| conn.close().map_err(|(conn, _)| Rc::new(conn)));
             if let Err(conn) = closed {
@@ -321,7 +338,7 @@ impl Root {
         });
         cx.notify();
         let dir = self.dir.clone();
-        let work = cx.background_spawn(async move { make(&dir, change, entry) });
+        let work = cx.background_spawn(async move { make(&dir, change, entry, tag.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             this.update_in(cx, |this, window, cx| {
@@ -361,11 +378,13 @@ impl Root {
     }
 }
 
-/// The change itself, with the database closed. Returns the key the data has now, if it is new.
+/// The change itself, with the database closed. `entry` and `tag` are this computer's own, from
+/// before: its place in the sync folder and the tag of its automatic backups. Returns the key the data has now, if it is new.
 fn make(
     dir: &Path,
     change: Change,
     entry: Option<(PathBuf, String)>,
+    tag: Option<&str>,
 ) -> bagel_core::Result<(Option<Key>, Told)> {
     let db_path = dir.join(db::FILE);
     match change {
@@ -382,6 +401,13 @@ fn make(
         }
         Change::Restore { file, key } => {
             let done = backup::restore(&file, &db_path, key.as_ref())?;
+            // so its earlier automatic backups still count towards the ones kept; without it they
+            // only stay longer
+            if tag.is_some()
+                && let Ok(conn) = lock::open_data(dir, key.as_ref())
+            {
+                let _ = settings::set(&conn, settings::AUTO_BACKUP_TAG, tag);
+            }
             // the identity this computer had; the one in the backup is not looked at
             let synced = entry.is_some() || done.sync_was_on;
             if let Some((root, id)) = entry {
@@ -406,7 +432,27 @@ mod tests {
         let text = |sync| told_restored(&done, sync).lines().join(" ");
         assert!(text(true).contains("bagel-before-restore-2026-12-26-1405.db"));
         assert!(text(true).contains("Sync is off"));
+        assert!(text(true).contains(SYNC_JOIN) && text(true).contains(SYNC_KEEP));
         assert!(!text(false).contains("Sync"));
         assert!(text(false).contains("password"));
+    }
+
+    #[test]
+    fn a_restore_keeps_this_computers_own_backup_tag() {
+        let dir = std::env::temp_dir().join(format!("bagel-own-tag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = lock::open_data(&dir, None).unwrap();
+        settings::set(&conn, settings::AUTO_BACKUP_TAG, Some("aaaa")).unwrap();
+        let file = backup::backup(&conn, &dir.join(db::FILE), &dir.join("b")).unwrap();
+        drop(conn);
+        for own in [Some("bbbb"), None] {
+            let (file, key) = (file.clone(), None);
+            make(&dir, Change::Restore { file, key }, None, own).unwrap();
+            let conn = lock::open_data(&dir, None).unwrap();
+            let tag = settings::get(&conn, settings::AUTO_BACKUP_TAG).unwrap();
+            assert_eq!(tag.as_deref(), own);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

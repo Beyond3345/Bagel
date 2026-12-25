@@ -15,7 +15,7 @@ use gpui_kit::{
     Subscription, Task, Window, div, px,
 };
 
-use crate::root::{Change, DataDir, change, lock_words};
+use crate::root::{Change, DataDir, SYNC_JOIN, SYNC_KEEP, change, lock_words};
 use crate::screens::files::short_path;
 use crate::sheet;
 use crate::shell::{Db, db};
@@ -288,7 +288,7 @@ impl Render for RestoreSheet {
                     )
                     .child("It replaces everything in Bagel now. The data you have now is kept as a file beside it.")
                     .child(ui::muted(lock_words(checked.lock), &t))
-                    .child(ui::muted("If you use sync, it is turned off on this computer and you join again.", &t))
+                    .child(ui::muted(format!("If you use sync, it is turned off on this computer. {SYNC_JOIN} {SYNC_KEEP}"), &t))
             }
         };
         if self.task.is_some() {

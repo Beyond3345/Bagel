@@ -134,26 +134,29 @@ impl Job {
         let name = format!("{}{}.db", self.prefix, chrono::Local::now().format(STAMP));
         let target = self.folder.join(name);
         write_copy(&self.snapshot, self.lock_file.as_deref(), &target)?;
-        self.prune();
+        self.prune(&target);
         Ok(target)
     }
 
     /// Only files with exactly the name an automatic backup of this data gets are deleted. One
-    /// that can't be is tried again after the next backup.
-    fn prune(&self) {
+    /// that can't be is tried again after the next backup. `new` always stays.
+    fn prune(&self, new: &Path) {
         let Ok(entries) = fs::read_dir(&self.folder) else {
             return;
         };
+        let now = chrono::Local::now().naive_local();
         let mut mine: Vec<_> = entries
             .flatten()
+            .filter(|e| e.path() != new)
             .filter_map(|e| {
                 let name = e.file_name().into_string().ok()?;
                 let at = stamp(name.strip_prefix(&self.prefix)?.strip_suffix(".db")?)?;
                 Some((at, e.path()))
             })
             .collect();
-        mine.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        for (_, old) in mine.into_iter().skip(KEEP) {
+        // a date in the future means the clock was wrong: those go first
+        mine.sort_by_key(|(at, _)| std::cmp::Reverse((*at <= now, *at)));
+        for (_, old) in mine.into_iter().skip(KEEP - 1) {
             if fs::remove_file(&old).is_ok() {
                 let _ = fs::remove_file(lock_beside(&old));
             }

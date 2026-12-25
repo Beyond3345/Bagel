@@ -88,6 +88,8 @@ fn write_copy(from: &Path, lock_file: Option<&[u8]>, target: &Path) -> Result<()
 pub enum LockAfter {
     /// The lock stays off and the data is not encrypted.
     Off,
+    /// There was a lock, but its file can't be read: it is removed. The data is not encrypted.
+    Removed,
     /// The lock stays on with its current password; the restored data is not encrypted.
     KeptPlain,
     /// The lock stays on with its current password and the data stays encrypted.
@@ -158,6 +160,7 @@ fn lock_after(backup_file: &Path, dir: &Path, key: Option<&Key>) -> Result<LockA
     let current = lock::lock_path(dir);
     match key {
         None if lock::usable(&current) => Ok(LockAfter::KeptPlain),
+        None if current.exists() => Ok(LockAfter::Removed),
         None => Ok(LockAfter::Off),
         Some(key) if lock::key_fits(&current, key) => Ok(LockAfter::KeptEncrypted),
         Some(key) if lock::key_fits(&lock_beside(backup_file), key) => Ok(LockAfter::FromBackup),
@@ -171,9 +174,16 @@ fn lock_after(backup_file: &Path, dir: &Path, key: Option<&Key>) -> Result<LockA
 
 /// The time in a backup's name, else when the file was last changed.
 fn made(file: &Path) -> Option<NaiveDateTime> {
+    let ends = |s: &str| stamp(s.get(s.len().checked_sub(STAMP_LEN)?..)?);
     let named = file.file_stem().and_then(|s| {
         let s = s.to_str()?;
-        stamp(s.get(s.len().checked_sub(STAMP_LEN)?..)?)
+        // `keep_current` numbers the copies of one minute
+        ends(s).or_else(|| {
+            ends(
+                s.trim_end_matches(|c: char| c.is_ascii_digit())
+                    .strip_suffix('-')?,
+            )
+        })
     });
     named.or_else(|| {
         let t = fs::metadata(file).ok()?.modified().ok()?;
@@ -223,6 +233,9 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
         let conn = db::open(&incoming, key)?;
         let sync_was_on = sync::is_on(&conn)?;
         forget_sync(&conn)?;
+        // the backup may be another computer's, whose automatic backups are not this one's to
+        // delete
+        settings::set(&conn, settings::AUTO_BACKUP_TAG, None)?;
         conn.close().map_err(|(_, e)| e)?;
         db::flush(&incoming)?;
         let kept = keep_current(db_path)?;
@@ -255,7 +268,7 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
             )
         })?,
         // a lock file that can't be read (kept with the old data) would only be in the way
-        LockAfter::Off => remove_if_there(&current_lock)?,
+        LockAfter::Off | LockAfter::Removed => remove_if_there(&current_lock)?,
         // the flag is corrected at the next open if this fails
         LockAfter::KeptPlain | LockAfter::KeptEncrypted => {
             let _ = lock::mark_encrypted(&current_lock, key.is_some());

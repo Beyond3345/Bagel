@@ -155,6 +155,10 @@ fn each_restore_keeps_its_own_copy_of_the_data_before_it() {
     let second = restore(&two, &db_path, None).unwrap().kept.unwrap();
     assert_ne!(first, second);
     assert_eq!((terms(&first, None), terms(&second, None)), (2, 1));
+    // a second copy in the same minute is numbered, and still dated by its name
+    let numbered = dir.join(format!("{KEPT}2020-01-02-0304-12.db"));
+    fs::copy(&first, &numbered).unwrap();
+    assert_eq!(made(&numbered), stamp("2020-01-02-0304"));
     // and the kept copy is itself a backup
     restore(&first, &db_path, None).unwrap();
     assert_eq!(terms(&db_path, None), 2);
@@ -403,6 +407,70 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
 
     auto::set_every(&conn, Every::Off).unwrap();
     assert!(auto::start(&conn, &db_path).unwrap().is_none());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_computer_set_up_from_a_backup_leaves_the_first_ones_automatic_backups() {
+    let (a, a_db) = data("auto-a");
+    let b = temp_dir("auto-b");
+    let b_db = b.join(db::FILE);
+    let shared = a.join("shared");
+    fs::create_dir_all(&shared).unwrap();
+    // due again, into the shared folder
+    let auto_backup = |db_path: &Path| {
+        let conn = db::open(db_path, None).unwrap();
+        settings::set(&conn, settings::BACKUP_FOLDER, shared.to_str()).unwrap();
+        settings::set(&conn, settings::LAST_BACKUP, None).unwrap();
+        auto::start(&conn, db_path).unwrap().unwrap().run().unwrap()
+    };
+    let first = auto_backup(&a_db);
+    let name = first.file_name().unwrap().to_str().unwrap().to_owned();
+    let prefix = &name[..name.len() - STAMP_LEN - 3];
+    for day in 1..=4 {
+        fs::write(shared.join(format!("{prefix}2020-01-0{day}-1000.db")), b"x").unwrap();
+    }
+    restore(&first, &b_db, None).unwrap();
+    let theirs = auto_backup(&b_db);
+    assert!(!theirs.to_str().unwrap().contains(prefix));
+    assert!(shared.join(format!("{prefix}2020-01-01-1000.db")).exists());
+    assert_eq!(fs::read_dir(&shared).unwrap().count(), 6);
+    fs::remove_dir_all(&a).unwrap();
+    fs::remove_dir_all(&b).unwrap();
+}
+
+#[test]
+fn a_new_automatic_backup_outlives_ones_dated_in_the_future() {
+    let (dir, db_path) = data("auto-future");
+    let conn = db::open(&db_path, None).unwrap();
+    settings::set(&conn, settings::AUTO_BACKUP_TAG, Some("abcd")).unwrap();
+    let folder = default_folder(&dir);
+    fs::create_dir_all(&folder).unwrap();
+    let old =
+        |year: u32, day: u32| folder.join(format!("Bagel-auto-abcd-{year}-01-0{day}-1200.db"));
+    for day in 1..=5 {
+        fs::write(old(9999, day), b"x").unwrap();
+    }
+    fs::write(old(2020, 1), b"x").unwrap();
+    let new = auto::start(&conn, &db_path)
+        .unwrap()
+        .unwrap()
+        .run()
+        .unwrap();
+    assert!(new.exists() && old(2020, 1).exists());
+    assert!(!old(9999, 1).exists() && !old(9999, 2).exists() && old(9999, 3).exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_lock_whose_file_cannot_be_read_is_said_to_be_removed() {
+    let (dir, db_path) = data("bad-lock");
+    let file = back_up(&db_path, None, &dir.join("b"));
+    fs::write(lock::lock_path(&dir), b"{ not a lock").unwrap();
+    assert_eq!(check(&file, &dir, None).unwrap().lock, LockAfter::Removed);
+    let done = restore(&file, &db_path, None).unwrap();
+    assert_eq!(done.lock, LockAfter::Removed);
+    assert!(!lock::lock_state(&dir).unwrap().on);
     fs::remove_dir_all(&dir).unwrap();
 }
 

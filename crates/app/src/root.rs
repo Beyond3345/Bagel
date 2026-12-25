@@ -18,7 +18,7 @@ use crate::shell::Shell;
 mod data;
 mod open_error;
 mod told;
-pub use data::{Change, change, lock_words, say, tell};
+pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, say, tell};
 pub use told::Told;
 
 gpui_kit::actions!(bagel, [LockNow]);
