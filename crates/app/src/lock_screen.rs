@@ -116,6 +116,11 @@ impl LockScreen {
         .detach();
     }
 
+    /// A pressed button takes the keyboard; the field gets it back, ready to type.
+    fn to_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.secret.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     fn ask_fingerprint(cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async move {
             fingerprint::ask("unlock Bagel")?;
@@ -164,7 +169,10 @@ impl Render for LockScreen {
                         &format!("Unlock with {}", fingerprint::NAME),
                         &t,
                     )
-                    .on_click(cx.listener(|_, _, _, cx| Self::ask_fingerprint(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.to_field(window, cx);
+                        Self::ask_fingerprint(cx);
+                    })),
                 )
                 .child(ui::muted(label, &t))
             })
@@ -181,7 +189,10 @@ impl Render for LockScreen {
                             if self.busy { "Checking…" } else { "Unlock" },
                             &t,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.try_secret(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.to_field(window, cx);
+                            this.try_secret(cx);
+                        })),
                     ),
             )
             .when_some(self.problem.clone(), |c, p| {
@@ -203,6 +214,7 @@ impl Render for LockScreen {
                             s.set_placeholder(ph, window, cx);
                             s.set_masked(!this.recovery, window, cx);
                         });
+                        this.to_field(window, cx);
                         cx.notify();
                     })),
             );
