@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use chrono::NaiveDate;
 use rusqlite::Connection;
 use serde::Deserialize;
 
@@ -137,35 +136,51 @@ pub type PastedRow = std::result::Result<AssessmentInput, String>;
 
 /// Reads an assessment table pasted from a course outline: one row per line, cells split by tabs,
 /// `|` or two or more spaces. A cell with `%` is the weight, a cell that is a date is the due
-/// date (YYYY-MM-DD or "11 Dec 2026"), the first other cell is the title. Header and empty lines
-/// are dropped; rows that say "total" are dropped too.
+/// date (any form `dates` reads), a cell that is only a time goes with it, and the first other
+/// cell is the title. Empty lines, the header and the row called "Total" are dropped.
 pub fn parse_table(text: &str) -> Vec<PastedRow> {
     text.lines().filter_map(parse_row).collect()
 }
 
 pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
     let cells: Vec<&str> = split_cells(line);
-    if cells.is_empty() {
+    // blank, or a Markdown table's `|---|---|`
+    if !line.chars().any(char::is_alphanumeric) {
         return None;
     }
-    let lower = line.to_lowercase();
-    if lower.contains("total") || (lower.contains("weight") && !line.contains('%')) {
-        return None;
-    }
-    let (mut title, mut weight, mut due) = (None, None, None);
-    for cell in cells {
-        if let Some(w) = cell
-            .strip_suffix('%')
-            .and_then(|w| w.trim().parse::<f64>().ok())
-        {
+    let (mut title, mut weight, mut due, mut time) = (None, None, None, None);
+    for cell in &cells {
+        if let Some(w) = weight_cell(cell) {
             weight = Some(w);
         } else if let Some(d) = parse_date(cell) {
             due = Some(d);
+        } else if dates::parse_time(cell).is_some() {
+            time = Some(*cell);
         } else if title.is_none() {
-            title = Some(cell.to_owned());
+            title = Some((*cell).to_owned());
         }
     }
-    let title = title?;
+    let Some(title) = title else {
+        return Some(Err(format!(
+            "\u{201c}{}\u{201d} has no title.",
+            cells.join(" ")
+        )));
+    };
+    let is = |cell: &str, words: &[&str]| {
+        let cell = cell.trim_matches(|c: char| !c.is_alphanumeric());
+        words.iter().any(|w| cell.eq_ignore_ascii_case(w))
+    };
+    let header = weight.is_none()
+        && due.is_none()
+        && cells.iter().any(|c| {
+            is(
+                c.split('(').next().unwrap_or(c),
+                &["weight", "weighting", "weightage", "weight %"],
+            )
+        });
+    if header || is(&title, &["total"]) {
+        return None;
+    }
     let Some(weight) = weight else {
         return Some(Err(format!(
             "\u{201c}{title}\u{201d} has no weight (a cell like 20%)."
@@ -179,15 +194,27 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
             "\u{201c}{title}\u{201d}: the weight must be a whole number from 0 to 100."
         )));
     };
+    let due = match (due, time) {
+        (Some(d), Some(t)) => match dates::join(&d, t) {
+            Ok(d) => d,
+            Err(e) => return Some(Err(format!("\u{201c}{title}\u{201d}: {e}"))),
+        },
+        (due, _) => due.unwrap_or_default(),
+    };
     Some(Ok(AssessmentInput {
         kind: kind_from_title(&title).into(),
         title,
         weight,
-        due: due.map_or_default(|d| d.format("%Y-%m-%d").to_string()),
+        due,
         max_score: None,
     }))
 }
 
+fn weight_cell(cell: &str) -> Option<f64> {
+    cell.strip_suffix('%')?.trim().parse().ok()
+}
+
+/// A line's cells without the empty ones, and without a row number in front of the title.
 pub(crate) fn split_cells(line: &str) -> Vec<&str> {
     let line = line.trim().trim_matches('|');
     let parts: Vec<&str> = if line.contains('\t') || line.contains('|') {
@@ -195,36 +222,82 @@ pub(crate) fn split_cells(line: &str) -> Vec<&str> {
     } else {
         line.split("  ").collect()
     };
-    parts
+    let mut cells: Vec<&str> = parts
         .into_iter()
         .map(str::trim)
         .filter(|c| !c.is_empty())
-        .collect()
-}
-
-pub(crate) fn parse_date(cell: &str) -> Option<NaiveDate> {
-    if dates::is_date(cell) {
-        return NaiveDate::parse_from_str(cell, "%Y-%m-%d").ok();
+        .collect();
+    if let [number, next, ..] = cells.as_slice() {
+        let digits = number.trim_matches(['#', '.', '(', ')']);
+        let title_follows = next.chars().any(char::is_alphabetic) && parse_date(next).is_none();
+        if title_follows && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            cells.remove(0);
+        }
     }
-    ["%d %b %Y", "%d %B %Y", "%a %d %b %Y"]
-        .iter()
-        .find_map(|f| NaiveDate::parse_from_str(cell, f).ok())
+    cells
 }
 
-/// Adds confirmed rows to a course; stops at the first refusal and adds nothing.
-pub fn add_pasted(conn: &Connection, course_id: i64, rows: &[AssessmentInput]) -> Result<usize> {
+/// A cell that is a date, as `YYYY-MM-DD`, with ` HH:MM` when it says a time.
+pub(crate) fn parse_date(cell: &str) -> Option<String> {
+    let due = dates::parse_due(cell).ok()?;
+    Some(
+        due.strip_suffix("T23:59")
+            .map_or_else(|| due.replace('T', " "), str::to_owned),
+    )
+}
+
+/// Adds a pasted table to a course: all of it, or nothing and a list of every row to correct, so
+/// a corrected table can be pasted again without doubling what was fine.
+pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<usize> {
     let tx = conn.unchecked_transaction()?;
-    for (i, row) in rows.iter().enumerate() {
-        courses::add_assessment(&tx, course_id, row).map_err(|e| {
-            Error::Rule(format!(
-                "Row {} (\u{201c}{}\u{201d}): {e}",
-                i + 1,
-                row.title
-            ))
-        })?;
+    let (mut added, mut wrong) = (0, Vec::new());
+    for line in text.lines() {
+        match parse_row(line) {
+            None => {}
+            Some(Err(e)) => wrong.push(e),
+            Some(Ok(row)) if row.due.is_empty() => {
+                // what stands where the date should be: "TBA", "Week 5", "5/10/2026"
+                let said = split_cells(line)
+                    .into_iter()
+                    .rfind(|c| *c != row.title && weight_cell(c).is_none());
+                wrong.push(match said {
+                    Some(c) => format!(
+                        "\u{201c}{}\u{201d}: \u{201c}{c}\u{201d} isn't a date Bagel can read.",
+                        row.title
+                    ),
+                    None => format!("\u{201c}{}\u{201d} has no due date.", row.title),
+                });
+            }
+            Some(Ok(row)) => match courses::add_assessment(&tx, course_id, &row) {
+                Ok(_) => added += 1,
+                Err(e @ Error::Rule(_)) => {
+                    wrong.push(format!("\u{201c}{}\u{201d}: {e}", row.title));
+                }
+                Err(e) => return Err(e),
+            },
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(Error::Rule(format!(
+            "Nothing was added yet. Correct {} and add the table again. Write dates like \
+             11 Dec 2026; for one not known yet, put your best guess and change it later.\n{}",
+            if wrong.len() == 1 {
+                "this row".to_owned()
+            } else {
+                format!("these {} rows", wrong.len())
+            },
+            wrong.join("\n")
+        )));
+    }
+    if added == 0 {
+        return Err(Error::Rule(
+            "No assessments found. Paste one per line, with its title, a weight such as 20% and \
+             a due date."
+                .into(),
+        ));
     }
     tx.commit()?;
-    Ok(rows.len())
+    Ok(added)
 }
 
 #[cfg(test)]

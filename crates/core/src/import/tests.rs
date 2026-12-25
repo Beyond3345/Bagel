@@ -84,18 +84,64 @@ fn pasted_tables() {
         },
     )
     .unwrap();
-    let mut confirmed: Vec<AssessmentInput> = ok.into_iter().cloned().collect();
-    assert!(
-        add_pasted(&c, id, &confirmed)
-            .unwrap_err()
-            .to_string()
-            .starts_with("Row 3"),
-        "no due date yet"
-    );
+    let refused = add_table(&c, id, text).unwrap_err().to_string();
+    assert!(refused.contains("these 2 rows"), "{refused}");
+    assert!(refused.contains("\u{201c}Final examination\u{201d} has no due date."));
+    assert!(refused.contains("\u{201c}Participation\u{201d} has no weight"));
     assert!(
         courses::assessments(&c, id).unwrap().is_empty(),
         "nothing added on refusal"
     );
-    confirmed[2].due = "2026-12-14".into();
-    assert_eq!(add_pasted(&c, id, &confirmed).unwrap(), 3);
+    let fixed = text
+        .replace("60%", "60%  14 Dec 2026")
+        .replace("Participation\n", "");
+    assert_eq!(add_table(&c, id, &fixed).unwrap(), 3);
+}
+
+#[test]
+fn pasted_rows_are_read_or_reported() {
+    let row = |line: &str| parse_row(line).unwrap().unwrap();
+    let r = row("1\tQuiz 1\t15 %\t5 Oct 2026 17:00");
+    assert_eq!(
+        (r.title.as_str(), r.weight, r.due.as_str()),
+        ("Quiz 1", 15, "2026-10-05 17:00"),
+        "a row number is not the title"
+    );
+    let r = row("| 2. | Report | 20% | Mon 5 Oct 2026 | 5pm |");
+    assert_eq!(
+        (r.title.as_str(), r.due.as_str()),
+        ("Report", "2026-10-05T17:00")
+    );
+    assert_eq!(row("Total station survey | 20% | 2027-10-01").weight, 20);
+    assert!(
+        !row("Quiz 2  10%  11 Dec").due.is_empty(),
+        "no year: the next one"
+    );
+    for dropped in [
+        "Total\t100%",
+        "**Total** | 100%",
+        "|---|---|",
+        "",
+        "Task | Weight (%) | Due",
+    ] {
+        assert!(parse_row(dropped).is_none(), "{dropped}");
+    }
+    let untitled = parse_row("20%  2026-10-05").unwrap().unwrap_err();
+    assert!(untitled.contains("has no title"));
+
+    let c = db::open_in_memory().unwrap();
+    let term = courses::add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
+    let input = CourseInput {
+        code: "X1".into(),
+        name: "X".into(),
+        credits: 3,
+        ..Default::default()
+    };
+    let id = courses::add_course(&c, term, &input).unwrap();
+    let refused = |text: &str| add_table(&c, id, text).unwrap_err().to_string();
+    assert!(refused("Exam | 50% | TBA").contains("\u{201c}TBA\u{201d} isn't a date"));
+    let over = refused("A | 60% | 2026-10-01\nB | 60% | 2026-10-02");
+    assert!(over.contains("\u{201c}B\u{201d}: The weights would add up to 120%"));
+    assert!(refused("Total | 100%").starts_with("No assessments found"));
+    assert!(courses::assessments(&c, id).unwrap().is_empty());
 }
