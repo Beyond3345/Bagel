@@ -26,7 +26,13 @@ pub fn next(last: &str, now_ms: u64, device: &str) -> String {
     if now_ms > ms {
         make(now_ms, 0, device)
     } else {
-        make(ms, ctr + 1, device)
+        // the counter is four digits: past that, step the time so stamps keep sorting
+        let (ms, ctr) = if ctr < 0xffff {
+            (ms, ctr + 1)
+        } else {
+            (ms + 1, 0)
+        };
+        make(ms, ctr, device)
     }
 }
 
@@ -45,11 +51,6 @@ pub fn device(stamp: &str) -> &str {
     stamp.splitn(3, '-').nth(2).unwrap_or("")
 }
 
-/// Milliseconds a stamp is ahead of `now_ms` (for "a peer's clock is ahead" warnings).
-pub fn ahead_ms(stamp: &str, now_ms: u64) -> u64 {
-    parts(stamp).0.saturating_sub(now_ms)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +64,8 @@ mod tests {
         let c = next(&observe(&b, &seen, "aaaa"), 1_001, "aaaa");
         assert!(c > seen, "a later local edit beats what was seen");
         assert_eq!(device(&c), "aaaa");
-        assert_eq!(ahead_ms(&seen, 1_000), 4_000);
+        // a clock far ahead uses up the counter: the next stamp still sorts after it
+        let full = make(5_000, 0xffff, "bbbb");
+        assert!(next(&full, 1_000, "aaaa") > full);
     }
 }

@@ -5,7 +5,7 @@ use bagel_core::grades::Scale;
 use bagel_core::study;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, ParentElement as _,
+    AppContext as _, Context, Entity, Focusable as _, FontWeight, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -16,6 +16,7 @@ use crate::ui;
 
 impl SettingsPage {
     pub(super) fn load_bands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bands_due = false;
         let bands = study::bands(&db(cx)).unwrap_or_default();
         self.bands = bands
             .into_iter()
@@ -25,18 +26,39 @@ impl SettingsPage {
                 for input in [&from, &points] {
                     let grade = b.grade.clone();
                     let (f, p) = (from.clone(), points.clone());
-                    self.subs
-                        .push(cx.subscribe(input, move |this, _, e: &InputEvent, cx| {
+                    self.subs.push(cx.subscribe_in(
+                        input,
+                        window,
+                        move |this, _, e: &InputEvent, window, cx| {
                             if matches!(e, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                                 this.save_band(&grade, &f, &p, cx);
+                                this.bring_bands(window, cx);
                             }
-                        }));
+                        },
+                    ));
                 }
                 (b, from, points)
             })
             .collect();
     }
 
+    /// Shows the bands a sync round brought, once no band field is being typed in.
+    pub(super) fn bring_bands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bands_due && !self.typing_band(window, cx) {
+            self.load_bands(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn typing_band(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.bands
+            .iter()
+            .flat_map(|(_, from, points)| [from, points])
+            .any(|f| f.focus_handle(cx).is_focused(window))
+    }
+
+    /// Saves what was typed in a band's fields. A number left as it was shown isn't written: it
+    /// may be older than one a sync round has brought since.
     fn save_band(
         &mut self,
         grade: &str,
@@ -44,12 +66,37 @@ impl SettingsPage {
         points: &Entity<InputState>,
         cx: &mut Context<Self>,
     ) {
-        let parse = |e: &Entity<InputState>| e.read(cx).value().trim().parse::<f64>().ok();
-        let r = match (parse(from), parse(points)) {
-            (Some(f), Some(p)) => study::set_band(&db(cx), grade, f, p),
-            _ => Err(bagel_core::Error::Rule(format!(
+        let Some(i) = self.bands.iter().position(|(_, f, _)| f == from) else {
+            return; // the bands were loaded again since
+        };
+        let shown = &self.bands[i].0;
+        let typed = |e: &Entity<InputState>, was: f64| {
+            let text = e.read(cx).value();
+            let text = text.trim();
+            (text != trim(was)).then(|| text.parse::<f64>().ok())
+        };
+        let r = match (typed(from, shown.from), typed(points, shown.points)) {
+            (None, None) => {
+                // put back as it was: a complaint about what was typed is over
+                self.problem = None;
+                return cx.notify();
+            }
+            (Some(None), _) | (_, Some(None)) => Err(bagel_core::Error::Rule(format!(
                 "{grade}: type numbers, for example 85 and 4.0."
             ))),
+            (f, p) => {
+                let now = study::bands(&db(cx)).unwrap_or_default();
+                let now = now.into_iter().find(|b| b.grade == grade);
+                let mut band = now.unwrap_or_else(|| shown.clone());
+                band.from = f.flatten().unwrap_or(band.from);
+                band.points = p.flatten().unwrap_or(band.points);
+                study::set_band(&db(cx), grade, band.from, band.points).map(|()| {
+                    // what the fields show now, so typing the old number again saves it
+                    let shown = &mut self.bands[i].0;
+                    shown.from = f.flatten().unwrap_or(shown.from);
+                    shown.points = p.flatten().unwrap_or(shown.points);
+                })
+            }
         };
         self.done(r, cx);
     }

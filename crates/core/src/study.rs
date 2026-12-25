@@ -25,8 +25,10 @@ pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result
     // Run again from Settings: a term already there (same year and name) gets the new dates,
     // and the bands are only reset when the grading system changes. Nothing is deleted.
     let same_scale = self::scale(&tx)? == Some(scale);
+    // the same system again is no change, so it doesn't win over one chosen on another computer
     tx.execute(
-        "INSERT OR REPLACE INTO study (id, scale) VALUES (1, ?1)",
+        "INSERT INTO study (id, scale) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET scale = excluded.scale",
         [scale.key()],
     )?;
     if !same_scale {
@@ -56,6 +58,9 @@ pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result
 /// Settings: a new grading system. Its starting bands replace the old ones; every GPA is
 /// worked out again from the marks the next time it is shown.
 pub fn set_scale(conn: &Connection, scale: Scale) -> Result<()> {
+    if self::scale(conn)? == Some(scale) {
+        return Ok(()); // the bands stay as edited
+    }
     let tx = conn.unchecked_transaction()?;
     if tx.execute("UPDATE study SET scale = ?1 WHERE id = 1", [scale.key()])? == 0 {
         return Err(Error::Rule(

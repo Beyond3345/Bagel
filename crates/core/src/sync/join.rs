@@ -1,0 +1,226 @@
+//! Adding a device: one writes a snapshot of everything, the new one starts from it.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use rusqlite::Connection;
+use rusqlite::types::Value;
+use serde_json::{Map, Value as Json};
+use zeroize::Zeroizing;
+
+use super::vault::{self, Header};
+use super::{
+    CODE, COPY, DEVICE, FROM, HLC, Op, apply, capture, hlc, run, schema, set_state, start, state,
+};
+use crate::db::Key;
+use crate::{Error, Result};
+
+/// "Add a device": writes a fresh snapshot of everything, so the new device is up to date in one
+/// step, and returns the sync code to type there.
+pub fn add_device(conn: &Connection) -> Result<Zeroizing<String>> {
+    let Some(m) = super::me(conn)? else {
+        return Err(super::off());
+    };
+    let lost = run(conn)?.lost;
+    if !lost.is_empty() {
+        let from = lost.join(", ");
+        return Err(Error::Rule(format!(
+            "This computer is missing changes from {from}, so a copy made here would miss them too. Choose Add a device on {from} instead. If you no longer use {from}, remove it under Devices, then try again here."
+        )));
+    }
+    let mut covers: BTreeMap<String, u64> = super::peers(conn)?;
+    covers.insert(m.id.clone(), super::seq(conn)?);
+    let stamp = hlc::next(
+        &state(conn, HLC)?.unwrap_or_default(),
+        super::now_ms(),
+        &m.id,
+    );
+    set_state(conn, HLC, &stamp)?;
+    let header = Header {
+        v: 1,
+        schema: schema(conn)?,
+        device: m.id.clone(),
+        seq: 0,
+        covers,
+    };
+    let name = vault::snapshot_name(&stamp, &m.id);
+    set_state(
+        conn,
+        COPY,
+        &serde_json::to_string(&(&name, &header.covers)).unwrap_or_default(),
+    )?;
+    let copy = vault::encode(&header, &everything(conn)?);
+    vault::write(&m.root, &name, &m.key, &copy)?;
+    Ok(Zeroizing::new(state(conn, CODE)?.unwrap_or_default()))
+}
+
+/// Every synced row with each field's own stamp, the rows known to be deleted, and the changes
+/// still waiting here (they count as read, so nothing else brings them to the new device).
+fn everything(conn: &Connection) -> Result<Vec<Op>> {
+    let mut ops = Vec::new();
+    let mut stamps = conn.prepare("SELECT col, hlc FROM sync_fields WHERE tbl = ?1 AND id = ?2")?;
+    for (t, pk) in capture::TABLES {
+        let cols: Vec<String> = capture::columns(conn, t)?
+            .into_iter()
+            .filter(|c| c != pk)
+            .collect();
+        let mut st = conn.prepare(&format!("SELECT {pk} FROM main.{t}"))?;
+        let ids: Vec<Value> = st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in ids {
+            if t == "settings" && matches!(&id, Value::Text(k) if capture::local_setting(k)) {
+                continue;
+            }
+            let Some(set) = capture::read_row(conn, t, pk, &id, &cols)? else {
+                continue;
+            };
+            let known: BTreeMap<String, String> = stamps
+                .query_map(rusqlite::params![t, id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            // a field never edited while syncing has no stamp on any device: it stays so here
+            let mut at: Map<String, Json> = cols
+                .iter()
+                .map(|c| (c.clone(), known.get(c).cloned().unwrap_or_default().into()))
+                .collect();
+            if let Some(back) = known.get("+") {
+                at.insert("+".into(), back.clone().into());
+            }
+            ops.push(Op {
+                h: at
+                    .values()
+                    .filter_map(Json::as_str)
+                    .max()
+                    .unwrap_or_default()
+                    .to_owned(),
+                t: t.into(),
+                id: capture::key_json(&id),
+                set: Some(set),
+                del: false,
+                was: Map::new(),
+                at,
+            });
+        }
+    }
+    let mut st = conn.prepare(
+        "SELECT tbl, id, hlc FROM sync_fields d WHERE col = '-' AND NOT EXISTS
+           (SELECT 1 FROM sync_fields b WHERE b.tbl = d.tbl AND b.id = d.id AND b.col = '+' AND b.hlc > d.hlc)",
+    )?;
+    let dead: Vec<(String, Value, String)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    ops.extend(
+        dead.into_iter()
+            .map(|(t, id, h)| Op::delete(&t, capture::key_json(&id), h)),
+    );
+    ops.extend(apply::pending(conn)?);
+    Ok(ops)
+}
+
+struct Snapshot {
+    key: Key,
+    name: String,
+    header: Header,
+    ops: Vec<Op>,
+}
+
+fn snapshot(conn: &Connection, folder: &Path, code: &str) -> Result<Snapshot> {
+    let key = vault::key_of(code)?;
+    let root = vault::root(folder);
+    vault::check(&root, &key)?;
+    let (name, age) = vault::snapshots(&root).pop().ok_or_else(|| {
+        Error::Rule("There's no copy to join from yet. On the other computer choose Add a device, wait for its drive to finish syncing, then try again.".into())
+    })?;
+    // what changed after it was made may already be gone from the folder
+    if age >= vault::JOIN_WITHIN {
+        return Err(Error::Rule(
+            "The copy to join from is more than 7 days old. On the other computer choose Add a device again.".into(),
+        ));
+    }
+    if vault::roster(&root, &key)
+        .devices
+        .iter()
+        .any(|d| d.from == name)
+    {
+        return Err(Error::Rule(
+            "Another computer already joined with that copy. On a computer that syncs, choose Add a device again.".into(),
+        ));
+    }
+    let (header, ops) = vault::read(&root, &name, &key)
+        .and_then(|b| vault::decode(&b))
+        .ok_or_else(|| {
+            Error::Rule(
+                "The copy to join from hasn't finished syncing to this computer yet. Try again in a minute."
+                    .into(),
+            )
+        })?;
+    if header.schema > schema(conn)? {
+        return Err(super::update_needed());
+    }
+    Ok(Snapshot {
+        key,
+        name,
+        header,
+        ops,
+    })
+}
+
+/// Whether `join` would work, checked before asking to replace this computer's data.
+pub fn can_join(conn: &Connection, folder: &Path, code: &str) -> Result<()> {
+    snapshot(conn, folder, code).map(drop)
+}
+
+/// Joins a sync folder from this device: this device's Bagel data is replaced by the newest
+/// snapshot (the app backs it up first), all of it or nothing. Settings that belong to this
+/// device stay. Also how a device that fell behind or was removed starts again: what it hasn't
+/// sent goes out first, unless it was stopped (`unsent` says whether something would be lost).
+pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<()> {
+    let s = snapshot(conn, folder, code)?;
+    let before = super::me(conn)?;
+    if before
+        .as_ref()
+        .is_some_and(|m| m.root == vault::root(folder))
+    {
+        // whatever stops this round is why it joins again
+        let _ = run(conn);
+    }
+    let tx = conn.unchecked_transaction()?;
+    // the old rows go without being noted as deleted; `apply` turns noting on again
+    tx.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS sync_off (x); INSERT INTO sync_off VALUES (1);",
+    )?;
+    for (t, _) in capture::TABLES.iter().rev() {
+        if *t == "settings" {
+            let keys: Vec<String> = {
+                let mut st = tx.prepare("SELECT key FROM settings")?;
+                st.query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for k in keys.iter().filter(|k| !capture::local_setting(k)) {
+                tx.execute("DELETE FROM settings WHERE key = ?1", [k])?;
+            }
+        } else {
+            tx.execute(&format!("DELETE FROM main.{t}"), [])?;
+        }
+    }
+    tx.execute_batch(
+        "DELETE FROM search_index; DELETE FROM sync_conflicts; DELETE FROM sync_removed;",
+    )?;
+    start(&tx, folder, &vault::code_of(&s.key), name)?;
+    set_state(&tx, FROM, &s.name)?;
+    apply(&tx, &s.ops, &state(&tx, DEVICE)?.unwrap_or_default())?;
+    for (d, at) in s.header.covers {
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_peers (device, seq) VALUES (?1, ?2)",
+            rusqlite::params![d, i64::try_from(at).unwrap_or(0)],
+        )?;
+    }
+    tx.commit()?;
+    // joining again: the entry from before would wait for a computer that no longer reads
+    if let Some(m) = before {
+        let _ = vault::leave(&m.root, &m.key, &m.id);
+    }
+    // it has joined, whatever this first round says: the next one reports a problem that stays
+    let _ = run(conn);
+    Ok(())
+}

@@ -58,6 +58,8 @@ pub struct SettingsPage {
     search: Entity<InputState>,
     /// Each band with its lowest-percentage and points fields.
     bands: Vec<(Band, Entity<InputState>, Entity<InputState>)>,
+    /// A sync round brought changes the band fields don't show yet.
+    bands_due: bool,
     /// A grading system picked but not yet confirmed.
     scale_pending: Option<Scale>,
     safety: safety::Safety,
@@ -75,7 +77,16 @@ impl SettingsPage {
         let subs = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe(&crate::update::updates(cx), |_, _, cx| cx.notify()),
-            cx.observe(&crate::sync::syncer(cx), |_, _, cx| cx.notify()),
+            cx.observe_in(&crate::sync::syncer(cx), window, {
+                let mut seen = crate::sync::syncer(cx).read(cx).arrived;
+                move |this, syncer, window, cx| {
+                    let arrived = syncer.read(cx).arrived;
+                    // the band fields are the only data kept between frames
+                    this.bands_due |= arrived != std::mem::replace(&mut seen, arrived);
+                    this.bring_bands(window, cx);
+                    cx.notify();
+                }
+            }),
         ];
         let sync = syncing::SyncFields::new(window, cx);
         let pane = std::env::var("BAGEL_OPEN")
@@ -86,6 +97,7 @@ impl SettingsPage {
             pane,
             search,
             bands: Vec::new(),
+            bands_due: false,
             scale_pending: None,
             safety: safety::Safety::default(),
             sync,
@@ -333,6 +345,8 @@ impl Render for SettingsPage {
                     .child(SharedString::from(*name))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pane = i;
+                        this.problem = None;
+                        this.sync.leave(window, cx);
                         this.search.update(cx, |s, cx| s.set_value("", window, cx));
                         cx.notify();
                     }))

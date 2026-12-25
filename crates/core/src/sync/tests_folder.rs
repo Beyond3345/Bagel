@@ -7,7 +7,7 @@ use super::*;
 use crate::courses::{self, CourseInput};
 use crate::db;
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
         .join(format!("bagel-sync-{name}-{}", std::process::id()))
         .join("大學");
@@ -16,7 +16,7 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-fn count(c: &Connection, sql: &str) -> i64 {
+pub(super) fn count(c: &Connection, sql: &str) -> i64 {
     c.query_row(sql, [], |r| r.get(0)).unwrap()
 }
 
