@@ -137,6 +137,7 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     // SQLCipher 4 settings stated outright: later SQLCipher releases changed the defaults.
     conn.execute_batch("PRAGMA cipher_compatibility = 4; PRAGMA foreign_keys = ON;")?;
     migrate(conn)?;
+    crate::search::compose_old(conn)?;
     // sync's change triggers are TEMP: made again on every open while sync is on
     if crate::sync::is_on(conn)? {
         crate::sync::install(conn)?;
