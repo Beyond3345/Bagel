@@ -1,0 +1,92 @@
+//! The card over a dimmed page that Settings' sheets, the restore and Root's messages share.
+
+use gpui_kit::{
+    Div, FocusHandle, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, hsla, px,
+};
+
+use crate::theme::{BagelTheme, Hue};
+
+/// `focus` keeps the keyboard in the sheet, so Escape reaches it and nothing reaches the page.
+pub fn sheet(
+    title: &str,
+    body: Div,
+    focus: &FocusHandle,
+    on_escape: Option<impl Fn(&mut Window, &mut gpui_kit::App) + 'static>,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    let card = div()
+        .id("sheet-card")
+        .occlude()
+        .w(px(460.))
+        .max_w_full()
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .bg(t.panel)
+        .border_1()
+        .border_color(t.line)
+        .rounded(px(12.))
+        .overflow_hidden()
+        .child(
+            div()
+                .h(px(36.))
+                .flex_none()
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .border_b_1()
+                .border_color(t.line)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(title.to_owned())),
+        )
+        .child(
+            div()
+                .id("sheet-body")
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(div().px(px(16.)).py(px(14.)).child(body)),
+        );
+    div()
+        .id("sheet-scrim")
+        .occlude()
+        .track_focus(focus)
+        .capture_key_down(move |e: &KeyDownEvent, window, cx| {
+            if e.keystroke.key == "escape"
+                && let Some(close) = &on_escape
+            {
+                cx.stop_propagation();
+                close(window, cx);
+            }
+        })
+        .absolute()
+        .inset_0()
+        .bg(hsla(0., 0., 0., 0.18))
+        .text_color(t.text)
+        .text_size(px(12.5))
+        .font(BagelTheme::ui_font())
+        .flex()
+        .items_start()
+        .justify_center()
+        .py(px(48.))
+        .px(px(16.))
+        .child(card)
+}
+
+/// A sheet's content, top to bottom.
+pub fn body() -> Div {
+    div().flex().flex_col().gap(px(10.))
+}
+
+/// The buttons at a sheet's end.
+pub fn buttons() -> Div {
+    div().flex().flex_wrap().justify_end().gap(px(8.))
+}
+
+pub fn error(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
+    div()
+        .min_w_0()
+        .text_size(px(12.))
+        .text_color(t.hue(Hue::Red).0)
+        .child(text.into())
+}

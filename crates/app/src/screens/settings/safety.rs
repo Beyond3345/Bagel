@@ -1,23 +1,25 @@
-//! Security and Backup. Every change to the lock asks for the password first (Argon2id runs off
-//! the UI thread). Switching encryption and restoring need the database closed, so they are
-//! written as a pending change, Bagel closes, and the next open finishes them (see `root`).
+//! Security. Every change to the lock asks for the password or the recovery key first (Argon2id
+//! runs off the UI thread); until that is confirmed nothing is changed and Cancel stops it.
+//! Switching encryption needs the database closed, so Root does it (`root::change`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use bagel_core::lock;
-use gpui_kit::component::input::{Input, InputState};
+use bagel_core::db::Key;
+use bagel_core::{backup, lock};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    hsla, px,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 
 use super::{Opt, SettingsPage, opt};
 use crate::fingerprint;
-use crate::root::{DataDir, PENDING, lock_state};
-use crate::screens::files::short_path;
-use crate::theme::{BagelTheme, Hue};
+use crate::restore::RestoreSheet;
+use crate::root::{self, Change, DataDir, Told, lock_state};
+use crate::sheet;
+use crate::shell::db;
+use crate::theme::BagelTheme;
 use crate::ui;
 
 /// What the password sheet is for.
@@ -41,7 +43,7 @@ impl Ask {
             Self::TouchId(false) => "Stop unlocking with the fingerprint",
             Self::Encrypt(true) => "Encrypt the data file",
             Self::Encrypt(false) => "Stop encrypting the data file",
-            Self::NewRecovery => "Save a new recovery key",
+            Self::NewRecovery => "Make a new recovery key",
         }
     }
 
@@ -51,7 +53,7 @@ impl Ask {
                 "Choose a password of at least 8 characters. Bagel asks for it when it opens. A recovery key is shown next: keep it somewhere safe."
             }
             Self::TurnOff => {
-                "Bagel will open straight to Today again. Type your password to confirm."
+                "Bagel will open without asking for a password. Your data stays as it is."
             }
             Self::ChangePassword => {
                 "Your data is not re-encrypted; only the password that unlocks it changes."
@@ -63,20 +65,24 @@ impl Ask {
                 "The keychain copy is removed. Bagel asks for the password only."
             }
             Self::Encrypt(true) => {
-                "Without your password or recovery key the data cannot be read, in backups and cloud folders too. A forgotten password and no recovery key means the data is gone. Bagel closes to finish; open it again and unlock."
+                "Without your password or recovery key the data cannot be read, in backups and cloud folders too. A forgotten password and no recovery key means the data is gone. Older backups stay readable: Bagel lists them when it is done."
             }
             Self::Encrypt(false) => {
-                "The data file becomes ordinary SQLite again. The lock stays on. Bagel closes to finish; open it again and unlock."
+                "The data file becomes ordinary SQLite again, so anyone who can open the file can read it. The lock stays on."
             }
-            Self::NewRecovery => "A new recovery key replaces the old one, which stops working.",
+            Self::NewRecovery => "The new key is shown next. The old one stops working at once.",
         }
     }
 
     fn fields(self) -> &'static [&'static str] {
         match self {
             Self::TurnOn => &["New password", "The same again"],
-            Self::ChangePassword => &["Current password", "New password", "The same again"],
-            _ => &["Password"],
+            Self::ChangePassword => &[
+                "Current password or recovery key",
+                "New password",
+                "The same again",
+            ],
+            _ => &["Password or recovery key"],
         }
     }
 }
@@ -84,81 +90,102 @@ impl Ask {
 /// What a finished sheet leads to.
 enum Outcome {
     Done(String),
-    Recovery(String),
-    Quit,
+    Recovery(lock::Secret),
 }
 
 #[derive(Default)]
 pub struct Safety {
-    pub(super) ask: Option<(Ask, Vec<Entity<InputState>>)>,
-    pub(super) busy: bool,
-    pub(super) error: Option<String>,
-    /// A recovery key to show once.
-    pub(super) shown_key: Option<String>,
-    /// A backup chosen to restore, waiting for "Restore and close".
-    pub(super) restore_from: Option<PathBuf>,
+    ask: Option<(Ask, Vec<Entity<InputState>>)>,
+    /// The password is being checked; dropping this (Cancel, or leaving) stops it.
+    checking: Option<Task<()>>,
+    /// The password was right and the change is being made: too late to cancel.
+    saving: bool,
+    error: Option<String>,
+    /// "Restore from a backup".
+    restore: Option<(Entity<RestoreSheet>, Subscription)>,
+    /// The sheet's own focus, so a click beside the fields keeps Escape working.
+    focus: Option<FocusHandle>,
+    /// Enter in the password fields.
+    _subs: Vec<Subscription>,
 }
 
 pub(super) fn dir(cx: &gpui_kit::App) -> PathBuf {
     cx.global::<DataDir>().0.clone()
 }
 
-fn run(ask: Ask, dir: &std::path::Path, v: &[String]) -> Result<Outcome, String> {
-    let wrong = |_| "That password didn't work. Check Caps Lock and try again.".to_owned();
-    let plain = |e: bagel_core::Error| e.to_string();
-    let new_pw = |a: &str, b: &str| -> Result<(), String> {
+/// Checks what was typed, changing nothing. Gives the lock's key, except when the lock is new.
+fn confirm(ask: Ask, dir: &Path, v: &[lock::Secret]) -> Result<Option<Key>, String> {
+    let new = match ask {
+        Ask::TurnOn => Some((&v[0], &v[1])),
+        Ask::ChangePassword => Some((&v[1], &v[2])),
+        _ => None,
+    };
+    // the quick checks first
+    if let Some((a, b)) = new {
         if a.chars().count() < 8 {
-            return Err("Use at least 8 characters.".into());
+            return Err("Use at least 8 characters for the new password.".into());
         }
         if a != b {
             return Err("The two new passwords are different. Type them again.".into());
         }
-        Ok(())
+    }
+    if ask == Ask::TurnOn {
+        return Ok(None);
+    }
+    lock::unlock_any(dir, &v[0])
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+/// Makes the change, once `confirm` passed.
+fn apply(
+    ask: Ask,
+    dir: &Path,
+    key: Option<&Key>,
+    v: &[lock::Secret],
+) -> bagel_core::Result<Outcome> {
+    let Some(key) = key else {
+        return lock::turn_on_lock(dir, &v[0]).map(Outcome::Recovery);
     };
-    match ask {
-        Ask::TurnOn => {
-            new_pw(&v[0], &v[1])?;
-            let rec = lock::turn_on_lock(dir, &v[0]).map_err(plain)?;
-            Ok(Outcome::Recovery(rec.as_str().to_owned()))
-        }
+    Ok(match ask {
         Ask::ChangePassword => {
-            let key = lock::unlock(dir, &v[0]).map_err(wrong)?;
-            new_pw(&v[1], &v[2])?;
-            lock::change_password(dir, &key, &v[1]).map_err(plain)?;
-            Ok(Outcome::Done("Password changed.".into()))
+            lock::change_password(dir, key, &v[1])?;
+            Outcome::Done("Password changed.".into())
         }
-        _ => {
-            let key = lock::unlock(dir, &v[0]).map_err(wrong)?;
-            match ask {
-                Ask::TurnOff => {
-                    let _ = lock::forget_keychain();
-                    lock::turn_off_lock(dir).map_err(plain)?;
-                    Ok(Outcome::Done("The lock is off.".into()))
-                }
-                Ask::TouchId(on) => {
-                    lock::set_touch_id(dir, on.then_some(&key)).map_err(plain)?;
-                    Ok(Outcome::Done(format!(
-                        "{} is {}.",
-                        fingerprint::NAME,
-                        if on { "on" } else { "off" }
-                    )))
-                }
-                Ask::Encrypt(on) => {
-                    std::fs::write(dir.join(PENDING), if on { "encrypt" } else { "decrypt" })
-                        .map_err(|e| e.to_string())?;
-                    Ok(Outcome::Quit)
-                }
-                _ => {
-                    let rec = lock::new_recovery_key(dir, &key).map_err(plain)?;
-                    Ok(Outcome::Recovery(rec.as_str().to_owned()))
-                }
-            }
+        Ask::TurnOff => {
+            let _ = lock::forget_keychain();
+            lock::turn_off_lock(dir)?;
+            Outcome::Done("The lock is off.".into())
+        }
+        Ask::TouchId(on) => {
+            lock::set_touch_id(dir, on.then_some(key))?;
+            Outcome::Done(format!(
+                "{} is {}.",
+                fingerprint::NAME,
+                if on { "on" } else { "off" }
+            ))
+        }
+        // encrypting is Root's (see `commit`)
+        Ask::TurnOn | Ask::Encrypt(_) | Ask::NewRecovery => {
+            Outcome::Recovery(lock::new_recovery_key(dir, key)?)
+        }
+    })
+}
+
+impl Safety {
+    pub(super) fn restoring(sheet: Entity<RestoreSheet>, closed: Subscription) -> Self {
+        Self {
+            restore: Some((sheet, closed)),
+            ..Self::default()
         }
     }
 }
 
 impl SettingsPage {
     fn open_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        if self.safety.saving {
+            return;
+        }
         let fields: Vec<_> = ask
             .fields()
             .iter()
@@ -167,56 +194,114 @@ impl SettingsPage {
         if let Some(f) = fields.first() {
             f.update(cx, |s, cx| s.focus(window, cx));
         }
+        let subs = fields
+            .iter()
+            .map(|f| {
+                cx.subscribe_in(f, window, |this, _, e: &InputEvent, window, cx| {
+                    if matches!(e, InputEvent::PressEnter { .. }) {
+                        this.submit(window, cx);
+                    }
+                })
+            })
+            .collect();
         self.safety = Safety {
             ask: Some((ask, fields)),
+            focus: Some(cx.focus_handle()),
+            _subs: subs,
             ..Safety::default()
         };
         cx.notify();
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    fn close_ask(&mut self, cx: &mut Context<Self>) {
+        if !self.safety.saving {
+            self.safety = Safety::default();
+            cx.notify();
+        }
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((ask, fields)) = &self.safety.ask else {
             return;
         };
-        if self.safety.busy {
+        if self.safety.checking.is_some() || self.safety.saving {
             return;
         }
-        let (ask, values) = (
-            *ask,
-            fields
-                .iter()
-                .map(|f| f.read(cx).value().to_string())
-                .collect::<Vec<_>>(),
-        );
+        let ask = *ask;
+        let values: Vec<_> = fields
+            .iter()
+            .map(|f| lock::Secret::new(f.read(cx).value().to_string()))
+            .collect();
         let d = dir(cx);
-        self.safety.busy = true;
         self.safety.error = None;
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { run(ask, &d, &values) });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            this.update(cx, |this, cx| {
-                this.safety.busy = false;
+        let check = cx.background_spawn(async move {
+            let key = confirm(ask, &d, &values)?;
+            Ok::<_, String>((key, values))
+        });
+        self.safety.checking = Some(cx.spawn_in(window, async move |this, cx| {
+            let r = check.await;
+            this.update_in(cx, |this, window, cx| {
+                this.safety.checking = None;
                 match r {
-                    Ok(Outcome::Done(msg)) => {
-                        this.safety = Safety::default();
-                        cx.emit(crate::shell::Nav::Say(msg.into()));
-                    }
-                    Ok(Outcome::Recovery(key)) => {
-                        this.safety = Safety {
-                            shown_key: Some(key),
-                            ..Safety::default()
-                        }
-                    }
-                    Ok(Outcome::Quit) => cx.quit(),
+                    Ok((key, values)) => this.commit(ask, key, values, window, cx),
                     Err(e) => this.safety.error = Some(e),
                 }
-                cx.emit(crate::shell::Nav::Changed);
                 cx.notify();
             })
             .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The change itself. It finishes even if the page is left meanwhile, and Root shows a new
+    /// recovery key, so the key can't be lost on the way.
+    fn commit(
+        &mut self,
+        ask: Ask,
+        key: Option<Key>,
+        values: Vec<lock::Secret>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Ask::Encrypt(on), Some(key)) = (ask, &key) {
+            self.safety = Safety::default();
+            return root::change(Change::Encrypt(on, key.clone()), window, cx);
+        }
+        self.safety.saving = true;
+        let d = dir(cx);
+        let work = cx.background_spawn(async move { apply(ask, &d, key.as_ref(), &values) });
+        cx.spawn_in(window, async move |this, cx| {
+            let r = work.await;
+            let failed = r.as_ref().err().map(ToString::to_string);
+            let here = this.update(cx, |this, cx| {
+                this.safety.saving = false;
+                if failed.is_none() {
+                    this.safety = Safety::default();
+                }
+                this.safety.error.clone_from(&failed);
+                cx.emit(crate::shell::Nav::Changed);
+                cx.notify();
+            });
+            cx.update(|window, cx| match r {
+                Ok(Outcome::Recovery(key)) => root::tell(Told::recovery_key(key), window, cx),
+                Ok(Outcome::Done(msg)) => root::say(msg, window, cx),
+                Err(e) if here.is_err() => root::say(e.to_string(), window, cx),
+                Err(_) => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Lists the copies that encryption didn't reach.
+    fn look_for_copies(window: &mut Window, cx: &mut Context<Self>) {
+        let d = dir(cx);
+        let folders = backup::folders(Some(&db(cx)), &d);
+        let look = cx.background_spawn(async move { backup::readable_copies(&d, &folders) });
+        cx.spawn_in(window, async move |_, cx| {
+            let copies = look.await;
+            cx.update(|window, cx| root::tell(Told::readable(copies), window, cx))
+                .ok();
         })
         .detach();
     }
@@ -302,150 +387,95 @@ impl SettingsPage {
             } else {
                 "Needs the lock. Turn the lock on first."
             },
-            div()
-                .flex()
-                .gap(px(8.))
-                .items_center()
-                .when(s.encrypted, |d| {
-                    d.child(
-                        ui::ghost("recovery", None, "Save recovery key", t)
-                            .on_click(ask(Ask::NewRecovery)),
-                    )
-                })
-                .child(on_off("encrypt", s.encrypted, s.on, Ask::Encrypt)),
+            on_off("encrypt", s.encrypted, s.on, Ask::Encrypt),
         ));
+        if s.on {
+            out.push(opt(
+                "Recovery key",
+                "Opens Bagel if you forget your password. A new one replaces the one you have.",
+                ui::ghost("recovery", None, "Make a new key", t).on_click(ask(Ask::NewRecovery)),
+            ));
+        }
+        if s.encrypted {
+            out.push(opt(
+                "Readable copies",
+                "Backups made before encryption, and files you handed in, can still be read without a password.",
+                ui::ghost("copies", None, "Look for copies", t)
+                    .on_click(cx.listener(|_, _, window, cx| Self::look_for_copies(window, cx))),
+            ));
+        }
         out
     }
 
-    #[allow(clippy::too_many_lines)] // the three sheets, read top to bottom
     pub(super) fn safety_sheet(
         &mut self,
         t: &BagelTheme,
         cx: &mut Context<Self>,
-    ) -> Option<gpui_kit::Stateful<Div>> {
-        let (red, _) = t.hue(Hue::Red);
-        let (title, body): (&str, Div) = if let Some((ask, fields)) = &self.safety.ask {
-            let ask = *ask;
-            (
-                ask.title(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(ui::muted(ask.about(), t))
-                    .children(fields.iter().map(Input::new))
-                    .when_some(self.safety.error.clone(), |d, e| {
-                        d.child(div().text_size(px(12.)).text_color(red).child(e))
+    ) -> Option<AnyElement> {
+        if let Some((restore, _)) = &self.safety.restore {
+            return Some(restore.clone().into_any_element());
+        }
+        let (ask, fields) = self.safety.ask.as_ref()?;
+        let label = if self.safety.saving {
+            "Saving…"
+        } else if self.safety.checking.is_some() {
+            "Checking…"
+        } else {
+            "Continue"
+        };
+        let body = sheet::body()
+            .child(ui::muted(ask.about(), t))
+            .children(fields.iter().map(Input::new))
+            .children(self.safety.error.clone().map(|e| sheet::error(e, t)))
+            .child(
+                sheet::buttons()
+                    .when(!self.safety.saving, |d| {
+                        d.child(
+                            ui::ghost("ask-cancel", None, "Cancel", t)
+                                .on_click(cx.listener(|this, _, _, cx| this.close_ask(cx))),
+                        )
                     })
                     .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(ui::ghost("ask-cancel", None, "Cancel", t).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.safety = Safety::default();
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(
-                                ui::button(
-                                    "ask-ok",
-                                    None,
-                                    if self.safety.busy {
-                                        "Checking…"
-                                    } else {
-                                        "Continue"
-                                    },
-                                    t,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
-                            ),
+                        ui::button("ask-ok", None, label, t)
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
-            )
-        } else if let Some(key) = self.safety.shown_key.clone() {
-            let saved = key.clone();
-            ("Your recovery key", div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(ui::muted("This recovery key opens Bagel if you forget your password. It is shown once. Save it to a file you keep elsewhere, or write it down.", t))
-                .child(div().p(px(10.)).rounded(px(8.)).bg(t.subtle).font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(key))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(ui::ghost("key-save", Some("file"), "Save to file", t).on_click(cx.listener(move |_, _, window, cx| {
-                            let home = std::env::var_os("HOME").map_or_default(PathBuf::from);
-                            let path = cx.prompt_for_new_path(&home, Some("Bagel recovery key.txt"));
-                            let text = format!("Bagel recovery key\n{saved}\n");
-                            cx.spawn_in(window, async move |_, _| {
-                                if let Ok(Ok(Some(p))) = path.await {
-                                    let _ = std::fs::write(p, text);
-                                }
-                            })
-                            .detach();
-                        })))
-                        .child(ui::button("key-done", None, "Done", t).on_click(cx.listener(|this, _, _, cx| {
-                            this.safety = Safety::default();
-                            cx.notify();
-                        }))),
-                )
-            )
-        } else {
-            let file = self.safety.restore_from.clone()?;
-            ("Restore from a backup", div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(ui::muted(format!("Bagel closes now. When you open it again, {} replaces your data. The data you have now is kept as bagel.db.before-restore.", short_path(&file)), t))
-                .when_some(self.safety.error.clone(), |d, e| d.child(div().text_size(px(12.)).text_color(red).child(e)))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(ui::ghost("restore-cancel", None, "Cancel", t).on_click(cx.listener(|this, _, _, cx| {
-                            this.safety = Safety::default();
-                            cx.notify();
-                        })))
-                        .child(ui::button("restore-ok", None, "Restore and close", t).on_click(cx.listener(|this, _, _, cx| this.restore(cx)))),
-                )
-            )
+            );
+        let focus = self.safety.focus.clone()?;
+        let me = cx.entity();
+        let escape = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            me.update(cx, Self::close_ask);
         };
-        Some(
-            div()
-                .id("safety-scrim")
-                .occlude()
-                .absolute()
-                .inset_0()
-                .bg(hsla(0., 0., 0., 0.18))
-                .flex()
-                .justify_center()
-                .pt(px(60.))
-                .px(px(16.))
-                .child(
-                    div().id("safety-card").occlude().child(
-                        ui::panel(t)
-                            .w(px(440.))
-                            .max_w_full()
-                            .rounded(px(12.))
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h(px(36.))
-                                    .px(px(14.))
-                                    .flex()
-                                    .items_center()
-                                    .border_b_1()
-                                    .border_color(t.line)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title.to_owned()),
-                            )
-                            .child(div().px(px(16.)).py(px(14.)).child(body)),
-                    ),
-                ),
-        )
+        Some(sheet::sheet(ask.title(), body, &focus, Some(escape), t).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recovery_key_sets_a_new_password_and_checking_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("bagel-confirm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let typed = |v: &[&str]| -> Vec<lock::Secret> {
+            v.iter()
+                .map(|s| lock::Secret::new((*s).to_owned()))
+                .collect()
+        };
+        let first = typed(&["first password", "first password"]);
+        assert!(confirm(Ask::TurnOn, &dir, &first).unwrap().is_none());
+        assert!(!lock::lock_state(&dir).unwrap().on, "only checked");
+        let Ok(Outcome::Recovery(recovery)) = apply(Ask::TurnOn, &dir, None, &first) else {
+            panic!("no recovery key");
+        };
+        let new = typed(&[&recovery, "second password", "second password"]);
+        let key = confirm(Ask::ChangePassword, &dir, &new).unwrap();
+        assert!(lock::unlock(&dir, "first password").is_ok(), "only checked");
+        apply(Ask::ChangePassword, &dir, key.as_ref(), &new).unwrap();
+        assert!(lock::unlock(&dir, "second password").is_ok());
+        let short = typed(&[&recovery, "short", "short"]);
+        assert!(confirm(Ask::ChangePassword, &dir, &short).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

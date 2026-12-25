@@ -11,6 +11,15 @@ pub const BASE_FOLDER: &str = "links.base_folder";
 pub const LAST_BACKUP: &str = "backup.last";
 /// The folder the last backup went to.
 pub const BACKUP_FOLDER: &str = "backup.folder";
+/// The Bagel that made the last backup, written before it is copied so the backup carries it.
+pub const BACKUP_VERSION: &str = "backup.version";
+/// Automatic backups: `off`, `daily`, or weekly when unset.
+pub const AUTO_BACKUP: &str = "backup.auto";
+/// Why the last automatic backup failed; removed when one works.
+pub const AUTO_BACKUP_ERROR: &str = "backup.auto_error";
+/// Four letters or digits in the names of this data's automatic backups, so that two computers
+/// sharing a backup folder never delete each other's.
+pub const AUTO_BACKUP_TAG: &str = "backup.auto_tag";
 /// "1" when Bagel organises the base folder into term and course folders.
 pub const ORGANISE: &str = "files.organise";
 /// The subfolders made in every course folder, as a JSON list of names.

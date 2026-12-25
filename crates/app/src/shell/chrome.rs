@@ -15,6 +15,11 @@ use crate::ui::{self, hue_of, non_drag};
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
 
 impl Shell {
+    /// Takes the keyboard back after a sheet of Root's closes.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
     /// Another device changed data: reload, and rebuild the open screen from the new data unless
     /// a field there is being typed in (it shows the new data when next opened). Settings stays:
     /// it reads the data on every frame, and would lose its pane, the sync code just shown and

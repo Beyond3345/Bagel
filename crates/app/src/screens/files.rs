@@ -220,13 +220,17 @@ pub fn link_row(
                         prompt: Some("Relink".into()),
                     });
                     let relink = relink.clone();
+                    // a restore or encrypting meanwhile closes this data; the link's id means
+                    // nothing in the data opened after it
+                    let conn = Rc::downgrade(&db(cx));
                     cx.spawn(async move |cx| {
                         let Ok(Ok(Some(p))) = paths.await else { return };
                         let Some(p) = p.into_iter().next() else {
                             return;
                         };
                         cx.update(|cx| {
-                            let _ = links::relink(&db(cx), link_id, &p);
+                            let Some(conn) = conn.upgrade() else { return };
+                            let _ = links::relink(&conn, link_id, &p);
                             relink(cx);
                         });
                     })

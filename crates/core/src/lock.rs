@@ -12,11 +12,15 @@ use std::path::{Path, PathBuf};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::db::{self, Key};
 use crate::{Error, Result};
+
+mod keychain;
+pub use keychain::{forget_keychain, key_from_keychain, store_in_keychain};
 
 /// The lock's settings file, kept in the same folder as the database.
 pub const LOCK_FILE: &str = "bagel-lock.json";
@@ -24,6 +28,9 @@ pub const LOCK_FILE: &str = "bagel-lock.json";
 /// Argon2id cost: 64 MiB, 3 passes (OWASP's guidance). Tests use the minimum so they stay fast;
 /// the cost is stored in the file, so either opens with any build.
 const COST: (u32, u32, u32) = if cfg!(test) { (8, 1, 1) } else { (65536, 3, 1) };
+
+/// Text to keep out of memory once it is used, such as a recovery key.
+pub type Secret = Zeroizing<String>;
 
 /// What the Settings rows show. `on == false` means there is no lock file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,7 +84,7 @@ pub fn lock_state(dir: &Path) -> Result<LockState> {
 }
 
 /// Turns the lock on: makes the key, wraps it, and returns the recovery key to show once.
-pub fn turn_on_lock(dir: &Path, password: &str) -> Result<Zeroizing<String>> {
+pub fn turn_on_lock(dir: &Path, password: &str) -> Result<Secret> {
     let path = lock_path(dir);
     if path.exists() {
         return Err(Error::Rule(
@@ -123,19 +130,37 @@ pub fn unlock_with_recovery(dir: &Path, recovery: &str) -> Result<Key> {
     })
 }
 
+/// Unlocks with the password or the recovery key, whichever `secret` is.
+pub fn unlock_any(dir: &Path, secret: &str) -> Result<Key> {
+    unwrap_any(&read(&lock_path(dir))?, secret).ok_or_else(|| {
+        Error::Rule(
+            "That password or recovery key didn't work. Check Caps Lock and try again.".into(),
+        )
+    })
+}
+
 /// Unlocks the key of a backup made by [`crate::backup::backup`] with the password, or the
-/// recovery key, that was in use when the backup was made. Pass the result to `restore`.
-pub fn unlock_backup(backup_file: &Path, secret: &str) -> Result<Key> {
-    let path = crate::backup::lock_beside(backup_file);
-    if !path.exists() {
-        return Err(Error::Rule(format!(
-            "The lock file that goes with this backup is missing. Put {} back beside it.",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        )));
+/// recovery key, that was in use when the backup was made. The current lock's work too when it
+/// still has the same key (the password was changed since). Pass the result to `restore`.
+pub fn unlock_backup(backup_file: &Path, dir: &Path, secret: &str) -> Result<Key> {
+    let beside = crate::backup::lock_beside(backup_file);
+    let current = || {
+        read(&lock_path(dir))
+            .ok()
+            .and_then(|f| unwrap_any(&f, secret))
+    };
+    if !beside.exists() {
+        return current().ok_or_else(|| {
+            Error::Rule(format!(
+                "This file is encrypted, or it isn't a Bagel backup. If it is a backup, put its \
+                 lock file ({}) back beside it and try again.",
+                beside.file_name().unwrap_or_default().to_string_lossy()
+            ))
+        });
     }
-    let f = read(&path)?;
-    unwrap(&f, &f.password, secret.as_bytes())
-        .or_else(|| unwrap(&f, &f.recovery, normalise(secret).as_bytes()))
+    let f = read(&beside)?;
+    unwrap_any(&f, secret)
+        .or_else(|| current().filter(|k| matches(&f, k)))
         .ok_or_else(|| {
             Error::Rule(
                 "That password does not open this backup. Use the password, or the recovery key, \
@@ -143,6 +168,26 @@ pub fn unlock_backup(backup_file: &Path, secret: &str) -> Result<Key> {
                     .into(),
             )
         })
+}
+
+/// Opens the data in `dir`. Whether it needs `key` is read from the file itself: a crash between
+/// swapping the file and writing the lock file leaves the lock's flag wrong, so the flag is only
+/// corrected here, never trusted.
+pub fn open_data(dir: &Path, key: Option<&Key>) -> Result<Connection> {
+    let db_path = dir.join(db::FILE);
+    let path = lock_path(dir);
+    let flagged = read(&path).ok().map(|f| f.encrypted);
+    let encrypted = if std::fs::metadata(&db_path).is_ok_and(|m| m.len() > 0) {
+        db::is_encrypted(&db_path)?
+    } else {
+        flagged == Some(true)
+    };
+    let conn = db::open(&db_path, key.filter(|_| encrypted))?;
+    if flagged.is_some_and(|f| f != encrypted) {
+        // only what Settings shows; it is tried again at the next open
+        let _ = mark_encrypted(&path, encrypted);
+    }
+    Ok(conn)
 }
 
 /// Sets a new password. Get `key` from [`unlock`] with the old password, or from
@@ -157,7 +202,7 @@ pub fn change_password(dir: &Path, key: &Key, new_password: &str) -> Result<()> 
 
 /// Replaces the recovery key and returns the new one (Settings' "Save recovery key").
 /// The old recovery key stops working.
-pub fn new_recovery_key(dir: &Path, key: &Key) -> Result<Zeroizing<String>> {
+pub fn new_recovery_key(dir: &Path, key: &Key) -> Result<Secret> {
     let path = lock_path(dir);
     let mut f = owned_by(&path, key)?;
     let recovery = new_recovery()?;
@@ -170,7 +215,8 @@ pub fn new_recovery_key(dir: &Path, key: &Key) -> Result<Zeroizing<String>> {
 pub fn turn_off_lock(dir: &Path) -> Result<()> {
     let path = lock_path(dir);
     let f = read(&path)?;
-    if f.encrypted {
+    // the file is asked too: without its lock file, encrypted data is lost
+    if f.encrypted || db::is_encrypted(&dir.join(db::FILE)).unwrap_or(false) {
         return Err(Error::Rule(
             "The lock stays on while the data file is encrypted. Turn encryption off first.".into(),
         ));
@@ -248,85 +294,28 @@ pub(crate) fn mark_encrypted(path: &Path, encrypted: bool) -> Result<()> {
     write(path, &mut f)
 }
 
-/// Installs a backup's lock file at `to`. Its Touch ID flag is cleared: the keychain copy, if
-/// any, belongs to the lock being replaced.
-pub(crate) fn install(from: &Path, to: &Path) -> Result<()> {
+/// Whether there is a lock file at `path` that can be read.
+pub(crate) fn usable(path: &Path) -> bool {
+    read(path).is_ok()
+}
+
+/// Writes a backup's lock file to `to`, ready for [`install`]. Its Touch ID flag is cleared: the
+/// keychain copy, if any, belongs to the lock being replaced.
+pub(crate) fn stage(from: &Path, to: &Path) -> Result<()> {
     let mut f = read(from)?;
-    if read(to).is_ok_and(|old| old.touch_id) {
-        forget_keychain()?;
-    }
     f.touch_id = false;
     f.encrypted = true;
     write(to, &mut f)
 }
 
-// ---- keychain ----
-
-#[cfg(target_os = "macos")]
-const KEYCHAIN: (&str, &str) = ("com.beyond3345.bagel", "database key");
-
-#[cfg(target_os = "macos")]
-pub fn store_in_keychain(key: &Key) -> Result<()> {
-    security_framework::passwords::set_generic_password(KEYCHAIN.0, KEYCHAIN.1, key.as_ref())
-        .map_err(keychain_error)
-}
-
-#[cfg(target_os = "macos")]
-pub fn key_from_keychain() -> Result<Key> {
-    let bytes = Zeroizing::new(
-        security_framework::passwords::get_generic_password(KEYCHAIN.0, KEYCHAIN.1)
-            .map_err(keychain_error)?,
-    );
-    let mut key = Key::default();
-    if bytes.len() != key.len() {
-        return Err(Error::Rule(
-            "The keychain copy of the key is damaged. Unlock with your password, then turn \
-             Touch ID off and on again."
-                .into(),
-        ));
+/// Puts a staged lock file in place of the current one.
+pub(crate) fn install(staged: &Path, current: &Path) -> Result<()> {
+    if read(current).is_ok_and(|old| old.touch_id) {
+        // the new lock never reads the keychain, so a copy left behind only takes up room
+        let _ = forget_keychain();
     }
-    key.copy_from_slice(&bytes);
-    Ok(key)
-}
-
-/// Removes the keychain copy. Nothing there is not an error.
-#[cfg(target_os = "macos")]
-pub fn forget_keychain() -> Result<()> {
-    const NOT_FOUND: i32 = -25300; // errSecItemNotFound
-    match security_framework::passwords::delete_generic_password(KEYCHAIN.0, KEYCHAIN.1) {
-        Err(e) if e.code() != NOT_FOUND => Err(keychain_error(e)),
-        _ => Ok(()),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn keychain_error(e: security_framework::base::Error) -> Error {
-    Error::Rule(format!(
-        "The keychain refused ({e}). Unlock with your password; if this keeps happening, turn \
-         Touch ID off and on again."
-    ))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn store_in_keychain(_key: &Key) -> Result<()> {
-    Err(no_keychain())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn key_from_keychain() -> Result<Key> {
-    Err(no_keychain())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn forget_keychain() -> Result<()> {
+    std::fs::rename(staged, current)?;
     Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn no_keychain() -> Error {
-    Error::Rule(
-        "The fingerprint shortcut is not available on this system. Use your password.".into(),
-    )
 }
 
 // ---- the file and the sealing ----
@@ -355,6 +344,7 @@ fn read(path: &Path) -> Result<LockFile> {
 fn write(path: &Path, f: &mut LockFile) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(f)?)?;
+    db::flush(&tmp)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -402,6 +392,16 @@ fn unwrap(f: &LockFile, w: &Wrapped, secret: &[u8]) -> Option<Key> {
     Some(key)
 }
 
+/// `secret` as the password, then as the recovery key when it has a recovery key's length.
+fn unwrap_any(f: &LockFile, secret: &str) -> Option<Key> {
+    unwrap(f, &f.password, secret.as_bytes()).or_else(|| {
+        let typed = normalise(secret);
+        (typed.len() == RECOVERY_LEN)
+            .then(|| unwrap(f, &f.recovery, typed.as_bytes()))
+            .flatten()
+    })
+}
+
 fn derive(m_kib: u32, t: u32, p: u32, secret: &[u8], salt: &[u8]) -> Result<Key> {
     let damaged = |_| Error::Rule("The lock's settings file has settings Bagel cannot use.".into());
     let params = Params::new(m_kib, t, p, Some(32)).map_err(damaged)?;
@@ -439,6 +439,9 @@ pub(crate) fn random(buf: &mut [u8]) -> Result<()> {
 
 /// Crockford base32: no I, L, O or U, so it reads aloud and copies by hand without mix-ups.
 pub(crate) const BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// A recovery key's characters, dashes left out.
+const RECOVERY_LEN: usize = 32;
 
 /// 160 random bits as eight groups of four, `7K3M-...`.
 fn new_recovery() -> Result<Zeroizing<String>> {
