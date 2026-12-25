@@ -134,6 +134,7 @@ pub(super) fn trim(v: f64) -> String {
 fn tile(label: &str, value: String, detail: &str, t: &BagelTheme) -> Div {
     ui::panel(t)
         .flex_1()
+        .min_w_0() // or a long detail widens the tile instead of wrapping
         .px(px(12.))
         .py(px(10.))
         .child(ui::muted(label.to_owned(), t))

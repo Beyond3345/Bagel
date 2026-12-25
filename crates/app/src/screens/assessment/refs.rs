@@ -53,18 +53,19 @@ pub struct RefsClosed(pub bool);
 impl AssessmentPage {
     pub(super) fn sync(&mut self, aid: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
-        self.bib = match project_bib(&self.links) {
-            Some(path) => {
+        let read: bagel_core::Result<_> = project_bib(&self.links)
+            .map(|path| {
                 let synced = library::sync_project_bib(&conn, aid, &path)?;
-                Some(Bib {
+                Ok(Bib {
                     path,
                     read: SystemTime::now(),
                     synced,
                 })
-            }
-            None => None,
-        };
+            })
+            .transpose();
+        // first, so a .bib that can't be read doesn't hide the references already saved
         self.refs = library::assessment_references(&conn, aid)?;
+        self.bib = read?;
         Ok(())
     }
 

@@ -119,9 +119,12 @@ impl CoursesPage {
         let from = match left_out.as_slice() {
             [] => from.to_owned(),
             [one] => format!("{from}, without {one}: its final grade isn't in this scale"),
-            many => format!(
-                "{from}, without {}: their final grades aren't in this scale",
-                many.join(", ")
+            [one, two] => {
+                format!("{from}, without {one} and {two}: their final grades aren't in this scale")
+            }
+            [one, two, more @ ..] => format!(
+                "{from}, without {one}, {two} and {} more: their final grades aren't in this scale",
+                more.len()
             ),
         };
         div()
@@ -338,6 +341,7 @@ pub(super) fn average(scale: grades::Scale, g: &grades::Gpa) -> String {
 fn tile(label: String, value: String, detail: &str, t: &BagelTheme) -> Div {
     ui::panel(t)
         .flex_1()
+        .min_w_0() // or a long detail widens the tile instead of wrapping
         .px(px(12.))
         .py(px(9.))
         .child(ui::muted(label, t))
