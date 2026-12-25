@@ -254,7 +254,7 @@ impl SettingsPage {
                 "Downloaded and checked. Open the installer to finish; your data stays where it is.".into(),
                 act("Open installer"),
             ),
-            State::Failed(e) => (e.clone(), act("Check again")),
+            State::Failed(e) => (e.clone(), act("Try again")),
         };
         opt("Updates", about, control)
     }

@@ -34,7 +34,7 @@ const TARGET: &str = "x86_64-unknown-linux-gnu";
 )))]
 const TARGET: &str = "";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Release {
     pub version: String,
     #[serde(default)]
