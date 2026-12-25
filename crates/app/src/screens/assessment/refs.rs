@@ -25,7 +25,8 @@ use crate::ui::{self, Problem};
 pub struct Bib {
     pub path: PathBuf,
     pub read: SystemTime,
-    pub synced: library::Synced,
+    /// `None` when it couldn't be read; the page's problem says why.
+    pub synced: Option<library::Synced>,
 }
 
 /// The `.bib` of the assessment's own Spectrum project, when it has one.
@@ -53,19 +54,25 @@ pub struct RefsClosed(pub bool);
 impl AssessmentPage {
     pub(super) fn sync(&mut self, aid: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
-        self.bib = match project_bib(&self.links) {
-            Some(path) => {
-                let synced = library::sync_project_bib(&conn, aid, &path)?;
-                Some(Bib {
-                    path,
-                    read: SystemTime::now(),
-                    synced,
-                })
+        let mut read = Ok(());
+        self.bib = project_bib(&self.links).map(|path| {
+            let synced = library::sync_project_bib(&conn, aid, &path);
+            Bib {
+                path,
+                read: SystemTime::now(),
+                synced: synced.map_err(|e| read = Err(e)).ok(),
             }
-            None => None,
-        };
+        });
+        // what Bagel knows is listed even when the file can't be read
         self.refs = library::assessment_references(&conn, aid)?;
-        Ok(())
+        read
+    }
+
+    /// "Sync now": reads the `.bib` again even if it looks unchanged.
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let aid = self.a.as_ref().map_or(0, |a| a.id);
+        let r = library::forget_bib_reads(&db(cx), aid);
+        self.done(r, cx);
     }
 
     pub(super) fn open_refs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -89,26 +96,37 @@ impl AssessmentPage {
         let mut p = ui::panel(t);
         if let Some(b) = &self.bib {
             let (green, _) = t.hue(Hue::Emerald);
-            let s = &b.synced;
-            let what = if s.changed {
-                format!(
-                    "{} added, {} matched, {} removed",
-                    s.added, s.matched, s.removed
-                )
-            } else {
-                "nothing changed".to_owned()
+            let (amber, _) = t.hue(Hue::Amber);
+            let name = file_name(&b.path);
+            let (icon, title, detail) = match &b.synced {
+                Some(s) => {
+                    let what = if s.changed {
+                        format!(
+                            "{} added, {} matched, {} removed",
+                            s.added, s.matched, s.removed
+                        )
+                    } else {
+                        "nothing changed".to_owned()
+                    };
+                    (
+                        ui::ui_icon("sync", 15., green),
+                        format!("Synced with {name}"),
+                        format!("Read {} · {what}", ago(b.read)),
+                    )
+                }
+                None => (
+                    ui::ui_icon("alert", 15., amber),
+                    format!("Couldn't read {name}"),
+                    "Check that it is on this computer, then choose Sync now".to_owned(),
+                ),
             };
             p = p.child(
                 ui::row(t, false)
-                    .child(ui::ui_icon("sync", 15., green))
-                    .child(ui::title_detail(
-                        format!("Synced with {}", file_name(&b.path)),
-                        format!("Read {} · {what}", ago(b.read)),
-                        t,
-                    ))
+                    .child(icon)
+                    .child(ui::title_detail(title, detail, t))
                     .child(
                         ui::ghost("sync-now", None, "Sync now", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.done(Ok(()), cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.read_again(cx))),
                     ),
             );
         }
@@ -196,7 +214,10 @@ pub struct RefSheet {
     items: Vec<Item>,
     search: Entity<InputState>,
     paste: Entity<TextareaState>,
+    /// Something went in although the rest of a paste didn't: the page has to reload on Cancel too.
+    added: bool,
     problem: Option<Problem>,
+    original: bool,
     _sub: Subscription,
 }
 
@@ -208,14 +229,19 @@ impl RefSheet {
         let paste = cx
             .new(|cx| TextareaState::new(window, cx).placeholder("@book{key, title = {...}, ...}"));
         let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
-        let items = library::items(&db(cx)).unwrap_or_default();
+        let (items, problem) = match library::items(&db(cx)) {
+            Ok(items) => (items, None),
+            Err(e) => (Vec::new(), Some(e.into())),
+        };
         Self {
             aid,
             bib,
             items,
             search,
             paste,
-            problem: None,
+            added: false,
+            problem,
+            original: false,
             _sub: sub,
         }
     }
@@ -246,10 +272,16 @@ impl RefSheet {
     fn add_pasted(&mut self, cx: &mut Context<Self>) {
         let text = self.paste.read(cx).value().to_string();
         let r = library::paste_bibtex(&db(cx), &text).and_then(|p| {
-            if p.added.is_empty() && p.already.is_empty() {
-                return Err(bagel_core::Error::Rule("No BibTeX entry was found in the pasted text. Paste an entry that starts with @ and try again.".into()));
+            // one that can't go in doesn't hold back the rest
+            let mut first = Ok(());
+            for id in p.added.iter().chain(&p.already) {
+                match self.add(*id, cx) {
+                    Ok(()) => self.added = true,
+                    Err(e) if first.is_ok() => first = Err(e),
+                    Err(_) => {}
+                }
             }
-            p.added.iter().chain(&p.already).try_for_each(|id| self.add(*id, cx))
+            first
         });
         self.finish(r, cx);
     }
@@ -322,6 +354,13 @@ impl Render for RefSheet {
                 )
             },
         );
+        let me = cx.entity();
+        let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        };
         let card = ui::panel(&t)
             .w(px(560.))
             .max_w_full()
@@ -343,7 +382,7 @@ impl Render for RefSheet {
                     )
                     .child(
                         ui::ghost("cancel-ref", None, "Cancel", &t)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RefsClosed(false)))),
+                            .on_click(cx.listener(|this, _, _, cx| cx.emit(RefsClosed(this.added)))),
                     ),
             )
             .child(
@@ -362,7 +401,7 @@ impl Render for RefSheet {
                             .child(ui::muted(target, &t)),
                     )
                     .when_some(self.problem.as_ref(), |c, p| {
-                        c.child(ui::error_box("ref-err", p, false, &t, |_, _| {}))
+                        c.child(ui::error_box("ref-err", p, self.original, &t, toggle))
                     })
                     .when(!self.items.is_empty(), |c| {
                         c.child(Input::new(&self.search)).child(

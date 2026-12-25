@@ -1,8 +1,7 @@
 //! The Library's References view (render 6): every item with a BibTeX entry, searchable, split into
 //! All, Cited and Unlinked, each row saying where it was cited; and the "Paste BibTeX" sheet.
 
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use bagel_core::courses::{self, Course};
 use bagel_core::library::{self, Filter, Reference};
@@ -24,10 +23,11 @@ use crate::ui::{self, Problem, hue_of};
 const FILTERS: [Filter; 3] = [Filter::All, Filter::Cited, Filter::Unlinked];
 
 pub struct ReferencesPage {
-    list: Vec<Reference>,
+    /// Every reference, read once; a search and the filter only choose among them.
+    all: Vec<Reference>,
+    /// Items matching the search, or `None` with an empty search.
+    hits: Option<HashSet<i64>>,
     filter: usize,
-    total: usize,
-    unlinked: usize,
     courses: HashMap<i64, Course>,
     search: Entity<InputState>,
     paste: Option<Entity<TextareaState>>,
@@ -46,14 +46,13 @@ impl ReferencesPage {
         });
         let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
-                this.load(cx);
+                this.find(cx);
             }
         })];
         let mut me = Self {
-            list: Vec::new(),
+            all: Vec::new(),
+            hits: None,
             filter: 0,
-            total: 0,
-            unlinked: 0,
             courses: HashMap::new(),
             search,
             paste: None,
@@ -67,27 +66,35 @@ impl ReferencesPage {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let conn = db(cx);
-        let q = self.search.read(cx).value();
         let r = (|| -> bagel_core::Result<()> {
-            self.list = library::references(&conn, FILTERS[self.filter], &q)?;
-            self.total = library::references(&conn, Filter::All, "")?.len();
-            self.unlinked = library::references(&conn, Filter::Unlinked, &q)?.len();
-            for id in self
-                .list
-                .iter()
-                .flat_map(|r| &r.uses)
-                .filter_map(|u| u.course_id)
-            {
-                if let Entry::Vacant(e) = self.courses.entry(id) {
-                    e.insert(courses::course(&conn, id)?);
-                }
+            self.all = library::references(&conn, Filter::All, "")?;
+            for term in courses::terms(&conn)? {
+                let of = courses::courses(&conn, term.id)?;
+                self.courses.extend(of.into_iter().map(|c| (c.id, c)));
             }
+            let projects = courses::projects(&conn)?;
+            self.courses.extend(projects.into_iter().map(|c| (c.id, c)));
             Ok(())
         })();
         if let Err(e) = r {
             self.problem = Some(e.into());
         }
+        self.find(cx);
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
+        match library::matching(&db(cx), &self.search.read(cx).value()) {
+            Ok(hits) => self.hits = hits,
+            Err(e) => self.problem = Some(e.into()),
+        }
         cx.notify();
+    }
+
+    /// The references the search finds, under one of the filters.
+    fn found(&self, filter: Filter) -> impl Iterator<Item = &Reference> {
+        self.all.iter().filter(move |r| {
+            filter.keeps(r) && self.hits.as_ref().is_none_or(|h| h.contains(&r.item.id))
+        })
     }
 
     fn open_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -159,8 +166,14 @@ impl ReferencesPage {
         chips
     }
 
-    fn rows(&self, narrow: bool, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let n = self.list.len();
+    fn rows(
+        &self,
+        list: &[&Reference],
+        narrow: bool,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let n = list.len();
         if n == 0 {
             return ui::panel(t).child(ui::row(t, true).child(ui::muted(
                 "No references here. Paste BibTeX, or add a reference to an assessment.",
@@ -168,7 +181,7 @@ impl ReferencesPage {
             )));
         }
         let mut panel = ui::panel(t);
-        for (i, r) in self.list.iter().enumerate() {
+        for (i, r) in list.iter().enumerate() {
             let it = &r.item;
             let detail = [
                 it.creators.clone(),
@@ -286,7 +299,7 @@ impl Render for ReferencesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let narrow = window.viewport_size().width < px(1000.);
-        let unlinked = format!("Unlinked · {}", self.unlinked);
+        let unlinked = format!("Unlinked · {}", self.found(Filter::Unlinked).count());
         let me = cx.entity();
         let filter = ui::seg(
             "filter",
@@ -296,12 +309,13 @@ impl Render for ReferencesPage {
             move |i, _, cx| {
                 me.update(cx, |this, cx| {
                     this.filter = i;
-                    this.load(cx);
+                    cx.notify();
                 });
             },
         );
         let q = self.search.read(cx).value();
-        let n = self.list.len();
+        let list: Vec<&Reference> = self.found(FILTERS[self.filter]).collect();
+        let n = list.len();
         let count = match (q.trim().is_empty(), n) {
             (true, 1) => "1 reference".to_owned(),
             (true, _) => format!("{n} references"),
@@ -309,7 +323,7 @@ impl Render for ReferencesPage {
             (false, _) => format!("{n} references match \"{}\"", q.trim()),
         };
         let head = heading("References", "", &t)
-            .child(views(true, self.total, &t, cx.entity()))
+            .child(views(true, self.all.len(), &t, cx.entity()))
             .child(
                 ui::button("paste", Some("plus"), "Paste BibTeX", &t)
                     .on_click(cx.listener(|this, _, w, cx| this.open_paste(w, cx))),
@@ -337,7 +351,7 @@ impl Render for ReferencesPage {
                 })
             })
             .child(ui::label(count, &t))
-            .child(self.rows(narrow, &t, cx))
+            .child(self.rows(&list, narrow, &t, cx))
             .child(
                 div()
                     .flex()
