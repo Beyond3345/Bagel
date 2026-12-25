@@ -66,11 +66,9 @@ impl CoursePage {
                         )
                         .child(ui::ghost(("unlink-mat", i), None, "Unlink", t).on_click(
                             cx.listener(move |this, _, _, cx| {
-                                let r = bagel_core::library::remove_use(
-                                    &db(cx),
-                                    id,
-                                    Owner::Course(cid),
-                                );
+                                let r = crate::undo::record("Unlinked", cx, |c| {
+                                    bagel_core::library::remove_use(c, id, Owner::Course(cid))
+                                });
                                 this.done(r, cx);
                             }),
                         )),

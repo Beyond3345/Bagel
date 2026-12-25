@@ -369,8 +369,10 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
     for day in 1..=6 {
         fs::write(folder.join(format!("{prefix}2020-01-0{day}-1000.db")), b"x").unwrap();
     }
-    settings::set(&conn, settings::LAST_BACKUP, Some("2020-01-06T10:00")).unwrap();
-    auto::start(&conn, &db_path)
+    // the first gets an older name too: made in the same minute, the next would replace it
+    fs::rename(&file, folder.join(format!("{prefix}2020-01-07-1000.db"))).unwrap();
+    settings::set(&conn, settings::LAST_BACKUP, Some("2020-01-07T10:00")).unwrap();
+    let file = auto::start(&conn, &db_path)
         .unwrap()
         .unwrap()
         .run()
@@ -380,7 +382,7 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
             .join(format!("{prefix}2020-01-0{d}-1000.db"))
             .exists()
     };
-    assert!(!mine(1) && !mine(2) && mine(3) && mine(6) && file.exists());
+    assert!((1..=3).all(|d| !mine(d)) && (4..=7).all(mine) && file.exists());
     assert!(others.iter().all(|o| folder.join(o).exists()));
 
     // a chosen folder that is away is reported, not made again somewhere wrong

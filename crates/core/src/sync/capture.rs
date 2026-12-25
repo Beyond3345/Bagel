@@ -288,11 +288,14 @@ fn whole_scale(conn: &Connection) -> Result<bool> {
 /// Run it in a transaction with whatever keeps the operations.
 pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
     let new_scale = whole_scale(conn)?;
-    let dirty: Vec<(String, Value, String)> = {
+    let mut dirty: Vec<(String, Value, String)> = {
         let mut st = conn.prepare("SELECT tbl, id, col FROM sync_dirty ORDER BY tbl, id")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
+    // a row brought back goes out before the rows that name it: an older Bagel empties a column
+    // whose row it still has as deleted
+    dirty.sort_by_key(|(t, ..)| TABLES.iter().position(|(x, _)| x == t));
     let mut ops = Vec::new();
     if dirty.is_empty() {
         return Ok(ops);

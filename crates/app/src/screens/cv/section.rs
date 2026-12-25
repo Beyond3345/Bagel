@@ -149,7 +149,7 @@ impl CvPage {
     }
 
     fn remove_skill(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let r = cv::remove_skill(&db(cx), id);
+        let r = crate::undo::record("Skill removed", cx, |c| cv::remove_skill(c, id));
         if r.is_ok() && self.editing == Some(id) {
             self.fill_skill_row(None, window, cx);
         }
@@ -331,7 +331,10 @@ impl CvPage {
                     .child(
                         ui::ghost("s-del", None, "Remove section", t).on_click(cx.listener(
                             move |this, _, w, cx| {
-                                let r = cv::remove_section(&db(cx), id).map(|()| CvAt::Profile);
+                                let r = crate::undo::record("Section removed", cx, |c| {
+                                    cv::remove_section(c, id)
+                                })
+                                .map(|()| CvAt::Profile);
                                 this.done(r, w, cx);
                             },
                         )),

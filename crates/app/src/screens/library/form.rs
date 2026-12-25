@@ -174,17 +174,16 @@ impl LibraryPage {
     }
 
     fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
-        match bagel_core::files::remove_item(&db(cx), id) {
+        match crate::undo::record("Library item deleted", cx, |c| {
+            bagel_core::files::remove_item(c, id)
+        }) {
             Ok(()) => {
-                let title = self.selected.take().map_or_default(|i| i.title);
+                self.selected = None;
                 self.used_in.clear();
                 self.mode = Mode::View;
                 self.problem = None;
                 self.load(cx);
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Say(
-                    format!("Deleted '{title}' from the Library.").into(),
-                ));
             }
             Err(e) => self.problem = Some(e.into()),
         }

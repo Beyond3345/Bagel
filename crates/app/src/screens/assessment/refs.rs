@@ -164,7 +164,9 @@ fn ref_row(
     let item_id = it.id;
     let unlink = ui::ghost(("unlink-ref", id), None, "Unlink", t).on_click(cx.listener(
         move |this, _, _, cx| {
-            let r = library::remove_use(&db(cx), item_id, Owner::Assessment(aid));
+            let r = crate::undo::record("Unlinked", cx, |c| {
+                library::remove_use(c, item_id, Owner::Assessment(aid))
+            });
             this.done(r, cx);
         },
     ));

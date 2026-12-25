@@ -288,7 +288,7 @@ impl Render for LetterSheet {
         }
         let remove = self.id.map(|id| {
             let yes = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                match cv::remove_letter(&db(cx), id) {
+                match crate::undo::record("Letter deleted", cx, |c| cv::remove_letter(c, id)) {
                     Ok(()) => cx.emit(Closed(true)),
                     Err(e) => {
                         this.problem = Some(e.into());

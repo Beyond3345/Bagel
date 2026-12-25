@@ -24,6 +24,7 @@ pub mod steps;
 pub mod study;
 pub mod sync;
 pub mod timetable;
+pub mod undo;
 pub mod update;
 
 use std::path::PathBuf;

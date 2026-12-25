@@ -7,7 +7,7 @@ use super::capture::read_row;
 use crate::Result;
 
 /// Search text for a row another device changed (the same words each module indexes).
-pub(super) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
+pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
     let (area, sql) = match t {
         "courses" => (
             "course",

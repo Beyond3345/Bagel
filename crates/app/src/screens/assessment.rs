@@ -196,7 +196,9 @@ impl AssessmentPage {
 
     fn remove(&mut self, cx: &mut Context<Self>) {
         let Some(a) = self.a.clone() else { return };
-        match courses::remove_assessment(&db(cx), a.id) {
+        match crate::undo::record("Assessment removed", cx, |c| {
+            courses::remove_assessment(c, a.id)
+        }) {
             Ok(()) => {
                 handin::forget(a.id, cx);
                 cx.emit(Nav::Changed);

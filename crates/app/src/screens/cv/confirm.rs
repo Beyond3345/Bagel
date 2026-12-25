@@ -1,4 +1,4 @@
-//! Removing something that can't be brought back asks once, in place.
+//! Removing something that took work to write asks once, in place. Undo is there only a moment.
 
 use gpui_kit::{
     App, ClickEvent, Div, ParentElement as _, SharedString, StatefulInteractiveElement as _,

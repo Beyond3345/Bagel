@@ -221,6 +221,7 @@ impl Root {
         });
         self.lock = Some((screen, sub));
         cx.set_global(Locked(true));
+        crate::undo::forget(cx);
         crate::screens::assessment::handin::close_window(cx);
         cv::clear_opened(cx);
         cx.notify();

@@ -46,15 +46,24 @@ pub(super) fn forget(id: i64, cx: &mut App) {
 
 /// Every "Mark submitted" goes through here, so a copy that is out is always recorded with it.
 pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
-    let conn = db(cx);
+    let project = courses::assessment(&db(cx), id)
+        .and_then(|a| courses::course(&db(cx), a.course_id))?
+        .is_project();
+    let what = match (status, project) {
+        ("pending", true) => "Marked not done",
+        ("pending", false) => "Marked not submitted",
+        (_, true) => "Marked done",
+        (_, false) => "Marked submitted",
+    };
     let staged = cx.default_global::<Out>().staged.get(&id).cloned();
     match staged.filter(|_| status == "submitted") {
         Some((staged, _)) => {
-            handin::record(&conn, &cx.global::<DataDir>().0, id, &staged)?;
+            let dir = cx.global::<DataDir>().0.clone();
+            crate::undo::record(what, cx, |c| handin::record(c, &dir, id, &staged))?;
             forget(id, cx);
             Ok(())
         }
-        None => courses::set_status(&conn, id, status),
+        None => crate::undo::record(what, cx, |c| courses::set_status(c, id, status)),
     }
 }
 

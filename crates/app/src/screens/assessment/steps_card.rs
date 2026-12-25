@@ -172,8 +172,13 @@ impl AssessmentPage {
             })
             .child(
                 ui::ghost(("del-step", key), None, "Remove", t).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let r = steps::remove_step(&db(cx), id);
+                    move |this, e, _, cx| {
+                        // the list closes up: a double-click would remove the next step too
+                        if crate::screens::cv::second_click(e) {
+                            return;
+                        }
+                        let r =
+                            crate::undo::record("Step removed", cx, |c| steps::remove_step(c, id));
                         this.done(r, cx);
                     },
                 )),

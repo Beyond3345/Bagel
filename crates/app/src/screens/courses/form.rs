@@ -231,16 +231,18 @@ impl CoursesPage {
                 .flex()
                 .child(
                     ui::ghost("remove-term", None, "Remove term", t).on_click(cx.listener(
-                        move |this, _, _, cx| match bagel_core::files::remove_term(&db(cx), id) {
-                            Ok(()) => {
-                                this.form = Form::None;
-                                this.problem = None;
-                                this.load(cx);
-                                cx.emit(Nav::Say("Term removed.".into()));
-                                cx.emit(Nav::Changed);
-                                cx.notify();
+                        move |this, _, _, cx| {
+                            let gone = |c: &_| bagel_core::files::remove_term(c, id);
+                            match crate::undo::record("Term removed", cx, gone) {
+                                Ok(()) => {
+                                    this.form = Form::None;
+                                    this.problem = None;
+                                    this.load(cx);
+                                    cx.emit(Nav::Changed);
+                                    cx.notify();
+                                }
+                                Err(e) => this.fail(e, cx),
                             }
-                            Err(e) => this.fail(e, cx),
                         },
                     )),
                 )

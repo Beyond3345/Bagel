@@ -457,8 +457,10 @@ pub fn place(
 }
 
 pub mod adopt;
+mod bin;
 mod clean;
 mod relocate;
+pub(crate) use bin::Trashed;
 pub use clean::*;
 pub use relocate::move_course;
 use relocate::relocate;

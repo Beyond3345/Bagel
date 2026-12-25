@@ -229,6 +229,12 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
     }
 }
 
+fn unlink(id: i64, with_file: bool, cx: &mut gpui_kit::App) -> bagel_core::Result<()> {
+    crate::undo::record("Link removed", cx, |c| {
+        bagel_core::files::remove_link(c, id, with_file)
+    })
+}
+
 /// "Also move the file to the Trash?", under the row it is about.
 fn ask_row(id: u64, link_id: i64, t: &BagelTheme, refresh: Refresh) -> Div {
     let trash = refresh.clone();
@@ -248,13 +254,13 @@ fn ask_row(id: u64, link_id: i64, t: &BagelTheme, refresh: Refresh) -> Div {
         )
         .child(
             ui::button(("unlink-only", id), None, "Unlink only", t).on_click(move |_, _, cx| {
-                let r = bagel_core::files::remove_link(&db(cx), link_id, false);
+                let r = unlink(link_id, false, cx);
                 refresh(link_id, r, cx);
             }),
         )
         .child(
             ui::button(("unlink-trash", id), None, "Move to Trash", t).on_click(move |_, _, cx| {
-                let r = bagel_core::files::remove_link(&db(cx), link_id, true);
+                let r = unlink(link_id, true, cx);
                 trash(link_id, r, cx);
             }),
         )
@@ -330,7 +336,7 @@ fn remove_button(id: u64, l: &Link, takes: bool, t: &BagelTheme, refresh: Refres
                     facts::ask(link_id, cx);
                     return cx.refresh_windows();
                 }
-                let r = bagel_core::files::remove_link(&db(cx), link_id, false);
+                let r = unlink(link_id, false, cx);
                 refresh(link_id, r, cx);
             }),
         )

@@ -21,7 +21,8 @@ impl CvPage {
             .entry
             .parent_id
             .map_or(CvAt::Section(s.section.id), CvAt::Record);
-        let r = cv::remove_entry(&db(cx), id).map(|()| next);
+        let r =
+            crate::undo::record("Record removed", cx, |c| cv::remove_entry(c, id)).map(|()| next);
         self.done(r, window, cx);
     }
 

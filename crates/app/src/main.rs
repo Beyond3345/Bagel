@@ -25,6 +25,7 @@ mod shell;
 mod sync;
 mod theme;
 mod ui;
+mod undo;
 mod update;
 mod window;
 
