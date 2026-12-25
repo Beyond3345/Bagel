@@ -68,8 +68,45 @@ impl SettingsPage {
         ))
     }
 
+    /// The question before a new sync folder takes the place of one that is already there.
+    pub(super) fn confirm_new(&self, t: &BagelTheme, cx: &Context<Self>) -> Option<Opt> {
+        let (folder, name) = self.sync.starting.clone()?;
+        Some(stacked(
+            "Start a new sync folder?",
+            format!(
+                "{} is there already, from before or from another computer. To get the data from it, cancel and join with its sync code. To sync this computer's data instead, start a new one: the old one is kept beside it, renamed. Computers that still use the old one stop syncing until you turn sync off there and join them with the new code, which replaces their data with this computer's.",
+                short_path(&folder.join(sync::vault::DIR)),
+            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    ui::button("new-yes", Some("sync"), "Start a new sync folder", t).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.sync.starting = None;
+                            let r = sync::start_over(&db(cx), &folder, &name).map(drop);
+                            this.done(r, cx);
+                            crate::sync::now(cx);
+                        }),
+                    ),
+                )
+                .child(
+                    ui::ghost("new-folder", Some("folder"), "Another folder", t)
+                        .on_click(cx.listener(|_, _, w, cx| Self::choose_folder(None, w, cx))),
+                )
+                .child(ui::ghost("new-no", None, "Cancel", t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.sync.starting = None;
+                        cx.notify();
+                    },
+                ))),
+        ))
+    }
+
     /// Asks before joining, or says why it can't be done.
     fn ask_join(&mut self, folder: PathBuf, code: String, name: String, cx: &mut Context<Self>) {
+        self.sync.starting = None;
         match sync::can_join(&db(cx), &folder, &code) {
             Ok(()) => {
                 // joining again: what waits here goes out now, if it still can
@@ -114,7 +151,18 @@ impl SettingsPage {
         let name = self.sync.name.read(cx).value().trim().to_string();
         match code {
             Some(code) => self.ask_join(folder, code, name, cx),
+            None if sync::has_folder(&folder) => {
+                let name = if name.is_empty() {
+                    "Computer".into()
+                } else {
+                    name
+                };
+                self.problem = None;
+                (self.sync.joining, self.sync.starting) = (None, Some((folder, name)));
+                cx.notify();
+            }
             None => {
+                self.sync.starting = None;
                 self.sync_in(&folder, &name, None, cx);
             }
         }

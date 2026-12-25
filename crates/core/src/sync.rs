@@ -162,6 +162,33 @@ pub fn turn_on(conn: &Connection, folder: &Path, name: &str) -> Result<Zeroizing
     Ok(code)
 }
 
+/// Whether `folder` holds a sync folder already, from before or from another computer.
+pub fn has_folder(folder: &Path) -> bool {
+    vault::root(folder).join(vault::MARKER).exists()
+}
+
+/// Turns sync on where a sync folder is already: the old one is renamed beside the new one, never
+/// deleted, and goes back if sync can't be turned on. Computers still using the old one stop with
+/// a message, keep their changes, and have to join again.
+pub fn start_over(conn: &Connection, folder: &Path, name: &str) -> Result<Zeroizing<String>> {
+    if is_on(conn)? {
+        return Err(Error::Rule("Turn sync off on this computer first.".into()));
+    }
+    let root = vault::root(folder);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let old = folder.join(format!("{}-old-{stamp}", vault::DIR));
+    std::fs::rename(&root, &old)?;
+    let r = turn_on(conn, folder, name);
+    // on, but the first round failed: the new folder is in use and the round is tried again
+    if r.is_err() && !is_on(conn)? {
+        // only what `create` may have made; a folder with anything else in it stays
+        let _ = std::fs::remove_file(root.join(vault::MARKER));
+        let _ = std::fs::remove_dir(&root);
+        std::fs::rename(&old, &root)?;
+    }
+    r
+}
+
 fn off() -> Error {
     Error::Rule("Sync is off on this computer.".into())
 }

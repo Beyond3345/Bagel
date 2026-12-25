@@ -27,6 +27,8 @@ pub struct SyncFields {
     pub shown: Option<String>,
     /// A join waiting for the user's yes: it replaces this computer's data.
     joining: Option<Joining>,
+    /// Turning on where a sync folder is already, waiting for the user's yes to a new one.
+    starting: Option<(PathBuf, String)>,
     /// The device whose Remove was clicked, waiting for a yes.
     removing: Option<String>,
 }
@@ -61,6 +63,7 @@ impl SyncFields {
             }),
             shown: None,
             joining: None,
+            starting: None,
             removing: None,
         }
     }
@@ -68,6 +71,7 @@ impl SyncFields {
     /// Leaving the pane: no sync code stays on screen, and nothing half-asked waits there.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
         (self.shown, self.joining, self.removing) = (None, None, None);
+        self.starting = None;
         self.code.update(cx, |s, cx| s.set_value("", window, cx));
     }
 }
@@ -335,7 +339,7 @@ impl SettingsPage {
             |r| format!("Keeps courses, grades, the Library and the CV the same on your other computers, through {} (encrypted).", short_path(&r.join(sync::vault::DIR))),
         );
         vec![
-            opt(
+            self.confirm_new(t, cx).unwrap_or_else(|| opt(
                 "Sync",
                 about,
                 div()
@@ -353,7 +357,7 @@ impl SettingsPage {
                         ui::button("sync-on", Some("sync"), "Turn on", t)
                             .on_click(cx.listener(|this, _, w, cx| this.sync_start(None, w, cx))),
                     ),
-            ),
+            )),
             self.confirm_join(t, cx).unwrap_or_else(|| opt(
                 "Join another computer",
                 "Already syncing Bagel elsewhere? Choose Add a device there, then type its sync code here and choose the same folder. This computer's Bagel data is backed up, then replaced by the other computer's.",

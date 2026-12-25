@@ -171,7 +171,7 @@ struct Marker {
     check: String,
 }
 
-const MARKER: &str = "bagel-sync.json";
+pub const MARKER: &str = "bagel-sync.json";
 
 /// Makes the sync folder for a new key (refused when one is already there).
 pub fn create(root: &Path, key: &Key, vault: &str) -> Result<()> {
@@ -213,7 +213,7 @@ pub fn check(root: &Path, key: &Key) -> Result<String> {
         .decode(m.check)
         .unwrap_or_default();
     open(key, MARKER, &sealed)
-        .ok_or_else(|| Error::Rule("That sync code doesn't match this sync folder.".into()))?;
+        .ok_or_else(|| Error::Rule("The sync code doesn't match this sync folder. If sync was started again on another computer, choose Add a device there, turn sync off here if it is on, and join with the new code.".into()))?;
     Ok(m.vault)
 }
 

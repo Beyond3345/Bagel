@@ -109,3 +109,49 @@ fn the_sync_code_round_trips() {
     );
     assert!(vault::key_of("7K3M-AAAA").is_err());
 }
+
+#[test]
+fn starting_over_keeps_the_old_folder_and_stops_the_others() {
+    let dir = folder("over");
+    let (a, b) = (db::open_in_memory().unwrap(), db::open_in_memory().unwrap());
+    courses::add_term(&a, "Year 1", "Autumn", None, None).unwrap();
+    let old_code = turn_on(&a, &dir, "Desk").unwrap();
+    add_device(&a).unwrap();
+    join(&b, &dir, &old_code, "Laptop").unwrap();
+    assert!(start_over(&a, &dir, "Desk").is_err(), "sync is still on");
+
+    turn_off(&a).unwrap();
+    assert!(has_folder(&dir));
+    assert!(turn_on(&a, &dir, "Desk").is_err());
+    let code = start_over(&a, &dir, "Desk").unwrap();
+    let kept = || {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|p| p.to_string_lossy().contains(".bagelSync-old-"))
+            .unwrap()
+    };
+    vault::check(&kept(), &vault::key_of(&old_code).unwrap()).unwrap();
+
+    // the other computer stops, keeps its change, and can join with the new code
+    courses::add_term(&b, "Year 1", "Spring", None, None).unwrap();
+    assert!(run(&b).is_err());
+    assert!(unsent(&b).unwrap());
+    turn_off(&b).unwrap();
+    add_device(&a).unwrap();
+    join(&b, &dir, &code, "Laptop").unwrap();
+    assert_eq!(courses::terms(&b).unwrap().len(), 1);
+    assert_eq!(devices(&a).unwrap().len(), 2);
+
+    // it can't be turned on: the folder is back as it was
+    std::fs::remove_dir_all(kept()).unwrap();
+    turn_off(&a).unwrap();
+    a.execute_batch(
+        "CREATE TEMP TRIGGER no_sync BEFORE INSERT ON main.settings
+         WHEN NEW.key LIKE 'sync.%' BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    )
+    .unwrap();
+    assert!(start_over(&a, &dir, "Desk").is_err());
+    vault::check(&vault::root(&dir), &vault::key_of(&code).unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}

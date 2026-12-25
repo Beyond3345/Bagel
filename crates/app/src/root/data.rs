@@ -113,7 +113,7 @@ fn sync_entry(conn: &Connection) -> Option<SyncEntry> {
 
 /// What joining sync again after a restore does, and how to keep the restored data instead.
 pub const SYNC_JOIN: &str = "Joining the other computers again replaces the data on this one, the restored data included, with theirs.";
-pub const SYNC_KEEP: &str = "To keep the restored data for every computer, or if no other computer syncs: turn sync off on the others, move the folder .bagelSync (it may be hidden) out of your sync folder, then turn sync on here and join the others to it.";
+pub const SYNC_KEEP: &str = "To keep the restored data for every computer, or if no other computer syncs: turn sync on here in Settings › Sync and choose Start a new sync folder. Then turn sync off on the others and join them to it with the new sync code.";
 
 fn told_restored(done: &Restored, sync_was_on: bool) -> Told {
     let mut lines = Vec::new();
