@@ -158,7 +158,7 @@ fn without_comments(text: &str) -> String {
 }
 
 /// A `.bib` to read from: a missing one is empty, and one that isn't UTF-8 is read as UTF-16 when it says
-/// so, else as Latin-1, so its entries are found even if some letters come out wrong.
+/// so. Else only the bytes that aren't UTF-8 are read as Latin-1: one bad byte leaves the rest as it is.
 pub fn read(file: &Path) -> Result<String> {
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
@@ -177,8 +177,13 @@ pub fn read(file: &Path) -> Result<String> {
     Ok(match bytes.get(..2) {
         Some([0xff, 0xfe]) => wide(u16::from_le_bytes),
         Some([0xfe, 0xff]) => wide(u16::from_be_bytes),
-        _ => String::from_utf8(bytes)
-            .unwrap_or_else(|e| e.as_bytes().iter().map(|b| char::from(*b)).collect()),
+        _ => bytes
+            .utf8_chunks()
+            .flat_map(|c| {
+                let odd = c.invalid().iter().map(|b| char::from(*b));
+                c.valid().chars().chain(odd)
+            })
+            .collect(),
     })
 }
 

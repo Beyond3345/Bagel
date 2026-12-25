@@ -302,18 +302,36 @@ fn read_item(
     }
 }
 
-/// Whether what stands where a key should is the entry's first field: `@book{title = {…}}`.
+/// Whether what stands where a key should is the entry's first field: `@book{title = {…}}`. A real key
+/// has a comma after it, so only `word=word,` can be either; there the name decides.
 fn starts_a_field(word: &str, s: &str, end: usize) -> bool {
-    let (name, assigned) = word.split_once('=').map_or_else(
-        || (word, s.as_bytes().get(skip_space(s, end)) == Some(&b'=')),
-        |(n, _)| (n, true),
-    );
-    assigned
-        && [
-            "title", "author", "editor", "year", "date", "journal", "doi", "url",
+    let next = s.as_bytes().get(skip_space(s, end));
+    match word.split_once('=') {
+        None => !word.is_empty() && next == Some(&b'='),
+        Some(("", _)) => false,
+        Some((_, "")) => !matches!(next, None | Some(b',' | b'}' | b')')),
+        Some((_, value)) if value.starts_with('"') => true,
+        Some((name, _)) => [
+            "title",
+            "author",
+            "editor",
+            "year",
+            "date",
+            "month",
+            "journal",
+            "volume",
+            "number",
+            "pages",
+            "edition",
+            "publisher",
+            "isbn",
+            "issn",
+            "doi",
+            "url",
         ]
         .iter()
-        .any(|f| f.eq_ignore_ascii_case(name))
+        .any(|f| f.eq_ignore_ascii_case(name)),
+    }
 }
 
 /// `s[range]` with each `@string` name in it written out as `{value}`.

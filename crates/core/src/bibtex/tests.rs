@@ -310,6 +310,26 @@ fn a_pasted_entry_without_a_key_gets_one() {
         ["keep"],
         "a file's keyless entry can't be cited"
     );
+    // whatever its first field is
+    for first in [
+        "note = {n}",
+        "publisher={P}",
+        "isbn = \"1\"",
+        "\n  abstract={a, b}",
+        "volume=3",
+        "series=\"S, T\"",
+        "month = jan",
+        "note= {n}",
+    ] {
+        let made = parse_typed(&format!("@book{{{first}, title={{Beta}}, year=2001}}"), &[]);
+        assert_eq!(keys(&made), ["beta2001"], "{first}");
+        assert_eq!(parse(&made[0].raw), made, "{first}");
+    }
+    // a key with a = in it is still a key
+    assert_eq!(
+        keys(&parse("@misc{x=1, title={X}}\n@misc{y=, title={Y}}")),
+        ["x=1", "y="]
+    );
 }
 
 #[test]
@@ -411,6 +431,17 @@ fn choose_and_append_keep_every_byte() {
     let refused = append(&latin, "@misc{b, title={B}}").unwrap_err();
     assert!(refused.to_string().contains("isn't saved as UTF-8"));
     assert_eq!(std::fs::read(&latin).unwrap(), bytes);
+    // one bad byte leaves the other letters alone
+    let mixed = [
+        "@misc{a, title={Gödel 钢筋}}\n% caf".as_bytes(),
+        b"\xe9\n@misc{b, title={B\xe9ton \xe9}}",
+    ];
+    std::fs::write(&latin, mixed.concat()).unwrap();
+    let both = parse(&read(&latin).unwrap());
+    assert_eq!(
+        [both[0].get("title"), both[1].get("title")],
+        ["Gödel 钢筋", "Béton é"]
+    );
     let wide: Vec<u8> = "\u{feff}@misc{a, title={Café}}"
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
