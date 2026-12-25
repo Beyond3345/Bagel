@@ -16,6 +16,8 @@ use gpui_kit::{
 
 use super::library::{kind_icon, kind_name, views};
 use super::{heading, main_column};
+use crate::form::{self, Unsaved};
+use crate::screens::cv::Left;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
@@ -31,6 +33,7 @@ pub struct ReferencesPage {
     courses: HashMap<i64, Course>,
     search: Entity<InputState>,
     paste: Option<Entity<TextareaState>>,
+    unsaved: Unsaved,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<Subscription>,
@@ -56,11 +59,13 @@ impl ReferencesPage {
             courses: HashMap::new(),
             search,
             paste: None,
+            unsaved: Unsaved::default(),
             problem: None,
             original: false,
             _subs: subs,
         };
         me.load(cx);
+        super::cv::guard(cx, Self::leaving);
         me
     }
 
@@ -102,12 +107,40 @@ impl ReferencesPage {
             TextareaState::new(window, cx)
                 .placeholder("Paste one or more BibTeX entries, each starting with @")
         });
+        area.update(cx, |s, cx| s.focus(window, cx));
         self.paste = Some(area);
+        self.unsaved = Unsaved::opened(vec![String::new()]);
         self.problem = None;
         cx.notify();
     }
 
-    fn add_pasted(&mut self, cx: &mut Context<Self>) {
+    /// Closes the sheet, or asks when something is pasted in it.
+    fn escape_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(area) = &self.paste else { return };
+        let now = [area.read(cx).value().to_string()];
+        if self.unsaved.may_close(&now) {
+            self.discard_paste(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn discard_paste(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste = None;
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Before another page replaces this one.
+    fn leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Left {
+        self.escape_paste(window, cx);
+        if self.paste.is_none() {
+            Left::Unchanged
+        } else {
+            Left::Stay
+        }
+    }
+
+    fn add_pasted(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(area) = &self.paste else { return };
         let text = area.read(cx).value();
         match library::paste_bibtex(&db(cx), &text) {
@@ -255,21 +288,23 @@ impl ReferencesPage {
                     .gap(px(8.))
                     .child(
                         ui::button("paste-add", Some("plus"), "Add references", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_pasted(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.add_pasted(w, cx))),
                     )
                     .child(ui::ghost("paste-cancel", None, "Cancel", t).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.paste = None;
-                            this.problem = None;
-                            cx.notify();
-                        },
+                        |this, _, w, cx| this.discard_paste(w, cx),
                     ))),
             )
+            .children(self.unsaved.question(
+                t,
+                Self::discard_paste,
+                |this, _, _| this.unsaved.keep(),
+                cx,
+            ))
             .when_some(self.problem.as_ref(), |c, p| {
                 c.child(ui::error_box("paste-err", p, self.original, t, Self::toggle(cx)))
             });
         // the overlay swallows clicks: nothing under it reacts while the sheet is open
-        div()
+        form::keys(div(), Self::add_pasted, Self::escape_paste, cx)
             .id("paste-overlay")
             .occlude()
             .absolute()

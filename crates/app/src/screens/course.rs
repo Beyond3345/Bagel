@@ -8,6 +8,7 @@ mod picker;
 mod shelf;
 mod standing;
 mod table;
+mod unsaved;
 
 use bagel_core::courses::{self, Assessment, Course, CourseInput};
 use bagel_core::grades::{self, Standing};
@@ -23,7 +24,8 @@ use gpui_kit::{
 };
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
-use super::main_column;
+use super::{cv, main_column};
+use crate::form::{self, Unsaved};
 use crate::shell::{Nav, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
@@ -86,6 +88,9 @@ pub struct CoursePage {
     /// The importance picked for a new project deadline, an index into `next::IMPORTANCE`.
     importance: usize,
     subs: Vec<gpui_kit::Subscription>,
+    /// The open panel's fields as they were, and the same for the add row.
+    unsaved: Unsaved,
+    adding: Unsaved,
 }
 
 impl EventEmitter<Nav> for CoursePage {}
@@ -136,16 +141,6 @@ impl CoursePage {
         let subs = vec![
             cx.subscribe(&trial_input, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe_in(&add[2], window, |this, _, e: &InputEvent, window, cx| {
-                if matches!(e, InputEvent::PressEnter { .. }) {
-                    this.add(window, cx);
-                }
-            }),
-            cx.subscribe_in(&add[3], window, |this, _, e: &InputEvent, window, cx| {
-                if matches!(e, InputEvent::PressEnter { .. }) {
-                    this.add(window, cx);
-                }
-            }),
         ];
         let mut me = Self {
             course: None,
@@ -180,8 +175,12 @@ impl CoursePage {
             project_kind: 0,
             importance: 1,
             subs,
+            unsaved: Unsaved::default(),
+            adding: Unsaved::default(),
         };
+        me.adding = Unsaved::opened(form::values(&me.add, cx));
         me.load(id, cx);
+        cv::guard(cx, Self::leaving);
         me
     }
 
@@ -269,7 +268,7 @@ impl Render for CoursePage {
             || self.pending_read.is_some()
             || self.confirm_remove.is_some()
             || self.trial.is_some()
-            || self.adding(cx)
+            || self.adding.changed(&form::values(&self.add, cx))
         {
             crate::shell::busy(cx);
         }
@@ -333,13 +332,11 @@ impl Render for CoursePage {
             .when(!c.is_project(), |h| {
                 h.child(
                     ui::ghost("paste", Some("clip"), "Paste a table", &t).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.panel = if this.panel == Panel::Paste {
-                                Panel::None
-                            } else {
-                                Panel::Paste
-                            };
-                            cx.notify();
+                        |this, _, w, cx| {
+                            let open = this.panel == Panel::Paste;
+                            if this.close(cx) && !open {
+                                this.show(Panel::Paste, w, cx);
+                            }
                         },
                     )),
                 )
@@ -417,11 +414,11 @@ impl Render for CoursePage {
             .when(self.panel == Panel::Edit, |m| {
                 let panel = self.edit_panel(&t, cx);
                 let panel = crate::motion::reveal("edit-reveal", panel, window, cx);
-                m.child(div().flex_none().child(panel))
+                m.child(self.panel(panel, &t, cx))
             })
             .when(self.panel == Panel::Paste, |m| {
                 let panel = crate::motion::reveal("paste-reveal", paste, window, cx);
-                m.child(div().flex_none().child(panel))
+                m.child(self.panel(panel, &t, cx))
             })
             .children(at_top)
             .child(self.tiles(&t, cx))
@@ -481,7 +478,14 @@ impl Render for CoursePage {
                     .child(ScrollBounce::new("course-bounce", &self.scroll, page))
                     .vertical_scrollbar(&self.scroll),
             )
-            .when_some(self.picker.clone(), ParentElement::child)
+            .when_some(self.picker.clone(), |d, picker| {
+                let close = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.picker = None;
+                    cx.notify();
+                };
+                let over = div().absolute().inset_0().child(picker);
+                d.child(form::on_escape(over, close, cx))
+            })
             .when_some(
                 self.sheet.as_ref().map(|(s, _)| s.clone()),
                 ParentElement::child,

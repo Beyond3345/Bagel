@@ -12,6 +12,8 @@ use gpui_kit::{
 
 use super::{AssessmentPage, trim};
 use crate::calendar::{self, CalendarState};
+use crate::form::{self, Unsaved};
+use crate::screens::cv::Left;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -50,9 +52,9 @@ impl AssessmentPage {
 
     pub(super) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = self.a.clone() else { return };
-        if self.edit.take().is_some() {
-            self.edit_cal = None;
-            return cx.notify();
+        if self.edit.is_some() {
+            self.close_edit(cx);
+            return;
         }
         let (date, time) = a
             .due
@@ -65,12 +67,61 @@ impl AssessmentPage {
         self.confirm_remove = false;
         self.importance = bagel_core::next::importance(a.weight);
         let values = [a.title, a.weight.to_string(), date, time, trim(a.max_score)];
-        self.edit = Some(values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v))));
+        let edit = values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v)));
+        edit[0].update(cx, |s, cx| s.focus(window, cx));
+        self.edit = Some(edit);
+        self.unsaved = Unsaved::opened(self.in_edit(cx));
         self.edit_cal = None;
         cx.notify();
     }
 
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
+    /// What the edit panel holds now.
+    fn in_edit(&self, cx: &Context<Self>) -> Vec<String> {
+        let mut v = (self.edit.as_ref()).map_or_default(|edit| form::values(edit, cx));
+        v.push(self.importance.to_string());
+        v
+    }
+
+    /// Closes the edit panel, or asks when something in it isn't saved. `false` means it asks.
+    fn close_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = self.in_edit(cx);
+        let closes = self.edit.is_none() || self.unsaved.may_close(&now);
+        self.edit_cal = None;
+        if closes {
+            self.edit = None;
+        } else {
+            // the page's children: the header, the panel
+            self.scroll.scroll_to_item(1);
+        }
+        cx.notify();
+        closes
+    }
+
+    /// Escape answers the innermost thing open.
+    fn escape_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let calendar = self.edit_cal.take().is_some();
+        if !calendar && !std::mem::take(&mut self.confirm_remove) {
+            self.close_edit(cx);
+        }
+        cx.notify();
+    }
+
+    fn discard_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit = None;
+        self.edit_cal = None;
+        cx.notify();
+    }
+
+    /// Before another page replaces this one.
+    pub(super) fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        if self.close_edit(cx) {
+            Left::Unchanged
+        } else {
+            Left::Stay
+        }
+    }
+
+    fn save_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let (Some(a), Some(edit)) = (self.a.clone(), self.edit.clone()) else {
             return;
         };
@@ -176,7 +227,8 @@ impl AssessmentPage {
             .is_some_and(courses::Course::is_project);
         let me = cx.entity();
         let words = bagel_core::next::IMPORTANCE.map(|(w, _)| w);
-        ui::panel(t)
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
+        form::keys(ui::panel(t), Self::save_edit, Self::escape_edit, cx)
             .p(px(12.))
             .gap(px(10.))
             .child(
@@ -297,19 +349,15 @@ impl AssessmentPage {
                     .gap(px(8.))
                     .child(
                         ui::button("save-a", Some("check"), "Save", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.save_edit(w, cx))),
                     )
                     .child(
-                        ui::ghost("cancel-a", None, "Cancel", t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.edit = None;
-                                this.edit_cal = None;
-                                cx.notify();
-                            },
-                        )),
+                        ui::ghost("cancel-a", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.discard_edit(w, cx))),
                     )
                     .child(div().flex_grow(1.))
                     .child(self.remove_row(project, t, cx)),
             )
+            .children(self.unsaved.question(t, Self::discard_edit, keep, cx))
     }
 }

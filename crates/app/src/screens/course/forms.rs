@@ -9,6 +9,7 @@ use gpui_kit::{
 
 use super::{CoursePage, Panel};
 use crate::calendar::{self, CalendarState};
+use crate::form;
 use crate::shell::{Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -21,12 +22,6 @@ impl CoursePage {
     /// Ready to type a new assessment ("Add assessment" in the palette).
     pub fn new_assessment(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.add[0].update(cx, |s, cx| s.focus(window, cx));
-    }
-
-    /// Whether anything is typed in the add row.
-    pub(super) fn adding(&self, cx: &Context<Self>) -> bool {
-        let empty = ["", "", "", DUE_TIME];
-        (self.add.iter().zip(empty)).any(|(input, empty)| input.read(cx).value() != empty)
     }
 
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,18 +55,16 @@ impl CoursePage {
         let ok = r.is_ok();
         self.done(r, cx);
         if ok {
-            self.kind = None;
-            self.importance = 1;
-            self.due_cal = None;
-            for i in &self.add[..3] {
-                i.update(cx, |s, cx| s.set_value("", window, cx));
-            }
-            self.add[3].update(cx, |s, cx| s.set_value(DUE_TIME, window, cx));
+            self.clear_add(window, cx);
         }
     }
 
     pub(super) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.course.clone() else { return };
+        let open = self.panel == Panel::Edit;
+        if !self.close(cx) || open {
+            return;
+        }
         self.confirm_remove = None;
         self.project_kind = PROJECT_KINDS.iter().position(|k| *k == c.kind).unwrap_or(0);
         let values = [
@@ -84,15 +77,10 @@ impl CoursePage {
         for (input, v) in self.edit.iter().zip(values) {
             input.update(cx, |s, cx| s.set_value(v, window, cx));
         }
-        self.panel = if self.panel == Panel::Edit {
-            Panel::None
-        } else {
-            Panel::Edit
-        };
-        cx.notify();
+        self.show(Panel::Edit, window, cx);
     }
 
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.course.clone() else { return };
         let [code, name, credits, target, grade] = self
             .edit
@@ -175,8 +163,8 @@ impl CoursePage {
         let words: Vec<String> = KINDS.iter().map(|k| ui::kind_word(k)).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let project = self.is_project();
-        ui::panel(t)
-            .p(px(10.))
+        let row = form::keys(ui::panel(t), Self::add, Self::escape_add, cx);
+        row.p(px(10.))
             .gap(px(8.))
             .map(|p| {
                 if project {
@@ -232,6 +220,15 @@ impl CoursePage {
                             .on_click(cx.listener(|this, _, w, cx| this.add(w, cx))),
                     ),
             )
+            .children(
+                self.adding
+                    .question(t, Self::clear_add, |this, _, _| this.adding.keep(), cx),
+            )
+    }
+
+    fn escape_add(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.due_cal = None;
+        cx.notify();
     }
 
     /// The calendar button beside the due date, with its popover when open.
@@ -318,6 +315,7 @@ impl CoursePage {
         let gone = |c: &_| bagel_core::files::remove_course(c, id, true);
         match crate::undo::record(what, cx, gone) {
             Ok(note) => {
+                self.course = None;
                 cx.emit(Nav::Changed);
                 cx.emit(note.map_or(Nav::Go(back), |n| Nav::GoSay(back, n.into())));
             }
@@ -407,16 +405,11 @@ impl CoursePage {
                     .gap(px(8.))
                     .child(
                         ui::button("save-c", Some("check"), "Save", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.save_edit(w, cx))),
                     )
                     .child(
-                        ui::ghost("cancel-c", None, "Cancel", t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.panel = Panel::None;
-                                this.problem = None;
-                                cx.notify();
-                            },
-                        )),
+                        ui::ghost("cancel-c", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
                     )
                     .child(div().flex_grow(1.))
                     .child(self.remove_row("Remove", t, cx)),
@@ -478,16 +471,11 @@ impl CoursePage {
                     .gap(px(8.))
                     .child(
                         ui::button("save-c", Some("check"), "Save", t)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.save_edit(w, cx))),
                     )
                     .child(
-                        ui::ghost("cancel-c", None, "Cancel", t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.panel = Panel::None;
-                                this.problem = None;
-                                cx.notify();
-                            },
-                        )),
+                        ui::ghost("cancel-c", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
                     )
                     .child(div().flex_grow(1.))
                     .child(self.remove_row(remove_label, t, cx)),

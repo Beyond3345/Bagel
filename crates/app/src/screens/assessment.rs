@@ -51,6 +51,7 @@ pub struct AssessmentPage {
     problem: Option<Problem>,
     scroll: ScrollHandle,
     original: bool,
+    unsaved: crate::form::Unsaved,
     _subs: Vec<gpui_kit::Subscription>,
 }
 
@@ -125,9 +126,11 @@ impl AssessmentPage {
             problem: None,
             scroll: ScrollHandle::new(),
             original: false,
+            unsaved: crate::form::Unsaved::default(),
             _subs: subs,
         };
         me.load(id, cx);
+        super::cv::guard(cx, Self::leaving);
         me.resume_handin(window, cx);
         me
     }
@@ -198,6 +201,7 @@ impl AssessmentPage {
         }) {
             Ok(()) => {
                 handin::forget(a.id, cx);
+                self.edit = None;
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Course(a.course_id)));
             }

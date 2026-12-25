@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 
 use super::{ago, registry, short_path};
+use crate::form::{self, Unsaved};
 use crate::shell::db;
 use crate::ui::{self, Problem};
 
@@ -45,6 +46,7 @@ pub struct LinkSheet {
     original: bool,
     /// A tag every new link gets (the course page's Course guide, Lectures...).
     preset: Option<&'static str>,
+    unsaved: Unsaved,
     _sub: Subscription,
 }
 
@@ -69,16 +71,22 @@ impl LinkSheet {
                 }
             }
         }
+        let projects: Vec<_> = registry().into_iter().filter(|p| !p.archived).collect();
+        // the search shows only when there is something to search
+        if !projects.is_empty() {
+            search.update(cx, |s, cx| s.focus(window, cx));
+        }
         Self {
             owner,
             naming: None,
             title: title.to_owned(),
-            projects: registry().into_iter().filter(|p| !p.archived).collect(),
+            projects,
             linked,
             search,
             problem: None,
             original: false,
             preset: None,
+            unsaved: Unsaved::default(),
             _sub: sub,
         }
     }
@@ -177,6 +185,8 @@ impl LinkSheet {
             }
         };
         let subs = [cx.subscribe(&name, enter), cx.subscribe(&tags, enter)];
+        name.update(cx, |s, cx| s.focus(window, cx));
+        self.unsaved = Unsaved::opened(form::values(&[name.clone(), tags.clone()], cx));
         self.problem = None;
         self.naming = Some(Naming {
             kind: kind.into(),
@@ -188,6 +198,21 @@ impl LinkSheet {
             _subs: subs,
         });
         cx.notify();
+    }
+
+    /// Closes the sheet, or asks when the naming step has something typed.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = (self.naming.as_ref())
+            .map_or_default(|n| form::values(&[n.name.clone(), n.tags.clone()], cx));
+        if self.naming.is_none() || self.unsaved.may_close(&now) {
+            self.close(window, cx);
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::unused_self)] // an action of the form
+    fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(SheetClosed(false));
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -403,6 +428,7 @@ impl Render for LinkSheet {
                         .px(px(16.))
                         .py(px(14.))
                         .child(Self::naming_body(n, &t))
+                        .children(self.unsaved.question(&t, Self::close, |this, _, _| this.unsaved.keep(), cx))
                         .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, self.original, &t, toggle.clone())))
                         .child(
                             div()
@@ -456,7 +482,7 @@ impl Render for LinkSheet {
                             )),
                     ),
             ));
-        div()
+        form::on_escape(div(), Self::escape, cx)
             .id("sheet-scrim")
             .occlude()
             .absolute()

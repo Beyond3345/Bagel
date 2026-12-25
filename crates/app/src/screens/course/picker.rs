@@ -37,6 +37,7 @@ impl Picker {
                 all.len()
             ))
         });
+        search.update(cx, |s, cx| s.focus(window, cx));
         let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         Self {
             name: c.name.clone(),

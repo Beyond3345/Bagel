@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 
 use super::AssessmentPage;
+use crate::form::{self, Unsaved};
 use crate::screens::files::{ago, short_path};
 use crate::shell::db;
 use crate::theme::{BagelTheme, Hue};
@@ -214,6 +215,7 @@ pub struct RefSheet {
     items: Vec<Item>,
     search: Entity<InputState>,
     paste: Entity<TextareaState>,
+    unsaved: Unsaved,
     /// Something went in although the rest of a paste didn't: the page has to reload on Cancel too.
     added: bool,
     problem: Option<Problem>,
@@ -233,12 +235,18 @@ impl RefSheet {
             Ok(items) => (items, None),
             Err(e) => (Vec::new(), Some(e.into())),
         };
+        if items.is_empty() {
+            paste.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            search.update(cx, |s, cx| s.focus(window, cx));
+        }
         Self {
             aid,
             bib,
             items,
             search,
             paste,
+            unsaved: Unsaved::default(),
             added: false,
             problem,
             original: false,
@@ -267,6 +275,19 @@ impl RefSheet {
                 cx.notify();
             }
         }
+    }
+
+    /// Closes the sheet, or asks when something is pasted in it.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let empty = self.paste.read(cx).value().trim().is_empty();
+        if self.unsaved.may_close_if(empty) {
+            self.close(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(RefsClosed(self.added));
     }
 
     fn add_pasted(&mut self, cx: &mut Context<Self>) {
@@ -382,7 +403,7 @@ impl Render for RefSheet {
                     )
                     .child(
                         ui::ghost("cancel-ref", None, "Cancel", &t)
-                            .on_click(cx.listener(|this, _, _, cx| cx.emit(RefsClosed(this.added)))),
+                            .on_click(cx.listener(|this, _, w, cx| this.close(w, cx))),
                     ),
             )
             .child(
@@ -422,9 +443,15 @@ impl Render for RefSheet {
                             ui::button("add-pasted", Some("plus"), "Add pasted", &t)
                                 .on_click(cx.listener(|this, _, _, cx| this.add_pasted(cx))),
                         ),
-                    ),
+                    )
+                    .children(self.unsaved.question(
+                        &t,
+                        Self::close,
+                        |this, _, _| this.unsaved.keep(),
+                        cx,
+                    )),
             );
-        div()
+        form::on_escape(div(), Self::escape, cx)
             .id("ref-scrim")
             .occlude()
             .absolute()

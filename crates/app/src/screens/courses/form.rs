@@ -9,6 +9,8 @@ use gpui_kit::{
 };
 
 use super::{CoursesPage, Form};
+use crate::form::{self, Unsaved};
+use crate::screens::cv::Left;
 use crate::screens::term_input;
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
@@ -31,9 +33,11 @@ impl CoursesPage {
         placeholders: [&'static str; 6],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        if !self.close(cx) {
+            return false;
+        }
         self.form = form;
-        self.problem = None;
         // it opens under the header, perhaps far above the term it was opened from
         self.scroll.scroll_to_item(0);
         for (input, ph) in self.inputs.iter().zip(placeholders) {
@@ -42,7 +46,39 @@ impl CoursesPage {
                 s.set_placeholder(ph, window, cx);
             });
         }
+        self.unsaved = Unsaved::opened(form::values(&self.inputs, cx));
+        self.inputs[0].update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
+        true
+    }
+
+    /// Closes the form, or asks when something in it isn't saved. `false` means it asks.
+    fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = form::values(&self.inputs, cx);
+        let closes = self.form == Form::None || self.unsaved.may_close(&now);
+        if closes {
+            self.form = Form::None;
+            self.problem = None;
+        } else {
+            self.scroll.scroll_to_item(0);
+        }
+        cx.notify();
+        closes
+    }
+
+    fn discard(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.form = Form::None;
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Before another page replaces this one.
+    pub(super) fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        if self.close(cx) {
+            Left::Unchanged
+        } else {
+            Left::Stay
+        }
     }
 
     /// The course form for the current term ("Add course" in the palette).
@@ -50,7 +86,6 @@ impl CoursesPage {
         let Some(term) = self.current else { return };
         let ph = ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""];
         self.open_form(Form::Course(term), ph, window, cx);
-        self.inputs[0].update(cx, |s, cx| s.focus(window, cx));
     }
 
     /// The term form, filled with the term's current values.
@@ -76,10 +111,13 @@ impl CoursesPage {
             "optional",
             "optional",
         ];
-        self.open_form(Form::EditTerm(id), ph, window, cx);
+        if !self.open_form(Form::EditTerm(id), ph, window, cx) {
+            return;
+        }
         for (input, v) in self.inputs.iter().zip(values) {
             input.update(cx, |s, cx| s.set_value(v, window, cx));
         }
+        self.unsaved = Unsaved::opened(form::values(&self.inputs, cx));
     }
 
     fn values(&self, cx: &Context<Self>) -> [String; 6] {
@@ -88,7 +126,7 @@ impl CoursesPage {
             .map(|i| i.read(cx).value().trim().to_owned())
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let conn = db(cx);
         let v = self.values(cx);
         let result = match self.form {
@@ -248,7 +286,11 @@ impl CoursesPage {
             ),
         };
         let widths = [100., 0., 90., 120., 100., 100.];
-        ui::panel(t)
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
+        let escape = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.close(cx);
+        };
+        form::keys(ui::panel(t), Self::save, escape, cx)
             .p(px(12.))
             .gap(px(10.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
@@ -279,16 +321,14 @@ impl CoursesPage {
                             },
                             t,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
                     )
-                    .child(ui::ghost("cancel", None, "Cancel", t).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.form = Form::None;
-                            this.problem = None;
-                            cx.notify();
-                        },
-                    ))),
+                    .child(
+                        ui::ghost("cancel", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
+                    ),
             )
+            .children(self.unsaved.question(t, Self::discard, keep, cx))
     }
 }
 

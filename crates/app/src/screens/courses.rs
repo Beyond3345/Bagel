@@ -37,6 +37,7 @@ pub struct CoursesPage {
     problem: Option<Problem>,
     scroll: ScrollHandle,
     original: bool,
+    unsaved: crate::form::Unsaved,
 }
 
 impl EventEmitter<Nav> for CoursesPage {}
@@ -54,8 +55,10 @@ impl CoursesPage {
             problem: None,
             scroll: ScrollHandle::new(),
             original: false,
+            unsaved: crate::form::Unsaved::default(),
         };
         me.load(cx);
+        super::cv::guard(cx, Self::leaving);
         me
     }
 

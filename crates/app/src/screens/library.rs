@@ -64,6 +64,7 @@ pub struct LibraryPage {
     bib_was: String,
     /// The form as it was opened, to tell whether something in it is unsaved.
     opened: Option<keep::Draft>,
+    closing: crate::form::Unsaved,
     /// The form came back from a page that was left with unsaved changes.
     back: bool,
     /// Delete was clicked: asking before it goes.
@@ -136,6 +137,7 @@ impl LibraryPage {
             form_bib,
             bib_was: String::new(),
             opened: None,
+            closing: crate::form::Unsaved::default(),
             back: false,
             confirm_delete: false,
             saving: None,

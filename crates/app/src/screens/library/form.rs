@@ -65,8 +65,25 @@ impl LibraryPage {
         let saved = self.draft_of(mode, it);
         self.fill(saved, window, cx);
         self.opened = Some(self.draft(cx));
+        self.closing.keep();
+        self.fields[0].update(cx, |s, cx| s.focus(window, cx));
         self.back = false;
         self.fill_waiting(window, cx);
+        cx.notify();
+    }
+
+    fn close_form(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::View;
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Escape answers the innermost thing open, and asks before it drops what was typed.
+    fn escape_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unchanged = !self.unsaved(cx);
+        if !std::mem::take(&mut self.confirm_delete) && self.closing.may_close_if(unchanged) {
+            self.close_form(window, cx);
+        }
         cx.notify();
     }
 
@@ -329,7 +346,7 @@ impl LibraryPage {
                     )),
                 )
             });
-        ui::panel(t)
+        crate::form::keys(ui::panel(t), Self::save, Self::escape_form, cx)
             .p(px(14.))
             .gap(px(10.))
             .child(
@@ -394,16 +411,18 @@ impl LibraryPage {
                     )
                     .child(
                         ui::ghost("cancel-item", None, "Cancel", t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.mode = Mode::View;
-                                this.problem = None;
-                                cx.notify();
-                            },
+                            |this, _, w, cx| this.close_form(w, cx),
                         )),
                     )
                     .when_some(editing, |r, id| {
                         r.child(self.delete_row(id, t, cx).flex_1().min_w_0())
                     }),
             )
+            .children(self.closing.question(
+                t,
+                Self::close_form,
+                |this, _, _| this.closing.keep(),
+                cx,
+            ))
     }
 }
