@@ -1,6 +1,6 @@
 //! Steps: a plain checklist on an assessment. No sub-steps, dates or assignees.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Error, Result};
 
@@ -40,6 +40,55 @@ pub fn add_step(conn: &Connection, assessment_id: i64, text: &str) -> Result<i64
     Ok(new_id)
 }
 
+/// Changes a step's words; its tick and place stay.
+pub fn rename_step(conn: &Connection, id: i64, text: &str) -> Result<()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(Error::Rule(
+            "A step needs some words. Type them, or use Remove.".into(),
+        ));
+    }
+    if conn.execute(
+        "UPDATE steps SET text = ?2 WHERE id = ?1",
+        params![id, text],
+    )? == 0
+    {
+        return Err(Error::Rule("That step no longer exists.".into()));
+    }
+    Ok(())
+}
+
+/// Moves a step one place up or down; at the end of the list it stays.
+pub fn move_step(conn: &Connection, id: i64, up: bool) -> Result<()> {
+    let owner: i64 = conn
+        .query_row("SELECT assessment_id FROM steps WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| Error::Rule("That step no longer exists.".into()))?;
+    let mut ids: Vec<i64> = steps(conn, owner)?.into_iter().map(|s| s.id).collect();
+    let from = ids.iter().position(|x| *x == id).unwrap_or_default();
+    let to = if up {
+        from.checked_sub(1)
+    } else {
+        Some(from + 1)
+    };
+    let Some(to) = to.filter(|t| *t < ids.len()) else {
+        return Ok(());
+    };
+    ids.swap(from, to);
+    // numbered again: steps added on two computers can share a position, and a swap would do nothing
+    let tx = conn.unchecked_transaction()?;
+    for (n, id) in (1_i64..).zip(ids) {
+        conn.execute(
+            "UPDATE steps SET position = ?2 WHERE id = ?1 AND position <> ?2",
+            params![id, n],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn set_done(conn: &Connection, id: i64, done: bool) -> Result<()> {
     conn.execute(
         "UPDATE steps SET done = ?2 WHERE id = ?1",
@@ -51,4 +100,52 @@ pub fn set_done(conn: &Connection, id: i64, done: bool) -> Result<()> {
 pub fn remove_step(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM steps WHERE id = ?1", [id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::courses::{self, AssessmentInput, CourseInput};
+
+    #[test]
+    fn steps_are_renamed_and_reordered() {
+        let c = crate::db::open_in_memory().unwrap();
+        let term = courses::add_term(&c, "Year 1", "Term 1", None, None).unwrap();
+        let course = CourseInput {
+            code: "AA100".into(),
+            name: "Sample".into(),
+            credits: 3,
+            ..CourseInput::default()
+        };
+        let course = courses::add_course(&c, term, &course).unwrap();
+        let work = AssessmentInput {
+            kind: "quiz".into(),
+            title: "Quiz".into(),
+            weight: 10,
+            due: "2027-03-01".into(),
+            max_score: None,
+        };
+        let work = courses::add_assessment(&c, course, &work).unwrap();
+        let ids = ["a", "b", "c"].map(|t| add_step(&c, work, t).unwrap());
+        // as after a sync: two steps with one position
+        c.execute("UPDATE steps SET position = 1", []).unwrap();
+        let first = steps(&c, work).unwrap()[0].id;
+        move_step(&c, first, true).unwrap();
+        move_step(&c, first, false).unwrap();
+        assert_eq!(steps(&c, work).unwrap()[1].id, first);
+        move_step(&c, first, false).unwrap();
+        move_step(&c, first, false).unwrap();
+        assert_eq!(steps(&c, work).unwrap()[2].id, first);
+
+        rename_step(&c, ids[1], " read the brief ").unwrap();
+        assert!(rename_step(&c, ids[1], "  ").is_err());
+        assert!(
+            steps(&c, work)
+                .unwrap()
+                .iter()
+                .any(|s| s.id == ids[1] && s.text == "read the brief")
+        );
+        remove_step(&c, ids[1]).unwrap();
+        assert!(rename_step(&c, ids[1], "gone").is_err());
+    }
 }
