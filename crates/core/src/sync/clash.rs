@@ -1,0 +1,79 @@
+//! Two rows with one name, added on two devices before they synced: the one with the larger id
+//! gets " (2)" (" (3)"…). Every device makes the same choice, and the new name also goes out as
+//! a change of its own, so devices that saw the rows in another order end up the same.
+
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value as Json};
+
+use super::apply::{Conflict, conflict, tell, update};
+use super::capture::from_json;
+use super::reindex::reindex;
+use crate::Result;
+
+/// Names that must be unique, and the column they must be unique within.
+const UNIQUE: [(&str, &str, Option<&str>); 3] = [
+    ("terms", "name", Some("year")),
+    ("courses", "code", Some("term_id")),
+    ("cv_sections", "title", None),
+];
+
+/// Makes room for a row about to be written with the fields `win` over `current`: renames it (in
+/// `win`) or the row in its way. `None` when no name is in the way.
+pub(super) fn rename(
+    conn: &Connection,
+    (t, pk): (&str, &str),
+    id: &Json,
+    current: Option<&Map<String, Json>>,
+    win: &mut Map<String, Json>,
+) -> Result<Option<Conflict>> {
+    let field = |c: &str| win.get(c).or_else(|| current.and_then(|r| r.get(c)));
+    let Some(&(_, col, within)) = UNIQUE.iter().find(|(x, ..)| *x == t) else {
+        return Ok(None);
+    };
+    let (Some(mine), Some(name)) = (id.as_i64(), field(col).and_then(Json::as_str)) else {
+        return Ok(None);
+    };
+    let name = name.to_owned();
+    let scope = within.and_then(field).map_or(Value::Null, from_json);
+    let holder = |n: &str| -> Result<Option<i64>> {
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {pk} FROM main.{t} WHERE \"{col}\" = ?1 AND {pk} <> ?2 AND {} IS ?3",
+                    within.unwrap_or("NULL")
+                ),
+                params![n, mine, scope],
+                |r| r.get(0),
+            )
+            .optional()?)
+    };
+    let Some(other) = holder(&name)? else {
+        return Ok(None);
+    };
+    let mut free = None;
+    for i in 2..100 {
+        let n = format!("{name} ({i})");
+        if holder(&n)?.is_none() {
+            free = Some(n);
+            break;
+        }
+    }
+    let Some(new) = free else { return Ok(None) };
+    let row = mine.max(other);
+    if row == mine {
+        win.insert(col.to_owned(), Json::from(new.clone()));
+    } else {
+        let set = Map::from_iter([(col.to_owned(), Json::from(new.clone()))]);
+        update(conn, t, pk, &Value::Integer(row), &set)?;
+        reindex(conn, t, &Value::Integer(row))?;
+    }
+    tell(conn, t, &Value::Integer(row), col)?;
+    Ok(Some(conflict(
+        t,
+        &Json::from(row),
+        col,
+        Json::from(new),
+        Json::from(name),
+    )))
+}

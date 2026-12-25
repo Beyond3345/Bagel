@@ -66,6 +66,63 @@ pub struct Op {
     /// when its own stamp is one this device hadn't seen.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub was: Map<String, Json>,
+    /// Stamps that differ from `h`: in a snapshot each field's own (`""` for a field never
+    /// edited while syncing), and under `+` when the row was last brought back after a deletion.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub at: Map<String, Json>,
+}
+
+impl Op {
+    pub(crate) fn delete(t: &str, id: Json, h: String) -> Self {
+        Self {
+            h,
+            t: t.into(),
+            id,
+            set: None,
+            del: true,
+            was: Map::new(),
+            at: Map::new(),
+        }
+    }
+
+    /// The stamp of one field.
+    pub(crate) fn stamp(&self, col: &str) -> &str {
+        self.at.get(col).and_then(Json::as_str).unwrap_or(&self.h)
+    }
+}
+
+/// Rows whose key is a name, so the same key can be removed and added again. Everywhere else a
+/// new row has a new id.
+pub(crate) fn natural(table: &str) -> bool {
+    matches!(table, "settings" | "grade_bands")
+}
+
+/// A field's stamp here; `-` is when the row was deleted, `+` when it was last brought back.
+pub(crate) fn stamp(conn: &Connection, t: &str, id: &Value, col: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT hlc FROM sync_fields WHERE tbl = ?1 AND id = ?2 AND col = ?3",
+            params![t, id, col],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Records a stamp unless a later one is already there, so the order changes arrive in
+/// doesn't matter.
+pub(crate) fn raise(conn: &Connection, t: &str, id: &Value, col: &str, h: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_fields VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (tbl, id, col) DO UPDATE SET hlc = max(hlc, excluded.hlc)",
+        params![t, id, col, h],
+    )?;
+    Ok(())
+}
+
+/// Whether a row counts as deleted: deleted, and not brought back since.
+pub(crate) fn dead(conn: &Connection, t: &str, id: &Value) -> Result<bool> {
+    let gone = stamp(conn, t, id, "-")?;
+    Ok(gone.is_some() && gone >= stamp(conn, t, id, "+")?)
 }
 
 pub(crate) fn columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
@@ -168,73 +225,81 @@ pub(crate) fn key_json(v: &Value) -> Json {
     to_json(v.clone())
 }
 
+/// Whether a row belongs to one that was brought back: it then says so itself, in case it
+/// reaches a device that still has its parent as deleted.
+fn parent_back(conn: &Connection, t: &str, set: &Map<String, Json>) -> Result<bool> {
+    for (col, parent, optional) in super::apply::parents(conn, t)? {
+        if let Some(v) = set.get(&col).filter(|v| !optional && !v.is_null())
+            && stamp(conn, &parent, &from_json(v), "+")?.is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Turns what changed since the last flush into stamped operations and records each field's
 /// stamp in `sync_fields`. Several edits of one field before a flush leave one value: its last.
+/// Run it in a transaction with whatever keeps the operations.
 pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
-    let tx = conn.unchecked_transaction()?;
     let dirty: Vec<(String, Value, String)> = {
-        let mut st = tx.prepare("SELECT tbl, id, col FROM sync_dirty ORDER BY tbl, id")?;
+        let mut st = conn.prepare("SELECT tbl, id, col FROM sync_dirty ORDER BY tbl, id")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
-    let mut last = super::state(&tx, super::HLC)?.unwrap_or_default();
     let mut ops = Vec::new();
-    let mut i = 0;
-    while i < dirty.len() {
-        let (t, id) = (&dirty[i].0, &dirty[i].1);
-        let mut cols: Vec<&str> = Vec::new();
-        while i < dirty.len() && dirty[i].0 == *t && dirty[i].1 == *id {
-            cols.push(&dirty[i].2);
-            i += 1;
-        }
+    if dirty.is_empty() {
+        return Ok(ops);
+    }
+    let mut last = super::state(conn, super::HLC)?.unwrap_or_default();
+    for row in dirty.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        let (t, id) = (&row[0].0, &row[0].1);
+        let has = |c: &str| row.iter().any(|(_, _, x)| x == c);
         let Some(&(_, pk)) = TABLES.iter().find(|(x, _)| x == t) else {
             continue;
         };
         last = hlc::next(&last, now_ms, device);
         let h = last.clone();
-        if cols.contains(&"-") {
-            tx.execute(
-                "INSERT OR REPLACE INTO sync_fields VALUES (?1, ?2, '-', ?3)",
-                params![t, id, h],
-            )?;
-            ops.push(Op {
-                h,
-                t: t.clone(),
-                id: key_json(id),
-                set: None,
-                del: true,
-                was: Map::new(),
-            });
+        let all: Vec<String> = columns(conn, t)?.into_iter().filter(|c| c != pk).collect();
+        // removed and added again under the same key: it is there, so it goes out whole
+        let whole = has("*") || has("-");
+        let want: Vec<String> = all.iter().filter(|c| whole || has(c)).cloned().collect();
+        if want.is_empty() {
             continue;
         }
-        let all: Vec<String> = columns(&tx, t)?.into_iter().filter(|c| c != pk).collect();
-        let want: Vec<String> = if cols.contains(&"*") {
-            all
-        } else {
-            all.into_iter()
-                .filter(|c| cols.contains(&c.as_str()))
-                .collect()
-        };
-        let Some(set) = read_row(&tx, t, pk, id, &want)? else {
+        let Some(set) = read_row(conn, t, pk, id, &want)? else {
+            if has("-") {
+                // one that sync removed here with its parent keeps the stamp of that removal
+                let h = match stamp(conn, t, id, "-")? {
+                    Some(gone) if dead(conn, t, id)? => gone,
+                    _ => h,
+                };
+                raise(conn, t, id, "-", &h)?;
+                ops.push(Op::delete(t, key_json(id), h));
+            }
             continue;
         };
+        if dead(conn, t, id)?
+            || (natural(t) && want.len() == all.len())
+            || (whole && parent_back(conn, t, &set)?)
+        {
+            raise(conn, t, id, "+", &h)?;
+        }
         let mut was = Map::new();
         for c in set.keys() {
-            let before: Option<String> = tx
-                .query_row(
-                    "SELECT hlc FROM sync_fields WHERE tbl = ?1 AND id = ?2 AND col = ?3",
-                    params![t, id, c],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(b) = before {
+            if let Some(b) = stamp(conn, t, id, c)? {
                 was.insert(c.clone(), Json::from(b));
             }
-            tx.execute(
+            conn.execute(
                 "INSERT OR REPLACE INTO sync_fields VALUES (?1, ?2, ?3, ?4)",
                 params![t, id, c, h],
             )?;
         }
+        // every later change of a row brought back says so, in case it arrives first
+        let at = stamp(conn, t, id, "+")?
+            .map(|back| ("+".to_owned(), Json::from(back)))
+            .into_iter()
+            .collect();
         ops.push(Op {
             h,
             t: t.clone(),
@@ -242,10 +307,10 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
             set: Some(set),
             del: false,
             was,
+            at,
         });
     }
-    tx.execute("DELETE FROM sync_dirty", [])?;
-    super::set_state(&tx, super::HLC, &last)?;
-    tx.commit()?;
+    conn.execute("DELETE FROM sync_dirty", [])?;
+    super::set_state(conn, super::HLC, &last)?;
     Ok(ops)
 }

@@ -1,10 +1,12 @@
 //! What sync changed that the user may want to see: conflicts, and rows another device removed
 //! (kept 30 days for Restore).
 
-use rusqlite::Connection;
+use rusqlite::types::Value;
+use rusqlite::{Connection, params};
 use serde_json::{Map, Value as Json};
 
-use super::capture;
+use super::reindex::reindex;
+use super::{apply, capture};
 use crate::{Error, Result};
 
 /// A conflict as listed for the user.
@@ -69,39 +71,55 @@ fn label(data: &str) -> String {
         .to_owned()
 }
 
-/// Restore: puts a removed row back as a new row (a new id, since every device keeps the old id
-/// deleted), which syncs out like any local change.
+/// Restore: puts a removed row back under its own id, so what belonged to it can follow. The
+/// next flush says it was brought back, which beats the deletion on every device.
 pub fn restore(conn: &Connection, removed_id: i64) -> Result<()> {
-    let (t, row_id, data): (String, rusqlite::types::Value, String) = conn.query_row(
+    let (t, id, data): (String, Value, String) = conn.query_row(
         "SELECT tbl, row_id, data FROM sync_removed WHERE id = ?1",
         [removed_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let Some(&(_, pk)) = capture::TABLES.iter().find(|(x, _)| *x == t) else {
+    let Some(&(t, pk)) = capture::TABLES.iter().find(|(x, _)| *x == t) else {
         return Ok(());
     };
-    let set: Map<String, Json> = serde_json::from_str(&data).unwrap_or_default();
-    let cols: Vec<&String> = set.keys().filter(|c| *c != pk).collect();
-    let names: String = cols
-        .iter()
-        .map(|c| format!(", \"{c}\""))
-        .collect::<Vec<_>>()
-        .concat();
-    let marks: String = (2..cols.len() + 2)
-        .map(|i| format!(", ?{i}"))
-        .collect::<Vec<_>>()
-        .concat();
-    let key = match row_id {
-        rusqlite::types::Value::Integer(_) => rusqlite::types::Value::Integer(crate::db::new_id()),
-        other => other,
-    };
-    let mut vals = vec![key];
-    vals.extend(cols.iter().map(|c| capture::from_json(&set[*c])));
+    let known = capture::columns(conn, t)?;
+    let mut set: Map<String, Json> = serde_json::from_str(&data).unwrap_or_default();
+    set.retain(|c, _| c != pk && known.contains(c));
     let tx = conn.unchecked_transaction()?;
-    tx.execute(&format!("INSERT INTO main.{t} ({pk}{names}) VALUES (?1{marks})"), rusqlite::params_from_iter(vals)).map_err(|_| {
-        Error::Rule("This can't be restored on its own: what it belonged to is gone too. Restore that first.".into())
-    })?;
-    tx.execute("DELETE FROM sync_removed WHERE id = ?1", [removed_id])?;
+    // already back (restored on another computer, or added again under the same name)?
+    if capture::read_row(&tx, t, pk, &id, &known)?.is_none() {
+        for (col, parent, optional) in apply::parents(&tx, t)? {
+            let Some(v) = set.get_mut(&col).filter(|v| !v.is_null()) else {
+                continue;
+            };
+            if capture::read_row(&tx, &parent, "id", &capture::from_json(v), &["id".into()])?
+                .is_some()
+            {
+                continue;
+            }
+            if !optional {
+                return Err(Error::Rule(
+                    "This can't be restored on its own: what it belonged to is gone too. Restore that first.".into(),
+                ));
+            }
+            *v = Json::Null;
+        }
+        apply::insert(&tx, t, pk, &id, &set).map_err(|e| {
+            if apply::broke(&e, "UNIQUE") {
+                Error::Rule(
+                    "Something else has this name now. Rename that first, then restore this."
+                        .into(),
+                )
+            } else {
+                e
+            }
+        })?;
+        reindex(&tx, t, &id)?;
+    }
+    tx.execute(
+        "DELETE FROM sync_removed WHERE tbl = ?1 AND row_id = ?2",
+        params![t, id],
+    )?;
     tx.commit()?;
     Ok(())
 }

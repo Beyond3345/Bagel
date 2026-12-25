@@ -3,6 +3,7 @@
 //! ```text
 //! bagel-sync.json              plain: {format, vault, check}  (check = "" sealed with the key)
 //! devices/<device>.json        sealed: name, joined, seen, schema, how far it has read each peer
+//! devices/<device>.removed     sealed, empty: that device was removed and must join again
 //! log/<device>/<seq:08>.ops    sealed: one batch of changes, never changed after writing
 //! snap/<hlc>-<device>.snap     sealed: everything, for a device joining
 //! ```
@@ -14,6 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -210,6 +212,12 @@ pub struct Device {
     pub seq: u64,
     /// How far it has applied each peer's log.
     pub read: BTreeMap<String, u64>,
+    /// The highest batch it has deleted: a device that hasn't read that far can't catch up.
+    #[serde(default)]
+    pub gone: u64,
+    /// The snapshot it joined from, which nobody else can join from any more.
+    #[serde(default)]
+    pub from: String,
 }
 
 fn device_name(id: &str) -> String {
@@ -225,27 +233,77 @@ pub fn put_device(root: &Path, key: &Key, d: &Device) -> Result<()> {
     )
 }
 
-/// Every registered device that opens with the key.
-pub fn devices(root: &Path, key: &Key) -> Vec<Device> {
+/// One device's entry, when it's there and opens.
+pub fn device(root: &Path, key: &Key, id: &str) -> Option<Device> {
+    serde_json::from_slice(&read(root, &device_name(id), key)?).ok()
+}
+
+/// The device registry as this computer sees it now.
+#[derive(Default)]
+pub struct Roster {
+    /// Every registered device that opens with the key, in the order they joined.
+    pub devices: Vec<Device>,
+    /// How long ago each entry that doesn't open was written (still arriving, or damaged).
+    pub unreadable: Vec<Duration>,
+}
+
+pub fn roster(root: &Path, key: &Key) -> Roster {
+    let mut out = Roster::default();
     let Ok(dir) = std::fs::read_dir(root.join("devices")) else {
-        return Vec::new();
+        // it holds at least this device's entry, so it can't be read just now
+        out.unreadable.push(Duration::ZERO);
+        return out;
     };
-    let mut out: Vec<Device> = dir
-        .flatten()
-        .filter_map(|e| {
-            let file = e.file_name().into_string().ok()?;
-            let id = file.strip_suffix(".json").filter(|s| is_device_id(s))?;
-            let bytes = read(root, &device_name(id), key)?;
-            serde_json::from_slice(&bytes).ok()
-        })
-        .collect();
-    out.sort_by(|a, b| a.joined.cmp(&b.joined));
+    for e in dir.flatten() {
+        let file = e.file_name();
+        let id = file.to_str().and_then(|f| f.strip_suffix(".json"));
+        let Some(id) = id.filter(|s| is_device_id(s) && !is_removed(root, key, s)) else {
+            continue;
+        };
+        match device(root, key, id) {
+            Some(d) => out.devices.push(d),
+            None => out.unreadable.push(written(&e.path())),
+        }
+    }
+    out.devices.sort_by(|a, b| a.joined.cmp(&b.joined));
     out
 }
 
-/// Remove device: its entry goes, so it no longer holds back deleting what everyone has read.
-pub fn remove_device(root: &Path, id: &str) -> Result<()> {
-    match std::fs::remove_file(root.join(device_name(id))) {
+/// How long ago a file was written; zero when that can't be told.
+fn written(path: &Path) -> Duration {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .unwrap_or_default()
+}
+
+fn removed_name(id: &str) -> String {
+    format!("devices/{id}.removed")
+}
+
+/// Whether another device removed this one.
+pub fn is_removed(root: &Path, key: &Key, id: &str) -> bool {
+    read(root, &removed_name(id), key).is_some()
+}
+
+/// Remove device: leaves a mark that tells the device to stop, then takes its entry away.
+pub fn remove_device(root: &Path, key: &Key, id: &str) -> Result<()> {
+    write(root, &removed_name(id), key, b"")?;
+    leave(root, key, id)
+}
+
+/// A device's entry goes, so it no longer holds back deleting what everyone has read; so does
+/// the snapshot it joined from, which would hold it back too once nobody counts as its user.
+pub fn leave(root: &Path, key: &Key, id: &str) -> Result<()> {
+    if let Some(d) = device(root, key, id).filter(|d| is_snapshot(&d.from)) {
+        delete(&root.join(&d.from))?;
+    }
+    delete(&root.join(device_name(id)))
+}
+
+fn delete(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
@@ -307,57 +365,90 @@ pub fn log_devices(root: &Path, me: &str) -> Vec<String> {
         .collect()
 }
 
+/// The numbers of the batches in a device's log (whole names only: no stray copies).
+fn batches(root: &Path, device: &str) -> Vec<u64> {
+    let Ok(dir) = std::fs::read_dir(root.join("log").join(device)) else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()?
+                .strip_suffix(".ops")?
+                .parse::<u64>()
+                .ok()
+        })
+        .collect()
+}
+
+/// The highest batch there is from a device.
+pub fn last_batch(root: &Path, device: &str) -> u64 {
+    batches(root, device).into_iter().max().unwrap_or(0)
+}
+
 /// Deletes this device's batches up to `upto` (every registered device has read them).
 pub fn prune(root: &Path, me: &str, upto: u64) -> Result<usize> {
-    let Ok(dir) = std::fs::read_dir(root.join("log").join(me)) else {
-        return Ok(0);
-    };
     let mut n = 0;
-    for e in dir.flatten() {
-        let name = e.file_name();
-        let seq = name
-            .to_str()
-            .and_then(|s| s.strip_suffix(".ops"))
-            .and_then(|s| s.parse::<u64>().ok());
-        if seq.is_some_and(|s| s <= upto) {
-            std::fs::remove_file(e.path())?;
-            n += 1;
-        }
+    for seq in batches(root, me).into_iter().filter(|s| *s <= upto) {
+        delete(&root.join(log_name(me, seq)))?;
+        n += 1;
     }
     Ok(n)
 }
 
 // ---- snapshots
 
-/// The newest snapshot's name, if any.
-pub fn latest_snapshot(root: &Path) -> Option<String> {
-    let dir = std::fs::read_dir(root.join("snap")).ok()?;
-    dir.flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| Path::new(n).extension().is_some_and(|x| x == "snap") && !n.contains(' '))
-        .max()
-        .map(|n| format!("snap/{n}"))
+/// A device joins within this time of "Add a device".
+pub const JOIN_WITHIN: Duration = Duration::from_hours(7 * 24);
+
+pub fn snapshot_name(stamp: &str, me: &str) -> String {
+    format!(
+        "snap/{}-{me}.snap",
+        stamp.split('-').take(2).collect::<Vec<_>>().join("-"),
+    )
 }
 
-/// Deletes this device's snapshots older than seven days (a device joins within that time).
-pub fn prune_snapshots(root: &Path, me: &str) -> Result<()> {
+/// `snap/<ms:012x>-<ctr:04x>-<device>.snap`; stray copies have other names.
+fn is_snapshot(name: &str) -> bool {
+    name.strip_prefix("snap/")
+        .and_then(|n| n.strip_suffix(".snap"))
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+}
+
+/// Every snapshot's name with its age, newest last.
+pub fn snapshots(root: &Path) -> Vec<(String, Duration)> {
     let Ok(dir) = std::fs::read_dir(root.join("snap")) else {
-        return Ok(());
+        return Vec::new();
     };
-    let week = std::time::Duration::from_hours(7 * 24);
-    for e in dir.flatten() {
-        let mine = e
-            .file_name()
-            .to_str()
-            .is_some_and(|n| n.ends_with(&format!("-{me}.snap")));
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > week);
-        if mine && old {
-            std::fs::remove_file(e.path())?;
+    let mut out: Vec<(String, Duration)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let name = format!("snap/{}", e.file_name().to_str()?);
+            is_snapshot(&name).then(|| {
+                // a sync drive may give the copy a new date: the time in its name counts too
+                let ms = u64::from_str_radix(name.get(5..17).unwrap_or(""), 16).unwrap_or(0);
+                let age = Duration::from_millis(super::now_ms().saturating_sub(ms));
+                (name, age.max(written(&e.path())))
+            })
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether a device may still be joining: a recent snapshot no registered device came from. Its
+/// device needs every batch written since, so nothing is deleted meanwhile.
+pub fn joining(root: &Path, devices: &[Device]) -> bool {
+    snapshots(root)
+        .iter()
+        .any(|(name, age)| *age < JOIN_WITHIN && devices.iter().all(|d| d.from != *name))
+}
+
+/// Deletes this device's snapshots nobody can join from any more.
+pub fn prune_snapshots(root: &Path, me: &str) -> Result<()> {
+    for (name, age) in snapshots(root) {
+        if age >= JOIN_WITHIN && name.ends_with(&format!("-{me}.snap")) {
+            delete(&root.join(name))?;
         }
     }
     Ok(())

@@ -109,10 +109,17 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   than 10 minutes ahead.
 - **Row or parent not there yet:** the change waits in `sync_pending` and is retried each round
   (covers late files and attachments not yet downloaded).
-- **Deletes:** a deletion always wins and is kept. Applying it removes children first. Each
-  removed row is saved in "Changed by sync" with **Restore** for 30 days.
+- **Deletes:** a deletion beats every edit and is kept. Applying it removes children first; a
+  row that only mentions the deleted one (a course and its lecturer) stays. Each removed row is
+  saved in "Changed by sync" with **Restore** for 30 days.
+- **Brought back** (Restore, or a setting or grade band removed and added again): the row keeps
+  its id. Its change carries `"at":{"+":"<hlc>"}`, a second stamp next to the deletion's; the
+  later of the two decides on every device. Later changes of that row and of what is added under
+  it carry the stamp too, and an edit without it (made before the row came back) is dropped.
 - **Clashing names** (`terms(year, name)`, `courses(term_id, code)`, `cv_sections.title`): the
-  larger id gets a suffix, "Semester 1 (2)", and is listed for the user to merge.
+  larger id gets a suffix, "Semester 1 (2)", and is listed for the user to merge. The new name,
+  and any row that went because its parent did, also goes out as a change, so devices that saw
+  things in another order end up the same.
 - **One-row tables** (`study`, `cv_profile`, `grade_bands`): fixed keys, so plain per-field
   newest-wins.
 - **`classes`:** synced as one unit; the newest import wins whole.
@@ -145,11 +152,19 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   each peer.
 - An author deletes its log file *N* as soon as every registered device has read past *N*. The
   folder is then usually close to empty.
+- Nothing is deleted while a device may still be joining (a snapshot under 7 days old that no
+  registered device came from) or while a device's entry can't be read (for up to 30 days).
+- Each device's entry says how far it has deleted its log (`gone`) and which snapshot it joined
+  from (`from`). A reader that is behind `gone` can't catch up: Bagel says so and asks to join
+  again. A batch missing for more than a day is said too.
+- Changes are numbered into `sync_outbox` first and leave it once their file is written, so a
+  failed write or a crash sends the same batch again.
 - Blobs are deleted once every device has read the change that references them and no live row
   uses them.
 - **A device that never comes back** would hold files forever. Settings › Sync lists devices with
   when each was last seen, flags one not seen for 60 days, and offers **Remove device**, which
-  deletes its `devices/` entry. Never automatic. A removed device that returns must join again.
+  deletes its `devices/` entry and leaves `devices/<device>.removed`, which tells it to stop.
+  Never automatic. A removed device that returns must join again.
 - Separate from this, rows removed by sync stay in the local "Changed by sync" list with Restore
   for 30 days; that list lives in each device's database, not in the shared folder.
 

@@ -15,7 +15,7 @@ fn device(name: &str) -> Connection {
 }
 
 /// Everything that syncs, as text, for "both ended the same".
-fn dump(c: &Connection) -> String {
+pub(super) fn dump(c: &Connection) -> String {
     let mut out = String::new();
     for (t, pk) in TABLES {
         let cols = columns(c, t).unwrap();

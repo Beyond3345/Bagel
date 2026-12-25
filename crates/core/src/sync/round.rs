@@ -1,0 +1,301 @@
+//! One round of syncing: write what changed here, apply what the peers wrote, record how far
+//! this device has read, and delete what everyone has read.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::vault::{self, Device, Header};
+use super::{Conflict, GONE, Me, OLDER, REMOVED, SEQ, STOPPED, apply, flush, now_ms, peers, seq};
+use super::{set_state, state};
+use crate::{Error, Result};
+
+const DAY: Duration = Duration::from_hours(24);
+/// A device entry unreadable for this long no longer keeps this device's log from being deleted:
+/// a device in use writes its entry every minute.
+const GIVE_UP: Duration = Duration::from_hours(30 * 24);
+/// A clock further ahead than this decides which of two edits wins, wrongly.
+const CLOCK_MS: u64 = 10 * 60 * 1000;
+
+/// What one round did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub sent: usize,
+    pub received: usize,
+    pub conflicts: Vec<Conflict>,
+    /// Changes waiting for their row or parent to arrive.
+    pub waiting: usize,
+    /// A peer runs a newer Bagel: its changes wait until this one is updated.
+    pub update_needed: bool,
+    /// Batches deleted because every device has read them.
+    pub pruned: usize,
+    /// Devices whose next changes were deleted before this one read them: it must join again.
+    pub lost: Vec<String>,
+    /// Devices whose next changes have been missing or unreadable for more than a day.
+    pub late: Vec<String>,
+    /// A device's entry in the sync folder hasn't been readable for more than a day.
+    pub unreadable: bool,
+    /// A device whose clock is ahead of this one's, and by how many milliseconds.
+    pub clock: Option<(String, u64)>,
+}
+
+/// One round. An error leaves the changes made here kept and numbered for the next one.
+pub fn run(conn: &Connection) -> Result<Report> {
+    let Some(m) = super::me(conn)? else {
+        return Err(super::off());
+    };
+    if let Some(why) = state(conn, STOPPED)? {
+        return Err(Error::Rule(super::stop_words(&why).into()));
+    }
+    let mine = super::schema(conn)?;
+    collect(conn, &m, mine)?;
+    if !m.root.is_dir() {
+        return Err(Error::Rule(format!(
+            "Bagel can't find its sync folder, {}. Check that the drive that carries it is connected and signed in. Your changes are kept and go out when it's back.",
+            m.root.display()
+        )));
+    }
+    vault::check(&m.root, &m.key)?;
+    if let Some(why) = cut_off(conn, &m)? {
+        set_state(conn, STOPPED, why)?;
+        return Err(Error::Rule(super::stop_words(why).into()));
+    }
+    let mut report = Report {
+        sent: send(conn, &m)?,
+        ..Report::default()
+    };
+    let roster = vault::roster(&m.root, &m.key);
+    let others: Vec<&Device> = roster.devices.iter().filter(|d| d.id != m.id).collect();
+    let read = receive(conn, &m, mine, &others, &mut report)?;
+
+    // a device may be about to need this log: one still joining, or one whose entry can't be read
+    let hold = roster.unreadable.iter().any(|age| *age < GIVE_UP)
+        || vault::joining(&m.root, &roster.devices);
+    let my_seq = seq(conn)?;
+    let upto = if hold {
+        0
+    } else {
+        let read_by = others.iter().map(|d| d.read.get(&m.id).copied());
+        read_by
+            .map(Option::unwrap_or_default)
+            .min()
+            .unwrap_or(my_seq)
+    };
+    let gone = state(conn, GONE)?.and_then(|s| s.parse().ok()).unwrap_or(0);
+    if upto > gone {
+        set_state(conn, GONE, &upto.to_string())?;
+    }
+    let now = now_ms();
+    let entry = Device {
+        id: m.id.clone(),
+        name: m.name,
+        joined: m.joined,
+        seen: now,
+        schema: mine,
+        seq: my_seq,
+        read,
+        gone: gone.max(upto),
+        from: state(conn, super::FROM)?.unwrap_or_default(),
+    };
+    vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
+    report.pruned = vault::prune(&m.root, &m.id, upto)?;
+    vault::prune_snapshots(&m.root, &m.id)?;
+
+    report.unreadable = roster.unreadable.iter().any(|age| *age > DAY);
+    report.clock = others
+        .iter()
+        .map(|d| (d.name.clone(), d.seen.saturating_sub(now)))
+        .filter(|(_, ahead)| *ahead > CLOCK_MS)
+        .max_by_key(|(_, ahead)| *ahead);
+    report.waiting = count(conn, "SELECT count(*) FROM sync_pending")?;
+    Ok(report)
+}
+
+fn count(conn: &Connection, sql: &str) -> Result<usize> {
+    let n: i64 = conn.query_row(sql, [], |r| r.get(0))?;
+    Ok(usize::try_from(n).unwrap_or(0))
+}
+
+/// Whether changes made here still have to reach the sync folder.
+pub fn unsent(conn: &Connection) -> Result<bool> {
+    Ok(count(
+        conn,
+        "SELECT (SELECT count(*) FROM sync_outbox) + (SELECT count(*) FROM sync_dirty)",
+    )? > 0)
+}
+
+/// Numbers what changed here as the next batch and keeps it until its file is written. After a
+/// crash the same number is written again with the same changes.
+fn collect(conn: &Connection, m: &Me, schema: usize) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let ops = flush(&tx, &m.id, now_ms())?;
+    if !ops.is_empty() {
+        let h = Header {
+            v: 1,
+            schema,
+            device: m.id.clone(),
+            seq: seq(&tx)? + 1,
+            covers: BTreeMap::new(),
+        };
+        tx.execute(
+            "INSERT INTO sync_outbox (seq, batch) VALUES (?1, ?2)",
+            params![i64::try_from(h.seq).unwrap_or(0), vault::encode(&h, &ops)],
+        )?;
+        set_state(&tx, SEQ, &h.seq.to_string())?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Writes the kept batches in order; returns how many changes went out.
+fn send(conn: &Connection, m: &Me) -> Result<usize> {
+    let mut st = conn.prepare("SELECT seq FROM sync_outbox ORDER BY seq")?;
+    let waiting: Vec<i64> = st
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut sent = 0;
+    for s in waiting {
+        let batch: Vec<u8> =
+            conn.query_row("SELECT batch FROM sync_outbox WHERE seq = ?1", [s], |r| {
+                r.get(0)
+            })?;
+        let name = vault::log_name(&m.id, u64::try_from(s).unwrap_or(0));
+        vault::write(&m.root, &name, &m.key, &batch).map_err(unwritten)?;
+        conn.execute("DELETE FROM sync_outbox WHERE seq = ?1", [s])?;
+        sent += batch.split(|b| *b == b'\n').count() - 1; // the first line is the header
+    }
+    Ok(sent)
+}
+
+fn unwritten(e: Error) -> Error {
+    match e {
+        Error::Io(e) => Error::Rule(format!(
+            "Bagel couldn't write to its sync folder. Check that the drive is connected and has space. Your changes are kept and go out next time. ({e})"
+        )),
+        e => e,
+    }
+}
+
+/// Why this device may no longer write under its id, if so: another device removed it, or its
+/// data is from before changes it already sent (a restored or copied data file), so it would
+/// use their numbers again and the others would skip what it says.
+fn cut_off(conn: &Connection, m: &Me) -> Result<Option<&'static str>> {
+    if vault::is_removed(&m.root, &m.key, &m.id) {
+        return Ok(Some(REMOVED));
+    }
+    let sent = vault::device(&m.root, &m.key, &m.id).map_or(0, |d| d.seq);
+    let first: Option<i64> =
+        conn.query_row("SELECT min(seq) FROM sync_outbox", [], |r| r.get(0))?;
+    let next = first.map_or(seq(conn)? + 1, |s| u64::try_from(s).unwrap_or(0));
+    Ok((next <= sent).then_some(OLDER))
+}
+
+/// Applies the peers' batches, each peer's in order, stopping at one that is missing or isn't
+/// whole yet. Returns how far this device has read each peer.
+fn receive(
+    conn: &Connection,
+    m: &Me,
+    mine: usize,
+    others: &[&Device],
+    report: &mut Report,
+) -> Result<BTreeMap<String, u64>> {
+    let mut read = peers(conn)?;
+    let mut ids: BTreeSet<String> = vault::log_devices(&m.root, &m.id).into_iter().collect();
+    ids.extend(others.iter().map(|d| d.id.clone()));
+    for peer in ids {
+        let mut at = read.get(&peer).copied().unwrap_or(0);
+        let mut newer = false;
+        while let Some((h, ops)) = vault::read(&m.root, &vault::log_name(&peer, at + 1), &m.key)
+            .and_then(|b| vault::decode(&b))
+        {
+            if h.schema > mine {
+                newer = true;
+                break;
+            }
+            let tx = conn.unchecked_transaction()?;
+            let conflicts = apply(&tx, &ops, &m.id)?;
+            tx.execute(
+                "INSERT INTO sync_peers (device, seq, got) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (device) DO UPDATE SET seq = ?2, got = ?3, stuck = NULL",
+                params![
+                    peer,
+                    i64::try_from(at + 1).unwrap_or(0),
+                    i64::try_from(now_ms()).unwrap_or(0)
+                ],
+            )?;
+            tx.commit()?;
+            report.conflicts.extend(conflicts);
+            report.received += ops.len();
+            at += 1;
+        }
+        report.update_needed |= newer;
+        // a removed device has no entry: what is missing from it is no longer waited for
+        if let Some(d) = others.iter().find(|d| d.id == peer).filter(|_| !newer) {
+            if d.gone > at {
+                report.lost.push(d.name.clone());
+            } else if late(conn, m, d, at)? {
+                report.late.push(d.name.clone());
+            }
+        }
+        read.insert(peer, at);
+    }
+    Ok(read)
+}
+
+/// Whether a peer's next batch has been missing for more than a day although it wrote it. A
+/// sync drive may deliver files in any order, so a short wait is normal.
+fn late(conn: &Connection, m: &Me, d: &Device, at: u64) -> Result<bool> {
+    if at >= d.seq.max(vault::last_batch(&m.root, &d.id)) {
+        conn.execute(
+            "UPDATE sync_peers SET stuck = NULL WHERE device = ?1 AND stuck IS NOT NULL",
+            [&d.id],
+        )?;
+        return Ok(false);
+    }
+    let now = i64::try_from(now_ms()).unwrap_or(0);
+    let since: i64 = conn.query_row(
+        "INSERT INTO sync_peers (device, seq, stuck) VALUES (?1, ?2, ?3)
+         ON CONFLICT (device) DO UPDATE SET stuck = coalesce(stuck, excluded.stuck)
+         RETURNING stuck",
+        params![d.id, i64::try_from(at).unwrap_or(0), now],
+        |r| r.get(0),
+    )?;
+    Ok(Duration::from_millis(u64::try_from(now - since).unwrap_or(0)) > DAY)
+}
+
+/// Another device, as Settings › Sync shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    pub device: Device,
+    /// When changes from it last arrived here (Unix milliseconds).
+    pub got: Option<u64>,
+    /// It has read everything this computer sent.
+    pub up_to_date: bool,
+}
+
+/// The other devices in the sync folder.
+pub fn peers_seen(conn: &Connection) -> Result<Vec<Peer>> {
+    let Some(m) = super::me(conn)? else {
+        return Ok(Vec::new());
+    };
+    let my_seq = seq(conn)?;
+    super::devices(conn)?
+        .into_iter()
+        .filter(|d| d.id != m.id)
+        .map(|device| {
+            let got: Option<Option<i64>> = conn
+                .query_row(
+                    "SELECT got FROM sync_peers WHERE device = ?1",
+                    [&device.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(Peer {
+                got: got.flatten().and_then(|t| u64::try_from(t).ok()),
+                up_to_date: device.read.get(&m.id).copied().unwrap_or(0) >= my_seq,
+                device,
+            })
+        })
+        .collect()
+}
