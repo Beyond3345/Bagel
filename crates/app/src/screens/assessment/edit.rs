@@ -1,7 +1,7 @@
 //! The edit panel for an assessment and its save logic.
 
 use bagel_core::Error;
-use bagel_core::courses::{self, AssessmentInput};
+use bagel_core::courses::{self, AssessmentInput, KINDS};
 use bagel_core::{cv, dates, grades};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -64,6 +64,7 @@ impl AssessmentPage {
             );
         self.confirm_remove = false;
         self.importance = bagel_core::next::importance(a.weight);
+        self.kind = KINDS.iter().position(|k| *k == a.kind).unwrap_or(0);
         let values = [a.title, a.weight.to_string(), date, time, trim(a.max_score)];
         self.edit = Some(values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v))));
         self.edit_cal = None;
@@ -98,7 +99,11 @@ impl AssessmentPage {
                 &db(cx),
                 a.id,
                 &AssessmentInput {
-                    kind: a.kind.clone(),
+                    kind: if project {
+                        a.kind
+                    } else {
+                        KINDS[self.kind].into()
+                    },
                     title,
                     weight,
                     due: dates::join(&date, &time)?,
@@ -176,9 +181,25 @@ impl AssessmentPage {
             .is_some_and(courses::Course::is_project);
         let me = cx.entity();
         let words = bagel_core::next::IMPORTANCE.map(|(w, _)| w);
+        let kinds = KINDS.map(ui::kind_word);
+        let pick = cx.entity();
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
+            .when(!project, |p| {
+                p.child(ui::seg(
+                    "edit-kind",
+                    &kinds.each_ref().map(String::as_str),
+                    self.kind,
+                    t,
+                    move |i, _, cx| {
+                        pick.update(cx, |this, cx| {
+                            this.kind = i;
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
             .child(
                 div()
                     .flex()
