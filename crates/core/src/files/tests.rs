@@ -150,141 +150,6 @@ fn deleting_clears_only_inside_course_folders() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // one folder, imported end to end
-fn import_an_existing_university_folder() {
-    use super::adopt::{self, Plan, PlanCourse, PlanProject, PlanTerm};
-    let root = std::env::temp_dir().join(format!("bagel-adopt-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for d in [
-        "Y1T1/ELEC 1010SEF/Lectures",
-        "Y1T1/ELEC 1010SEF/Tutorial Notes",
-        "Y1T1/LC E007F",
-        "Y1T1/Kickstart",
-        "Y2T1/COMP1080SEF",
-        "Robocon",
-        "粵語",
-    ] {
-        std::fs::create_dir_all(root.join(d)).unwrap();
-    }
-    std::fs::write(root.join("Y1T1/Exam List.pdf"), b"x").unwrap();
-    std::fs::create_dir_all(root.join("Y1T1/ELEC 1010SEF/Labs")).unwrap();
-    std::fs::write(root.join("Y1T1/ELEC 1010SEF/Labs/report.tex"), b"x").unwrap();
-    std::fs::write(
-        root.join("Y1T1/ELEC 1010SEF/bagel-course.txt"),
-        "# written by an agent\nname: Electronics\ncredits: 3\ntarget: 80%\ngrade: b+\n\n\
-         | Assessment | Weight | Due | Score |\n\
-         | Quiz 1 | 10% | 2025-10-01 | 8/10 |\n\
-         | Lab report | 30% | 2025-11-05 | 52.5/60 | Labs/report.tex; Labs |\n\
-         | Final exam | 60% | 2025-12-15 | |\n\
-         | Bonus quiz | 5% | 2025-12-01 | |\n\
-         | Total | 100% | | |\n",
-    )
-    .unwrap();
-
-    let scan = adopt::scan(&root);
-    assert_eq!(scan.others, ["Robocon", "粵語"]);
-    assert_eq!(scan.terms.len(), 2);
-    let y1 = &scan.terms[0];
-    assert_eq!((y1.year, y1.term), (1, 1));
-    let codes: Vec<_> = y1.inside.iter().map(|f| f.code.as_deref()).collect();
-    assert_eq!(codes, [Some("ELEC1010SEF"), None, Some("LCE007F")]);
-    assert_eq!(adopt::course_code("ENGL"), None);
-    assert_eq!(adopt::course_code("GEN1025").as_deref(), Some("GEN1025"));
-    assert_eq!(adopt::term_name("y2 t1"), Some((2, 1)));
-
-    let c = db::open_in_memory().unwrap();
-    for b in crate::grades::Scale::FourThree.preset_bands() {
-        c.execute(
-            "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
-            crate::rusqlite::params![b.grade, b.from, b.points],
-        )
-        .unwrap();
-    }
-    let plan = Plan {
-        root: root.clone(),
-        organise: true,
-        subfolders: vec!["Lectures".into(), "Tutorials".into()],
-        terms: vec![PlanTerm {
-            folder: "Y1T1".into(),
-            year: "Year 1".into(),
-            name: "Semester 1".into(),
-            courses: vec![PlanCourse {
-                folder: "ELEC 1010SEF".into(),
-                code: "ELEC1010SEF".into(),
-                name: "Electronics".into(),
-                credits: 3,
-            }],
-        }],
-        projects: vec![PlanProject {
-            kind: "competition".into(),
-            name: "Kickstart".into(),
-            folders: vec!["Y1T1/Kickstart".into()],
-        }],
-    };
-    let added = adopt::import(&c, &plan).unwrap();
-    assert_eq!((added.terms, added.courses, added.projects), (1, 1, 1));
-    let term = courses::terms(&c).unwrap()[0].id;
-    let course = courses::courses(&c, term).unwrap()[0].id;
-    assert_eq!(
-        course_dir(&c, course).unwrap().unwrap(),
-        root.join("Y1T1/ELEC 1010SEF"),
-        "the course uses the folder that was there, not a new ELEC1010SEF"
-    );
-    assert!(!root.join("Y1T1/ELEC1010SEF").exists());
-    assert!(
-        root.join("Y1T1/ELEC 1010SEF/Tutorials").is_dir(),
-        "missing subfolders are made"
-    );
-    let tagged = links::links(&c, links::Owner::Course(course)).unwrap();
-    assert_eq!(
-        tagged.len(),
-        1,
-        "Tutorial Notes is linked; Lectures is already the subfolder"
-    );
-    assert_eq!(tagged[0].tags, [links::TUTORIALS]);
-    assert_eq!(added.assessments, 3);
-    assert_eq!(
-        added.problems.len(),
-        1,
-        "the 5% bonus takes it over 100%: {:?}",
-        added.problems
-    );
-    let marked = courses::assessments(&c, course).unwrap();
-    let lab = marked.iter().find(|a| a.title == "Lab report").unwrap();
-    assert_eq!(
-        (lab.score, lab.max_score, lab.status.as_str()),
-        (Some(52.5), 60.0, "graded")
-    );
-    let lab_links = crate::links::links(&c, crate::links::Owner::Assessment(lab.id))
-        .unwrap()
-        .into_iter()
-        .map(|l| l.kind)
-        .collect::<Vec<_>>();
-    assert_eq!(lab_links, vec!["file", "folder"]);
-    let exam = marked.iter().find(|a| a.title == "Final exam").unwrap();
-    assert_eq!(
-        exam.status, "submitted",
-        "a final grade closes unmarked work"
-    );
-    let row = courses::course(&c, course).unwrap();
-    assert_eq!((row.target, row.grade.as_deref()), (Some(80), Some("B+")));
-    let kickstart = courses::projects(&c).unwrap()[0].id;
-    assert_eq!(
-        links::links(&c, links::Owner::Course(kickstart))
-            .unwrap()
-            .len(),
-        1
-    );
-
-    let again = adopt::import(&c, &plan).unwrap();
-    assert_eq!(
-        (again.terms, again.courses, again.projects, again.matched),
-        (0, 0, 0, 2)
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// A University folder with one organised course, COMP1080 in Y1T1.
 fn organised(name: &str) -> (PathBuf, Connection, i64, i64) {
     let dir = std::env::temp_dir().join(format!("bagel-{name}-{}", std::process::id()));
@@ -498,6 +363,11 @@ fn another_university_folder_keeps_old_links() {
         .query_row("SELECT path FROM links WHERE id = ?1", [l], |r| r.get(0))
         .unwrap();
     assert_eq!(stored, "Y1T1/COMP1080/Labs/a.pdf");
+    let own = dir.join("own.pdf");
+    std::fs::write(&own, b"x").unwrap();
+    links::relink(&c, l, &own).unwrap();
+    links::set_base(&c, &dir.join("moved"), false).unwrap();
+    assert_eq!(at(&c), own, "this device's own path stays");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -97,9 +97,22 @@ impl ImportFolder {
             .gap(px(10.))
             .child(question("Which of these are courses?", t))
             .child(ui::muted(
-                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. A new course also gets the target, grade and assessments in its bagel-course.txt.",
+                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. Each also gets what is new in its bagel-course.txt: target, grade, assessments and marks. Nothing you have is changed.",
                 t,
             ));
+        if !self.unread.is_empty() {
+            col = col.child(ui::error_box(
+                "unread",
+                &bagel_core::Error::Rule(format!(
+                    "These files can't be read, so nothing in them is imported. Fix them and choose the folder again, or go on without them. {}",
+                    self.unread.join(" ")
+                ))
+                .into(),
+                false,
+                t,
+                |_, _| {},
+            ));
+        }
         for (ti, term) in self.terms.iter().enumerate() {
             let rows: Vec<_> = self
                 .courses
@@ -113,7 +126,7 @@ impl ImportFolder {
             col = col.child(ui::label(term.found.folder.clone(), t));
             for (ci, c) in rows {
                 let me = cx.entity();
-                let note = c.note.clone().filter(|_| c.add);
+                let notes = [&c.note, &c.skipped].map(|n| n.clone().filter(|_| c.add));
                 col = col.child(
                     div()
                         .id(("course-q", ci))
@@ -150,7 +163,7 @@ impl ImportFolder {
                                 .child(div().w(px(48.)).child(Input::new(&c.credits)))
                         }),
                 );
-                if let Some(n) = note {
+                for n in notes.into_iter().flatten() {
                     col = col.child(div().pl(px(120.)).child(ui::muted(n, t)));
                 }
             }
@@ -179,8 +192,8 @@ impl ImportFolder {
             let terms: Vec<String> = o
                 .places
                 .iter()
-                .map(|(term, _)| {
-                    term.map_or_else(
+                .map(|p| {
+                    p.term.map_or_else(
                         || "top level".to_owned(),
                         |i| self.terms[i].found.folder.clone(),
                     )
@@ -264,7 +277,7 @@ impl ImportFolder {
             ))
             .when(self.organise, |c| {
                 c.child(ui::field(
-                    "Missing subfolders to add in each course folder",
+                    "Missing subfolders to add in these course folders (Settings keeps its own list for new courses)",
                     div().flex().child(ui::seg(
                         "subs",
                         &[set.as_str(), "Lectures, Tutorials", "None"],

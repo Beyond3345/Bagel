@@ -5,11 +5,14 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
-use crate::courses::{self, AssessmentInput, CourseInput};
-use crate::links::{self, Owner};
+use crate::courses::{self, CourseInput};
+use crate::links::{self, Owner, nfc};
 use crate::{Result, settings};
+
+mod course_file;
+pub use course_file::*;
 
 /// What Bagel found in one folder.
 #[derive(Clone, Debug)]
@@ -19,109 +22,6 @@ pub struct Found {
     pub code: Option<String>,
     /// The folder's `bagel-course.txt`, when it has one.
     pub file: Option<CourseFile>,
-}
-
-/// The file an agent or the user writes in a course folder before the import
-/// (docs/agent-folder-guide.md): `key: value` lines, then the assessment table.
-pub const COURSE_FILE: &str = "bagel-course.txt";
-
-/// What `bagel-course.txt` says.
-#[derive(Clone, Debug, Default)]
-pub struct CourseFile {
-    pub name: Option<String>,
-    pub credits: Option<u32>,
-    /// As written: `85`, `85%`, `3.7` or `A-`, read with the grading system at import.
-    pub target: Option<String>,
-    /// The final grade, when the course is over.
-    pub grade: Option<String>,
-    pub rows: Vec<FileRow>,
-    /// Lines that couldn't be read, shown before importing.
-    pub problems: Vec<String>,
-}
-
-/// One assessment line of a course file.
-#[derive(Clone, Debug)]
-pub struct FileRow {
-    pub assessment: AssessmentInput,
-    /// Score and maximum (`8/10`), when marked.
-    pub score: Option<(f64, f64)>,
-    /// Its working files, relative to the course folder (`Assignments/A1; report.tex`).
-    pub files: Vec<String>,
-}
-
-/// `8/10` → (8, 10).
-fn score_cell(cell: &str) -> Option<(f64, f64)> {
-    let (s, m) = cell.split_once('/')?;
-    let (s, m) = (s.trim().parse::<f64>().ok()?, m.trim().parse::<f64>().ok()?);
-    (m > 0.0 && (0.0..=m).contains(&s)).then_some((s, m))
-}
-
-/// Reads a course file's text. Lines starting with `#` are comments.
-pub fn parse_course_file(text: &str) -> CourseFile {
-    let mut f = CourseFile::default();
-    for line in text.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if !line.contains('|')
-            && !line.contains('\t')
-            && let Some((key, value)) = line.split_once(':')
-        {
-            let value = value.trim().to_owned();
-            match key.trim().to_lowercase().as_str() {
-                "name" => f.name = Some(value).filter(|v| !v.is_empty()),
-                "credits" => match value.parse::<u32>() {
-                    Ok(n) if n > 0 => f.credits = Some(n),
-                    _ => f
-                        .problems
-                        .push(format!("credits: {value} is not a whole number above 0")),
-                },
-                "target" => f.target = Some(value).filter(|v| !v.is_empty()),
-                "grade" => f.grade = Some(value).filter(|v| !v.is_empty()),
-                _ => f.problems.push(format!("unknown line: {line}")),
-            }
-            continue;
-        }
-        match crate::import::parse_row(line) {
-            Some(Ok(mut a)) => {
-                if a.due.is_empty() {
-                    f.problems
-                        .push(format!("{}: no due date (YYYY-MM-DD)", a.title));
-                    continue;
-                }
-                let cells = crate::import::split_cells(line);
-                let score = cells.iter().copied().find_map(score_cell);
-                a.max_score = score.map(|(_, m)| m);
-                // after the title, a cell that isn't a weight, date or score lists files
-                let files = cells
-                    .into_iter()
-                    .filter(|c| {
-                        *c != a.title
-                            && !c.ends_with('%')
-                            && crate::import::parse_date(c).is_none()
-                            && score_cell(c).is_none()
-                    })
-                    .flat_map(|c| c.split(';'))
-                    .map(|p| p.trim().to_owned())
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                f.rows.push(FileRow {
-                    assessment: a,
-                    score,
-                    files,
-                });
-            }
-            Some(Err(e)) => f.problems.push(e),
-            None => {}
-        }
-    }
-    f
-}
-
-fn read_course_file(dir: &Path) -> Option<CourseFile> {
-    std::fs::read_to_string(dir.join(COURSE_FILE))
-        .ok()
-        .map(|t| parse_course_file(&t))
 }
 
 /// A `Y<year>T<term>` folder and what is inside it.
@@ -152,13 +52,14 @@ pub fn term_name(name: &str) -> Option<(u32, u32)> {
     Some((y.parse().ok()?, t.parse().ok()?))
 }
 
-/// `ELEC 1010SEF`, `LC E007F`, `GEN1025`: 2–6 letters, 3–4 digits, then up to 4 letters or
-/// digits. `ENGL`, `Kickstart` and `CTF` are not codes.
+/// `ELEC 1010SEF`, `LC E007F`, `GEN1025`, `MATH10560`: 2–6 letters, 3–4 digits, then up to 4
+/// letters or digits. `ENGL`, `Kickstart` and `CTF` are not codes.
 pub fn course_code(name: &str) -> Option<String> {
     let code = courses::normalise_code(name);
     let letters = code.chars().take_while(char::is_ascii_alphabetic).count();
     let digits = code[letters..]
         .chars()
+        .take(4)
         .take_while(char::is_ascii_digit)
         .count();
     let tail = &code[letters + digits..];
@@ -215,7 +116,8 @@ pub struct Plan {
     pub root: PathBuf,
     /// Organise this folder from now on (it becomes Bagel's University folder).
     pub organise: bool,
-    /// The subfolders each course gets when organising; empty adds none.
+    /// The subfolders the planned courses get when organising; empty adds none. The list in
+    /// Settings, for courses added later, stays as it is.
     pub subfolders: Vec<String>,
     pub terms: Vec<PlanTerm>,
     pub projects: Vec<PlanProject>,
@@ -256,8 +158,29 @@ pub struct Added {
     pub matched: usize,
     /// Assessments added from `bagel-course.txt` files.
     pub assessments: usize,
+    /// Marks filled in from those files for assessments that had none.
+    pub marks: usize,
     /// Rows or lines that were skipped, with the course they belong to.
     pub problems: Vec<String>,
+}
+
+impl Added {
+    /// "2 assessments and 1 mark": what came from `bagel-course.txt` files.
+    pub fn from_files(&self) -> String {
+        let count = |n: usize, what: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {what}")),
+            n => Some(format!("{n} {what}s")),
+        };
+        [
+            count(self.assessments, "assessment"),
+            count(self.marks, "mark"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" and ")
+    }
 }
 
 /// Subfolders whose name means lectures or tutorials, linked with that tag so the course page's
@@ -287,141 +210,152 @@ fn link_folder(conn: &Connection, owner: Owner, path: &Path, tag: Option<&str>) 
     }
 }
 
-/// A new course's target, final grade and assessments (with marks) from its file. A row Bagel
-/// refuses (weights over 100%, a bad date) is skipped and listed, not fatal.
-fn add_from_file(
+/// One name for a folder, whatever the case and the Unicode form the disk hands back.
+fn same_name(a: &str, b: &str) -> bool {
+    nfc(a).to_lowercase() == nfc(b).to_lowercase()
+}
+
+/// Records `found` as the folder of a term or course. A name Bagel had already chosen gives way
+/// when nothing is in that folder, or it isn't there: the user's own folder is the real one.
+fn adopt_folder(
     conn: &Connection,
+    table: &str,
     id: i64,
-    code: &str,
-    dir: &Path,
-    file: &CourseFile,
-    added: &mut Added,
+    parent: &Path,
+    found: &str,
+    ours: bool,
 ) -> Result<()> {
-    let bands = crate::study::bands(conn)?;
-    let mut problem = |what: String| added.problems.push(format!("{code}: {what}"));
-    for p in &file.problems {
-        problem(p.clone());
-    }
-    if let Some(t) = &file.target {
-        match crate::grades::parse_target(t, &bands) {
-            Ok(target) => {
-                conn.execute(
-                    "UPDATE courses SET target = ?2 WHERE id = ?1",
-                    rusqlite::params![id, target],
-                )?;
-            }
-            Err(e) => problem(format!("target {t}: {e}")),
+    let stored: Option<String> = conn.query_row(
+        &format!("SELECT folder FROM {table} WHERE id = ?1"),
+        [id],
+        |r| r.get(0),
+    )?;
+    if let Some(s) = &stored {
+        let old = parent.join(s);
+        if same_name(s, found) || !ours || super::has_files(&old) {
+            return Ok(());
+        }
+        if !old.exists() {
+            // renamed outside Bagel: the links inside it follow
+            links::repoint(conn, &old, &parent.join(found))?;
         }
     }
-    let mut n = 0;
-    for row in &file.rows {
-        let a = &row.assessment;
-        match courses::add_assessment(conn, id, a) {
-            Ok(aid) => {
-                n += 1;
-                if let Some((s, _)) = row.score {
-                    courses::set_score(conn, aid, Some(s))?;
-                }
-                for f in &row.files {
-                    let path = dir.join(f);
-                    let kind = if path.is_dir() { "folder" } else { "file" };
-                    if !path.exists() {
-                        problem(format!("{}: {f} not found", a.title));
-                    } else if let Err(e) =
-                        links::add_link(conn, Owner::Assessment(aid), kind, &path, None)
-                    {
-                        problem(format!("{}: {f}: {e}", a.title));
-                    }
-                }
-            }
-            Err(e) => problem(format!("{}: {e}", a.title)),
-        }
-    }
-    added.assessments += n;
-    // after the rows, so unmarked ones count as handed in
-    if let Err(e) = courses::set_final_grade(conn, id, file.grade.as_deref()) {
-        problem(format!("grade: {e}"));
-    }
+    conn.execute(
+        &format!("UPDATE {table} SET folder = ?2 WHERE id = ?1"),
+        rusqlite::params![id, found],
+    )?;
     Ok(())
 }
 
-/// Adds what the plan says, in one transaction. Terms and projects already in Bagel (same year
-/// and name, same project name) are used, not repeated.
+/// The term a planned one means: the one with its folder, else the same year and name, else new.
+fn term_for(conn: &Connection, t: &PlanTerm, added: &mut Added) -> Result<i64> {
+    let mut st = conn.prepare("SELECT id, folder FROM terms WHERE folder IS NOT NULL")?;
+    let folders: Vec<(i64, String)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if let Some((id, _)) = folders.iter().find(|(_, f)| same_name(f, &t.folder)) {
+        return Ok(*id);
+    }
+    if let Some(e) = courses::terms(conn)?
+        .iter()
+        .find(|e| e.year.trim() == t.year.trim() && e.name.trim() == t.name.trim())
+    {
+        return Ok(e.id);
+    }
+    added.terms += 1;
+    courses::add_term(conn, &t.year, &t.name, None, None)
+}
+
+/// Adds one planned term with its courses; returns each course with the folder it was found in.
+fn add_term(
+    conn: &Connection,
+    plan: &Plan,
+    t: &PlanTerm,
+    ours: bool,
+    added: &mut Added,
+) -> Result<Vec<(i64, PathBuf)>> {
+    let term = term_for(conn, t, added)?;
+    adopt_folder(conn, "terms", term, &plan.root, &t.folder, ours)?;
+    let parent = plan.root.join(&t.folder);
+    let mut have: Vec<(String, i64)> = courses::courses(conn, term)?
+        .into_iter()
+        .map(|c| (c.code, c.id))
+        .collect();
+    let mut out: Vec<(i64, PathBuf)> = Vec::new();
+    for c in &t.courses {
+        let code = courses::normalise_code(&c.code);
+        let dir = parent.join(&c.folder);
+        let known = have.iter().find(|(h, _)| *h == code).map(|(_, id)| *id);
+        let id = if let Some(id) = known {
+            id
+        } else {
+            added.courses += 1;
+            let input = CourseInput {
+                code: c.code.clone(),
+                name: c.name.clone(),
+                credits: c.credits,
+                ..CourseInput::default()
+            };
+            let id = courses::add_course(conn, term, &input)?;
+            have.push((code.clone(), id));
+            id
+        };
+        if let Some((_, first)) = out.iter().find(|(o, _)| *o == id) {
+            added.problems.push(format!(
+                "{code}: {} and {} are the same course, so the second folder is linked to it",
+                first.file_name().unwrap_or_default().to_string_lossy(),
+                c.folder
+            ));
+        } else {
+            added.matched += usize::from(known.is_some());
+            adopt_folder(conn, "courses", id, &parent, &c.folder, ours)?;
+        }
+        if let Some(file) = read_course_file(&dir) {
+            add_from_file(conn, id, &dir, &file, added)?;
+        }
+        out.push((id, dir));
+    }
+    Ok(out)
+}
+
+/// Adds what the plan says, in one transaction. Terms, courses and projects already in Bagel
+/// (same year and name, same code, same project name) are used, not repeated; a course already
+/// there gets what is new in its `bagel-course.txt`.
 pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
     let tx = conn.unchecked_transaction()?;
     let mut added = Added::default();
-    let existing = courses::terms(&tx)?;
-    let mut course_dirs = Vec::new();
+    // first, so links inside the folder are stored relative to it and survive a move or sync
+    let base = settings::get(&tx, settings::BASE_FOLDER)?.map(PathBuf::from);
+    if plan.organise {
+        super::use_folder(&tx, &plan.root)?;
+    } else if base.is_none() {
+        links::set_base(&tx, &plan.root, true)?;
+    }
+    let ours = plan.organise || base.is_none_or(|b| b == plan.root);
+    let mut found = Vec::new();
     for t in &plan.terms {
-        let by_folder: Option<i64> = tx
-            .query_row("SELECT id FROM terms WHERE folder = ?1", [&t.folder], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let term = if let Some(id) = by_folder {
-            id
-        } else if let Some(e) = existing
-            .iter()
-            .find(|e| e.year.trim() == t.year.trim() && e.name.trim() == t.name.trim())
-        {
-            e.id
-        } else {
-            added.terms += 1;
-            courses::add_term(&tx, &t.year, &t.name, None, None)?
-        };
-        tx.execute(
-            "UPDATE terms SET folder = ?2 WHERE id = ?1 AND folder IS NULL",
-            rusqlite::params![term, t.folder],
-        )?;
-        let have = courses::courses(&tx, term)?;
-        for c in &t.courses {
-            let code = courses::normalise_code(&c.code);
-            let id = if let Some(h) = have.iter().find(|h| h.code == code) {
-                added.matched += 1;
-                h.id
-            } else {
-                added.courses += 1;
-                let input = CourseInput {
-                    code: c.code.clone(),
-                    name: c.name.clone(),
-                    credits: c.credits,
-                    ..CourseInput::default()
-                };
-                let id = courses::add_course(&tx, term, &input)?;
-                let dir = plan.root.join(&t.folder).join(&c.folder);
-                if let Some(file) = read_course_file(&dir) {
-                    add_from_file(&tx, id, &code, &dir, &file, &mut added)?;
-                }
-                id
-            };
-            tx.execute(
-                "UPDATE courses SET folder = ?2 WHERE id = ?1 AND folder IS NULL",
-                rusqlite::params![id, c.folder],
-            )?;
-            course_dirs.push((id, plan.root.join(&t.folder).join(&c.folder)));
-        }
+        found.extend(add_term(&tx, plan, t, ours, &mut added)?);
     }
     if plan.organise {
-        super::turn_on(&tx, &plan.root, &plan.subfolders)?;
-    } else if settings::get(&tx, settings::BASE_FOLDER)?.is_none() {
-        // links inside the folder are stored relative to it, so they survive a move or sync
-        settings::set(&tx, settings::BASE_FOLDER, plan.root.to_str())?;
+        for (id, _) in &found {
+            if let Some(dir) = super::course_dir(&tx, *id)? {
+                super::make_subfolders(&dir, &plan.subfolders)?;
+            }
+        }
+        super::ensure_all(&tx)?;
     }
-    for (id, dir) in &course_dirs {
-        if !plan.organise {
+    let subfolders = super::subfolders(&tx)?;
+    for (id, dir) in &found {
+        let home = super::course_dir(&tx, *id)?;
+        let organised =
+            home.is_some_and(|h| links::strip_base(&h, dir).is_some_and(|rest| rest.is_empty()));
+        if !organised {
             link_folder(&tx, Owner::Course(*id), dir, None)?;
         }
         // lecture and tutorial folders the organised subfolders don't already cover
-        let organised = if plan.organise {
-            plan.subfolders.clone()
-        } else {
-            Vec::new()
-        };
         for sub in dirs(dir) {
             if let Some(tag) = tag_for(&sub)
-                && !organised
-                    .iter()
-                    .any(|o| o.to_lowercase() == sub.to_lowercase())
+                && !(organised && subfolders.iter().any(|o| same_name(o, &sub)))
             {
                 link_folder(&tx, Owner::Course(*id), &dir.join(&sub), Some(tag))?;
             }
@@ -446,3 +380,6 @@ pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
     tx.commit()?;
     Ok(added)
 }
+
+#[cfg(test)]
+mod tests;

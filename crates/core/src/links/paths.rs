@@ -4,9 +4,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use super::{
-    base, is_absolute_anywhere, nfc, reindex, resolve, set_local_path, store_path, strip_base,
-};
+use super::{base, is_absolute_anywhere, nfc, reindex, resolve, store_path, strip_base};
 use crate::{Error, Result, settings};
 
 /// Runs `f` as one step, undone when it fails; works inside a transaction too.
@@ -106,7 +104,11 @@ pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
             } else if PATHS[table].0 == "library_items" {
                 left += 1;
             } else {
-                set_local_path(conn, row, &nfc(&path.to_string_lossy()))?;
+                // a path this device already has of its own stays
+                conn.execute(
+                    "INSERT OR IGNORE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
+                    params![row, nfc(&path.to_string_lossy())],
+                )?;
             }
         }
         Ok(left)

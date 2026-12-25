@@ -136,13 +136,18 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
 /// folders of every term and course there.
 pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
+    use_folder(conn, folder)?;
+    set_subfolders(conn, subfolders)?;
+    fill_all(conn)
+}
+
+/// `folder` is the University folder from now on, organised by Bagel.
+fn use_folder(conn: &Connection, folder: &Path) -> Result<()> {
     // a University folder that is gone was moved here; one still in place keeps its links
     let old = settings::get(conn, settings::BASE_FOLDER)?;
     let moved = old.is_some_and(|b| !Path::new(&b).is_dir());
     links::set_base(conn, folder, moved)?;
-    settings::set(conn, settings::ORGANISE, Some("1"))?;
-    set_subfolders(conn, subfolders)?;
-    fill_all(conn)
+    settings::set(conn, settings::ORGANISE, Some("1"))
 }
 
 pub fn turn_off(conn: &Connection) -> Result<()> {

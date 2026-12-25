@@ -39,7 +39,7 @@ A user can start you with something like:
 - **Scores are private.** `bagel-course.txt` is plain text in a folder that may sync to the
   cloud. Before you write any scores, tell the user. Offer to leave scores out so they can enter
   them in Bagel, where grades stay in its encrypted data. Once the import has worked, the user can
-  delete the `bagel-course.txt` files; Bagel doesn't need them again.
+  delete the `bagel-course.txt` files. Bagel only needs one again to read what was added to it.
 - **Ask, don't guess.** Whenever a weight, date, credit value or term is unclear, ask the user.
   Never invent a score.
 
@@ -79,10 +79,13 @@ University/                       the folder the user will choose in Bagel (any 
   - then 3–4 digits,
   - then up to 4 letters or digits.
 - Examples:
-  - These are courses: `COMP1080SEF`, `ELEC 1010SEF`, `LC E007F`, `GEN1025`, `MATH 2150`.
+  - These are courses: `COMP1080SEF`, `ELEC 1010SEF`, `LC E007F`, `GEN1025`, `MATH 2150`,
+    `MATH10560`.
   - These are not: `ENGL`, `Kickstart`, `CTF`, `Notes`.
 - If a course folder has a name without its code (`English`), suggest renaming it to the code
   (`ENGL 1101AEF`). Ask the user for the code if it isn't in the course guide.
+- One folder per course in a term. If two folders spell the same code (`ELEC1010`, `ELEC 1010`),
+  Bagel makes one course and links the second folder to it; offer to merge them first.
 - A course retaken in a later term gets its own folder in that term.
 - Loose files in a term folder, such as `Exam Timetable.pdf`, can stay where they are; Bagel ignores
   them. Offer to move a file into the course it belongs to when that course is obvious.
@@ -111,7 +114,8 @@ if the user says yes.
 
 ## `bagel-course.txt`
 
-Write one in each course folder, saved as UTF-8 text. Here is an example:
+Write one in each course folder, saved as UTF-8 text. (UTF-16 with its mark, as Windows Notepad
+can save, is read too. A file in another encoding is listed as unreadable and not used.) Here is an example:
 
 ```
 # ELEC 1010SEF, from the course guide (Course Outline.pdf, page 3)
@@ -138,8 +142,9 @@ target: 85%
 
 ### Rules for the table
 
-- **One assessment per line.** Cells are separated by `|` or tabs. The header line and any
-  "Total" line are skipped.
+- **One assessment per line.** Cells are separated by `|` or tabs. The header line, a
+  Markdown rule (`|---|---|`) and any "Total" line are skipped.
+- **Order:** write the title first and the files last, as above.
 - **Title:** the first cell that isn't a weight, date or score. Bagel picks the kind from words in
   the title:
   - quiz;
@@ -196,9 +201,18 @@ target: 85%
    own folder (`Assignments/A1`), and move them only if the user says yes.
 7. **Show the user the finished file** and fix anything they correct.
 
-Bagel reads `bagel-course.txt` only when it **adds a new course**. If a course is already in Bagel,
-the import only links its folder, and the user adds any missing assessments in Bagel itself. The
-course page's "Paste a table" accepts the same table, without the scores.
+Before importing, Bagel shows the assessments it read from each file and any line it can't use.
+
+Bagel can read a `bagel-course.txt` again, by importing the folder again or with **Read
+bagel-course.txt** on the page of a course in an organised folder (Notes and files). It only adds what the course doesn't have:
+
+- assessments whose title isn't there yet;
+- a score for an assessment that has none;
+- files that aren't linked, and a target or final grade when the course has none.
+
+It never changes a mark, weight, date or grade that is already in Bagel. Keep the titles the same,
+or an assessment is added a second time. The course page's "Paste a table" accepts the same table,
+without the scores.
 
 ---
 

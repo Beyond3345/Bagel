@@ -62,7 +62,8 @@ fn starts(events: &[&str]) -> Vec<NaiveDateTime> {
         events
             .iter()
             .map(|e| format!("BEGIN:VEVENT\nSUMMARY:Class\n{e}\nEND:VEVENT\n"))
-            .collect::<String>()
+            .collect::<Vec<_>>()
+            .concat()
     );
     let (classes, _) = ics::parse_at(&text, NaiveDate::from_ymd_opt(2027, 12, 31).unwrap(), |t| {
         t + chrono::Duration::hours(11)

@@ -6,17 +6,18 @@
 
 use std::path::PathBuf;
 
-use bagel_core::courses::{self, PROJECT_KINDS};
+use bagel_core::courses::PROJECT_KINDS;
 use bagel_core::files::{self, adopt};
 use bagel_core::{Error, settings};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+mod read;
 mod steps;
 
 use super::main_column;
@@ -43,15 +44,23 @@ struct CourseQ {
     code: Entity<InputState>,
     name: Entity<InputState>,
     credits: Entity<InputState>,
-    /// "4 assessments from bagel-course.txt", and any lines it couldn't read.
+    /// What its bagel-course.txt adds, and the lines that couldn't be read.
     note: Option<String>,
+    skipped: Option<String>,
+}
+
+struct Place {
+    /// Index of the term it is in; `None` for the top level.
+    term: Option<usize>,
+    /// Relative to the root.
+    path: String,
+    file: Option<adopt::CourseFile>,
 }
 
 /// A folder name that isn't a course code, with every place it appears (`Kickstart` in two terms).
 struct OtherQ {
     name: String,
-    /// (term index or None for the top level, folder path relative to the root)
-    places: Vec<(Option<usize>, String)>,
+    places: Vec<Place>,
     /// Index into `OTHER`.
     answer: usize,
 }
@@ -62,6 +71,8 @@ pub struct ImportFolder {
     terms: Vec<TermQ>,
     courses: Vec<CourseQ>,
     others: Vec<OtherQ>,
+    /// Course files that are there but can't be read, with the reason.
+    unread: Vec<String>,
     organise: bool,
     /// 0 the subfolders set in Settings, 1 Lectures and Tutorials only, 2 none.
     subs: usize,
@@ -87,6 +98,7 @@ impl ImportFolder {
             terms: Vec::new(),
             courses: Vec::new(),
             others: Vec::new(),
+            unread: Vec::new(),
             organise: files::organising(&conn).unwrap_or(false),
             subs: 0,
             done: None,
@@ -105,8 +117,11 @@ impl ImportFolder {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(p))) = paths.await else { return };
             this.update(cx, |this, cx| {
+                // another folder has other terms and courses: start again from the first question
                 this.root = p.into_iter().next();
-                this.terms.clear();
+                this.forget();
+                this.step = 0;
+                this.problem = None;
                 cx.notify();
             })
             .ok();
@@ -114,109 +129,11 @@ impl ImportFolder {
         .detach();
     }
 
-    /// Reads the folder and makes one question per term, course folder and other folder.
-    fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bagel_core::Result<()> {
-        let root = self
-            .root
-            .clone()
-            .ok_or_else(|| Error::Rule("Choose the folder first.".into()))?;
-        let scan = adopt::scan(&root);
-        if scan.terms.is_empty() {
-            return Err(Error::Rule(
-                "No term folders here. Bagel looks for folders named like Y1T1 or Y2T1 (year, then term).".into(),
-            ));
-        }
-        let conn = db(cx);
-        let known_terms = courses::terms(&conn)?;
-        let folders: Vec<(i64, Option<String>)> = {
-            let mut st = conn.prepare("SELECT id, folder FROM terms")?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<bagel_core::rusqlite::Result<_>>()?
-        };
-        let per_year = scan.terms.iter().map(|t| t.term).max().unwrap_or(2);
-        let word = match per_year {
-            1 | 2 => "Semester",
-            3 => "Trimester",
-            _ => "Term",
-        };
-        let input = |v: String, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).default_value(v))
-        };
+    fn forget(&mut self) {
         self.terms.clear();
         self.courses.clear();
         self.others.clear();
-        let projects = courses::projects(&conn)?;
-        let other = |name: &str, place: (Option<usize>, String), others: &mut Vec<OtherQ>| {
-            let answer = projects
-                .iter()
-                .find(|p| p.name.to_lowercase() == name.to_lowercase())
-                .and_then(|p| PROJECT_KINDS.iter().position(|k| *k == p.kind))
-                .map_or(0, |k| k + 2);
-            match others.iter_mut().find(|o| o.name == name) {
-                Some(o) => o.places.push(place),
-                None => others.push(OtherQ {
-                    name: name.to_owned(),
-                    places: vec![place],
-                    answer,
-                }),
-            }
-        };
-        for (ti, ft) in scan.terms.into_iter().enumerate() {
-            let known = folders
-                .iter()
-                .find(|(_, f)| f.as_deref() == Some(ft.folder.as_str()))
-                .and_then(|(id, _)| known_terms.iter().find(|t| t.id == *id));
-            let (year, name) = known.map_or_else(
-                || (format!("Year {}", ft.year), format!("{word} {}", ft.term)),
-                |t| (t.year.clone(), t.name.clone()),
-            );
-            for f in &ft.inside {
-                let path = format!("{}/{}", ft.folder, f.folder);
-                match &f.code {
-                    Some(code) => {
-                        let file = f.file.as_ref();
-                        let name = file.and_then(|f| f.name.clone()).unwrap_or_default();
-                        let credits = file.and_then(|f| f.credits).unwrap_or(3);
-                        let note = file.map(|f| {
-                            let n = f.rows.len();
-                            let mut s = format!(
-                                "{n} assessment{} from {}",
-                                if n == 1 { "" } else { "s" },
-                                adopt::COURSE_FILE
-                            );
-                            if !f.problems.is_empty() {
-                                s = format!("{s} · skipped: {}", f.problems.join("; "));
-                            }
-                            s
-                        });
-                        self.courses.push(CourseQ {
-                            term: ti,
-                            folder: f.folder.clone(),
-                            add: true,
-                            code: input(code.clone(), window, cx),
-                            name: cx.new(|cx| {
-                                InputState::new(window, cx)
-                                    .placeholder("Course name (optional)")
-                                    .default_value(name)
-                            }),
-                            credits: input(credits.to_string(), window, cx),
-                            note,
-                        });
-                    }
-                    None => other(&f.folder, (Some(ti), path), &mut self.others),
-                }
-            }
-            self.terms.push(TermQ {
-                known: known.map(|t| format!("{} · {}", t.year, t.name)),
-                year: input(year, window, cx),
-                name: input(name, window, cx),
-                found: ft,
-            });
-        }
-        for name in scan.others {
-            other(&name, (None, name.clone()), &mut self.others);
-        }
-        Ok(())
+        self.unread.clear();
     }
 
     fn plan(&self, cx: &App) -> bagel_core::Result<adopt::Plan> {
@@ -261,25 +178,28 @@ impl ImportFolder {
             match o.answer {
                 0 => {}
                 1 => {
-                    for (term, path) in &o.places {
-                        let Some(term) = term else {
+                    for p in &o.places {
+                        let Some(term) = p.term else {
                             return Err(Error::Rule(format!(
                                 "{} is not inside a term folder, so it can't be a course. Make it a project, or skip it.",
                                 o.name
                             )));
                         };
-                        terms[*term].courses.push(adopt::PlanCourse {
-                            folder: path.rsplit('/').next().unwrap_or(path).to_owned(),
+                        let file = p.file.as_ref();
+                        terms[term].courses.push(adopt::PlanCourse {
+                            folder: p.path.rsplit('/').next().unwrap_or(&p.path).to_owned(),
                             code: o.name.clone(),
-                            name: o.name.clone(),
-                            credits: 3,
+                            name: file
+                                .and_then(|f| f.name.clone())
+                                .unwrap_or_else(|| o.name.clone()),
+                            credits: file.and_then(|f| f.credits).unwrap_or(3),
                         });
                     }
                 }
                 k => projects.push(adopt::PlanProject {
                     kind: PROJECT_KINDS[k - 2].into(),
                     name: o.name.clone(),
-                    folders: o.places.iter().map(|(_, p)| p.clone()).collect(),
+                    folders: o.places.iter().map(|p| p.path.clone()).collect(),
                 }),
             }
         }
@@ -363,13 +283,8 @@ impl Render for ImportFolder {
                     String::new()
                 }
             );
-            let from_files = (a.assessments > 0).then(|| {
-                format!(
-                    "{} assessments came from {} files.",
-                    a.assessments,
-                    adopt::COURSE_FILE
-                )
-            });
+            let from_files = (a.assessments + a.marks > 0)
+                .then(|| format!("From {} files: {}.", adopt::COURSE_FILE, a.from_files()));
             let skipped =
                 (!a.problems.is_empty()).then(|| format!("Skipped: {}", a.problems.join(" · ")));
             return main_column()

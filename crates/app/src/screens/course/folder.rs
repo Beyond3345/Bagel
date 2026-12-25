@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use bagel_core::files::adopt;
 use bagel_core::files::{self, Folder};
 use bagel_core::links::{self, Owner};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,11 +13,31 @@ use gpui_kit::{
 };
 
 use super::CoursePage;
-use crate::shell::db;
+use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursePage {
+    /// Reads bagel-course.txt again; what it couldn't use shows on the page.
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        let r = adopt::reread(&db(cx), self.id());
+        let added = r.as_ref().ok().cloned();
+        self.done(r.map(|_| ()), cx);
+        let Some(added) = added else { return };
+        let said = if added.assessments + added.marks > 0 {
+            format!("{} added.", added.from_files())
+        } else {
+            format!("No new assessments or marks in {}.", adopt::COURSE_FILE)
+        };
+        if !added.problems.is_empty() {
+            self.problem = Some(
+                bagel_core::Error::Rule(format!("{said} Skipped: {}", added.problems.join(" · ")))
+                    .into(),
+            );
+        }
+        cx.emit(Nav::Say(said.into()));
+    }
+
     fn pick_file(window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -112,6 +133,12 @@ impl CoursePage {
                         },
                     )),
                 )
+                .when(dir.join(adopt::COURSE_FILE).exists(), |b| {
+                    b.child(
+                        ui::ghost("reread", Some("sync"), "Read bagel-course.txt", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.reread(cx))),
+                    )
+                })
                 .child(
                     ui::ghost("add-from-lib", Some("library"), "Add from Library", t)
                         .on_click(cx.listener(|this, _, w, cx| this.open_library_picker(w, cx))),
