@@ -1,7 +1,6 @@
 //! The Library: reference material, the work each item is used in, and the references that follow a
 //! linked Spectrum project's `.bib`. Bagel only ever appends to a `.bib`; it never edits or deletes an entry.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -11,8 +10,12 @@ use crate::links::{self, Owner};
 use crate::{Error, Result, search};
 
 mod bib;
+mod follow;
+mod view;
 
-pub use bib::{Pasted, Synced, add_reference_to_project, paste_bibtex, sync_project_bib};
+pub use bib::{Pasted, add_reference_to_project, paste_bibtex, save_item, set_bibtex};
+pub use follow::{Synced, forget_bib_reads, sync_project_bib};
+pub use view::{CourseGroup, Filter, Reference, by_course, matching, reference_count, references};
 
 /// Stored as written here; the UI shows `past_paper` as "past paper".
 pub const KINDS: [&str; 8] = [
@@ -79,6 +82,32 @@ pub(crate) fn opt(s: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A web address as a browser takes it: one typed without `https://`, or a bare DOI, gets it. `None`
+/// when empty.
+// ponytail: the CV has its own copy for its exports; keep one when the two branches are together
+pub fn with_scheme(url: &str) -> Option<String> {
+    let url = opt(Some(url))?;
+    let after = |p: &str| {
+        url.get(..p.len())
+            .filter(|s| s.eq_ignore_ascii_case(p))
+            .map(|_| &url[p.len()..])
+    };
+    let doi = after("doi:").unwrap_or(&url).trim_start();
+    // a proxy link has another address, with its own "://", further in
+    let has_scheme = url.split_once("://").is_some_and(|(s, _)| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic())
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    Some(if doi.starts_with("10.") && doi.contains('/') {
+        format!("https://doi.org/{doi}")
+    } else if has_scheme || after("mailto:").is_some() || after("tel:").is_some() {
+        url
+    } else {
+        format!("https://{url}")
+    })
+}
+
 fn join_keywords(words: &[String]) -> Option<String> {
     opt(Some(&words.join(", ")))
 }
@@ -108,7 +137,10 @@ fn item_row(r: &Row) -> rusqlite::Result<RawItem> {
             title: r.get(2)?,
             creators: r.get(3)?,
             year: r.get(4)?,
-            url: r.get(5)?,
+            url: r
+                .get::<_, Option<String>>(5)?
+                .as_deref()
+                .and_then(with_scheme),
             file: None,
             file_missing: false,
             notes: r.get(7)?,
@@ -149,7 +181,13 @@ pub fn items(conn: &Connection) -> Result<Vec<Item>> {
     load_items(conn, "", [])
 }
 
-fn check_item(conn: &Connection, i: &ItemInput) -> Result<Option<String>> {
+/// Checks what was typed; the file as it is stored. A file that is the one the item has already
+/// (`kept`: its path and how it is stored) may be missing, so the rest can still be edited.
+fn check_item(
+    conn: &Connection,
+    i: &ItemInput,
+    kept: Option<(PathBuf, String)>,
+) -> Result<Option<String>> {
     if !KINDS.contains(&i.kind.as_str()) {
         return Err(Error::Rule(format!(
             "'{}' is not a kind of Library item Bagel knows. Choose book, paper, standard, datasheet, \
@@ -161,6 +199,9 @@ fn check_item(conn: &Connection, i: &ItemInput) -> Result<Option<String>> {
         return Err(Error::Rule("Enter a title for this item.".into()));
     }
     match &i.file {
+        Some(f) if kept.as_ref().is_some_and(|(path, _)| path == f) => {
+            Ok(kept.map(|(_, stored)| stored))
+        }
         Some(f) if !f.is_absolute() || !f.is_file() => Err(Error::Rule(format!(
             "The file {} was not found. Choose it again with Choose file.",
             f.display()
@@ -171,7 +212,7 @@ fn check_item(conn: &Connection, i: &ItemInput) -> Result<Option<String>> {
 }
 
 pub fn add_item(conn: &Connection, i: &ItemInput) -> Result<i64> {
-    let file = check_item(conn, i)?;
+    let file = check_item(conn, i, None)?;
     let new_id = crate::db::new_id();
     conn.execute(
         "INSERT INTO library_items (id, kind, title, creators, year, url, file_path, notes, keywords) \
@@ -193,7 +234,18 @@ pub fn add_item(conn: &Connection, i: &ItemInput) -> Result<i64> {
 
 /// Updates what the user typed; the BibTeX entry stays as it was.
 pub fn update_item(conn: &Connection, id: i64, i: &ItemInput) -> Result<()> {
-    let file = check_item(conn, i)?;
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT file_path FROM library_items WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let kept = stored
+        .map(|s| Ok::<_, Error>((links::resolve(conn, &s)?, s)))
+        .transpose()?;
+    let file = check_item(conn, i, kept)?;
     let n = conn.execute(
         "UPDATE library_items SET kind = ?2, title = ?3, creators = ?4, year = ?5, url = ?6, \
          file_path = ?7, notes = ?8, keywords = ?9 WHERE id = ?1",
@@ -227,18 +279,22 @@ pub fn set_notes(conn: &Connection, id: i64, notes: &str) -> Result<()> {
     reindex(conn, id)
 }
 
-/// Deletes an item and its uses. Refused while its entry is still in a project's `.bib`.
-pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
-    let it = item(conn, id)?;
-    let in_project: Option<(String, String)> = conn
+/// The work and its `.bib` that still hold the item's entry, if one does.
+fn in_a_bib(conn: &Connection, id: i64) -> Result<Option<(String, String)>> {
+    Ok(conn
         .query_row(
             "SELECT a.title, u.bib_file FROM library_uses u JOIN assessments a ON a.id = u.assessment_id \
              WHERE u.item_id = ?1 AND u.in_bib = 1 AND u.bib_file IS NOT NULL LIMIT 1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?;
-    if let Some((work, file)) = in_project {
+        .optional()?)
+}
+
+/// Deletes an item and its uses. Refused while its entry is still in a project's `.bib`.
+pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
+    let it = item(conn, id)?;
+    if let Some((work, file)) = in_a_bib(conn, id)? {
         return Err(Error::Rule(format!(
             "'{}' is still in {file} of {work}. Delete the entry there in Spectrum first, then delete it here.",
             it.title
@@ -323,127 +379,18 @@ pub fn add_use(
     reindex(conn, item_id)
 }
 
-/// "Unlink": removes the item's uses there. The item stays in the Library and no `.bib` is touched.
+/// "Unlink": removes the item's uses there. The item stays in the Library and no `.bib` is touched, so
+/// the next read of an assessment's `.bib` brings back a reference that is still in it.
 pub fn remove_use(conn: &Connection, item_id: i64, owner: Owner) -> Result<()> {
     let (course, assessment) = owner.ids();
     conn.execute(
         "DELETE FROM library_uses WHERE item_id = ?1 AND course_id IS ?2 AND assessment_id IS ?3",
         params![item_id, course, assessment],
     )?;
+    if let Some(a) = assessment {
+        forget_bib_reads(conn, a)?;
+    }
     reindex(conn, item_id)
-}
-
-// ---- the Library screens
-
-/// Items under one course (render 5); `course_id` `None` is "No course" (items used nowhere).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CourseGroup {
-    pub course_id: Option<i64>,
-    pub code: Option<String>,
-    pub items: Vec<Item>,
-}
-
-/// Items grouped by course: an item under every course it is used in, then "No course" for items with
-/// no uses. Courses by code, items by title.
-pub fn by_course(conn: &Connection) -> Result<Vec<CourseGroup>> {
-    let all = items(conn)?;
-    let mut st = conn.prepare(
-        "SELECT DISTINCT c.id, c.code, u.item_id FROM library_uses u \
-         LEFT JOIN assessments a ON a.id = u.assessment_id \
-         JOIN courses c ON c.id = COALESCE(u.course_id, a.course_id) ORDER BY c.code, c.id",
-    )?;
-    let pairs: Vec<(i64, String, i64)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut groups: Vec<CourseGroup> = Vec::new();
-    for (course, code, item_id) in &pairs {
-        if groups.last().is_none_or(|g| g.course_id != Some(*course)) {
-            groups.push(CourseGroup {
-                course_id: Some(*course),
-                code: Some(code.clone()),
-                items: Vec::new(),
-            });
-        }
-        if let Some(g) = groups.last_mut() {
-            g.items
-                .extend(all.iter().filter(|i| i.id == *item_id).cloned());
-        }
-    }
-    for g in &mut groups {
-        g.items.sort_by_key(|i| i.title.to_lowercase());
-    }
-    let used: HashSet<i64> = conn
-        .prepare("SELECT item_id FROM library_uses")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let loose: Vec<Item> = all.into_iter().filter(|i| !used.contains(&i.id)).collect();
-    if !loose.is_empty() {
-        groups.push(CourseGroup {
-            course_id: None,
-            code: None,
-            items: loose,
-        });
-    }
-    Ok(groups)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filter {
-    All,
-    /// Used somewhere.
-    Cited,
-    /// Used nowhere: a reading list.
-    Unlinked,
-}
-
-/// A row of the References view (render 6).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reference {
-    pub item: Item,
-    /// The entry's own key.
-    pub key: String,
-    pub uses: Vec<Use>,
-}
-
-/// Items with a BibTeX entry, filtered, and matched by `query` against title, authors, keys, keywords,
-/// notes and the names of the courses and assessments each is used in. An empty query matches all.
-pub fn references(conn: &Connection, filter: Filter, query: &str) -> Result<Vec<Reference>> {
-    let hits: Option<HashSet<i64>> = if query.trim().is_empty() {
-        None
-    } else {
-        Some(
-            search::search(conn, query)?
-                .into_iter()
-                .filter(|h| h.area == "library")
-                .map(|h| h.row_id)
-                .collect(),
-        )
-    };
-    let mut out = Vec::new();
-    for item in load_items(conn, "WHERE bibtex IS NOT NULL", [])? {
-        if hits.as_ref().is_some_and(|h| !h.contains(&item.id)) {
-            continue;
-        }
-        let used = uses(conn, item.id)?;
-        let keep = match filter {
-            Filter::All => true,
-            Filter::Cited => !used.is_empty(),
-            Filter::Unlinked => used.is_empty(),
-        };
-        if keep {
-            let key = item
-                .bibtex
-                .as_deref()
-                .and_then(|b| bibtex::parse(b).into_iter().next())
-                .map_or_default(|e| e.key);
-            out.push(Reference {
-                item,
-                key,
-                uses: used,
-            });
-        }
-    }
-    Ok(out)
 }
 
 // ---- search
@@ -473,6 +420,12 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     text.extend(names.into_iter().flatten().flatten());
+    // "Godel" finds Gödel too
+    let folded = [Some(&it.title), it.creators.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|s| bibtex::normalise_title(s));
+    text.extend(folded.collect::<Vec<_>>());
     search::index(conn, "library", item_id, &text.join(" "))
 }
 
@@ -497,3 +450,5 @@ pub fn reindex_users(conn: &Connection, owner: Owner) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_bib;

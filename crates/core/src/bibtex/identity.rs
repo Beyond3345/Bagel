@@ -1,98 +1,7 @@
 //! Spectrum's duplicate rule: what a work is known by (DOI, ISBN, arXiv id, first author, title, year).
 
-use super::{Entry, squash};
-
-/// TeX as plain text: braces and `$` gone, `\&` as `&`, accent commands dropped with their letter kept,
-/// other commands dropped with their argument's text kept.
-// ponytail: covers what bibliography titles and names use; Spectrum ports pylatexenc for the rest
-pub fn latex_to_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' | '}' | '$' => {}
-            '~' => out.push(' '),
-            '\\' => match chars.peek().copied() {
-                Some(n) if n.is_ascii_alphabetic() => {
-                    let mut name = String::new();
-                    while let Some(&n) = chars.peek().filter(|c| c.is_ascii_alphabetic()) {
-                        name.push(n);
-                        chars.next();
-                    }
-                    while chars.peek() == Some(&' ') {
-                        chars.next();
-                    }
-                    if [
-                        "ss", "o", "O", "ae", "AE", "oe", "OE", "aa", "AA", "l", "L", "i", "j",
-                    ]
-                    .contains(&name.as_str())
-                    {
-                        out.push_str(&name);
-                    }
-                }
-                Some(n) => {
-                    chars.next();
-                    if !"'`^\"~=.".contains(n) {
-                        out.push(n);
-                    }
-                }
-                None => {}
-            },
-            _ => out.push(c),
-        }
-    }
-    squash(&out)
-}
-
-const FOLD: &[(&str, &str)] = &[
-    ("àáâãäåāăą", "a"),
-    ("çćĉċč", "c"),
-    ("ďđ", "d"),
-    ("èéêëēĕėęě", "e"),
-    ("ĝğġģ", "g"),
-    ("ĥħ", "h"),
-    ("ìíîïĩīĭįı", "i"),
-    ("ĵ", "j"),
-    ("ķ", "k"),
-    ("ĺļľŀł", "l"),
-    ("ñńņňŉ", "n"),
-    ("òóôõöøōŏő", "o"),
-    ("ŕŗř", "r"),
-    ("śŝşšș", "s"),
-    ("ţťŧț", "t"),
-    ("ùúûüũūŭůűų", "u"),
-    ("ŵ", "w"),
-    ("ýÿŷ", "y"),
-    ("źżž", "z"),
-    ("ß", "ss"),
-    ("æ", "ae"),
-    ("œ", "oe"),
-    ("þ", "th"),
-];
-
-/// A title as titles are compared: TeX read, lower case, Latin accents folded, only letters and digits,
-/// one space between words.
-// ponytail: a table of Latin accents instead of Unicode NFD; add a normalisation crate if other scripts
-// with combining marks need matching
-pub fn normalise_title(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut gap = false;
-    for c in latex_to_text(s).to_lowercase().chars() {
-        if !c.is_alphanumeric() {
-            gap = true;
-            continue;
-        }
-        if gap && !out.is_empty() {
-            out.push(' ');
-        }
-        gap = false;
-        match FOLD.iter().find(|(from, _)| from.contains(c)) {
-            Some((_, to)) => out.push_str(to),
-            None => out.push(c),
-        }
-    }
-    out
-}
+use super::Entry;
+use super::tex::normalise_title;
 
 /// What a work is known by, as Spectrum matches entries. Empty when unknown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -151,19 +60,108 @@ pub fn identity(e: &Entry) -> Identity {
     }
 }
 
-/// Spectrum's duplicate rule: `new` is the work `existing` is when they share a DOI, ISBN or arXiv id, or
-/// the normalised title and year; a shared title under two different DOIs also needs the same first author.
+/// Both known, and not the same.
+fn differ(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && a != b
+}
+
+fn agree(a: &str, b: &str) -> bool {
+    !a.is_empty() && a == b
+}
+
+/// Spectrum's duplicate rule, stricter where it joined two works: `new` is the work `existing` is
+/// when they share a DOI, ISBN or arXiv id, or the normalised title and year. A shared title under
+/// two different DOIs also needs the same first author; under two different ISBNs or first authors
+/// it is two works. A missing year counts as shared only beside a DOI or ISBN.
 pub fn same_work(existing: &Identity, new: &Identity) -> bool {
     let e = existing;
-    let doi_or_author_agree = !(!e.doi.is_empty() && !new.doi.is_empty() && e.doi != new.doi)
-        || (!e.first_author.is_empty() && e.first_author == new.first_author);
-    (!new.doi.is_empty() && e.doi == new.doi)
-        || (!new.isbn.is_empty() && e.isbn == new.isbn)
-        || (!new.arxiv.is_empty() && e.arxiv == new.arxiv)
-        || (!new.title.is_empty()
-            && e.title == new.title
+    let known = [&e.doi, &e.isbn, &new.doi, &new.isbn];
+    agree(&e.doi, &new.doi)
+        || agree(&e.isbn, &new.isbn)
+        || agree(&e.arxiv, &new.arxiv)
+        || (agree(&e.title, &new.title)
             && e.year == new.year
-            && doi_or_author_agree)
+            && (!e.year.is_empty() || known.iter().any(|k| !k.is_empty()))
+            && (!differ(&e.doi, &new.doi) || agree(&e.first_author, &new.first_author))
+            && !differ(&e.isbn, &new.isbn)
+            && !differ(&e.first_author, &new.first_author))
+}
+
+/// Whether the entry now under a citation key is another work than the one it held: the key was
+/// reused. A corrected typo or a filled-in field is still the same work; so is an added subtitle,
+/// or one title under another first author, when the year is the same too. In doubt it is another
+/// work: a reference listed twice loses nothing, one written over another does.
+pub fn key_reused(old: &Identity, new: &Identity) -> bool {
+    if agree(&old.doi, &new.doi) || agree(&old.isbn, &new.isbn) || agree(&old.arxiv, &new.arxiv) {
+        return false;
+    }
+    let ids_differ = differ(&old.doi, &new.doi)
+        || differ(&old.isbn, &new.isbn)
+        || differ(&old.arxiv, &new.arxiv);
+    if ids_differ {
+        // a corrected DOI or ISBN, when nothing else moved
+        return !(agree(&old.title, &new.title) && agree(&old.first_author, &new.first_author));
+    }
+    let same_year = old.year == new.year;
+    let same_author = old.first_author.is_empty()
+        || new.first_author.is_empty()
+        || typo(&old.first_author, &new.first_author);
+    if agree(&old.title, &new.title) {
+        return !same_author && !same_year;
+    }
+    let same_title = old.title.is_empty()
+        || new.title.is_empty()
+        || typo(&old.title, &new.title)
+        || (same_year && extended(&old.title, &new.title));
+    !(same_title && same_author)
+}
+
+/// One title is the other with more words after it.
+fn extended(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    long.strip_prefix(short)
+        .is_some_and(|rest| rest.starts_with(' '))
+}
+
+/// The same words but for a slip or two inside them.
+fn typo(a: &str, b: &str) -> bool {
+    a.split(' ').count() == b.split(' ').count()
+        && a.split(' ').zip(b.split(' ')).all(|(a, b)| slip(a, b))
+}
+
+/// One word mistyped: a letter in a word of four or more, two in one of eight or more. A number is
+/// never a slip (a volume, a year), and Chinese, written without spaces, says too much in one
+/// character for a short title to be one.
+fn slip(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let len = a.len().max(b.len());
+    let both = || a.iter().chain(&b);
+    let allowed = if both().any(|c| c.is_numeric()) {
+        0
+    } else if both().any(|c| *c >= '\u{2e80}') {
+        len / 8
+    } else {
+        (len / 4).min(2)
+    };
+    edits(&a, &b) <= allowed
+}
+
+/// Letters to add, drop or change to turn `a` into `b` (Levenshtein).
+fn edits(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut corner = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let change = corner + usize::from(x != y);
+            corner = row[j + 1];
+            row[j + 1] = change.min(corner + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
 }
 
 /// The first author's surname, normalised: `Smith, Jane and Doe, John` → `smith`.

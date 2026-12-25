@@ -64,6 +64,16 @@ pub fn press(el: Stateful<Div>, name: impl Into<SharedString>, t: &BagelTheme) -
     control(el, Role::Button, name, t)
 }
 
+/// A control that is one of several, `on` when it is the one chosen: a chip, a segment.
+pub fn choice(
+    el: Stateful<Div>,
+    on: bool,
+    name: impl Into<SharedString>,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    control(el, Role::RadioButton, name, t).aria_toggled(on.into())
+}
+
 /// Plain bordered button on the panel colour: never filled, never a gradient.
 pub fn button(
     id: impl Into<ElementId>,
@@ -333,8 +343,7 @@ pub fn seg(
             let on = i == selected;
             let f = on_pick.clone();
             let name = SharedString::from((*item).to_owned());
-            control(div().id((id, i)), Role::RadioButton, name.clone(), t)
-                .aria_toggled(on.into())
+            choice(div().id((id, i)), on, name.clone(), t)
                 .min_h(px(28.))
                 .px(px(11.))
                 .flex()

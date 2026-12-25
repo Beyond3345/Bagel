@@ -3,7 +3,8 @@
 
 use rusqlite::{Connection, params};
 
-use crate::Result;
+use crate::links::nfc;
+use crate::{Result, settings};
 
 /// A hit: the area (`course`, `assessment`, `library`, ...) and the row id in that area.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,6 +40,7 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Text and queries are both in NFC, so an accent is found however it was typed or copied.
 pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM search_index WHERE area = ?1 AND row_id = ?2",
@@ -46,9 +48,34 @@ pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<(
     )?;
     conn.execute(
         "INSERT INTO search_index (area, row_id, text) VALUES (?1, ?2, ?3)",
-        params![area, row_id, text],
+        params![area, row_id, nfc(text)],
     )?;
     Ok(())
+}
+
+/// Rewrites, once, the text an older Bagel stored as it was typed. The setting is this device's own, as
+/// the index is: `ui.` settings don't sync.
+pub(crate) fn compose_old(conn: &Connection) -> Result<()> {
+    const DONE: &str = "ui.search_nfc";
+    if settings::get(conn, DONE)?.is_some() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let rows: Vec<(i64, String)> = tx
+        .prepare("SELECT rowid, text FROM search_index")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text) in rows {
+        let composed = nfc(&text);
+        if composed != text {
+            tx.execute(
+                "UPDATE search_index SET text = ?2 WHERE rowid = ?1",
+                params![id, composed],
+            )?;
+        }
+    }
+    settings::set(&tx, DONE, Some("1"))?;
+    Ok(tx.commit()?)
 }
 
 /// The title a hit is shown with. An unlabelled link has none here: its file name ends its text.
@@ -66,11 +93,11 @@ const TITLE: &str = "CASE area
     WHEN 'application' THEN (SELECT title FROM applications WHERE id = row_id)
     END";
 
-/// How well a title answers a lowercase query: 0 starts with it, 1 has every word, 2 neither (the
+/// How well a title answers a lowercase query, accents composed or not: 0 starts with it, 1 has every word, 2 neither (the
 /// match is in the notes or another field).
 pub fn title_rank(title: &str, query: &str) -> u8 {
-    let title = title.to_lowercase();
-    if title.starts_with(query) {
+    let (title, query) = (nfc(title).to_lowercase(), nfc(query));
+    if title.starts_with(&query) {
         0
     } else if query.split_whitespace().all(|w| title.contains(w)) {
         1
@@ -82,6 +109,7 @@ pub fn title_rank(title: &str, query: &str) -> u8 {
 /// Rows that hold every word of the query, in any order: matches in the title first, then the
 /// index's own order.
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
+    let query = nfc(query);
     // the trigram index answers words of three letters or more; shorter ones are checked by LIKE
     let (long, short): (Vec<&str>, Vec<&str>) = query
         .split_whitespace()
@@ -154,6 +182,18 @@ mod tests {
         assert_eq!(ids("%"), vec![2]);
         assert_eq!(ids("e\"x"), Vec::<i64>::new());
         assert_eq!(ids("  "), Vec::<i64>::new());
+        // composed or not, an accent is the same letter
+        index(&conn, "course", 4, "Go\u{308}del seminar").unwrap();
+        assert_eq!((ids("Gödel"), ids("Go\u{308}del")), (vec![4], vec![4]));
+        // stored by an older Bagel as it was typed: put right when the file is opened, once
+        conn.execute_batch(
+            "INSERT INTO search_index (area, row_id, text) VALUES ('course', 5, 'Go\u{308}del again');
+             DELETE FROM settings WHERE key = 'ui.search_nfc'",
+        )
+        .unwrap();
+        assert_eq!(ids("Gödel again"), Vec::<i64>::new());
+        compose_old(&conn).unwrap();
+        assert_eq!(ids("Gödel again"), vec![5]);
         // re-indexing replaces the row
         index(&conn, "library", 3, "Concrete").unwrap();
         assert_eq!(ids("steel"), Vec::<i64>::new());
@@ -190,6 +230,7 @@ mod tests {
         assert_eq!(title_rank("COMP1010 Quiz 2", "quiz comp"), 1);
         assert_eq!(title_rank("Essay", "quiz"), 2);
         assert_eq!(title_rank("Add course", "course add"), 1);
+        assert_eq!(title_rank("Go\u{308}del seminar", "gödel"), 0);
         // nothing typed: every command shows, in its own order
         assert_eq!(title_rank("Go to Today", ""), 0);
     }

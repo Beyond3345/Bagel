@@ -157,7 +157,179 @@ fn finds_duplicates_by_doi_arxiv_id_or_title_and_year() {
     assert!(!deep("10.4249/scholarpedia.32832", "schmidhuber"));
     assert!(!deep("10.4249/scholarpedia.32832", ""));
     assert!(deep("10.1101/preprint.1", "lecun"));
-    assert!(deep("", "someone"));
+    // stricter than Spectrum: another first author is another work, with or without a DOI
+    assert!(!deep("", "someone"));
+    assert!(deep("", ""));
+}
+
+#[test]
+fn title_and_year_are_not_enough_for_two_books() {
+    let one = |bib: &str| identity(&parse(bib)[0]);
+    let book = |author: &str, isbn: &str, year: &str| {
+        one(&format!(
+            "@book{{k, title={{Structural Analysis}}, author={{{author}}}, year={{{year}}}, isbn={{{isbn}}}}}"
+        ))
+    };
+    let (first, second) = ("9780306406157", "9781133943891");
+    let base = book("Sample, A", first, "2015");
+    assert!(same_work(&base, &book("Sample, Alex", "", "2015")));
+    assert!(!same_work(&base, &book("Sample, A", second, "2015")));
+    assert!(!same_work(&base, &book("Other, B", "", "2015")));
+    // no year on either side proves nothing, unless a DOI or ISBN says more
+    let undated = one("@misc{a, title = {Introduction}}");
+    assert!(!same_work(&undated, &undated));
+    assert!(same_work(
+        &book("Sample, A", first, ""),
+        &book("Sample, A", "", "")
+    ));
+}
+
+#[test]
+fn a_key_is_reused_or_its_entry_corrected() {
+    let work = |title: &str, author: &str, doi: &str| {
+        identity(
+            &parse(&format!(
+                "@article{{k, title={{{title}}}, author={{{author}}}, doi={{{doi}}}}}"
+            ))[0],
+        )
+    };
+    let old = work("Steal beam design", "Hibeler, R", "10.1000/one");
+    for same in [
+        work("Steel beam design", "Hibbeler, R", ""),
+        work("Steal beam design: a guide for practice", "Hibeler, R", ""),
+        work("Steal beam design", "Hibeler, R", "10.1000/two"),
+        work("Another title", "Other, B", "10.1000/one"),
+        work("Steal beam design", "Sample, A and Hibeler, R", ""),
+    ] {
+        assert!(!key_reused(&old, &same), "{same:?}");
+    }
+    for other in [
+        work("Omega soils", "Sample, A", ""),
+        work("Omega soils", "Hibeler, R", ""),
+        work("Steel beam design", "Hibeler, R", "10.1000/two"),
+    ] {
+        assert!(key_reused(&old, &other), "{other:?}");
+    }
+    let dated = |title: &str, author: &str, year: &str| {
+        identity(
+            &parse(&format!(
+                "@book{{k, title={{{title}}}, author={{{author}}}, year={{{year}}}}}"
+            ))[0],
+        )
+    };
+    let reused = |a: (&str, &str, &str), b: (&str, &str, &str)| {
+        key_reused(&dated(a.0, a.1, a.2), &dated(b.0, b.1, b.2))
+    };
+    let (statics, dynamics) = (
+        "Engineering Mechanics: Statics",
+        "Engineering Mechanics: Dynamics",
+    );
+    let a = "Sample, A";
+    assert!(reused((statics, a, "2015"), (dynamics, a, "2016")));
+    assert!(reused((statics, a, "2015"), (dynamics, a, "2015")));
+    assert!(!reused(
+        (statics, a, "2015"),
+        ("Enginering Mechanics: Statics", a, "2016")
+    ));
+    assert!(reused(("Soils 1", a, "2015"), ("Soils 2", a, "2015")));
+    let longer = "Concrete bridges in cold regions";
+    assert!(reused(("Concrete", a, "2015"), (longer, a, "2021")));
+    assert!(!reused(("Concrete", a, "2015"), (longer, a, "2015")));
+    // one title, two authors: the year tells a corrected name from another book
+    let fluid = "Fluid Mechanics";
+    assert!(reused(
+        (fluid, "White, A", "2015"),
+        (fluid, "Munson, B", "1998")
+    ));
+    assert!(!reused(
+        (fluid, "White, A", "2015"),
+        (fluid, "Munson, B", "2015")
+    ));
+    assert!(!reused(
+        (fluid, "White, A", "2015"),
+        (fluid, "Whyte, A", "2016")
+    ));
+    assert!(reused(("量子力学", "", ""), ("量子化学", "", "")));
+    assert!(key_reused(
+        &work("结构分析", "", ""),
+        &work("土力学", "", "")
+    ));
+}
+
+#[test]
+fn tex_reads_as_people_write_it() {
+    for (tex, text) in [
+        ("G{\\\"o}del and Erd{\\H{o}}s", "Gödel and Erdős"),
+        (
+            "Fran\\c{c}ois \\v Capek, \\'{\\i}, \\'{\\^e}",
+            "François Čapek, í, ế",
+        ),
+        ("Stra\\ss e {\\O}rsted \\'{} x", "Straße Ørsted x"),
+        (
+            "The $\\alpha$ phase at 10\\,kV \\& 5\\% \\emph{only}",
+            "The α phase at 10 kV & 5% only",
+        ),
+        ("Go\u{308}del", "Gödel"),
+    ] {
+        assert_eq!(latex_to_text(tex), text);
+    }
+    for same in ["G{\\\"o}del", "Go\u{308}del", "Gödel", "GODEL"] {
+        assert_eq!(normalise_title(same), "godel");
+    }
+    assert_eq!(normalise_title("Łódź, Øre & が"), "lodz ore が");
+}
+
+#[test]
+fn string_names_are_written_out_in_the_stored_entry() {
+    let e = parse(
+        "@string{jt = \"J. \"}\n@string(odd = \"a } b\")\n\
+         @article{a, journal = jt # {Tests}, month = jan, note = odd, year = 2020}",
+    );
+    assert_eq!(e[0].get("journal"), "J. Tests");
+    assert_eq!(
+        e[0].raw,
+        "@article{a, journal = {J. } # {Tests}, month = jan, note = odd, year = 2020}"
+    );
+    assert_eq!(parse(&e[0].raw)[0].get("journal"), "J. Tests");
+}
+
+#[test]
+fn a_pasted_entry_without_a_key_gets_one() {
+    let text = "@book{, author = {Sample, Alex}, title = {Beams}, year = 2017}\n\
+                @book{title = {Beams II}, author={Sample, Alex}, year = 2017}\n\
+                @misc{title={结构}}\n@misc{}\n@misc{keep, title = {K}}";
+    let keys = |e: &[Entry]| e.iter().map(|e| e.key.clone()).collect::<Vec<_>>();
+    let made = parse_typed(text, &["Sample2017".into()]);
+    assert_eq!(keys(&made), ["sample2017-2", "sample2017-3", "ref", "keep"]);
+    // each reads back with its key and fields
+    for e in &made {
+        assert_eq!(parse(&e.raw), std::slice::from_ref(e));
+    }
+    assert_eq!(
+        keys(&parse(text)),
+        ["keep"],
+        "a file's keyless entry can't be cited"
+    );
+    // whatever its first field is
+    for first in [
+        "note = {n}",
+        "publisher={P}",
+        "isbn = \"1\"",
+        "\n  abstract={a, b}",
+        "volume=3",
+        "series=\"S, T\"",
+        "month = jan",
+        "note= {n}",
+    ] {
+        let made = parse_typed(&format!("@book{{{first}, title={{Beta}}, year=2001}}"), &[]);
+        assert_eq!(keys(&made), ["beta2001"], "{first}");
+        assert_eq!(parse(&made[0].raw), made, "{first}");
+    }
+    // a key with a = in it is still a key
+    assert_eq!(
+        keys(&parse("@misc{x=1, title={X}}\n@misc{y=, title={Y}}")),
+        ["x=1", "y="]
+    );
 }
 
 #[test]
@@ -251,5 +423,30 @@ fn choose_and_append_keep_every_byte() {
         std::fs::read_to_string(&new).unwrap(),
         "@misc{c, title={C}}\n"
     );
+    // Latin-1 and UTF-16 are read, but never added to
+    let latin = dir.join("latin.bib");
+    let bytes = b"@misc{a, title={Caf\xe9}}";
+    std::fs::write(&latin, bytes).unwrap();
+    assert_eq!(parse(&read(&latin).unwrap())[0].get("title"), "Café");
+    let refused = append(&latin, "@misc{b, title={B}}").unwrap_err();
+    assert!(refused.to_string().contains("isn't saved as UTF-8"));
+    assert_eq!(std::fs::read(&latin).unwrap(), bytes);
+    // one bad byte leaves the other letters alone
+    let mixed = [
+        "@misc{a, title={Gödel 钢筋}}\n% caf".as_bytes(),
+        b"\xe9\n@misc{b, title={B\xe9ton \xe9}}",
+    ];
+    std::fs::write(&latin, mixed.concat()).unwrap();
+    let both = parse(&read(&latin).unwrap());
+    assert_eq!(
+        [both[0].get("title"), both[1].get("title")],
+        ["Gödel 钢筋", "Béton é"]
+    );
+    let wide: Vec<u8> = "\u{feff}@misc{a, title={Café}}"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(&latin, wide).unwrap();
+    assert_eq!(parse(&read(&latin).unwrap())[0].get("title"), "Café");
     std::fs::remove_dir_all(&dir).unwrap();
 }

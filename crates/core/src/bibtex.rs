@@ -3,9 +3,11 @@
 
 mod identity;
 mod target;
+mod tex;
 
-pub use identity::{Identity, identity, latex_to_text, normalise_title, same_work};
-pub use target::{append, choose_bib, loads_bib, pick_bib};
+pub use identity::{Identity, identity, key_reused, same_work};
+pub use target::{append, choose_bib, loads_bib, pick_bib, read};
+pub use tex::{latex_to_text, normalise_title};
 
 /// One `@type{key, name = value, ...}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,7 +18,8 @@ pub struct Entry {
     /// Names lower case, values as text: outer braces or quotes gone, `@string` names filled in, `#` parts
     /// joined, whitespace squashed. Inner braces stay (`Attention Is {All} You Need`).
     pub fields: Vec<(String, String)>,
-    /// The entry exactly as written, from `@` to its closing delimiter.
+    /// The entry as written, from `@` to its closing delimiter, but with the file's own `@string` names
+    /// filled in: it has to mean the same in another file.
     pub raw: String,
 }
 
@@ -31,8 +34,55 @@ impl Entry {
 }
 
 /// Every entry in `text`. `@string` definitions are read and used; `@comment` and `@preamble` are skipped;
-/// anything that cannot be read as an entry is passed over.
+/// anything that cannot be read as an entry, or has no key, is passed over.
 pub fn parse(text: &str) -> Vec<Entry> {
+    let mut all = read_all(text);
+    all.retain(|e| !e.key.is_empty());
+    all
+}
+
+/// `parse` for what a person pasted or typed: an entry without a key gets one, `hibbeler2017`, that
+/// isn't in `taken`.
+pub fn parse_typed(text: &str, taken: &[String]) -> Vec<Entry> {
+    let mut all = read_all(text);
+    all.retain(|e| !e.key.is_empty() || !e.get("title").is_empty());
+    for i in 0..all.len() {
+        if !all[i].key.is_empty() {
+            continue;
+        }
+        let id = identity(&all[i]);
+        let word = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect();
+        let mut base: String = word(&id.first_author);
+        if base.is_empty() {
+            base = word(id.title.split(' ').next().unwrap_or(""));
+        }
+        if base.is_empty() {
+            base = "ref".into();
+        }
+        base.push_str(&id.year);
+        let used = |k: &str| {
+            let mut keys = taken.iter().chain(all.iter().map(|e| &e.key));
+            keys.any(|t| t.eq_ignore_ascii_case(k))
+        };
+        let mut key = base.clone();
+        let mut n = 2;
+        while used(&key) {
+            key = format!("{base}-{n}");
+            n += 1;
+        }
+        let e = &mut all[i];
+        if let Some(open) = e.raw.find(['{', '(']) {
+            let rest = e.raw[open + 1..].trim_start();
+            let comma = if rest.starts_with(',') { "" } else { ", " };
+            e.raw = format!("{}{key}{comma}{rest}", &e.raw[..=open]);
+        }
+        e.key = key;
+    }
+    all
+}
+
+/// Every entry, those without a key too (their key is empty).
+fn read_all(text: &str) -> Vec<Entry> {
     let mut strings: Vec<(String, String)> = Vec::new();
     let mut out = Vec::new();
     let mut i = 0;
@@ -78,12 +128,13 @@ fn match_brace(s: &str, start: usize) -> Option<usize> {
     None
 }
 
-/// One part of a value at the start of `s`: its text (bare parts looked up in `strings`) and its length.
-fn read_piece(s: &str, strings: &[(String, String)]) -> Option<(String, usize)> {
+/// One part of a value at the start of `s`: its text (bare parts looked up in `strings`), its length, and
+/// whether it was such a name.
+fn read_piece(s: &str, strings: &[(String, String)]) -> Option<(String, usize, bool)> {
     match s.as_bytes().first()? {
         b'{' => {
             let end = match_brace(s, 0)?;
-            Some((s[1..end].to_owned(), end + 1))
+            Some((s[1..end].to_owned(), end + 1, false))
         }
         b'"' => {
             let bytes = s.as_bytes();
@@ -94,7 +145,7 @@ fn read_piece(s: &str, strings: &[(String, String)]) -> Option<(String, usize)> 
                     b'\\' => j += 1,
                     b'{' => depth += 1,
                     b'}' => depth -= 1,
-                    b'"' if depth <= 0 => return Some((s[1..j].to_owned(), j + 1)),
+                    b'"' if depth <= 0 => return Some((s[1..j].to_owned(), j + 1, false)),
                     _ => {}
                 }
                 j += 1;
@@ -108,28 +159,43 @@ fn read_piece(s: &str, strings: &[(String, String)]) -> Option<(String, usize)> 
                 })
                 .unwrap_or(s.len());
             let bare = &s[..len];
-            let text = strings
+            let named = strings
                 .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(bare))
-                .map_or_else(|| bare.to_owned(), |(_, v)| v.clone());
-            (len > 0).then_some((text, len))
+                .rev()
+                .find(|(n, _)| n.eq_ignore_ascii_case(bare));
+            let text = named.map_or(bare, |(_, v)| v).to_owned();
+            (len > 0).then_some((text, len, named.is_some()))
         }
     }
 }
 
-/// A value (`a # "b" # {c}`) from `i`: its text and where it ends.
-fn read_value(s: &str, i: usize, strings: &[(String, String)]) -> Option<(String, usize)> {
-    let (mut text, len) = read_piece(&s[i..], strings)?;
+/// A `@string` name used in a value: where it is, and what it stands for.
+type Named = (std::ops::Range<usize>, String);
+
+/// A value (`a # "b" # {c}`) from `i`: its text and where it ends. Names found go into `named`.
+fn read_value(
+    s: &str,
+    i: usize,
+    strings: &[(String, String)],
+    named: &mut Vec<Named>,
+) -> Option<(String, usize)> {
+    let (mut text, len, name) = read_piece(&s[i..], strings)?;
     let mut end = i + len;
+    if name {
+        named.push((i..end, text.clone()));
+    }
     loop {
         let j = skip_space(s, end);
         if s.as_bytes().get(j) != Some(&b'#') {
             return Some((text, end));
         }
         let k = skip_space(s, j + 1);
-        let (more, len) = read_piece(&s[k..], strings)?;
+        let (more, len, name) = read_piece(&s[k..], strings)?;
         text.push_str(&more);
         end = k + len;
+        if name {
+            named.push((k..end, more));
+        }
     }
 }
 
@@ -139,6 +205,7 @@ fn read_fields(
     mut i: usize,
     close: u8,
     strings: &[(String, String)],
+    named: &mut Vec<Named>,
 ) -> Option<(Vec<(String, String)>, usize)> {
     let bytes = s.as_bytes();
     let mut fields: Vec<(String, String)> = Vec::new();
@@ -168,10 +235,10 @@ fn read_fields(
         if bytes.get(eq) != Some(&b'=') {
             return None;
         }
-        let (value, end) = read_value(s, skip_space(s, eq + 1), strings)?;
+        let (value, end) = read_value(s, skip_space(s, eq + 1), strings, named)?;
         let name = s[i..name_end].to_ascii_lowercase();
         if !fields.iter().any(|(n, _)| *n == name) {
-            fields.push((name, squash(&value)));
+            fields.push((name, value));
         }
         i = end;
     }
@@ -201,7 +268,8 @@ fn read_item(
     match kind.as_str() {
         "comment" | "preamble" => Some((None, closing(s, open, close)? + 1)),
         "string" => {
-            let (fields, end) = read_fields(s, open + 1, close, strings)?;
+            // spaces kept: `"J. " # name` joins with them
+            let (fields, end) = read_fields(s, open + 1, close, strings, &mut Vec::new())?;
             strings.extend(fields);
             Some((None, end + 1))
         }
@@ -215,19 +283,72 @@ fn read_item(
                         || matches!(c, '{' | '}')
                 })
                 .map_or(s.len(), |k| key_start + k);
-            if key_end == key_start {
-                return None;
-            }
-            let (fields, end) = read_fields(s, key_end, close, strings)?;
+            let key = &s[key_start..key_end];
+            let (key, from) = if starts_a_field(key, s, key_end) {
+                ("", key_start)
+            } else {
+                (key, key_end)
+            };
+            let mut named = Vec::new();
+            let (fields, end) = read_fields(s, from, close, strings, &mut named)?;
             let entry = Entry {
                 kind,
-                key: s[key_start..key_end].to_owned(),
-                fields,
-                raw: s[at..=end].to_owned(),
+                key: key.to_owned(),
+                fields: fields.into_iter().map(|(n, v)| (n, squash(&v))).collect(),
+                raw: fill_names(s, at..end + 1, &named),
             };
             Some((Some(entry), end + 1))
         }
     }
+}
+
+/// Whether what stands where a key should is the entry's first field: `@book{title = {…}}`. A real key
+/// has a comma after it, so only `word=word,` can be either; there the name decides.
+fn starts_a_field(word: &str, s: &str, end: usize) -> bool {
+    let next = s.as_bytes().get(skip_space(s, end));
+    match word.split_once('=') {
+        None => !word.is_empty() && next == Some(&b'='),
+        Some(("", _)) => false,
+        Some((_, "")) => !matches!(next, None | Some(b',' | b'}' | b')')),
+        Some((_, value)) if value.starts_with('"') => true,
+        Some((name, _)) => [
+            "title",
+            "author",
+            "editor",
+            "year",
+            "date",
+            "month",
+            "journal",
+            "volume",
+            "number",
+            "pages",
+            "edition",
+            "publisher",
+            "isbn",
+            "issn",
+            "doi",
+            "url",
+        ]
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case(name)),
+    }
+}
+
+/// `s[range]` with each `@string` name in it written out as `{value}`.
+fn fill_names(s: &str, range: std::ops::Range<usize>, named: &[Named]) -> String {
+    let mut out = String::new();
+    let mut from = range.start;
+    for (at, value) in named {
+        let braced = format!("{{{value}}}");
+        // a value with an odd brace would break the file it is added to
+        if match_brace(&braced, 0) == Some(braced.len() - 1) {
+            out.push_str(&s[from..at.start]);
+            out.push_str(&braced);
+            from = at.end;
+        }
+    }
+    out.push_str(&s[from..range.end]);
+    out
 }
 
 /// The delimiter closing the one at `open`, braces inside balanced.

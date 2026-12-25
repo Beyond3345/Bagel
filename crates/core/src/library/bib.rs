@@ -1,35 +1,48 @@
-//! BibTeX in and out: paste, follow a project's `.bib`, and append to it.
+//! BibTeX in and out: paste, edit by hand, and append to a project's `.bib`.
 
-use std::collections::HashSet;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{item, join_keywords, merge_keywords, opt, reindex};
+use super::{
+    ItemInput, add_item, in_a_bib, item, join_keywords, merge_keywords, opt, reindex, update_item,
+};
 use crate::bibtex::{self, Entry, Identity};
-use crate::{Error, Result, settings};
+use crate::{Error, Result};
 
-/// Records (or refreshes) the use of an item in an assessment's `.bib`.
-fn record_bib_use(
+/// Records (or refreshes) the use of an item in an assessment's `.bib`. A use linked by hand, or one
+/// from another `.bib` of the project, becomes this one: an item is listed once for an assessment.
+pub(super) fn record_bib_use(
     conn: &Connection,
     item_id: i64,
     assessment_id: i64,
     key: &str,
     file: &str,
 ) -> Result<()> {
-    let n = conn.execute(
-        "UPDATE library_uses SET cite_key = ?4, in_bib = 1 \
-         WHERE item_id = ?1 AND assessment_id = ?2 AND bib_file = ?3",
-        params![item_id, assessment_id, file, key],
-    )?;
-    if n == 0 {
-        let new_id = crate::db::new_id();
+    let row: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM library_uses WHERE item_id = ?1 AND assessment_id = ?2 \
+             ORDER BY bib_file IS ?3 DESC, bib_file IS NULL DESC, id",
+            params![item_id, assessment_id, file],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(row) = row else {
         conn.execute(
             "INSERT INTO library_uses (id, item_id, assessment_id, cite_key, bib_file, in_bib) \
              VALUES (?5, ?1, ?2, ?3, ?4, 1)",
-            params![item_id, assessment_id, key, file, new_id],
+            params![item_id, assessment_id, key, file, crate::db::new_id()],
         )?;
-    }
+        return Ok(());
+    };
+    conn.execute(
+        "UPDATE library_uses SET cite_key = ?2, bib_file = ?3, in_bib = 1 WHERE id = ?1",
+        params![row, key, file],
+    )?;
+    conn.execute(
+        "DELETE FROM library_uses WHERE item_id = ?1 AND assessment_id = ?2 AND id <> ?3",
+        params![item_id, assessment_id, row],
+    )?;
     Ok(())
 }
 
@@ -43,24 +56,44 @@ fn kind_of(e: &Entry) -> &'static str {
     }
 }
 
-/// Items that have an entry, with the entry's identity.
-fn bib_index(conn: &Connection) -> Result<Vec<(i64, Identity)>> {
+/// An item that has an entry, and what that entry is known by.
+pub(super) struct Known {
+    pub(super) id: i64,
+    key: String,
+    raw: String,
+    pub(super) ident: Identity,
+}
+
+impl Known {
+    pub(super) fn new(id: i64, e: &Entry) -> Self {
+        Self {
+            id,
+            key: e.key.clone(),
+            raw: e.raw.clone(),
+            ident: bibtex::identity(e),
+        }
+    }
+    /// The same entry to the letter, or the same work.
+    pub(super) fn is(&self, e: &Entry, ident: &Identity) -> bool {
+        self.raw == e.raw || bibtex::same_work(&self.ident, ident)
+    }
+}
+
+pub(super) fn bib_index(conn: &Connection) -> Result<Vec<Known>> {
     let mut st = conn.prepare("SELECT id, bibtex FROM library_items WHERE bibtex IS NOT NULL")?;
     let rows: Vec<(i64, String)> = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, text)| Some((id, bibtex::identity(bibtex::parse(&text).first()?))))
+        .filter_map(|(id, text)| Some(Known::new(id, bibtex::parse(&text).first()?)))
         .collect())
 }
 
 /// Writes an entry into a new item, or over `existing` (Spectrum's file wins; the kind, notes and file
-/// stay yours, and keywords merge).
-fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64> {
-    let title = Some(bibtex::latex_to_text(e.get("title")))
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| e.key.clone());
+/// stay yours, as does what the entry says nothing about, and keywords merge).
+pub(super) fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64> {
+    let title = opt(Some(&bibtex::latex_to_text(e.get("title"))));
     let authors = if e.get("author").is_empty() {
         e.get("editor")
     } else {
@@ -76,7 +109,7 @@ fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64
              VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 kind_of(e),
-                title,
+                title.as_ref().unwrap_or(&e.key),
                 creators,
                 year,
                 url,
@@ -94,8 +127,8 @@ fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64
     )?;
     let keywords = merge_keywords([mine.as_deref().unwrap_or(""), e.get("keywords")]);
     conn.execute(
-        "UPDATE library_items SET title = ?2, creators = ?3, year = ?4, url = COALESCE(?5, url), \
-         bibtex = ?6, keywords = ?7 WHERE id = ?1",
+        "UPDATE library_items SET title = COALESCE(?2, title), creators = COALESCE(?3, creators), \
+         year = COALESCE(?4, year), url = COALESCE(?5, url), bibtex = ?6, keywords = ?7 WHERE id = ?1",
         params![
             id,
             title,
@@ -118,7 +151,9 @@ pub struct Pasted {
 
 /// "Paste BibTeX": adds each entry as an unlinked reference, unless the Library already has that work.
 pub fn paste_bibtex(conn: &Connection, text: &str) -> Result<Pasted> {
-    let entries = bibtex::parse(text);
+    let mut index = bib_index(conn)?;
+    let keys: Vec<String> = index.iter().map(|k| k.key.clone()).collect();
+    let entries = bibtex::parse_typed(text, &keys);
     if entries.is_empty() {
         return Err(Error::Rule(
             "No BibTeX entry was found in what you pasted. Paste text that starts with @, for example \
@@ -127,122 +162,102 @@ pub fn paste_bibtex(conn: &Connection, text: &str) -> Result<Pasted> {
         ));
     }
     let tx = conn.unchecked_transaction()?;
-    let mut index = bib_index(conn)?;
     let mut out = Pasted::default();
     for e in &entries {
         let id = bibtex::identity(e);
-        if let Some((found, _)) = index.iter().find(|(_, x)| bibtex::same_work(x, &id)) {
-            out.already.push(*found);
+        if let Some(found) = index.iter().find(|k| k.is(e, &id)) {
+            out.already.push(found.id);
             continue;
         }
         let new = save_entry(conn, e, None)?;
         reindex(conn, new)?;
-        index.push((new, id));
+        index.push(Known::new(new, e));
         out.added.push(new);
     }
     tx.commit()?;
     Ok(out)
 }
 
-/// What a sync did. `changed` is false when the file's modified time had not moved since the last read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Synced {
-    pub changed: bool,
-    pub added: usize,
-    pub matched: usize,
-    /// Uses whose entry has gone from the file (marked, not deleted).
-    pub removed: usize,
+/// Changes an item's entry by hand, or removes it with an empty text. The title, authors, year and link
+/// follow the entry, as they do for one read from a file. Refused while a project's `.bib` has the
+/// entry: that file is followed, and would put its own back.
+pub fn set_bibtex(conn: &Connection, id: i64, text: &str) -> Result<()> {
+    let it = item(conn, id)?;
+    let text = text.trim();
+    if text == it.bibtex.as_deref().unwrap_or_default().trim() {
+        return Ok(());
+    }
+    if let Some((work, file)) = in_a_bib(conn, id)? {
+        return Err(Error::Rule(format!(
+            "This entry is in {file} of {work}, and Bagel follows that file. Change it there in Spectrum."
+        )));
+    }
+    if text.is_empty() {
+        conn.execute("UPDATE library_items SET bibtex = NULL WHERE id = ?1", [id])?;
+        return reindex(conn, id);
+    }
+    let keys: Vec<String> = bib_index(conn)?
+        .into_iter()
+        .filter(|k| k.id != id)
+        .map(|k| k.key)
+        .collect();
+    let entries = bibtex::parse_typed(text, &keys);
+    let [entry] = entries.as_slice() else {
+        return Err(Error::Rule(if entries.is_empty() {
+            "Bagel can't read this BibTeX entry. It starts with @, and every { needs its }, for example \
+             @article{key, title = {...}}."
+                .into()
+        } else {
+            "An item has one BibTeX entry. Keep one here, and add the others with Paste BibTeX in References."
+                .into()
+        }));
+    };
+    save_entry(conn, entry, Some(id))?;
+    conn.execute(
+        "UPDATE library_uses SET cite_key = ?2 WHERE item_id = ?1 AND bib_file IS NULL AND cite_key IS NOT NULL",
+        params![id, entry.key],
+    )?;
+    reindex(conn, id)
 }
 
-fn file_name(bib: &Path) -> String {
+/// Saves the Library's form: the item, new when `id` is `None`, and its entry. `was` is the entry the
+/// form was opened with: only one changed since is written, so a form left open never puts an old entry
+/// back. Returns the item, and the `.bib` that has the entry by now when a change to it was left out.
+pub fn save_item(
+    conn: &Connection,
+    id: Option<i64>,
+    input: &ItemInput,
+    was: &str,
+    entry: &str,
+) -> Result<(i64, Option<String>)> {
+    let changed = entry.trim() != was.trim();
+    let Some(id) = id else {
+        let id = add_item(conn, input)?;
+        if !entry.trim().is_empty() {
+            set_bibtex(conn, id, entry)?;
+            if !changed {
+                // an item deleted while its form was open: the typed fields are newer than its entry
+                update_item(conn, id, input)?;
+            }
+        }
+        return Ok((id, None));
+    };
+    update_item(conn, id, input)?;
+    if !changed {
+        return Ok((id, None));
+    }
+    if let Some((_, file)) = in_a_bib(conn, id)? {
+        return Ok((id, Some(file)));
+    }
+    set_bibtex(conn, id, entry)?;
+    Ok((id, None))
+}
+
+pub(super) fn file_name(bib: &Path) -> String {
     bib.file_name().map_or_else(
         || "references.bib".into(),
         |n| n.to_string_lossy().into_owned(),
     )
-}
-
-/// Reads an assessment's `.bib` and brings the Library in step: each entry becomes (or matches, by
-/// Spectrum's duplicate rule) an item used by the assessment; a use whose entry has gone is marked
-/// `in_bib = 0` and the item stays. Skipped when the file's modified time is the one read last time.
-/// A missing file reads as empty.
-pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Result<Synced> {
-    crate::courses::assessment(conn, assessment_id)?;
-    let stamp = match std::fs::metadata(bib).and_then(|m| m.modified()) {
-        Ok(t) => t
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            .to_string(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing".into(),
-        Err(e) => return Err(e.into()),
-    };
-    let setting = format!("bib_read.{assessment_id}.{}", bib.display());
-    if settings::get(conn, &setting)?.as_deref() == Some(stamp.as_str()) {
-        return Ok(Synced::default());
-    }
-    let text = match std::fs::read_to_string(bib) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.into()),
-    };
-    let entries = bibtex::parse(&text);
-    let file = file_name(bib);
-    let tx = conn.unchecked_transaction()?;
-    let mut index = bib_index(conn)?;
-    let mut out = Synced {
-        changed: true,
-        ..Synced::default()
-    };
-    let mut touched = HashSet::new();
-    for e in &entries {
-        let by_key: Option<i64> = conn
-            .query_row(
-                "SELECT item_id FROM library_uses WHERE assessment_id = ?1 AND bib_file = ?2 AND cite_key = ?3",
-                params![assessment_id, file, e.key],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let ident = bibtex::identity(e);
-        let found = by_key.or_else(|| {
-            index
-                .iter()
-                .find(|(_, x)| bibtex::same_work(x, &ident))
-                .map(|(i, _)| *i)
-        });
-        let id = save_entry(conn, e, found)?;
-        if found.is_some() {
-            out.matched += 1;
-        } else {
-            out.added += 1;
-            index.push((id, ident));
-        }
-        record_bib_use(conn, id, assessment_id, &e.key, &file)?;
-        touched.insert(id);
-    }
-    let keys: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
-    let mut st = conn.prepare(
-        "SELECT item_id, cite_key FROM library_uses WHERE assessment_id = ?1 AND bib_file = ?2 AND in_bib = 1",
-    )?;
-    let current: Vec<(i64, Option<String>)> = st
-        .query_map(params![assessment_id, file], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, key) in current {
-        if !key.as_deref().is_some_and(|k| keys.contains(k)) {
-            conn.execute(
-                "UPDATE library_uses SET in_bib = 0 WHERE item_id = ?1 AND assessment_id = ?2 AND bib_file = ?3",
-                params![id, assessment_id, file],
-            )?;
-            out.removed += 1;
-            touched.insert(id);
-        }
-    }
-    for id in touched {
-        reindex(conn, id)?;
-    }
-    settings::set(conn, &setting, Some(&stamp))?;
-    drop(st);
-    tx.commit()?;
-    Ok(out)
 }
 
 /// "Add from Library" on an assessment with a project: appends the item's entry to `bib` (every existing
@@ -262,22 +277,14 @@ pub fn add_reference_to_project(
         .and_then(|b| bibtex::parse(b).into_iter().next())
     else {
         return Err(Error::Rule(format!(
-            "'{}' has no BibTeX entry, so it cannot go into a .bib. Paste its BibTeX in the Library first.",
+            "'{}' has no BibTeX entry, so it cannot go into a .bib. Add one with Edit in the Library first.",
             it.title
         )));
     };
-    let text = match std::fs::read_to_string(bib) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.into()),
-    };
     let file = file_name(bib);
-    let existing = bibtex::parse(&text);
-    let ident = bibtex::identity(&entry);
-    let key = if let Some(same) = existing
-        .iter()
-        .find(|x| bibtex::same_work(&bibtex::identity(x), &ident))
-    {
+    let existing = bibtex::parse(&bibtex::read(bib)?);
+    let known = Known::new(item_id, &entry);
+    let key = if let Some(same) = existing.iter().find(|x| known.is(x, &bibtex::identity(x))) {
         same.key.clone()
     } else if existing
         .iter()

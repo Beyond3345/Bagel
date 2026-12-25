@@ -3,32 +3,28 @@
 
 mod detail;
 mod form;
+mod keep;
+mod pickers;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use bagel_core::courses::{self, Assessment, Course};
-use bagel_core::library::{self, CourseGroup, Filter, Item, Use};
-use bagel_core::{links, search};
+use bagel_core::courses::{self, Course};
+use bagel_core::library::{self, CourseGroup, Item};
+use bagel_core::links;
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Task, Window, div, px,
 };
 
 use crate::assets;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
-
-/// One "Used in" row: the use, its assessment when it has one, and that assessment's Spectrum folder.
-struct UsedIn {
-    at: Use,
-    assessment: Option<Assessment>,
-    spectrum: Option<PathBuf>,
-}
+use detail::UsedIn;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -38,6 +34,8 @@ enum Mode {
 }
 
 pub struct LibraryPage {
+    /// The item the page was opened on.
+    opened_on: Option<i64>,
     groups: Vec<CourseGroup>,
     courses: HashMap<i64, Course>,
     all_courses: Vec<Course>,
@@ -61,6 +59,17 @@ pub struct LibraryPage {
     /// Title, creators, year, link, keywords.
     fields: [Entity<InputState>; 5],
     form_notes: Entity<TextareaState>,
+    form_bib: Entity<TextareaState>,
+    /// The entry the form was opened with.
+    bib_was: String,
+    /// The form as it was opened, to tell whether something in it is unsaved.
+    opened: Option<keep::Draft>,
+    /// The form came back from a page that was left with unsaved changes.
+    back: bool,
+    /// Delete was clicked: asking before it goes.
+    confirm_delete: bool,
+    /// Saves the notes after a pause in typing.
+    saving: Option<Task<()>>,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<Subscription>,
@@ -70,10 +79,11 @@ impl EventEmitter<Nav> for LibraryPage {}
 
 impl LibraryPage {
     pub fn new(item: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let refreshed = Self::take_over(item, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
         let notes = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Plain text, saved when you click away. Notes are included in search.")
+                .placeholder("Plain text, saved as you type. Notes are included in search.")
         });
         let fields = [
             "Title",
@@ -84,19 +94,27 @@ impl LibraryPage {
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         let form_notes = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your notes"));
+        let form_bib = cx
+            .new(|cx| TextareaState::new(window, cx).placeholder("@book{key, title = {...}, ...}"));
         let subs = vec![
+            cx.on_release(Self::leave),
+            cx.on_app_quit(|this, cx| {
+                this.leave(cx);
+                async {}
+            }),
             cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.find(cx);
                 }
             }),
-            cx.subscribe(&notes, |this, _, e: &InputEvent, cx| {
-                if matches!(e, InputEvent::Blur) {
-                    this.save_notes(cx);
-                }
+            cx.subscribe(&notes, |this, _, e: &InputEvent, cx| match e {
+                InputEvent::Change => this.save_notes_soon(cx),
+                InputEvent::Blur => this.save_notes(cx),
+                _ => {}
             }),
         ];
         let mut me = Self {
+            opened_on: item,
             groups: Vec::new(),
             courses: HashMap::new(),
             all_courses: Vec::new(),
@@ -115,6 +133,12 @@ impl LibraryPage {
             file_sub: 0,
             fields,
             form_notes,
+            form_bib,
+            bib_was: String::new(),
+            opened: None,
+            back: false,
+            confirm_delete: false,
+            saving: None,
             problem: None,
             original: false,
             _subs: subs,
@@ -126,6 +150,7 @@ impl LibraryPage {
         if let Some(id) = item {
             me.select(id, window, cx);
         }
+        me.bring_back(item.filter(|_| !refreshed), window, cx);
         me
     }
 
@@ -145,7 +170,7 @@ impl LibraryPage {
                     e.insert(courses::course(&conn, id)?);
                 }
             }
-            self.refs = library::references(&conn, Filter::All, "")?.len();
+            self.refs = library::reference_count(&conn)?;
             Ok(())
         })();
         if let Err(e) = r {
@@ -156,22 +181,16 @@ impl LibraryPage {
 
     fn find(&mut self, cx: &mut Context<Self>) {
         let q = self.search.read(cx).value();
-        self.hits = if q.trim().is_empty() {
-            None
-        } else {
-            search::search(&db(cx), &q).ok().map(|hits| {
-                hits.into_iter()
-                    .filter(|h| h.area == "library")
-                    .map(|h| h.row_id)
-                    .collect()
-            })
-        };
+        match library::matching(&db(cx), &q) {
+            Ok(hits) => self.hits = hits,
+            Err(e) => self.problem = Some(e.into()),
+        }
         cx.notify();
     }
 
     /// Shows an item: its uses, the Spectrum folder of each assessment, and its notes.
     fn select(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_notes(cx);
+        let lost = self.put_notes_aside(cx);
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<(Item, Vec<UsedIn>)> {
             let it = library::item(&conn, id)?;
@@ -209,7 +228,14 @@ impl LibraryPage {
                 }
                 self.selected = Some(it);
                 self.used_in = used;
-                self.problem = None;
+                self.problem = lost.map(|p| Problem {
+                    plain: format!(
+                        "{} The notes you typed are kept, and shown when you next open the Library.",
+                        p.plain
+                    )
+                    .into(),
+                    ..p
+                });
             }
             Err(e) => {
                 self.selected = None;
@@ -217,24 +243,6 @@ impl LibraryPage {
             }
         }
         self.mode = Mode::View;
-        cx.notify();
-    }
-
-    fn save_notes(&mut self, cx: &mut Context<Self>) {
-        let Some(it) = self.selected.as_mut() else {
-            return;
-        };
-        let text = self.notes.read(cx).value();
-        if text.trim() == it.notes.as_deref().unwrap_or_default().trim() {
-            return;
-        }
-        match library::set_notes(&db(cx), it.id, &text) {
-            Ok(()) => {
-                it.notes = Some(text.trim().to_owned()).filter(|n| !n.is_empty());
-                cx.emit(Nav::Say("Notes saved.".into()));
-            }
-            Err(e) => self.problem = Some(e.into()),
-        }
         cx.notify();
     }
 
@@ -309,7 +317,9 @@ impl LibraryPage {
                             .hover(|r| r.bg(t.subtle))
                             .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
                             .child(ui::title_detail(it.title.clone(), detail, t))
-                            .on_click(cx.listener(move |this, _, w, cx| this.select(id, w, cx)))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
+                            }))
                     }));
             // a group opened by hand reveals; groups a search opens appear at once
             col = if self.hits.is_none() {
@@ -413,41 +423,46 @@ impl Render for LibraryPage {
                 cx.notify();
             });
         };
-        let left =
-            div()
-                .id("lib-list")
-                .flex()
-                .flex_col()
-                .gap(px(9.))
-                .px(px(12.))
-                .py(px(14.))
-                .when(!narrow, |d| {
-                    d.w(px(320.))
-                        .flex_none()
-                        .h_full()
-                        .overflow_y_scroll()
-                        .border_r_1()
-                        .border_color(t.line)
-                })
-                .when(narrow, |d| d.border_b_1().border_color(t.line))
-                .child(div().flex().child(views(false, self.refs, &t, cx.entity())))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div().flex_grow(1.).min_w_0().child(
-                                Input::new(&self.search)
-                                    .prefix(ui::ui_icon("search", 14., t.faint))
-                                    .cleanable(true),
-                            ),
-                        )
-                        .child(ui::button("add", Some("plus"), "Add", &t).on_click(
-                            cx.listener(|this, _, w, cx| this.open_form(Mode::Add, w, cx)),
+        let left = div()
+            .id("lib-list")
+            .flex()
+            .flex_col()
+            .gap(px(9.))
+            .px(px(12.))
+            .py(px(14.))
+            .when(!narrow, |d| {
+                d.w(px(320.))
+                    .flex_none()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .border_color(t.line)
+            })
+            .when(narrow, |d| d.border_b_1().border_color(t.line))
+            .child(div().flex().child(views(false, self.refs, &t, cx.entity())))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div().flex_grow(1.).min_w_0().child(
+                            Input::new(&self.search)
+                                .prefix(ui::ui_icon("search", 14., t.faint))
+                                .cleanable(true),
+                        ),
+                    )
+                    .child(
+                        ui::button("add", Some("plus"), "Add", &t).on_click(cx.listener(
+                            |this, _, w, cx| {
+                                this.unless_unsaved(cx, |this, cx| {
+                                    this.open_form(Mode::Add, w, cx);
+                                });
+                            },
                         )),
-                )
-                .child(self.list(&t, window, cx));
+                    ),
+            )
+            .child(self.list(&t, window, cx));
         let body = match (self.mode, self.selected.as_ref()) {
             (Mode::Add | Mode::Edit(_), _) => self.form(&t, cx),
             (Mode::View, Some(it)) => self.detail(it, &t, cx),

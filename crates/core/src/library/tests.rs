@@ -2,7 +2,7 @@ use super::*;
 use crate::courses::{self, AssessmentInput, CourseInput};
 use crate::db;
 
-fn temp(name: &str) -> PathBuf {
+pub(super) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-library-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -10,7 +10,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 /// A term with two courses; returns (course 1, its assessment, course 2, its assessment).
-fn setup(c: &Connection) -> (i64, i64, i64, i64) {
+pub(super) fn setup(c: &Connection) -> (i64, i64, i64, i64) {
     let term = courses::add_term(c, "Year 2", "Semester 1", None, None).unwrap();
     let course = |code: &str, name: &str| {
         courses::add_course(

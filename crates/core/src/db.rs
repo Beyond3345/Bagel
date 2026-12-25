@@ -175,6 +175,7 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     conn.execute_batch("PRAGMA cipher_compatibility = 4; PRAGMA foreign_keys = ON;")?;
     migrate(conn)?;
     crate::search::install(conn)?;
+    crate::search::compose_old(conn)?;
     // sync's change triggers are TEMP: made again on every open while sync is on
     if crate::sync::is_on(conn)? {
         crate::sync::install(conn)?;
