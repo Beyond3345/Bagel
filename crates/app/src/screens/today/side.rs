@@ -1,5 +1,6 @@
-//! Today's smaller panels: today's classes, application deadlines coming up, and grades so far.
+//! Today's smaller panels: the week ahead, today's classes, application deadlines and grades so far.
 
+use chrono::Duration;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -72,8 +73,68 @@ impl Today {
         p
     }
 
+    /// Seven days side by side leave room for a word or two, so the course comes first.
+    pub(super) fn week_strip(
+        &self,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let today = self.now.date();
+        div().flex().gap(px(6.)).children((0..7).map(|i| {
+            let day = today + Duration::days(i);
+            let mut cell = div()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(52.))
+                .px(px(8.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .bg(t.panel)
+                .border_1()
+                .border_color(if i == 0 { t.accent } else { t.line })
+                .rounded(px(9.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.mute)
+                        .child(day.format("%a %-d").to_string()),
+                );
+            if i == 0 {
+                cell = cell.child(ui::muted("Today", t));
+            }
+            for a in self
+                .week
+                .iter()
+                .filter(|a| a.due_at().is_some_and(|d| d.date() == day))
+            {
+                let (code, _, hue) = self.identity(a.course_id);
+                let id = a.id;
+                let name = format!("{code} {}", a.title);
+                cell = cell.child(
+                    div()
+                        .id(("week", u64::try_from(id).unwrap_or_default()))
+                        .map(|d| ui::press(d, name.clone(), t))
+                        // 28 px to hit; with the gap, one pill's area ends where the next starts
+                        .min_h(px(28.))
+                        .my(px(-2.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .child(ui::tag(name, Some(hue), t).max_w_full().overflow_hidden())
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(Nav::Go(Route::Assessment(id)));
+                        })),
+                );
+            }
+            cell
+        }))
+    }
+
     /// The classes on today's timetable: time, title and room, in the course's colour.
-    pub(super) fn classes(&self, t: &BagelTheme) -> Div {
+    pub(super) fn classes(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.classes.len();
         ui::panel(t).children(self.classes.iter().enumerate().map(|(i, c)| {
             let (_, icon, hue) = c.course_id.map_or_else(
@@ -88,7 +149,16 @@ impl Today {
             let time = format!("{}–{}", c.starts.format("%H:%M"), c.ends.format("%H:%M"));
             let past = c.ends < self.now;
             ui::row(t, i + 1 == n)
+                .id(("class", i))
                 .when(past, |r| r.opacity(0.55))
+                .when_some(c.course_id, |r, id| {
+                    ui::press(r, c.title.clone(), t)
+                        .cursor_pointer()
+                        .hover(|r| r.bg(t.subtle))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(Nav::Go(Route::Course(id)));
+                        }))
+                })
                 .child(
                     div()
                         .w(px(84.))

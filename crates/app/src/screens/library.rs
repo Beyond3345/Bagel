@@ -268,7 +268,6 @@ impl LibraryPage {
             let header = div()
                 .id(("group", gid))
                 .map(|d| ui::press(d, name.clone(), t))
-                // 28 px to hit, without spreading the list
                 .min_h(px(28.))
                 .my(px(-4.))
                 .flex()

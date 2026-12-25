@@ -18,7 +18,7 @@ use gpui_kit::{
 use super::AssessmentPage;
 use crate::form::{self, Unsaved};
 use crate::screens::files::{ago, short_path};
-use crate::shell::db;
+use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem};
 
@@ -204,7 +204,18 @@ fn ref_row(
         .join(" · ");
     ui::row(t, false)
         .child(ui::ui_icon("file", 15., t.faint))
-        .child(ui::title_detail(it.title.clone(), detail, t))
+        .child(
+            div()
+                .id(("open-ref", id))
+                .map(|d| ui::press(d, it.title.clone(), t))
+                .flex_grow(1.)
+                .min_w_0()
+                .cursor_pointer()
+                .child(ui::title_detail(it.title.clone(), detail, t))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(Nav::Go(Route::Library(Some(item_id))));
+                })),
+        )
         // a use that came from the .bib would come back on the next read
         .when(!following || u.bib_file.is_none(), |r| r.child(unlink))
 }

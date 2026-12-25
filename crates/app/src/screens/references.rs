@@ -217,6 +217,7 @@ impl ReferencesPage {
         let mut panel = ui::panel(t);
         for (i, r) in list.iter().enumerate() {
             let it = &r.item;
+            let id = it.id;
             let detail = [
                 it.creators.clone(),
                 it.year.map(|y| y.to_string()),
@@ -251,7 +252,16 @@ impl ReferencesPage {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(ui::title_detail(it.title.clone(), detail, t));
+                .child(
+                    div()
+                        .id(("ref", u64::try_from(id).unwrap_or_default()))
+                        .map(|d| ui::press(d, it.title.clone(), t))
+                        .cursor_pointer()
+                        .child(ui::title_detail(it.title.clone(), detail, t))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(Nav::Go(Route::Library(Some(id))));
+                        })),
+                );
             let row = ui::row(t, i + 1 == n).child(ui::badge_at(kind_icon(&it.kind), hue, 24., t));
             panel = panel.child(if narrow {
                 // chips under the title: the row is too narrow to hold them beside it

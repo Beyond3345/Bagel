@@ -232,50 +232,6 @@ impl Today {
         )
     }
 
-    /// Seven days side by side leave room for a word or two, so the course comes first.
-    fn week_strip(&self, t: &BagelTheme) -> impl IntoElement + use<> {
-        let today = self.now.date();
-        div().flex().gap(px(6.)).children((0..7).map(|i| {
-            let day = today + Duration::days(i);
-            let mut cell = div()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(52.))
-                .px(px(8.))
-                .py(px(6.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .bg(t.panel)
-                .border_1()
-                .border_color(if i == 0 { t.accent } else { t.line })
-                .rounded(px(9.))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.mute)
-                        .child(day.format("%a %-d").to_string()),
-                );
-            if i == 0 {
-                cell = cell.child(ui::muted("Today", t));
-            }
-            for a in self
-                .week
-                .iter()
-                .filter(|a| a.due_at().is_some_and(|d| d.date() == day))
-            {
-                let (code, _, hue) = self.identity(a.course_id);
-                cell = cell.child(
-                    ui::tag(format!("{code} {}", a.title), Some(hue), t)
-                        .max_w_full()
-                        .overflow_hidden(),
-                );
-            }
-            cell
-        }))
-    }
-
     fn overdue(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (red, _) = t.hue(Hue::Red);
         let n = self.list.overdue.len();
@@ -405,7 +361,7 @@ impl Render for Today {
         if !self.classes.is_empty() {
             left = left
                 .child(ui::label("Classes today", &t))
-                .child(self.classes(&t));
+                .child(self.classes(&t, cx));
         }
         if !self.list.overdue.is_empty() {
             left = left
@@ -451,7 +407,7 @@ impl Render for Today {
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("today-err", p, self.original, &t, toggle))
             })
-            .child(self.week_strip(&t))
+            .child(self.week_strip(&t, cx))
             .child(
                 div()
                     .flex()
