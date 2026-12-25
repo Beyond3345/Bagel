@@ -184,8 +184,9 @@ impl Render for ImportSheet {
                                 .child(r.title.clone()),
                         )
                         .child(ui::muted(joined([dates, lines, there]), &t).flex_none())
-                        .when(!have, |r| {
-                            r.cursor_pointer()
+                        .when(!have, |d| {
+                            ui::check(d, on, r.title.clone(), &t)
+                                .cursor_pointer()
                                 .hover(|r| r.bg(t.subtle))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.on[i][j] ^= true;
@@ -200,6 +201,7 @@ impl Render for ImportSheet {
                 .child(
                     div()
                         .id(("imp-sec", i))
+                        .map(|d| ui::check(d, all, s.title.clone(), &t))
                         .h(px(28.))
                         .flex()
                         .items_center()

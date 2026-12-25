@@ -172,10 +172,11 @@ impl LibraryPage {
                         .id(("use", key))
                         .flex_grow(1.)
                         .min_w_0()
-                        .cursor_pointer()
-                        .child(ui::title_detail(title, use_detail(u), t))
+                        .child(ui::title_detail(title.clone(), use_detail(u), t))
                         .when_some(to, |d, to| {
-                            d.on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(to))))
+                            ui::press(d, title, t)
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(to))))
                         }),
                 )
                 .when_some(spectrum, |r, path| {

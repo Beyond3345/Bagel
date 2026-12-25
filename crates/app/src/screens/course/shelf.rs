@@ -146,6 +146,7 @@ impl CoursePage {
                 p = p.child(
                     div()
                         .id(("shelf-file", si * 10_000 + fi))
+                        .map(|d| ui::press(d, name.clone(), t))
                         .cursor_pointer()
                         .hover(|s| s.bg(t.subtle))
                         .child(

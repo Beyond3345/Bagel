@@ -211,6 +211,7 @@ impl Render for ExportSheet {
             .child(
                 div()
                     .id("st-built-in")
+                    .map(|d| ui::choice(d, self.style.is_none(), "Plain one-column", &t))
                     .cursor_pointer()
                     .child(style_row(
                         self.style.is_none(),

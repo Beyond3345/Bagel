@@ -226,6 +226,7 @@ impl CvPage {
                             .child(
                                 div()
                                     .id("now")
+                                    .map(|d| ui::check(d, now, "Still going on", t))
                                     .h(px(28.))
                                     .flex()
                                     .items_center()
@@ -342,6 +343,10 @@ impl CvPage {
                 d.child(
                     div()
                         .id("from-assessment")
+                        .map(|d| ui::press(d, "Open the graded assessment", t))
+                        .min_h(px(28.))
+                        .flex()
+                        .items_center()
                         .cursor_pointer()
                         .child(ui::muted("Saved from a graded assessment · open it", t))
                         .on_click(
@@ -357,6 +362,7 @@ impl CvPage {
                 roles = roles.child(
                     ui::row(t, false)
                         .id(("role", uid(rid)))
+                        .map(|d| ui::press(d, r.title.clone(), t))
                         .cursor_pointer()
                         .hover(|d| d.bg(t.subtle))
                         .child(ui::title_detail(
@@ -390,6 +396,7 @@ impl CvPage {
             used = used.child(
                 ui::row(t, i + 1 == s.used.len())
                     .id(("used", i))
+                    .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|d| d.bg(t.subtle))
                     .child(ui::ui_icon("award", 15., t.faint))

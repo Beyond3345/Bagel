@@ -321,6 +321,10 @@ impl Render for AssessmentPage {
             .child(
                 div()
                     .id("course-tag")
+                    .map(|d| ui::press(d, format!("Open {}", c.code), &t))
+                    // 28 px to hit, without moving the tags
+                    .py(px(5.))
+                    .my(px(-5.))
                     .cursor_pointer()
                     .child(ui::tag(c.code.clone(), Some(hue), &t))
                     .on_click(

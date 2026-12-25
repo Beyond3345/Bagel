@@ -181,6 +181,7 @@ impl AssessmentPage {
             list = list.child(
                 div()
                     .id(("hand-file", i))
+                    .map(|d| ui::press(d, name.clone(), t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(&pick, cx)))

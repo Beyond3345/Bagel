@@ -137,6 +137,7 @@ impl AssessmentPage {
         p.child(
             div()
                 .id("add-ref")
+                .map(|d| ui::press(d, "Add from Library or paste BibTeX", t))
                 .cursor_pointer()
                 .hover(|s| s.bg(t.subtle))
                 .child(

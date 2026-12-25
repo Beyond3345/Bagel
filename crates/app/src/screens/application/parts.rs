@@ -34,12 +34,13 @@ impl ApplicationPage {
             chips = chips.child(
                 div()
                     .id(("chip", i))
+                    .map(|d| ui::press(d, format!("Remove keyword {k}"), t))
+                    .min_h(px(28.))
                     .flex()
                     .items_center()
                     .gap(px(3.))
                     .pl(px(8.))
                     .pr(px(5.))
-                    .py(px(1.))
                     .rounded(px(99.))
                     .bg(fill)
                     .text_color(green)
@@ -129,6 +130,7 @@ impl ApplicationPage {
                     .child(
                         div()
                             .id(("tick", uid(eid)))
+                            .map(|d| ui::check(d, on, format!("Include {}", r.entry.title), t))
                             .size(px(28.))
                             .m(px(-6.))
                             .flex_none()
@@ -149,6 +151,7 @@ impl ApplicationPage {
                     .child(
                         div()
                             .id(("rec", uid(eid)))
+                            .map(|d| ui::press(d, r.entry.title.clone(), t))
                             .flex_grow(1.)
                             .min_w_0()
                             .cursor_pointer()
@@ -202,6 +205,10 @@ impl ApplicationPage {
                 d.child(
                     div()
                         .id("fold")
+                        .map(|d| ui::press(d, fold.clone(), t))
+                        .min_h(px(28.))
+                        .flex()
+                        .items_center()
                         .cursor_pointer()
                         .child(ui::muted(fold, t))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -238,6 +245,7 @@ impl ApplicationPage {
                     .child(
                         div()
                             .id(("open-letter", uid(lid)))
+                            .map(|d| ui::press(d, format!("Letter from {}", l.referee), t))
                             .flex_grow(1.)
                             .min_w_0()
                             .cursor_pointer()

@@ -347,6 +347,7 @@ fn remove_button(id: u64, l: &Link, takes: bool, t: &BagelTheme, refresh: Refres
 pub fn add_row(text: &'static str, t: &BagelTheme) -> gpui_kit::Stateful<Div> {
     div()
         .id(SharedString::from(text))
+        .map(|d| ui::press(d, text, t))
         .cursor_pointer()
         .hover(|s| s.bg(t.subtle))
         .child(

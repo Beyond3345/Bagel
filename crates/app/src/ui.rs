@@ -74,6 +74,16 @@ pub fn choice(
     control(el, Role::RadioButton, name, t).aria_toggled(on.into())
 }
 
+/// A box that is ticked or not; `name` says what it is for, not its state.
+pub fn check(
+    el: Stateful<Div>,
+    on: bool,
+    name: impl Into<SharedString>,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    control(el, Role::CheckBox, name, t).aria_toggled(on.into())
+}
+
 /// Plain bordered button on the panel colour: never filled, never a gradient.
 pub fn button(
     id: impl Into<ElementId>,

@@ -284,6 +284,7 @@ impl Render for CoursePage {
         .join(" · ");
         let badge = div()
             .id("badge")
+            .map(|d| ui::press(d, "Change the icon and colour", &t))
             .cursor_pointer()
             .child(ui::badge(
                 c.icon

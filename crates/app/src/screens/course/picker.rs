@@ -103,6 +103,7 @@ impl Render for Picker {
                 let pick = id.clone();
                 div()
                     .id(gpui_kit::SharedString::from(format!("ic-{id}")))
+                    .map(|d| ui::choice(d, on, id.replace(['-', '_'], " "), &t))
                     .size(px(48.))
                     .flex()
                     .items_center()
@@ -130,8 +131,9 @@ impl Render for Picker {
             let on = h == self.hue;
             div()
                 .id(h.slot())
-                .size(px(26.))
-                .rounded(px(13.))
+                .map(|d| ui::choice(d, on, h.slot(), &t))
+                .size(px(28.))
+                .rounded(px(14.))
                 .bg(hf)
                 .border_2()
                 .border_color(if on { hk } else { hf })

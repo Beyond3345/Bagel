@@ -2,6 +2,7 @@
 //! that links more.
 
 use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, InteractiveElement as _, ParentElement, StatefulInteractiveElement as _,
     Styled as _, Window, div, px,
@@ -52,6 +53,7 @@ impl CoursePage {
                         .child(
                             div()
                                 .id(("material", i))
+                                .map(|d| ui::press(d, it.title.clone(), t))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
@@ -77,6 +79,7 @@ impl CoursePage {
         p = p.child(
             div()
                 .id("course-add-lib")
+                .map(|d| ui::press(d, "Add from Library", t))
                 .cursor_pointer()
                 .hover(|s| s.bg(t.subtle))
                 .child(
