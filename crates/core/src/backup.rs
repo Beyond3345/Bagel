@@ -243,7 +243,13 @@ pub fn restore(backup_file: &Path, db_path: &Path, key: Option<&Key>) -> Result<
         let _ = fs::remove_file(&incoming);
     })?;
     match lock_state {
-        LockAfter::FromBackup => lock::install(&staged, &current_lock)?,
+        LockAfter::FromBackup => lock::install(&staged, &current_lock).map_err(|_| {
+            Error::Rule(
+                "The data was restored, but its lock could not be put in place. Quit Bagel and \
+                 open it again to finish."
+                    .into(),
+            )
+        })?,
         // a lock file that can't be read (kept with the old data) would only be in the way
         LockAfter::Off => remove_if_there(&current_lock)?,
         // the flag is corrected at the next open if this fails

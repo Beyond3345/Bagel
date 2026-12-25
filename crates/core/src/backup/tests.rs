@@ -305,29 +305,29 @@ fn a_journal_of_the_old_data_is_not_replayed_onto_the_restored() {
 #[test]
 fn a_restore_turns_sync_off_and_joining_again_works() {
     let dir = temp_dir("restore-sync");
-    let (d, f) = (dir.join("data"), dir.join("sync"));
-    fs::create_dir_all(&d).unwrap();
-    fs::create_dir_all(&f).unwrap();
-    let p = d.join(db::FILE);
-    let a = db::open(&p, None).unwrap();
+    let (data, shared) = (dir.join("data"), dir.join("sync"));
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&shared).unwrap();
+    let db_path = data.join(db::FILE);
+    let a = db::open(&db_path, None).unwrap();
     let b = db::open_in_memory().unwrap();
     crate::courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
-    let code = sync::turn_on(&a, &f, "A").unwrap();
+    let code = sync::turn_on(&a, &shared, "A").unwrap();
     let id = sync::this_device(&a).unwrap().unwrap();
     sync::add_device(&a).unwrap();
-    sync::join(&b, &f, &code, "B").unwrap();
+    sync::join(&b, &shared, &code, "B").unwrap();
     sync::run(&a).unwrap();
-    let file = backup(&a, &p, &dir.join("b")).unwrap();
+    let file = backup(&a, &db_path, &dir.join("b")).unwrap();
     drop(a);
 
-    assert!(restore(&file, &p, None).unwrap().sync_was_on);
-    let a = db::open(&p, None).unwrap();
+    assert!(restore(&file, &db_path, None).unwrap().sync_was_on);
+    let a = db::open(&db_path, None).unwrap();
     assert!(!sync::is_on(&a).unwrap());
     // the backup may be another computer's, which still syncs: its entry stays in the folder
     assert!(sync::devices(&b).unwrap().iter().any(|x| x.id == id));
 
     sync::add_device(&b).unwrap();
-    sync::join(&a, &f, &code, "A").unwrap();
+    sync::join(&a, &shared, &code, "A").unwrap();
     assert_ne!(sync::this_device(&a).unwrap().unwrap(), id);
     crate::courses::add_term(&a, "Year 1", "Term 2", None, None).unwrap();
     sync::run(&a).unwrap();

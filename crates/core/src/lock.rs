@@ -29,6 +29,9 @@ pub const LOCK_FILE: &str = "bagel-lock.json";
 /// the cost is stored in the file, so either opens with any build.
 const COST: (u32, u32, u32) = if cfg!(test) { (8, 1, 1) } else { (65536, 3, 1) };
 
+/// Text to keep out of memory once it is used, such as a recovery key.
+pub type Secret = Zeroizing<String>;
+
 /// What the Settings rows show. `on == false` means there is no lock file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LockState {
@@ -81,7 +84,7 @@ pub fn lock_state(dir: &Path) -> Result<LockState> {
 }
 
 /// Turns the lock on: makes the key, wraps it, and returns the recovery key to show once.
-pub fn turn_on_lock(dir: &Path, password: &str) -> Result<Zeroizing<String>> {
+pub fn turn_on_lock(dir: &Path, password: &str) -> Result<Secret> {
     let path = lock_path(dir);
     if path.exists() {
         return Err(Error::Rule(
@@ -199,7 +202,7 @@ pub fn change_password(dir: &Path, key: &Key, new_password: &str) -> Result<()> 
 
 /// Replaces the recovery key and returns the new one (Settings' "Save recovery key").
 /// The old recovery key stops working.
-pub fn new_recovery_key(dir: &Path, key: &Key) -> Result<Zeroizing<String>> {
+pub fn new_recovery_key(dir: &Path, key: &Key) -> Result<Secret> {
     let path = lock_path(dir);
     let mut f = owned_by(&path, key)?;
     let recovery = new_recovery()?;
