@@ -34,6 +34,15 @@ impl AssessmentPage {
         )
     }
 
+    /// A score typed but not saved; the field keeps a saved one.
+    pub(super) fn score_unsaved(&self, cx: &Context<Self>) -> bool {
+        match self.typed_score(cx) {
+            None => false,
+            Some(Ok(v)) => self.a.as_ref().and_then(|a| a.score) != Some(v),
+            Some(Err(_)) => true,
+        }
+    }
+
     pub(super) fn save_score(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.a.as_ref().map(|a| a.id) else {
             return;

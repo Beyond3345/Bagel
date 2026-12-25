@@ -120,8 +120,8 @@ impl CoursePage {
             input("Due, e.g. 11 Dec", window, cx),
             cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("23:59")
-                    .default_value("23:59")
+                    .placeholder(forms::DUE_TIME)
+                    .default_value(forms::DUE_TIME)
             }),
         ];
         let edit =
@@ -271,7 +271,8 @@ impl Render for CoursePage {
             || self.picker.is_some()
             || self.pending_file.is_some()
             || self.confirm_remove.is_some()
-            || !self.add[0].read(cx).value().is_empty()
+            || self.trial.is_some()
+            || self.adding(cx)
         {
             crate::shell::busy(cx);
         }

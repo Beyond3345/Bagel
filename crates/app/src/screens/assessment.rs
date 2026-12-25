@@ -270,6 +270,8 @@ impl Render for AssessmentPage {
             || self.ref_sheet.is_some()
             || self.edit.is_some()
             || self.handin.panel.is_some()
+            || !self.new_step.read(cx).value().trim().is_empty()
+            || self.score_unsaved(cx)
         {
             crate::shell::busy(cx);
         }

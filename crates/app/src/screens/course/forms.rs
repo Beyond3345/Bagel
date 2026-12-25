@@ -14,10 +14,19 @@ use crate::theme::BagelTheme;
 use crate::ui;
 use gpui_kit::prelude::FluentBuilder as _;
 
+/// The add row's time until another is typed.
+pub(super) const DUE_TIME: &str = "23:59";
+
 impl CoursePage {
     /// Ready to type a new assessment ("Add assessment" in the palette).
     pub fn new_assessment(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.add[0].update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Whether anything is typed in the add row.
+    pub(super) fn adding(&self, cx: &Context<Self>) -> bool {
+        let empty = ["", "", "", DUE_TIME];
+        (self.add.iter().zip(empty)).any(|(input, empty)| input.read(cx).value() != empty)
     }
 
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -61,7 +70,7 @@ impl CoursePage {
             for i in &self.add[..3] {
                 i.update(cx, |s, cx| s.set_value("", window, cx));
             }
-            self.add[3].update(cx, |s, cx| s.set_value("23:59", window, cx));
+            self.add[3].update(cx, |s, cx| s.set_value(DUE_TIME, window, cx));
         }
     }
 
