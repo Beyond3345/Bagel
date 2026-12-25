@@ -5,16 +5,17 @@ mod edit;
 pub mod handin;
 mod mark;
 mod refs;
+mod steps_card;
 
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::steps::{self, Step};
 use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
@@ -22,7 +23,7 @@ use gpui_kit::{
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{days_left, main_column, percent};
 use crate::shell::{Nav, Route, db};
-use crate::theme::{BagelTheme, Hue};
+use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 
 pub struct AssessmentPage {
@@ -35,6 +36,7 @@ pub struct AssessmentPage {
     ref_sheet: Option<(Entity<refs::RefSheet>, gpui_kit::Subscription)>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     new_step: Entity<InputState>,
+    step_edit: Option<steps_card::Editing>,
     score: Entity<InputState>,
     edit: Option<[Entity<InputState>; 5]>,
     edit_cal: Option<crate::calendar::CalendarState>,
@@ -104,6 +106,7 @@ impl AssessmentPage {
             ref_sheet: None,
             sheet: None,
             new_step,
+            step_edit: None,
             score,
             edit: None,
             edit_cal: None,
@@ -185,71 +188,6 @@ impl AssessmentPage {
             }
             Err(e) => self.fail(e, cx),
         }
-    }
-
-    fn steps_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let (green, _) = t.hue(Hue::Emerald);
-        let mut p = ui::panel(t);
-        for s in &self.steps {
-            let (id, done) = (s.id, s.done);
-            p = p.child(
-                ui::row(t, false)
-                    .child(
-                        div()
-                            .id(("step", u64::try_from(id).unwrap_or_default()))
-                            .cursor_pointer()
-                            .p(px(6.))
-                            .m(px(-6.))
-                            .child({
-                                let icon = ui::ui_icon(
-                                    if done { "boxc" } else { "box" },
-                                    15.,
-                                    if done { green } else { t.faint },
-                                );
-                                if self.pulse_step == Some(id) {
-                                    let key = format!("pop-step-{id}-{done}");
-                                    crate::motion::pop(icon, gpui_kit::SharedString::from(key))
-                                        .into_any_element()
-                                } else {
-                                    icon.into_any_element()
-                                }
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.pulse_step = Some(id);
-                                let r = steps::set_done(&db(cx), id, !done);
-                                this.done(r, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_grow(1.)
-                            .min_w_0()
-                            .when(done, |d| d.text_color(t.mute))
-                            .child(s.text.clone()),
-                    )
-                    .child(
-                        ui::ghost(
-                            ("del-step", u64::try_from(id).unwrap_or_default()),
-                            None,
-                            "Remove",
-                            t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let r = steps::remove_step(&db(cx), id);
-                            this.done(r, cx);
-                        })),
-                    ),
-            );
-        }
-        p.child(
-            ui::row(t, true)
-                .child(ui::ui_icon("plus", 15., t.faint))
-                .child(
-                    div()
-                        .flex_grow(1.)
-                        .child(Input::new(&self.new_step).appearance(false)),
-                ),
-        )
     }
 }
 

@@ -199,7 +199,15 @@ impl AssessmentPage {
         let (Some(a), Some(panel)) = (&self.a, self.handin.panel.as_mut()) else {
             return;
         };
-        panel.same = handin::parse_url(&panel.link.read(cx).value())
+        let url = handin::parse_url(&panel.link.read(cx).value());
+        // kept as soon as it is a whole link, so leaving the page can't lose it
+        if let Ok(url) = &url
+            && self.handin.info.url.as_ref() != Some(url)
+            && handin::set_url(&db(cx), a.id, url).is_ok()
+        {
+            self.handin.info.url = Some(url.clone());
+        }
+        panel.same = url
             .and_then(|url| handin::same_page(&db(cx), a.id, &url))
             .unwrap_or_default();
         cx.notify();
