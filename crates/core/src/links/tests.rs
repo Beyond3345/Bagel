@@ -245,3 +245,35 @@ fn relink_with_sync_on_stays_on_this_device() {
     assert!(relink(&c, two, &root.join("uni.pdf")).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_step_whose_commit_fails_leaves_nothing_open() {
+    let root = temp("atomic");
+    let path = root.join("bagel.db");
+    let c = db::open(&path, None).unwrap();
+    c.busy_timeout(Duration::ZERO).unwrap();
+    let reader = db::open(&path, None).unwrap();
+    let set = |key: &str| settings::set(&c, key, Some("1"));
+    {
+        let mut st = reader.prepare("SELECT name FROM sqlite_master").unwrap();
+        let mut rows = st.query([]).unwrap();
+        rows.next().unwrap(); // another program is in the middle of reading the file
+        assert!(atomic(&c, || set("ui.step")).is_err());
+    }
+    assert!(c.is_autocommit());
+    set("ui.later").unwrap();
+    // inside a transaction, only the step is undone
+    let tx = c.unchecked_transaction().unwrap();
+    set("ui.before").unwrap();
+    let failed: Result<()> = atomic(&c, || {
+        set("ui.step")?;
+        Err(Error::Rule("no".into()))
+    });
+    assert!(failed.is_err() && !c.is_autocommit());
+    tx.commit().unwrap();
+    let get = |key: &str| settings::get(&reader, key).unwrap();
+    assert_eq!(get("ui.step"), None);
+    assert!(get("ui.later").is_some() && get("ui.before").is_some());
+    drop((c, reader));
+    std::fs::remove_dir_all(root).unwrap();
+}

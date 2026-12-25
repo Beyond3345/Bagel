@@ -333,14 +333,16 @@ pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &P
 
 /// The linked folder, resolved against the base folder. It may since have gone missing.
 pub fn application_folder(conn: &Connection, application_id: i64) -> Result<Option<PathBuf>> {
-    let stored: Option<String> = conn
+    let row: Option<(String, String, Option<String>)> = conn
         .query_row(
-            "SELECT path FROM links WHERE application_id = ?1",
+            "SELECT l.kind, l.path, p.path FROM links l
+               LEFT JOIN link_local_paths p ON p.link_id = l.id WHERE l.application_id = ?1",
             [application_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    stored.map(|s| links::resolve(conn, &s)).transpose()
+    row.map(|(kind, shared, local)| links::place(conn, &kind, &shared, local.as_deref()))
+        .transpose()
 }
 
 #[cfg(test)]

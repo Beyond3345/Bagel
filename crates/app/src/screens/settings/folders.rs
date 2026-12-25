@@ -137,15 +137,9 @@ impl SettingsPage {
         });
         let left = r.as_ref().ok().copied().unwrap_or(0);
         self.done(r.map(|_| ()), cx);
-        if left > 0 {
+        if let Some(note) = links::left_behind(left) {
             // changing them here would break them on the other computers
-            self.problem = Some(
-                bagel_core::Error::Rule(format!(
-                    "Links still open from the old folder, but {left} Library file{} may show as not found here. Copy them into the new folder, or edit those items and choose the file again.",
-                    if left == 1 { "" } else { "s" }
-                ))
-                .into(),
-            );
+            self.problem = Some(bagel_core::Error::Rule(note).into());
         }
     }
 
@@ -159,7 +153,7 @@ impl SettingsPage {
             Ok(Some(b)) => {
                 let subs = files::subfolders(&conn).unwrap_or_default();
                 let r = files::turn_on(&conn, &PathBuf::from(b), &subs);
-                self.done(r, cx);
+                self.done(r.map(|_| ()), cx);
             }
             Ok(None) => Self::choose_base(Some(true), window, cx),
             Err(e) => self.done(Err(e), cx),

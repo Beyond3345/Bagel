@@ -286,3 +286,23 @@ fn reading_a_course_file_again_only_adds() {
     assert!(reread(&c, course).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn importing_another_folder_says_what_stays_behind() {
+    let root = temp("left", &["one", "two/Y1T1/ELEC1010", "sync"]);
+    let c = db::open_in_memory().unwrap();
+    turn_on(&c, &root.join("one"), &[]).unwrap();
+    let file = root.join("one/w1.pdf");
+    std::fs::write(&file, b"x").unwrap();
+    let input = crate::library::ItemInput {
+        kind: "slides".into(),
+        title: "Week 1".into(),
+        file: Some(file),
+        ..Default::default()
+    };
+    crate::library::add_item(&c, &input).unwrap();
+    crate::sync::turn_on(&c, &root.join("sync"), "A").unwrap();
+    let added = import(&c, &plan(&root.join("two"), "Y1T1", &["ELEC1010"], true)).unwrap();
+    assert_eq!(added.problems, [links::left_behind(1).unwrap()]);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -292,8 +292,27 @@ type RawLink = (
     Option<String>,
 );
 
-/// Rows of `COLS` and `from_course`, resolved. This device's own path wins while something is
-/// there, or while the shared one is missing too.
+/// Where a link opens. This device's own path wins while something is there, or while the shared
+/// one is missing too.
+pub(crate) fn place(
+    conn: &Connection,
+    kind: &str,
+    shared: &str,
+    local: Option<&str>,
+) -> Result<PathBuf> {
+    let shared = resolve(conn, shared)?;
+    let Some(local) = local else {
+        return Ok(shared);
+    };
+    let local = resolve(conn, local)?;
+    Ok(if !exists(kind, &local) && exists(kind, &shared) {
+        shared
+    } else {
+        local
+    })
+}
+
+/// Rows of `COLS` and `from_course`, resolved.
 fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
     let mut st = conn.prepare(sql)?;
     let rows: Vec<RawLink> = st
@@ -320,29 +339,19 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
                     (_, Some(a)) => Owner::Assessment(a),
                     _ => return None,
                 };
-                let place = || -> Result<PathBuf> {
-                    let shared = resolve(conn, &stored)?;
-                    let Some(local) = local else {
-                        return Ok(shared);
-                    };
-                    let local = resolve(conn, &local)?;
-                    Ok(if !exists(&kind, &local) && exists(&kind, &shared) {
-                        shared
-                    } else {
-                        local
-                    })
-                };
-                Some(place().map(|path| Link {
-                    id,
-                    owner,
-                    missing: !exists(&kind, &path),
-                    kind,
-                    path,
-                    spectrum_id,
-                    label,
-                    tags: split_tags(tags.as_deref()),
-                    from_course: from,
-                }))
+                Some(
+                    place(conn, &kind, &stored, local.as_deref()).map(|path| Link {
+                        id,
+                        owner,
+                        missing: !exists(&kind, &path),
+                        kind,
+                        path,
+                        spectrum_id,
+                        label,
+                        tags: split_tags(tags.as_deref()),
+                        from_course: from,
+                    }),
+                )
             },
         )
         .collect()

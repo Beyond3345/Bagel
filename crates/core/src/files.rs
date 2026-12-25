@@ -134,20 +134,22 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 }
 
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
-/// folders of every term and course there.
-pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
-    use_folder(conn, folder)?;
+/// folders of every term and course there. Returns what `links::set_base` left behind.
+pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<usize> {
+    let left = use_folder(conn, folder)?;
     set_subfolders(conn, subfolders)?;
-    fill_all(conn)
+    fill_all(conn)?;
+    Ok(left)
 }
 
 /// `folder` is the University folder from now on, organised by Bagel.
-fn use_folder(conn: &Connection, folder: &Path) -> Result<()> {
+fn use_folder(conn: &Connection, folder: &Path) -> Result<usize> {
     // a University folder that is gone was moved here; one still in place keeps its links
     let old = settings::get(conn, settings::BASE_FOLDER)?;
     let moved = old.is_some_and(|b| !Path::new(&b).is_dir());
-    links::set_base(conn, folder, moved)?;
-    settings::set(conn, settings::ORGANISE, Some("1"))
+    let left = links::set_base(conn, folder, moved)?;
+    settings::set(conn, settings::ORGANISE, Some("1"))?;
+    Ok(left)
 }
 
 pub fn turn_off(conn: &Connection) -> Result<()> {
@@ -342,7 +344,8 @@ pub enum Folder {
 }
 
 /// Renames the folder on disk (when it exists) and records the new name. Refused when another
-/// folder already has the name.
+/// folder already has the name, or while another term or course has this folder too: it would
+/// lose its files.
 pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<String> {
     let new = folder_name(new);
     let (old, parent, taken) = match which {
@@ -370,6 +373,15 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
     };
     if new == old {
         return Ok(new);
+    }
+    if folder_shared(conn, which)? {
+        let what = match which {
+            Folder::Term(_) => "term",
+            Folder::Course(_) => "course",
+        };
+        return Err(Error::Rule(format!(
+            "Another {what} has the folder {old} too, so it keeps its name. Remove the {what} you don't need first."
+        )));
     }
     if taken.iter().any(|t| t.to_lowercase() == new.to_lowercase()) {
         return Err(Error::Rule(format!(

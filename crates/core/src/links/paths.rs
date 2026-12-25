@@ -7,15 +7,24 @@ use rusqlite::{Connection, params};
 use super::{base, is_absolute_anywhere, nfc, reindex, resolve, store_path, strip_base};
 use crate::{Error, Result, settings};
 
-/// Runs `f` as one step, undone when it fails; works inside a transaction too.
+/// Runs `f` as one step, undone when it or its commit fails; works inside a transaction too.
 pub(crate) fn atomic<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let outermost = conn.is_autocommit();
     conn.execute_batch("SAVEPOINT bagel_step")?;
-    let r = f();
-    conn.execute_batch(if r.is_ok() {
-        "RELEASE bagel_step"
-    } else {
-        "ROLLBACK TO bagel_step; RELEASE bagel_step"
-    })?;
+    let r = f().and_then(|v| {
+        conn.execute_batch("RELEASE bagel_step")?;
+        Ok(v)
+    });
+    if r.is_err() && !conn.is_autocommit() {
+        // The outermost RELEASE is a commit, which another reader of the file can refuse. Left
+        // open, everything saved later would be lost on quit. ROLLBACK needs no lock.
+        conn.execute_batch(if outermost {
+            "ROLLBACK"
+        } else {
+            "ROLLBACK TO bagel_step; RELEASE bagel_step"
+        })
+        .ok();
+    }
     r
 }
 
@@ -113,4 +122,12 @@ pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
         }
         Ok(left)
     })
+}
+
+/// What to tell the user about the Library files `set_base` left behind.
+pub fn left_behind(left: usize) -> Option<String> {
+    let s = if left == 1 { "" } else { "s" };
+    (left > 0).then(|| format!(
+        "Links still open from the old University folder, but {left} Library file{s} may show as not found here. Copy them into the new folder, or edit those items and choose the file again."
+    ))
 }

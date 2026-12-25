@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::root;
+use super::{Folder, root};
 use crate::{Error, Result, courses, library, links};
 
 /// Whether `path` is inside one of the organised course folders (`<root>/<term>/<course>/…`).
@@ -51,16 +51,18 @@ fn to_trash(path: &Path) -> std::result::Result<(), String> {
 }
 
 /// Every link and Library file except the one being removed: the course it belongs to (if any)
-/// and where it is.
+/// and where it is. A link with a path of its own here counts at both places: other computers
+/// open the shared one, and so does this one when its own is gone.
 fn others(
     conn: &Connection,
     link: Option<i64>,
     item: Option<i64>,
 ) -> Result<Vec<(Option<i64>, PathBuf)>> {
     let mut st = conn.prepare(
-        "SELECT coalesce(l.course_id, a.course_id), coalesce(p.path, l.path) FROM links l
+        "SELECT coalesce(l.course_id, a.course_id), p.path
+           FROM (SELECT id, path FROM links UNION ALL SELECT link_id, path FROM link_local_paths) p
+           JOIN links l ON l.id = p.id
            LEFT JOIN assessments a ON a.id = l.assessment_id
-           LEFT JOIN link_local_paths p ON p.link_id = l.id
          WHERE l.id IS NOT ?1
          UNION ALL
          SELECT NULL, file_path FROM library_items WHERE file_path IS NOT NULL AND id IS NOT ?2",
@@ -98,15 +100,39 @@ fn made_course_dir(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
     })
 }
 
-/// Why a course's folder must stay when the course goes: another course has the same folder (one
-/// added on two computers), or something outside the course links into it.
-fn folder_in_use(conn: &Connection, id: i64, dir: &Path) -> Result<bool> {
-    for other in super::ids(conn, "SELECT id FROM courses WHERE term_id IS NOT NULL")? {
-        if other != id
-            && made_course_dir(conn, other)?.is_some_and(|d| links::strip_base(dir, &d).is_some())
-        {
-            return Ok(true);
+/// Whether another term or course has the same folder, as when one was added on two computers.
+pub fn folder_shared(conn: &Connection, which: Folder) -> Result<bool> {
+    match which {
+        Folder::Term(id) => {
+            let list = "SELECT folder FROM terms WHERE folder IS NOT NULL AND id";
+            let mine = super::names(conn, &format!("{list} = ?1"), [id])?;
+            let rest = super::names(conn, &format!("{list} <> ?1"), [id])?;
+            Ok(mine
+                .iter()
+                .any(|m| rest.iter().any(|r| r.to_lowercase() == m.to_lowercase())))
         }
+        Folder::Course(id) => {
+            let Some(dir) = made_course_dir(conn, id)? else {
+                return Ok(false);
+            };
+            for other in super::ids(conn, "SELECT id FROM courses WHERE term_id IS NOT NULL")? {
+                if other != id
+                    && made_course_dir(conn, other)?
+                        .is_some_and(|d| links::strip_base(&dir, &d).is_some())
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// Why a course's folder must stay when the course goes: another course has the same folder, or
+/// something outside the course links into it.
+fn folder_in_use(conn: &Connection, id: i64, dir: &Path) -> Result<bool> {
+    if folder_shared(conn, Folder::Course(id))? {
+        return Ok(true);
     }
     Ok(others(conn, None, None)?
         .iter()

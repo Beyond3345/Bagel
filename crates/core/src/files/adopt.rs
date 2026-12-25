@@ -160,7 +160,7 @@ pub struct Added {
     pub assessments: usize,
     /// Marks filled in from those files for assessments that had none.
     pub marks: usize,
-    /// Rows or lines that were skipped, with the course they belong to.
+    /// Rows or lines that were skipped, with the course they belong to, and files left behind.
     pub problems: Vec<String>,
 }
 
@@ -327,7 +327,8 @@ pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
     // first, so links inside the folder are stored relative to it and survive a move or sync
     let base = settings::get(&tx, settings::BASE_FOLDER)?.map(PathBuf::from);
     if plan.organise {
-        super::use_folder(&tx, &plan.root)?;
+        let left = super::use_folder(&tx, &plan.root)?;
+        added.problems.extend(links::left_behind(left));
     } else if base.is_none() {
         links::set_base(&tx, &plan.root, true)?;
     }

@@ -389,3 +389,70 @@ fn a_deleted_parent_takes_its_search_rows() {
     assert_eq!(crate::search::search(&c, "essay-unique").unwrap(), vec![]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_folder_two_courses_have_is_not_renamed_away() {
+    let dir = std::env::temp_dir().join(format!("bagel-twins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (uni, shared) = (dir.join("uni"), dir.join("sync"));
+    std::fs::create_dir_all(&uni).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    let (a, b) = (db::open_in_memory().unwrap(), db::open_in_memory().unwrap());
+    let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    turn_on(&a, &uni, &[]).unwrap();
+    let code = crate::sync::turn_on(&a, &shared, "A").unwrap();
+    crate::sync::add_device(&a).unwrap();
+    crate::sync::join(&b, &shared, &code, "B").unwrap();
+    crate::sync::run(&a).unwrap();
+    turn_on(&b, &uni, &[]).unwrap();
+    // one course, added on both computers before they sync
+    for c in [&a, &b] {
+        ensure_course(c, add(c, term, "COMP1080")).unwrap();
+    }
+    for _ in 0..3 {
+        crate::sync::run(&a).unwrap();
+        crate::sync::run(&b).unwrap();
+    }
+    let rows = courses::courses(&a, term).unwrap();
+    assert_eq!(rows.len(), 2);
+    let twin = rows.iter().find(|c| c.code != "COMP1080").unwrap();
+    let real = rows.iter().find(|c| c.code == "COMP1080").unwrap();
+    let file = uni.join("Y1T1/COMP1080/w1.pdf");
+    std::fs::write(&file, b"x").unwrap();
+
+    assert!(folder_shared(&a, Folder::Course(real.id)).unwrap());
+    assert!(rename_folder(&a, Folder::Course(twin.id), &twin.code).is_err());
+    assert!(file.is_file());
+    assert!(remove_course(&a, twin.id, true).unwrap().is_some());
+    assert!(file.is_file(), "still the real course's");
+    rename_folder(&a, Folder::Course(real.id), "COMP2080").unwrap();
+    assert!(uni.join("Y1T1/COMP2080/w1.pdf").is_file());
+
+    let other = courses::add_term(&a, "Year 1", "Term 2", None, None).unwrap();
+    a.execute("UPDATE terms SET folder = 'y1t1' WHERE id = ?1", [other])
+        .unwrap();
+    assert!(rename_folder(&a, Folder::Term(other), "Y1T2").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_link_with_its_own_path_here_still_uses_the_shared_one() {
+    let (dir, c, _, course) = organised("own-path");
+    let file = course_dir(&c, course).unwrap().unwrap().join("Labs/w.pdf");
+    let own = dir.join("own.pdf");
+    std::fs::write(&file, b"x").unwrap();
+    std::fs::write(&own, b"x").unwrap();
+    let link = |owner| links::add_link(&c, owner, "file", &file, None).unwrap();
+    let a = link(links::Owner::Course(course));
+    let b = link(links::Owner::Assessment(quiz(&c, course)));
+    let shared = dir.join("sync");
+    std::fs::create_dir_all(&shared).unwrap();
+    crate::sync::turn_on(&c, &shared, "A").unwrap();
+    links::relink(&c, a, &own).unwrap();
+    assert!(!link_takes_file(&c, &links::link(&c, b).unwrap()));
+    std::fs::remove_file(&own).unwrap();
+    remove_link(&c, b, true).unwrap();
+    let l = links::link(&c, a).unwrap();
+    assert!(l.path == file && !l.missing);
+    let _ = std::fs::remove_dir_all(&dir);
+}
