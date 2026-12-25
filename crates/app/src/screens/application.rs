@@ -20,6 +20,7 @@ use gpui_kit::{
 use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
+use crate::form::Unsaved;
 use crate::shell::{Nav, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
@@ -47,6 +48,7 @@ pub struct ApplicationPage {
     status: usize,
     /// The form as it was opened or saved.
     clean: ApplicationInput,
+    asking: Unsaved,
     export: Option<(Entity<ExportSheet>, Subscription)>,
     _quit: Subscription,
     problem: Option<Problem>,
@@ -87,6 +89,7 @@ impl ApplicationPage {
             kind: 0,
             status: 0,
             clean: ApplicationInput::default(),
+            asking: Unsaved::default(),
             export: None,
             _quit: cx.on_app_quit(|this, cx| {
                 this.save_on_quit(cx);

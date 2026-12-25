@@ -6,10 +6,10 @@ mod join;
 use std::path::{Path, PathBuf};
 
 use bagel_core::{files, sync};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Enter, Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, ParentElement as _,
+    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -84,6 +84,11 @@ fn stacked(
 }
 
 impl SettingsPage {
+    fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.sync.code.read(cx).value().to_string();
+        self.sync_start(Some(code), window, cx);
+    }
+
     pub(super) fn syncing(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
         let conn = db(cx);
         if !sync::is_on(&conn).unwrap_or(false) {
@@ -336,7 +341,14 @@ impl SettingsPage {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(div().w(px(180.)).child(Input::new(&self.sync.name)))
+                    .child(
+                        div()
+                            .w(px(180.))
+                            .on_action(cx.listener(|this, _: &Enter, w, cx| {
+                                this.sync_start(None, w, cx);
+                            }))
+                            .child(Input::new(&self.sync.name)),
+                    )
                     .child(
                         ui::button("sync-on", Some("sync"), "Turn on", t)
                             .on_click(cx.listener(|this, _, w, cx| this.sync_start(None, w, cx))),
@@ -348,13 +360,15 @@ impl SettingsPage {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(div().w(px(240.)).child(Input::new(&self.sync.code)))
+                    .child(
+                        div()
+                            .w(px(240.))
+                            .on_action(cx.listener(|this, _: &Enter, w, cx| this.join(w, cx)))
+                            .child(Input::new(&self.sync.code)),
+                    )
                     .child(
                         ui::ghost("sync-join", Some("folder"), "Choose folder and join", t)
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                let code = this.sync.code.read(cx).value().to_string();
-                                this.sync_start(Some(code), w, cx);
-                            })),
+                            .on_click(cx.listener(|this, _, w, cx| this.join(w, cx))),
                     ),
             )),
         ]

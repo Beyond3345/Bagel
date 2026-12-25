@@ -2,7 +2,7 @@
 //! terms, with deadlines but no weights. Each opens on the course page in its project form.
 
 use bagel_core::courses::{self, Course, PROJECT_KINDS};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -11,7 +11,9 @@ use gpui_kit::{
     div, px,
 };
 
+use super::cv::{Left, guard};
 use super::{heading, main_column, short_date};
+use crate::form::{self, Unsaved};
 use crate::shell::{Nav, Route, db};
 use crate::ui::{self, Problem, hue_of};
 
@@ -20,9 +22,10 @@ pub struct ProjectsPage {
     list: Vec<(Course, Option<courses::Assessment>, usize)>,
     name: Entity<InputState>,
     kind: usize,
+    /// The name typed for a new one, not added yet.
+    adding: Unsaved,
     problem: Option<Problem>,
     original: bool,
-    _sub: gpui_kit::Subscription,
 }
 
 impl EventEmitter<Nav> for ProjectsPage {}
@@ -32,18 +35,14 @@ impl ProjectsPage {
         let name = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Name, e.g. Robocon, Cantonese Society")
         });
-        let sub = cx.subscribe(&name, |this: &mut Self, _, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::PressEnter { .. }) {
-                this.add(cx);
-            }
-        });
+        guard(cx, Self::leaving);
         let mut me = Self {
             list: Vec::new(),
             name,
             kind: 0,
+            adding: Unsaved::opened(vec![String::new()]),
             problem: None,
             original: false,
-            _sub: sub,
         };
         me.load(cx);
         me
@@ -68,10 +67,37 @@ impl ProjectsPage {
         }
     }
 
-    fn add(&mut self, cx: &mut Context<Self>) {
+    fn typed(&self, cx: &Context<Self>) -> Vec<String> {
+        form::values(std::slice::from_ref(&self.name), cx)
+    }
+
+    /// Before another page replaces this one.
+    fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        let now = self.typed(cx);
+        cx.notify();
+        if self.adding.may_close(&now) {
+            Left::Unchanged
+        } else {
+            Left::Stay
+        }
+    }
+
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving(window, cx);
+    }
+
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.name.update(cx, |s, cx| s.set_value("", window, cx));
+        self.adding.keep();
+        self.problem = None;
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().to_string();
         match courses::add_project(&db(cx), PROJECT_KINDS[self.kind], &name, None, None) {
             Ok(id) => {
+                // it is saved: leaving for its page must not ask about it
+                self.clear(window, cx);
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Course(id)));
             }
@@ -90,7 +116,8 @@ impl Render for ProjectsPage {
         }
         let t = ui::theme(cx);
         let me = cx.entity();
-        let add = ui::panel(&t)
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.adding.keep();
+        let add = form::keys(ui::panel(&t), Self::add, Self::escape, cx)
             .p(px(10.))
             .gap(px(8.))
             .child(
@@ -114,9 +141,10 @@ impl Render for ProjectsPage {
                     ))
                     .child(
                         ui::button("add-project", Some("plus"), "Add", &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.add(w, cx))),
                     ),
             )
+            .children(self.adding.question(&t, Self::clear, keep, cx))
             .child(ui::muted(
                 "For what runs across terms: societies, projects, competitions. They get deadlines without weights, linked files and Library material, and their deadlines show on Today.",
                 &t,

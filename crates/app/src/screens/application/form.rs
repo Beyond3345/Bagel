@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use super::ApplicationPage;
+use crate::form;
 use crate::screens::cv::{Left, ask_first, count};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
@@ -50,6 +51,20 @@ impl ApplicationPage {
             .unwrap_or(0);
         self.editing = true;
         self.clean = self.typed(cx);
+        self.asking.keep();
+        self.fields[0].update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Escape: closes the form, or asks when something in it isn't saved.
+    fn escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let unchanged = !self.unsaved(cx);
+        self.editing = !self.asking.may_close_if(unchanged);
+        cx.notify();
+    }
+
+    fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.editing = false;
         cx.notify();
     }
 
@@ -152,7 +167,8 @@ impl ApplicationPage {
             cx,
             yes,
         );
-        ui::panel(t)
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.asking.keep();
+        form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(14.))
             .gap(px(10.))
             .child(
@@ -236,15 +252,12 @@ impl ApplicationPage {
                             .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
                     )
                     .child(
-                        ui::ghost("e-cancel", None, "Cancel", t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.editing = false;
-                                cx.notify();
-                            },
-                        )),
+                        ui::ghost("e-cancel", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.cancel(w, cx))),
                     )
                     .child(div().flex_grow(1.))
                     .child(remove),
             )
+            .children(self.asking.question(t, Self::cancel, keep, cx))
     }
 }
