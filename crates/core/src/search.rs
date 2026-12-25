@@ -12,6 +12,33 @@ pub struct Hit {
     pub row_id: i64,
 }
 
+/// The tables behind each area.
+const AREAS: [(&str, &str); 9] = [
+    ("course", "courses"),
+    ("assessment", "assessments"),
+    ("link", "links"),
+    ("library", "library_items"),
+    ("cv_skill", "cv_skills"),
+    ("cv_entry", "cv_entries"),
+    ("person", "people"),
+    ("letter", "letters"),
+    ("application", "applications"),
+];
+
+/// A deleted row takes its search text with it, also when its parent's deletion took the row.
+/// TEMP triggers, made on every open like sync's: a migration that rebuilds a table would drop
+/// lasting ones. Rows orphaned by an older Bagel go here too.
+pub(crate) fn install(conn: &Connection) -> Result<()> {
+    for (area, table) in AREAS {
+        conn.execute_batch(&format!(
+            "DELETE FROM search_index WHERE area = '{area}' AND row_id NOT IN (SELECT id FROM {table});
+             CREATE TEMP TRIGGER IF NOT EXISTS search_d_{table} AFTER DELETE ON main.{table} BEGIN
+               DELETE FROM search_index WHERE area = '{area}' AND row_id = OLD.id; END;"
+        ))?;
+    }
+    Ok(())
+}
+
 pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM search_index WHERE area = ?1 AND row_id = ?2",
@@ -85,5 +112,8 @@ mod tests {
         // re-indexing replaces the row
         index(&conn, "library", 3, "Concrete").unwrap();
         assert_eq!(ids("steel"), Vec::<i64>::new());
+        // rows an older Bagel left behind go on the next open
+        install(&conn).unwrap();
+        assert_eq!(ids("beam"), Vec::<i64>::new());
     }
 }

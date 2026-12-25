@@ -1,0 +1,114 @@
+//! Every stored path at once: a renamed folder, or another University folder.
+
+use std::path::Path;
+
+use rusqlite::{Connection, params};
+
+use super::{
+    base, is_absolute_anywhere, nfc, reindex, resolve, set_local_path, store_path, strip_base,
+};
+use crate::{Error, Result, settings};
+
+/// Runs `f` as one step, undone when it fails; works inside a transaction too.
+pub(crate) fn atomic<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    conn.execute_batch("SAVEPOINT bagel_step")?;
+    let r = f();
+    conn.execute_batch(if r.is_ok() {
+        "RELEASE bagel_step"
+    } else {
+        "ROLLBACK TO bagel_step; RELEASE bagel_step"
+    })?;
+    r
+}
+
+/// Everywhere a path is stored: table, key column, path column.
+const PATHS: [(&str, &str, &str); 3] = [
+    ("links", "id", "path"),
+    ("link_local_paths", "link_id", "path"),
+    ("library_items", "id", "file_path"),
+];
+
+/// Every stored path as (index into `PATHS`, row, stored text).
+fn stored_paths(conn: &Connection) -> Result<Vec<(usize, i64, String)>> {
+    let mut out = Vec::new();
+    for (i, (table, key, col)) in PATHS.iter().enumerate() {
+        let mut st = conn.prepare(&format!(
+            "SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL"
+        ))?;
+        let rows = st.query_map([], |r| Ok((i, r.get(0)?, r.get(1)?)))?;
+        out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    Ok(out)
+}
+
+fn write_path(conn: &Connection, table: usize, row: i64, stored: &str) -> Result<()> {
+    let (name, key, col) = PATHS[table];
+    conn.execute(
+        &format!("UPDATE {name} SET {col} = ?2 WHERE {key} = ?1"),
+        params![row, stored],
+    )?;
+    if name == "library_items" {
+        Ok(())
+    } else {
+        reindex(conn, row)
+    }
+}
+
+/// The folder `from` is now `to`: every link and Library file at or inside it follows.
+pub(crate) fn repoint(conn: &Connection, from: &Path, to: &Path) -> Result<()> {
+    for (table, row, stored) in stored_paths(conn)? {
+        if let Some(rest) = strip_base(from, &resolve(conn, &stored)?) {
+            let mut path = to.to_path_buf();
+            path.extend(rest);
+            write_path(conn, table, row, &store_path(conn, &path)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// How many links and Library files are stored relative to the University folder.
+pub fn in_base(conn: &Connection) -> Result<usize> {
+    let all = stored_paths(conn)?;
+    Ok(all
+        .iter()
+        .filter(|(_, _, s)| !is_absolute_anywhere(s))
+        .count())
+}
+
+/// Makes `new` the University folder. When it is the old one in a new place (`moved`), what was
+/// linked inside follows it; when it is a different folder, links keep pointing into the old one.
+/// Returns how many Library files could not be kept: with sync on, a stored path is shared by
+/// every computer, so links get a path for this device alone and Library files, which have no
+/// such thing, stay relative to the University folder.
+pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
+    let text = new.to_str().ok_or_else(|| {
+        Error::Rule(
+            "That folder's name has characters that aren't valid text. Choose another.".into(),
+        )
+    })?;
+    let same =
+        base(conn)?.is_none_or(|old| strip_base(&old, new).is_some_and(|rest| rest.is_empty()));
+    let mut keep = Vec::new();
+    if !moved && !same {
+        for (table, row, stored) in stored_paths(conn)? {
+            if !is_absolute_anywhere(&stored) {
+                keep.push((table, row, resolve(conn, &stored)?));
+            }
+        }
+    }
+    atomic(conn, || {
+        settings::set(conn, settings::BASE_FOLDER, Some(text))?;
+        let synced = crate::sync::is_on(conn)?;
+        let mut left = 0;
+        for (table, row, path) in keep {
+            if !synced {
+                write_path(conn, table, row, &store_path(conn, &path)?)?;
+            } else if PATHS[table].0 == "library_items" {
+                left += 1;
+            } else {
+                set_local_path(conn, row, &nfc(&path.to_string_lossy()))?;
+            }
+        }
+        Ok(left)
+    })
+}

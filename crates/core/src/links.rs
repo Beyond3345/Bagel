@@ -3,11 +3,15 @@
 //! second computer; anything missing shows "not found" with Relink.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use rusqlite::{Connection, params};
 
 use crate::{Error, Result, settings};
+
+mod fresh;
+mod paths;
+pub use fresh::*;
+pub use paths::*;
 
 pub const KINDS: [&str; 4] = ["spectrum", "notes", "file", "folder"];
 
@@ -174,9 +178,8 @@ pub fn add_link(
         "INSERT INTO links (id, course_id, assessment_id, kind, path, spectrum_id) VALUES (?6, ?1, ?2, ?3, ?4, ?5)",
         params![course, assessment, kind, stored, spectrum_id, new_id],
     )?;
-    let id = new_id;
-    crate::search::index(conn, "link", id, file_name(&stored))?;
-    Ok(id)
+    reindex(conn, new_id)?;
+    Ok(new_id)
 }
 
 /// Sets a link's nickname (`None` or blank shows the file name) and its tags.
@@ -195,13 +198,21 @@ pub fn set_label(conn: &Connection, id: i64, label: Option<&str>, tags: &[String
     {
         return Err(Error::Rule("That link no longer exists.".into()));
     }
-    let stored: String =
-        conn.query_row("SELECT path FROM links WHERE id = ?1", [id], |r| r.get(0))?;
+    reindex(conn, id)
+}
+
+/// A link's search text: its nickname, tags and file name.
+fn reindex(conn: &Connection, id: i64) -> Result<()> {
+    let (label, tags, path): (Option<String>, Option<String>, String) = conn.query_row(
+        &format!("SELECT l.label, l.tags, coalesce({LOCAL}, l.path) FROM links l WHERE l.id = ?1"),
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
     let text = format!(
         "{} {} {}",
         label.unwrap_or_default(),
         tags.unwrap_or_default(),
-        file_name(&stored)
+        file_name(&path)
     );
     crate::search::index(conn, "link", id, text.trim())
 }
@@ -232,15 +243,38 @@ pub fn remove_link(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Points a link (usually a missing one) at a new place.
+/// Points a link (usually a missing one) at a new place. With sync on, a place outside the
+/// University folder is kept for this device only: another computer has its own path.
 pub fn relink(conn: &Connection, id: i64, path: &Path) -> Result<()> {
-    let kind: String = conn
-        .query_row("SELECT kind FROM links WHERE id = ?1", [id], |r| r.get(0))
-        .map_err(|_| Error::Rule("That link no longer exists.".into()))?;
-    check_target(&kind, path)?;
+    let l = link(conn, id)?;
+    check_target(&l.kind, path)?;
+    let taken = links(conn, l.owner)?
+        .iter()
+        .any(|o| o.id != id && strip_base(&o.path, path).is_some_and(|rest| rest.is_empty()));
+    if taken {
+        return Err(Error::Rule(
+            "This is already linked here. Unlink the missing one instead.".into(),
+        ));
+    }
+    let stored = store_path(conn, path)?;
+    atomic(conn, || {
+        if is_absolute_anywhere(&stored) && crate::sync::is_on(conn)? {
+            set_local_path(conn, id, &stored)?;
+        } else {
+            conn.execute(
+                "UPDATE links SET path = ?2 WHERE id = ?1",
+                params![id, stored],
+            )?;
+            conn.execute("DELETE FROM link_local_paths WHERE link_id = ?1", [id])?;
+        }
+        reindex(conn, id)
+    })
+}
+
+fn set_local_path(conn: &Connection, id: i64, path: &str) -> Result<()> {
     conn.execute(
-        "UPDATE links SET path = ?2 WHERE id = ?1",
-        params![id, store_path(conn, path)?],
+        "INSERT OR REPLACE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
+        params![id, path],
     )?;
     Ok(())
 }
@@ -255,9 +289,11 @@ type RawLink = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
-/// Rows of `id, course_id, assessment_id, kind, path, spectrum_id, label, tags, from_course`, resolved.
+/// Rows of `COLS` and `from_course`, resolved. This device's own path wins while something is
+/// there, or while the shared one is missing too.
 fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
     let mut st = conn.prepare(sql)?;
     let rows: Vec<RawLink> = st
@@ -272,18 +308,31 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     rows.into_iter()
         .filter_map(
-            |(id, course, assessment, kind, stored, spectrum_id, label, tags, from)| {
+            |(id, course, assessment, kind, stored, spectrum_id, label, tags, local, from)| {
                 let owner = match (course, assessment) {
                     (Some(c), _) => Owner::Course(c),
                     (_, Some(a)) => Owner::Assessment(a),
                     _ => return None,
                 };
-                Some(resolve(conn, &stored).map(|path| Link {
+                let place = || -> Result<PathBuf> {
+                    let shared = resolve(conn, &stored)?;
+                    let Some(local) = local else {
+                        return Ok(shared);
+                    };
+                    let local = resolve(conn, &local)?;
+                    Ok(if !exists(&kind, &local) && exists(&kind, &shared) {
+                        shared
+                    } else {
+                        local
+                    })
+                };
+                Some(place().map(|path| Link {
                     id,
                     owner,
                     missing: !exists(&kind, &path),
@@ -299,8 +348,10 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
         .collect()
 }
 
-const COLS: &str =
-    "l.id, l.course_id, l.assessment_id, l.kind, l.path, l.spectrum_id, l.label, l.tags";
+/// The path set for a link on this device only (Relink with sync on).
+const LOCAL: &str = "(SELECT p.path FROM link_local_paths p WHERE p.link_id = l.id)";
+const COLS: &str = "l.id, l.course_id, l.assessment_id, l.kind, l.path, l.spectrum_id, l.label, l.tags, \
+     (SELECT p.path FROM link_local_paths p WHERE p.link_id = l.id) AS local";
 
 /// The links made on a course or on an assessment itself.
 pub fn links(conn: &Connection, owner: Owner) -> Result<Vec<Link>> {
@@ -315,8 +366,6 @@ pub fn links(conn: &Connection, owner: Owner) -> Result<Vec<Link>> {
     )
 }
 
-/// What an assessment's Working files card shows: its own links, then every link on its course, each of
-/// those carrying the course code it came from.
 /// One link by id (a palette hit).
 pub fn link(conn: &Connection, id: i64) -> Result<Link> {
     load(
@@ -328,6 +377,8 @@ pub fn link(conn: &Connection, id: i64) -> Result<Link> {
     .ok_or_else(|| Error::Rule("That link no longer exists.".into()))
 }
 
+/// What an assessment's Working files card shows: its own links, then every link on its course, each of
+/// those carrying the course code it came from.
 pub fn assessment_links(conn: &Connection, assessment_id: i64) -> Result<Vec<Link>> {
     load(
         conn,
@@ -341,97 +392,6 @@ pub fn assessment_links(conn: &Connection, assessment_id: i64) -> Result<Vec<Lin
         ),
         assessment_id,
     )
-}
-
-// ---- freshness
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileTime {
-    pub path: PathBuf,
-    pub modified: SystemTime,
-}
-
-/// File times in a linked folder, for "main.tex edited 40 min ago · PDF built 38 min ago".
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Freshness {
-    /// The newest file of any kind.
-    pub newest: Option<FileTime>,
-    /// The newest `.tex` or `.typ`.
-    pub source: Option<FileTime>,
-    /// The newest `.pdf`.
-    pub pdf: Option<FileTime>,
-}
-
-const JUNK: [&str; 5] = ["node_modules", "target", "build", "dist", "__pycache__"];
-// ponytail: a hard cap on entries read, so a huge linked folder never stalls a screen; a background
-// walk with a cache if people link whole drives
-const WALK_CAP: usize = 5000;
-
-/// Every file under `root` with its modified time: hidden folders and build output skipped, at most
-/// `WALK_CAP` entries read, symbolic links not followed. Unreadable entries are left out.
-pub fn walk(root: &Path) -> Vec<(PathBuf, SystemTime)> {
-    let mut out = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    let mut seen = 0;
-    while let Some(dir) = dirs.pop() {
-        let Ok(read) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in read.flatten() {
-            seen += 1;
-            if seen > WALK_CAP {
-                return out;
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                if !name.starts_with('.')
-                    && !JUNK.contains(&name.as_ref())
-                    && !name.starts_with("_minted")
-                {
-                    dirs.push(entry.path());
-                }
-            } else if kind.is_file()
-                && let Ok(modified) = entry.metadata().and_then(|m| m.modified())
-            {
-                out.push((entry.path(), modified));
-            }
-        }
-    }
-    out
-}
-
-/// File times for a linked folder, or for one linked file.
-pub fn freshness(path: &Path) -> Freshness {
-    let files = if path.is_file() {
-        std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .map_or_default(|m| vec![(path.to_path_buf(), m)])
-    } else {
-        walk(path)
-    };
-    let newest = |exts: &[&str]| {
-        files
-            .iter()
-            .filter(|(p, _)| {
-                exts.is_empty()
-                    || p.extension()
-                        .is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
-            })
-            .max_by_key(|(_, m)| *m)
-            .map(|(p, m)| FileTime {
-                path: p.clone(),
-                modified: *m,
-            })
-    };
-    Freshness {
-        newest: newest(&[]),
-        source: newest(&["tex", "typ"]),
-        pdf: newest(&["pdf"]),
-    }
 }
 
 /// "Continue working": everything linked to a term's courses and assessments, folders and files,

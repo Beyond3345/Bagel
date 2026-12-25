@@ -1,11 +1,12 @@
 //! Deleting in Bagel clears the organised folder too (owner, 9 December 2026): a removed course
 //! or empty term takes its folder to the Trash, and a removed link or Library item takes its file
 //! when that file sits inside a course folder. Always the system Trash / Recycle Bin, so a
-//! mistake can be undone there; never anything outside the organised course folders.
+//! mistake can be undone there; never anything outside the organised course folders, and never a
+//! file or folder something else in Bagel still uses. When the Trash refuses, nothing is removed.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::root;
 use crate::{Error, Result, courses, library, links};
@@ -22,12 +23,61 @@ fn trash(path: &Path) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
-    trash::delete(path).map_err(|e| {
+    to_trash(path).map_err(|e| {
         Error::Rule(format!(
-            "Removed in Bagel, but {} couldn't be moved to the Trash ({e}). Delete it yourself if you no longer need it.",
+            "{} couldn't be moved to the Trash ({e}). Nothing was removed. Close it if it is open in another app, then try again.",
             path.display()
         ))
     })
+}
+
+#[cfg(not(test))]
+fn to_trash(path: &Path) -> std::result::Result<(), String> {
+    trash::delete(path).map_err(|e| e.to_string())
+}
+
+/// Tests never touch the real Trash: the file is deleted, or refused beside a `no-trash` file.
+#[cfg(test)]
+fn to_trash(path: &Path) -> std::result::Result<(), String> {
+    if path.with_file_name("no-trash").exists() {
+        return Err("refused".into());
+    }
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Every link and Library file except the one being removed: the course it belongs to (if any)
+/// and where it is.
+fn others(
+    conn: &Connection,
+    link: Option<i64>,
+    item: Option<i64>,
+) -> Result<Vec<(Option<i64>, PathBuf)>> {
+    let mut st = conn.prepare(
+        "SELECT coalesce(l.course_id, a.course_id), coalesce(p.path, l.path) FROM links l
+           LEFT JOIN assessments a ON a.id = l.assessment_id
+           LEFT JOIN link_local_paths p ON p.link_id = l.id
+         WHERE l.id IS NOT ?1
+         UNION ALL
+         SELECT NULL, file_path FROM library_items WHERE file_path IS NOT NULL AND id IS NOT ?2",
+    )?;
+    let rows: Vec<(Option<i64>, String)> = st
+        .query_map(params![link, item], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(course, stored)| Ok((course, links::resolve(conn, &stored)?)))
+        .collect()
+}
+
+/// Whether one of `others` is this file, or a linked folder it sits in.
+fn used(others: &[(Option<i64>, PathBuf)], file: &Path) -> bool {
+    others
+        .iter()
+        .any(|(_, p)| links::strip_base(p, file).is_some())
 }
 
 /// The course's folder as already made (no name is chosen for a course that never had one).
@@ -48,27 +98,70 @@ fn made_course_dir(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
     })
 }
 
+/// Why a course's folder must stay when the course goes: another course has the same folder (one
+/// added on two computers), or something outside the course links into it.
+fn folder_in_use(conn: &Connection, id: i64, dir: &Path) -> Result<bool> {
+    for other in super::ids(conn, "SELECT id FROM courses WHERE term_id IS NOT NULL")? {
+        if other != id
+            && made_course_dir(conn, other)?.is_some_and(|d| links::strip_base(dir, &d).is_some())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(others(conn, None, None)?
+        .iter()
+        .any(|(course, p)| *course != Some(id) && links::strip_base(dir, p).is_some()))
+}
+
 /// Removes a course or project (see `courses::remove_course`) and moves a course's organised
-/// folder to the Trash.
-pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Result<()> {
-    let dir = made_course_dir(conn, id)?;
-    courses::remove_course(conn, id, with_assessments)?;
-    dir.map_or(Ok(()), |d| trash(&d))
+/// folder to the Trash. Returns a note when the folder was kept because something else uses it.
+pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Result<Option<String>> {
+    let dir = made_course_dir(conn, id)?.filter(|d| d.exists());
+    // refused by courses::remove_course below: the folder must not go first
+    let refused = !with_assessments && courses::assessment_count(conn, id)? > 0;
+    let mut note = None;
+    let mut gone = None;
+    if let Some(d) = dir.filter(|_| !refused) {
+        if folder_in_use(conn, id, &d)? {
+            note = Some(format!(
+                "Removed. Its folder {} stays, because something else in Bagel uses it.",
+                d.display()
+            ));
+        } else {
+            trash(&d)?;
+            gone = Some(d);
+        }
+    }
+    match (courses::remove_course(conn, id, with_assessments), gone) {
+        (Ok(()), _) => Ok(note),
+        (Err(e), Some(d)) => Err(Error::Rule(format!(
+            "The folder {} is in the Trash, but the course is still in Bagel ({e}). Try again, or put the folder back from the Trash.",
+            d.display()
+        ))),
+        (Err(e), None) => Err(e),
+    }
 }
 
 /// Removes a term (refused while it has courses) and moves its folder to the Trash when no file
-/// is left in it (empty subfolders don't count).
+/// is left in it (empty subfolders don't count) and no other term has the same one.
 pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
     let folder: Option<String> = conn
-        .query_row("SELECT folder FROM terms WHERE id = ?1", [id], |r| r.get(0))
+        .query_row(
+            "SELECT folder FROM terms t WHERE id = ?1
+               AND NOT EXISTS (SELECT 1 FROM terms o WHERE o.id <> t.id AND o.folder = t.folder)",
+            [id],
+            |r| r.get(0),
+        )
         .optional()?
         .flatten();
     let dir = root(conn)?.zip(folder).map(|(r, f)| r.join(f));
-    courses::remove_term(conn, id)?;
-    match dir {
-        Some(d) if !has_files(&d) => trash(&d),
-        _ => Ok(()),
-    }
+    links::atomic(conn, || {
+        courses::remove_term(conn, id)?;
+        match dir {
+            Some(d) if !has_files(&d) => trash(&d),
+            _ => Ok(()),
+        }
+    })
 }
 
 pub(super) fn has_files(dir: &Path) -> bool {
@@ -88,28 +181,41 @@ pub(super) fn has_files(dir: &Path) -> bool {
     })
 }
 
-/// Whether removing this link also moves its file to the Trash, for the button's wording.
+/// Whether removing this link can also move its file to the Trash, for the button's wording: a
+/// file in a course folder that no other link, linked folder or Library item uses.
 pub fn link_takes_file(conn: &Connection, link: &links::Link) -> bool {
     link.kind == "file"
         && link.path.is_file()
         && in_course_folder(conn, &link.path).unwrap_or(false)
+        && others(conn, Some(link.id), None).is_ok_and(|o| !used(&o, &link.path))
 }
 
-/// Removes a link; a file inside a course folder goes to the Trash with it.
-pub fn remove_link(conn: &Connection, id: i64) -> Result<()> {
+/// Removes a link. With `with_file`, a file only this link uses in a course folder goes to the
+/// Trash with it.
+pub fn remove_link(conn: &Connection, id: i64, with_file: bool) -> Result<()> {
     let l = links::link(conn, id)?;
-    let takes = link_takes_file(conn, &l);
-    links::remove_link(conn, id)?;
-    if takes { trash(&l.path) } else { Ok(()) }
+    let takes = with_file && link_takes_file(conn, &l);
+    links::atomic(conn, || {
+        links::remove_link(conn, id)?;
+        if takes { trash(&l.path) } else { Ok(()) }
+    })
 }
 
 /// Deletes a Library item (refused while a `.bib` still has it); its file goes to the Trash when it
-/// sits inside a course folder.
+/// sits inside a course folder and no link or other item uses it.
 pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
     let file = library::item(conn, id)?.file;
-    library::remove_item(conn, id)?;
-    match file {
-        Some(f) if f.is_file() && in_course_folder(conn, &f)? => trash(&f),
-        _ => Ok(()),
-    }
+    links::atomic(conn, || {
+        library::remove_item(conn, id)?;
+        match file {
+            Some(f)
+                if f.is_file()
+                    && in_course_folder(conn, &f)?
+                    && !used(&others(conn, None, Some(id))?, &f) =>
+            {
+                trash(&f)
+            }
+            _ => Ok(()),
+        }
+    })
 }

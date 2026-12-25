@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
 
-use crate::links::nfc;
+use crate::links::{self, nfc};
 use crate::{Error, Result, settings};
 
 pub const ENGLISH: [&str; 4] = ["Lectures", "Tutorials", "Assignments", "Labs"];
@@ -136,15 +136,13 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
 /// folders of every term and course there.
 pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
-    let text = folder.to_str().ok_or_else(|| {
-        Error::Rule(
-            "That folder's name has characters that aren't valid text. Choose another.".into(),
-        )
-    })?;
-    settings::set(conn, settings::BASE_FOLDER, Some(text))?;
+    // a University folder that is gone was moved here; one still in place keeps its links
+    let old = settings::get(conn, settings::BASE_FOLDER)?;
+    let moved = old.is_some_and(|b| !Path::new(&b).is_dir());
+    links::set_base(conn, folder, moved)?;
     settings::set(conn, settings::ORGANISE, Some("1"))?;
     set_subfolders(conn, subfolders)?;
-    ensure_all(conn).map(|_| ())
+    fill_all(conn)
 }
 
 pub fn turn_off(conn: &Connection) -> Result<()> {
@@ -276,20 +274,28 @@ pub fn course_dir(conn: &Connection, course_id: i64) -> Result<Option<PathBuf>> 
     Ok(Some(root.join(term_folder(conn, term)?).join(course)))
 }
 
-/// Makes a course's folder and its subfolders if missing; never touches what is already there.
+/// Makes a course's folder, with its subfolders, when it isn't there yet. A folder that exists is
+/// left as it is: the user may have chosen no subfolders in the import, or removed one.
 pub fn ensure_course(conn: &Connection, course_id: i64) -> Result<Option<PathBuf>> {
     let Some(dir) = course_dir(conn, course_id)? else {
         return Ok(None);
     };
     check_path(&dir)?;
-    for sub in subfolders(conn)? {
-        std::fs::create_dir_all(dir.join(sub))?;
+    if !dir.is_dir() {
+        make_subfolders(&dir, &subfolders(conn)?)?;
     }
-    std::fs::create_dir_all(&dir)?;
     Ok(Some(dir))
 }
 
-/// Makes every term's and course's folders; returns how many courses have one.
+fn make_subfolders(dir: &Path, names: &[String]) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for sub in names {
+        std::fs::create_dir_all(dir.join(folder_name(sub)))?;
+    }
+    Ok(())
+}
+
+/// Makes every term's and course's folder that is missing; returns how many courses have one.
 pub fn ensure_all(conn: &Connection) -> Result<usize> {
     let Some(root) = root(conn)? else {
         return Ok(0);
@@ -302,6 +308,18 @@ pub fn ensure_all(conn: &Connection) -> Result<usize> {
         ensure_course(conn, id)?;
     }
     Ok(courses.len())
+}
+
+/// `ensure_all`, and the subfolders in every course folder: after the user chose them.
+pub fn fill_all(conn: &Connection) -> Result<()> {
+    ensure_all(conn)?;
+    let subs = subfolders(conn)?;
+    for id in ids(conn, "SELECT id FROM courses WHERE term_id IS NOT NULL")? {
+        if let Some(dir) = course_dir(conn, id)? {
+            make_subfolders(&dir, &subs)?;
+        }
+    }
+    Ok(())
 }
 
 fn ids(conn: &Connection, sql: &str) -> Result<Vec<i64>> {
@@ -353,25 +371,48 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
             "There is already a folder called {new}. Choose another name."
         )));
     }
-    if let Some(parent) = parent {
-        let (from, to) = (parent.join(&old), parent.join(&new));
-        let only_case = old.to_lowercase() == new.to_lowercase();
-        if to.exists() && !only_case {
-            return Err(Error::Rule(format!(
-                "{} already exists on this computer. Choose another name.",
-                to.display()
-            )));
-        }
-        if from.exists() {
-            std::fs::rename(&from, &to)?;
-        }
-    }
     let sql = match which {
         Folder::Term(_) => "UPDATE terms SET folder = ?2 WHERE id = ?1",
         Folder::Course(_) => "UPDATE courses SET folder = ?2 WHERE id = ?1",
     };
     let (Folder::Term(id) | Folder::Course(id)) = which;
-    conn.execute(sql, params![id, new])?;
+    let Some(parent) = parent else {
+        conn.execute(sql, params![id, new])?;
+        return Ok(new);
+    };
+    if let Some(root) = root(conn)?.filter(|r| !r.is_dir()) {
+        return Err(Error::Rule(format!(
+            "The University folder {} can't be reached. Connect its drive, or choose it again in Settings › Files.",
+            root.display()
+        )));
+    }
+    let (from, to) = (parent.join(&old), parent.join(&new));
+    let on_disk = from.exists();
+    // a change of case only: both names are the one folder on macOS and Windows
+    let same = on_disk && from.canonicalize().ok() == to.canonicalize().ok();
+    if on_disk && to.exists() && !same {
+        return Err(Error::Rule(format!(
+            "{} already exists on this computer. Choose another name.",
+            to.display()
+        )));
+    }
+    if on_disk {
+        std::fs::rename(&from, &to)?;
+    }
+    // the name and every link inside change together, or the folder goes back
+    let saved = links::atomic(conn, || {
+        conn.execute(sql, params![id, new])?;
+        links::repoint(conn, &from, &to)
+    });
+    if let Err(e) = saved {
+        if on_disk && std::fs::rename(&to, &from).is_err() {
+            return Err(Error::Rule(format!(
+                "Bagel couldn't save the new name ({e}), and the folder is now called {}. Rename it back to {old}.",
+                to.display()
+            )));
+        }
+        return Err(e);
+    }
     Ok(new)
 }
 
