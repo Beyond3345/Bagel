@@ -115,6 +115,8 @@ pub enum Nav {
     Changed,
     /// Show a short message in the status bar.
     Say(SharedString),
+    /// `Go`, then `Say`: going anywhere clears the message and drops the old page's events.
+    GoSay(Route, SharedString),
 }
 
 pub struct Shell {
@@ -225,6 +227,10 @@ impl Shell {
     ) {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
+            Nav::GoSay(route, text) => {
+                this.go(*route, window, cx);
+                this.status = text.clone();
+            }
             Nav::Changed => {
                 this.reload(cx);
                 crate::sync::soon(cx);

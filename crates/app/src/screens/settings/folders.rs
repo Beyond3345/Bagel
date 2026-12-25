@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use bagel_core::{files, settings};
+use bagel_core::{files, links, settings};
 use gpui_kit::{
     Context, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _, Styled as _,
-    Window, div,
+    Window, div, px,
 };
 
 use super::{Opt, SettingsPage, opt};
@@ -15,8 +15,14 @@ use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
 
+/// The folder just chosen, and whether Bagel organises it.
+pub(super) struct NewBase {
+    folder: PathBuf,
+    organise: bool,
+}
+
 impl SettingsPage {
-    pub(super) fn folders(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
+    pub(super) fn folders(&self, t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
         let conn = db(cx);
         let base = settings::get(&conn, settings::BASE_FOLDER).ok().flatten();
         let on = files::organising(&conn).unwrap_or(false);
@@ -35,7 +41,7 @@ impl SettingsPage {
             };
             let conn = db(cx);
             let r = files::set_subfolders(&conn, &list.map(String::from))
-                .and_then(|()| files::ensure_all(&conn).map(|_| ()));
+                .and_then(|()| files::fill_all(&conn));
             this.done(r, cx);
         });
         vec![
@@ -48,16 +54,20 @@ impl SettingsPage {
                     }),
                 ),
             ),
-            opt(
-                "University folder",
-                folder_about,
-                ui::button("base", Some("folder"), "Choose folder", t)
-                    .on_click(cx.listener(|_, _, window, cx| Self::choose_base(None, window, cx))),
-            ),
+            match (&self.new_base, &base) {
+                (Some(new), Some(old)) => Self::moved_question(new, old, t, cx),
+                _ => opt(
+                    "University folder",
+                    folder_about,
+                    ui::button("base", Some("folder"), "Choose folder", t).on_click(
+                        cx.listener(|_, _, window, cx| Self::choose_base(None, window, cx)),
+                    ),
+                ),
+            },
             opt(
                 "Files",
                 if on {
-                    "Organised: Bagel makes a folder for each term and course (Y1T2 › COMP1080ABC › Lectures). Add file on a course copies or moves a file there. Bagel never deletes a folder."
+                    "Organised: Bagel makes a folder for each term and course (Y1T2 › COMP1080ABC › Lectures). Add file on a course copies or moves a file there. Removing a course moves its folder to the Trash."
                 } else {
                     "Linked where they are: files stay where you keep them; Bagel only links to them."
                 },
@@ -71,7 +81,10 @@ impl SettingsPage {
             ),
             opt(
                 "Course subfolders",
-                format!("Made in every course folder: {}.", subs.join(", ")),
+                format!(
+                    "Made in each new course folder: {}. Choosing here adds them to every course.",
+                    subs.join(", ")
+                ),
                 div().flex().child(ui::seg(
                     "subs",
                     &["English", "中文"],
@@ -81,6 +94,53 @@ impl SettingsPage {
                 )),
             ),
         ]
+    }
+
+    /// Both folders exist, so only the user knows whether links inside the old one should follow.
+    fn moved_question(new: &NewBase, old: &str, t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        let answer = |id: &'static str, label: &str, moved: Option<bool>| {
+            ui::button(id, None, label, t).on_click(cx.listener(move |this, _, _, cx| {
+                let new = this.new_base.take();
+                if let (Some(new), Some(moved)) = (new, moved) {
+                    this.use_base(&new.folder, new.organise, moved, cx);
+                }
+                cx.notify();
+            }))
+        };
+        let mut o = opt(
+            "Did this folder move, or is it a different one?",
+            format!(
+                "You chose {}, but {} is still there and has linked files. If it moved, links follow to the new folder. If it's a different folder, they stay with the old one.",
+                short_path(&new.folder),
+                short_path(Path::new(old)),
+            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .pt(px(6.))
+                .child(answer("base-moved", "It moved", Some(true)))
+                .child(answer("base-other", "It's a different folder", Some(false)))
+                .child(answer("base-cancel", "Cancel", None)),
+        );
+        o.stack = true;
+        o
+    }
+
+    fn use_base(&mut self, folder: &Path, organise: bool, moved: bool, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let r = links::set_base(&conn, folder, moved).and_then(|left| {
+            if organise {
+                files::turn_on(&conn, folder, &files::subfolders(&conn)?)?;
+            }
+            Ok(left)
+        });
+        let left = r.as_ref().ok().copied().unwrap_or(0);
+        self.done(r.map(|_| ()), cx);
+        if let Some(note) = links::left_behind(left) {
+            // changing them here would break them on the other computers
+            self.problem = Some(bagel_core::Error::Rule(note).into());
+        }
     }
 
     fn organise(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,7 +153,7 @@ impl SettingsPage {
             Ok(Some(b)) => {
                 let subs = files::subfolders(&conn).unwrap_or_default();
                 let r = files::turn_on(&conn, &PathBuf::from(b), &subs);
-                self.done(r, cx);
+                self.done(r.map(|_| ()), cx);
             }
             Ok(None) => Self::choose_base(Some(true), window, cx),
             Err(e) => self.done(Err(e), cx),
@@ -110,20 +170,24 @@ impl SettingsPage {
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else { return };
+            let Some(p) = p.into_iter().next() else {
+                return;
+            };
             this.update(cx, |this, cx| {
                 let conn = db(cx);
                 let on = organise.unwrap_or(files::organising(&conn).unwrap_or(false));
-                let r = if on {
-                    let subs = files::subfolders(&conn).unwrap_or_default();
-                    files::turn_on(&conn, &p, &subs)
-                } else {
-                    match p.to_str() {
-                        Some(s) => settings::set(&conn, settings::BASE_FOLDER, Some(s)),
-                        None => Err(bagel_core::Error::Rule("That folder's name has characters that aren't valid text. Choose another.".into())),
-                    }
-                };
-                this.done(r, cx);
+                let old = settings::get(&conn, settings::BASE_FOLDER).ok().flatten();
+                let ask = old.is_some_and(|o| Path::new(&o) != p && Path::new(&o).is_dir())
+                    && links::in_base(&conn).unwrap_or(0) > 0;
+                if ask {
+                    this.problem = None;
+                    this.new_base = Some(NewBase {
+                        folder: p,
+                        organise: on,
+                    });
+                    return cx.notify();
+                }
+                this.use_base(&p, on, true, cx);
             })
             .ok();
         })

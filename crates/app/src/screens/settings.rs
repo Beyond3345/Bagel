@@ -69,6 +69,8 @@ pub struct SettingsPage {
     scale_pending: Option<Scale>,
     safety: safety::Safety,
     sync: syncing::SyncFields,
+    /// A University folder chosen while the old one still exists: asking whether it moved.
+    new_base: Option<folders::NewBase>,
     problem: Option<Problem>,
     original: bool,
     subs: Vec<Subscription>,
@@ -106,6 +108,7 @@ impl SettingsPage {
             scale_pending: None,
             safety: safety::Safety::default(),
             sync,
+            new_base: None,
             problem: None,
             original: false,
             subs,
@@ -275,7 +278,7 @@ impl SettingsPage {
         match pane {
             0 => Self::appearance(t, cx),
             1 => self.grades(t, cx),
-            2 => Self::folders(t, cx),
+            2 => self.folders(t, cx),
             3 => self.syncing(t, cx),
             4 => Self::spectrum(t),
             5 => Self::security(t, cx),

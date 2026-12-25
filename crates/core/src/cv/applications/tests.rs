@@ -222,3 +222,29 @@ fn records_letters_and_folder_of_an_application() {
     assert_eq!(links, 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_application_folder_stays_when_the_university_folder_changes() {
+    let c = db::open_in_memory().unwrap();
+    let dir = std::env::temp_dir().join(format!("bagel-cv-base-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in ["uni/Letter", "other", "sync"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    crate::links::set_base(&c, &dir.join("uni"), true).unwrap();
+    let input = ApplicationInput {
+        kind: "job".into(),
+        title: "Site engineer".into(),
+        status: "planning".into(),
+        ..Default::default()
+    };
+    let app = add_application(&c, &input).unwrap();
+    set_application_folder(&c, app, &dir.join("uni/Letter")).unwrap();
+    crate::sync::turn_on(&c, &dir.join("sync"), "A").unwrap();
+    crate::links::set_base(&c, &dir.join("other"), false).unwrap();
+    assert_eq!(
+        application_folder(&c, app).unwrap(),
+        Some(dir.join("uni/Letter"))
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

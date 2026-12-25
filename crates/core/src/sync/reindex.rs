@@ -14,10 +14,13 @@ pub(super) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
             "SELECT code || ' ' || name FROM courses WHERE id = ?1",
         ),
         "assessments" => ("assessment", "SELECT title FROM assessments WHERE id = ?1"),
-        "links" => (
-            "link",
-            "SELECT trim(coalesce(label, '') || ' ' || coalesce(tags, '') || ' ' || path) FROM links WHERE id = ?1",
-        ),
+        // gone rows took their search text with them (`search::install`)
+        "links" => {
+            return match (id, read_row(conn, t, "id", id, &["path".into()])?) {
+                (Value::Integer(i), Some(_)) => crate::links::reindex(conn, *i),
+                _ => Ok(()),
+            };
+        }
         "cv_skills" => ("cv_skill", "SELECT name FROM cv_skills WHERE id = ?1"),
         "people" => (
             "person",

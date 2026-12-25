@@ -3,7 +3,7 @@
 
 use bagel_core::calendar::default_terms;
 use bagel_core::grades::Scale;
-use bagel_core::{Error, files, study};
+use bagel_core::{Error, files, links, study};
 use chrono::{Datelike, NaiveDate};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -183,22 +183,25 @@ impl Setup {
                         let subs = files::subfolders(&db(cx))?;
                         files::turn_on(&db(cx), f, &subs)
                     }
-                    None if self.again => files::turn_off(&db(cx)),
-                    None => Ok(()),
+                    None if self.again => files::turn_off(&db(cx)).map(|()| 0),
+                    None => Ok(0),
                 })
-                .map(|()| folder)
+                .map(|left| (folder, links::left_behind(left)))
         });
+        let go = |route, note: Option<String>| {
+            note.map_or(Nav::Go(route), |n| Nav::GoSay(route, n.into()))
+        };
         match result {
             // a folder that already has Y1T1-style terms: offer to read it next
-            Ok(Some(f)) if !files::adopt::scan(&f).terms.is_empty() => {
+            Ok((Some(f), note)) if !files::adopt::scan(&f).terms.is_empty() => {
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Go(Route::ImportFolder));
+                cx.emit(go(Route::ImportFolder, note));
             }
-            Ok(_) if self.again => {
+            Ok((_, note)) if self.again => {
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Go(Route::Settings));
+                cx.emit(go(Route::Settings, note));
             }
-            Ok(_) => cx.emit(Nav::Go(Route::Today)),
+            Ok((_, note)) => cx.emit(go(Route::Today, note)),
             Err(e) => {
                 self.problem = Some(e.into());
                 cx.notify();

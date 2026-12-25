@@ -430,3 +430,25 @@ fn a_copy_still_on_its_way_holds_the_logs() {
     assert_eq!(run(&a).unwrap().pruned, 1, "it has joined");
     done(&dir);
 }
+
+#[test]
+fn joining_again_keeps_this_devices_own_place_for_a_link() {
+    let dir = folder("own-place");
+    let (a, course, code) = first(&dir);
+    a.execute(
+        "INSERT INTO links (id, course_id, kind, path) VALUES (9, ?1, 'file', '/desk/notes.txt')",
+        [course],
+    )
+    .unwrap();
+    let b = joined(&a, &dir, &code, "Laptop");
+    let own = "SELECT count(*) FROM link_local_paths WHERE link_id = 9 AND path = '/laptop/n.txt'";
+    b.execute_batch("INSERT INTO link_local_paths VALUES (9, '/laptop/n.txt')")
+        .unwrap();
+    add_device(&a).unwrap();
+    join(&b, &dir, &code, "Laptop").unwrap();
+    assert_eq!(count(&b, own), 1);
+    // and what arrived can be searched
+    let hits = crate::search::search(&b, "notes").unwrap();
+    assert!(hits.iter().any(|h| h.area == "link" && h.row_id == 9));
+    done(&dir);
+}

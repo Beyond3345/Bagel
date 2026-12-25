@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use bagel_core::files::adopt;
 use bagel_core::files::{self, Folder};
 use bagel_core::links::{self, Owner};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,11 +13,79 @@ use gpui_kit::{
 };
 
 use super::CoursePage;
-use crate::shell::db;
+use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursePage {
+    /// Asks before adding anything from bagel-course.txt; with nothing new, says so at once.
+    fn ask_reread(&mut self, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let rows = adopt::file_of(&conn, self.id())
+            .and_then(|(dir, f)| adopt::look(&conn, self.id(), &dir, &f))
+            .map(|a| a.news);
+        match rows {
+            Ok(rows) if rows.is_empty() => self.reread(cx),
+            Ok(rows) => {
+                self.problem = None;
+                self.pending_read = Some(rows.join(", "));
+                cx.notify();
+            }
+            Err(e) => self.done(Err(e), cx),
+        }
+    }
+
+    fn reread_question(new: &str, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(ui::muted(
+                format!(
+                    "New in {}: {new}. An assessment you renamed in Bagel is listed as new; adding it again counts it twice.",
+                    adopt::COURSE_FILE
+                ),
+                t,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        ui::button("reread-add", Some("plus"), "Add these", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.reread(cx))),
+                    )
+                    .child(ui::ghost("reread-cancel", None, "Cancel", t).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.pending_read = None;
+                            cx.notify();
+                        }),
+                    )),
+            )
+    }
+
+    /// Reads bagel-course.txt again; what it couldn't use shows on the page.
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        self.pending_read = None;
+        let r = adopt::reread(&db(cx), self.id());
+        let added = r.as_ref().ok().cloned();
+        self.done(r.map(|_| ()), cx);
+        let Some(added) = added else { return };
+        let from_file = added.from_files();
+        let said = if from_file.is_empty() {
+            format!("Nothing new in {}.", adopt::COURSE_FILE)
+        } else {
+            format!("Added {from_file}.")
+        };
+        if !added.problems.is_empty() {
+            self.problem = Some(
+                bagel_core::Error::Rule(format!("{said} Skipped: {}", added.problems.join(" · ")))
+                    .into(),
+            );
+        }
+        cx.emit(Nav::Say(said.into()));
+    }
+
     fn pick_file(window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -48,13 +117,21 @@ impl CoursePage {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
             let dest = files::place(&conn, &file, id, &sub, move_it)?;
             let linked = links::add_link(&conn, Owner::Course(id), "file", &dest, None);
-            if linked.is_err() && dest != file {
+            if let Err(e) = &linked
+                && dest != file
+            {
                 // undo: the file goes back, or the copy goes away
-                let _ = if move_it {
+                let undone = if move_it {
                     std::fs::rename(&dest, &file)
                 } else {
                     std::fs::remove_file(&dest)
                 };
+                if undone.is_err() {
+                    return Err(bagel_core::Error::Rule(format!(
+                        "{e} The file is now {}.",
+                        dest.display()
+                    )));
+                }
             }
             linked.map(|_| ())
         });
@@ -71,11 +148,12 @@ impl CoursePage {
         let subs = files::subfolders(&conn).unwrap_or_default();
         let code = self.course.as_ref().map(|c| files::folder_name(&c.code));
         let current = dir.file_name().map(|n| n.to_string_lossy().into_owned());
-        // an adopted folder such as "ELEC 1010SEF" is the same code; only a real change asks
+        // an adopted folder such as "ELEC 1010SEF" is the same code; only a real change asks, and
+        // not while another course has this folder too
         let rename = code.filter(|c| {
             current.as_deref().is_none_or(|cur| {
                 bagel_core::courses::normalise_code(cur) != bagel_core::courses::normalise_code(c)
-            })
+            }) && !files::folder_shared(&conn, Folder::Course(self.id())).unwrap_or(true)
         });
         let shown = files::root(&conn)
             .ok()
@@ -98,14 +176,18 @@ impl CoursePage {
                 )
                 .child(
                     ui::ghost("open-folder", Some("ext"), "Open folder", t).on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            let r = std::fs::create_dir_all(&open);
-                            if r.is_ok() {
-                                cx.open_with_system(&open);
-                            }
+                        move |this, _, _, cx| match std::fs::create_dir_all(&open) {
+                            Ok(()) => cx.open_with_system(&open),
+                            Err(e) => this.done(Err(e.into()), cx),
                         },
                     )),
                 )
+                .when(dir.join(adopt::COURSE_FILE).exists(), |b| {
+                    b.child(
+                        ui::ghost("reread", Some("sync"), "Read bagel-course.txt", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.ask_reread(cx))),
+                    )
+                })
                 .child(
                     ui::ghost("add-from-lib", Some("library"), "Add from Library", t)
                         .on_click(cx.listener(|this, _, w, cx| this.open_library_picker(w, cx))),
@@ -115,6 +197,9 @@ impl CoursePage {
                         .on_click(cx.listener(|_, _, w, cx| Self::pick_file(w, cx))),
                 ),
         );
+        if let Some(new) = &self.pending_read {
+            bar = bar.child(Self::reread_question(new, t, cx));
+        }
         if let Some(new) = rename {
             bar = bar.child(
                 div()

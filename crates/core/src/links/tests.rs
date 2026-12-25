@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::*;
 use crate::courses::{self, AssessmentInput, CourseInput};
@@ -207,4 +207,73 @@ fn paths_from_any_os_and_in_any_language() {
             .join("Y1T2")
             .join("講義")
     );
+}
+
+#[test]
+fn relink_with_sync_on_stays_on_this_device() {
+    let root = temp("local");
+    let c = db::open_in_memory().unwrap();
+    let (_, course, _) = setup(&c);
+    let (old, new) = (root.join("old.pdf"), root.join("new.pdf"));
+    touch(&old, 0);
+    touch(&new, 0);
+    let l = add_link(&c, Owner::Course(course), "file", &old, None).unwrap();
+    let shared = root.join("sync");
+    std::fs::create_dir_all(&shared).unwrap();
+    crate::sync::turn_on(&c, &shared, "A").unwrap();
+    std::fs::remove_file(&old).unwrap();
+    relink(&c, l, &new).unwrap();
+    let stored = || -> String {
+        c.query_row("SELECT path FROM links WHERE id = ?1", [l], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(stored(), old.to_str().unwrap(), "the other computer's path");
+    assert_eq!(link(&c, l).unwrap().path, new);
+    assert_eq!(crate::search::search(&c, "new.pdf").unwrap().len(), 1);
+    // its own path went away while the shared one is there again
+    std::fs::remove_file(&new).unwrap();
+    touch(&old, 0);
+    assert_eq!(link(&c, l).unwrap().path, old);
+
+    // inside the University folder the path works everywhere, so it is shared
+    settings::set(&c, settings::BASE_FOLDER, root.to_str()).unwrap();
+    touch(&root.join("uni.pdf"), 0);
+    relink(&c, l, &root.join("uni.pdf")).unwrap();
+    assert_eq!(stored(), "uni.pdf");
+    // a place already linked here is refused
+    let two = add_link(&c, Owner::Course(course), "file", &old, None).unwrap();
+    assert!(relink(&c, two, &root.join("uni.pdf")).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_step_whose_commit_fails_leaves_nothing_open() {
+    let root = temp("atomic");
+    let path = root.join("bagel.db");
+    let c = db::open(&path, None).unwrap();
+    c.busy_timeout(Duration::ZERO).unwrap();
+    let reader = db::open(&path, None).unwrap();
+    let set = |key: &str| settings::set(&c, key, Some("1"));
+    {
+        let mut st = reader.prepare("SELECT name FROM sqlite_master").unwrap();
+        let mut rows = st.query([]).unwrap();
+        rows.next().unwrap(); // another program is in the middle of reading the file
+        assert!(atomic(&c, || set("ui.step")).is_err());
+    }
+    assert!(c.is_autocommit());
+    set("ui.later").unwrap();
+    // inside a transaction, only the step is undone
+    let tx = c.unchecked_transaction().unwrap();
+    set("ui.before").unwrap();
+    let failed: Result<()> = atomic(&c, || {
+        set("ui.step")?;
+        Err(Error::Rule("no".into()))
+    });
+    assert!(failed.is_err() && !c.is_autocommit());
+    tx.commit().unwrap();
+    let get = |key: &str| settings::get(&reader, key).unwrap();
+    assert_eq!(get("ui.step"), None);
+    assert!(get("ui.later").is_some() && get("ui.before").is_some());
+    drop((c, reader));
+    std::fs::remove_dir_all(root).unwrap();
 }

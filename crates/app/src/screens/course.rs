@@ -70,6 +70,8 @@ pub struct CoursePage {
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     /// A file chosen with Add file, waiting for its subfolder.
     pending_file: Option<std::path::PathBuf>,
+    /// What bagel-course.txt would add, waiting for a yes.
+    pending_read: Option<String>,
     sub: usize,
     problem: Option<Problem>,
     original: bool,
@@ -166,6 +168,7 @@ impl CoursePage {
             all_library: Vec::new(),
             sheet: None,
             pending_file: None,
+            pending_read: None,
             sub: 0,
             problem: None,
             original: false,
@@ -230,9 +233,9 @@ impl CoursePage {
             Route::Courses
         };
         match bagel_core::files::remove_course(&db(cx), self.id(), with_assessments) {
-            Ok(()) => {
+            Ok(note) => {
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Go(back));
+                cx.emit(note.map_or(Nav::Go(back), |n| Nav::GoSay(back, n.into())));
             }
             Err(e) => {
                 self.problem = Some(e.into());
@@ -270,6 +273,7 @@ impl Render for CoursePage {
             || self.sheet.is_some()
             || self.picker.is_some()
             || self.pending_file.is_some()
+            || self.pending_read.is_some()
             || self.confirm_remove.is_some()
             || self.trial.is_some()
             || self.adding(cx)

@@ -177,14 +177,19 @@ pub fn can_join(conn: &Connection, folder: &Path, code: &str) -> Result<()> {
 pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<()> {
     let s = snapshot(conn, folder, code)?;
     let before = super::me(conn)?;
-    if before
+    let again = before
         .as_ref()
-        .is_some_and(|m| m.root == vault::root(folder))
-    {
+        .is_some_and(|m| m.root == vault::root(folder));
+    if again {
         // whatever stops this round is why it joins again
         let _ = run(conn);
     }
     let tx = conn.unchecked_transaction()?;
+    // this device's own places for links go with the links, and come back with them; joining
+    // another folder, the same number can be another link
+    tx.execute_batch(
+        "CREATE TEMP TABLE kept_paths AS SELECT link_id, path FROM link_local_paths;",
+    )?;
     // the old rows go without being noted as deleted; `apply` turns noting on again
     tx.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS sync_off (x); INSERT INTO sync_off VALUES (1);",
@@ -209,6 +214,13 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
     start(&tx, folder, &vault::code_of(&s.key), name)?;
     set_state(&tx, FROM, &s.name)?;
     apply(&tx, &s.ops, &state(&tx, DEVICE)?.unwrap_or_default())?;
+    if again {
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO link_local_paths
+               SELECT link_id, path FROM kept_paths WHERE link_id IN (SELECT id FROM links);",
+        )?;
+    }
+    tx.execute_batch("DROP TABLE kept_paths;")?;
     for (d, at) in s.header.covers {
         tx.execute(
             "INSERT OR REPLACE INTO sync_peers (device, seq) VALUES (?1, ?2)",

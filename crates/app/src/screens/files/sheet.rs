@@ -56,6 +56,7 @@ impl LinkSheet {
         let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let conn = db(cx);
         let mut linked = Vec::new();
+        // ponytail: the shared path only; a link relinked on this device alone isn't marked as linked
         if let Ok(mut st) = conn.prepare(
             "SELECT l.path, coalesce(a.title, c.code) FROM links l
              LEFT JOIN assessments a ON a.id = l.assessment_id LEFT JOIN courses c ON c.id = l.course_id",
@@ -220,6 +221,10 @@ impl LinkSheet {
             .iter()
             .filter_map(|p| {
                 links::add_link(&conn, self.owner, &kind, p, None)
+                    .and_then(|id| match self.preset {
+                        Some(tag) => links::set_label(&conn, id, None, &[tag.to_owned()]),
+                        None => Ok(()),
+                    })
                     .err()
                     .map(|e| e.to_string())
             })
