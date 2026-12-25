@@ -253,6 +253,8 @@ pub fn turn_off(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_beta3;
+#[cfg(test)]
 mod tests_folder;
 #[cfg(test)]
 mod tests_merge;

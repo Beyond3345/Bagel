@@ -183,6 +183,19 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     Ok(())
 }
 
+/// A data file as an older Bagel left it: the first `version` migrations, then its rows.
+#[cfg(test)]
+pub(crate) fn make_old(path: &Path, version: usize, rows: &str) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+    for sql in &MIGRATIONS[..version] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(rows).unwrap();
+    conn.pragma_update(None, "user_version", i64::try_from(version).unwrap())
+        .unwrap();
+}
+
 fn migrate(conn: &Connection) -> Result<()> {
     let version = user_version(conn)?;
     if version > MIGRATIONS.len() {
@@ -391,7 +404,11 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         open(&path, None)
             .unwrap()
-            .execute_batch("INSERT INTO terms (year, name) VALUES ('Year 1', '學期一')")
+            .execute_batch(
+                "INSERT INTO terms (id, year, name) VALUES (1, 'Year 1', '學期一');
+                 INSERT INTO courses (id, term_id, code, name, credits) VALUES (1, 1, 'AA100', 'Hydraulics', 3);
+                 INSERT INTO search_index (area, row_id, text) VALUES ('course', 1, 'AA100 Hydraulics');",
+            )
             .unwrap();
         let key = Key::new([7u8; 32]);
 
@@ -406,11 +423,13 @@ mod tests {
             open(&path, Some(&Key::new([8u8; 32]))).is_err(),
             "opened with the wrong key"
         );
-        let name: String = open(&path, Some(&key))
-            .unwrap()
+        let c = open(&path, Some(&key)).unwrap();
+        let name: String = c
             .query_row("SELECT name FROM terms", [], |r| r.get(0))
             .unwrap();
         assert_eq!(name, "學期一");
+        assert_eq!(crate::search::search(&c, "hydrau").unwrap().len(), 1);
+        drop(c);
 
         set_encryption(&path, Some(&key), None).unwrap();
         assert!(

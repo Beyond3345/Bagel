@@ -1,0 +1,26 @@
+== devices/0c82be97.json
+{"id":"0c82be97","name":"Laptop","joined":"2026-12-26T05:55","seen":1798235726814,"schema":10,"seq":2,"read":{"5c22f13f":0}}
+== devices/5c22f13f.json
+{"id":"5c22f13f","name":"Desk","joined":"2026-12-26T05:55","seen":1798235726807,"schema":10,"seq":0,"read":{}}
+== log/0c82be97/00000001.ops
+{"v":1,"schema":10,"device":"0c82be97","seq":1}
+{"h":"01a2af33a3da-0000-0c82be97","t":"assessments","id":409902296462658,"del":true}
+{"h":"01a2af33a3da-0001-0c82be97","t":"courses","id":409902296461708,"set":{"name":"Statics I","target":80},"was":{"name":"01a2af33a3c5-0000-5c22f13f","target":"01a2af33a3c5-0000-5c22f13f"}}
+{"h":"01a2af33a3da-0002-0c82be97","t":"grade_bands","id":"A","del":true}
+{"h":"01a2af33a3da-0003-0c82be97","t":"grade_bands","id":"A+","set":{"from_percent":90.0,"points":4.3}}
+{"h":"01a2af33a3da-0004-0c82be97","t":"grade_bands","id":"A-","del":true}
+{"h":"01a2af33a3da-0005-0c82be97","t":"grade_bands","id":"B","del":true}
+{"h":"01a2af33a3da-0006-0c82be97","t":"grade_bands","id":"B+","del":true}
+{"h":"01a2af33a3da-0007-0c82be97","t":"grade_bands","id":"B-","del":true}
+{"h":"01a2af33a3da-0008-0c82be97","t":"grade_bands","id":"C","del":true}
+{"h":"01a2af33a3da-0009-0c82be97","t":"grade_bands","id":"C+","del":true}
+{"h":"01a2af33a3da-000a-0c82be97","t":"grade_bands","id":"C-","del":true}
+{"h":"01a2af33a3da-000b-0c82be97","t":"grade_bands","id":"D","del":true}
+{"h":"01a2af33a3da-000c-0c82be97","t":"grade_bands","id":"D+","del":true}
+{"h":"01a2af33a3da-000d-0c82be97","t":"grade_bands","id":"D-","del":true}
+{"h":"01a2af33a3da-000e-0c82be97","t":"grade_bands","id":"F","del":true}
+{"h":"01a2af33a3da-000f-0c82be97","t":"study","id":1,"set":{"scale":"4.3"},"was":{"scale":"01a2af33a3c5-0000-5c22f13f"}}
+== log/0c82be97/00000002.ops
+{"v":1,"schema":10,"device":"0c82be97","seq":2}
+{"h":"01a2af33a3dd-0000-0c82be97","t":"assessments","id":409902296462657,"set":{"score":12.0,"status":"graded"},"was":{"score":"01a2af33a3c5-0000-5c22f13f","status":"01a2af33a3c5-0000-5c22f13f"}}
+{"h":"01a2af33a3dd-0001-0c82be97","t":"settings","id":"files.subfolders","del":true}
