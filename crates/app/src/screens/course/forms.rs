@@ -2,7 +2,6 @@
 
 use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
 use bagel_core::{Error, import};
-use gpui_kit::InteractiveElement as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -245,20 +244,19 @@ impl CoursePage {
         let open = self.due_cal.is_some();
         div()
             .relative()
-            .child(
-                ui::icon_button("due-cal-btn", "cal", "Choose a date", t).on_mouse_down(
-                    gpui_kit::MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.due_cal = if open {
-                            None
-                        } else {
-                            let text = this.add[2].read(cx).value().to_string();
-                            Some(CalendarState::for_text(&text))
-                        };
-                        cx.notify();
-                    }),
-                ),
-            )
+            .child(calendar::button(
+                "due-cal-btn",
+                t,
+                cx.listener(move |this, (), _, cx| {
+                    this.due_cal = if open {
+                        None
+                    } else {
+                        let text = this.add[2].read(cx).value().to_string();
+                        Some(CalendarState::for_text(&text))
+                    };
+                    cx.notify();
+                }),
+            ))
             .when_some(self.due_cal, |d, cal| {
                 let close = cx.entity();
                 d.child(calendar::popover(

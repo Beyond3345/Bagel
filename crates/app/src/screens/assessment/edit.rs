@@ -3,7 +3,6 @@
 use bagel_core::Error;
 use bagel_core::courses::{self, AssessmentInput};
 use bagel_core::cv;
-use gpui_kit::InteractiveElement as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -189,21 +188,19 @@ impl AssessmentPage {
                     .child(
                         div()
                             .relative()
-                            .child(
-                                ui::icon_button("edit-cal-btn", "cal", "Choose a date", t)
-                                    .on_mouse_down(
-                                        gpui_kit::MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.edit_cal = if open {
-                                                None
-                                            } else {
-                                                let text = due_input.read(cx).value().to_string();
-                                                Some(CalendarState::for_text(&text))
-                                            };
-                                            cx.notify();
-                                        }),
-                                    ),
-                            )
+                            .child(calendar::button(
+                                "edit-cal-btn",
+                                t,
+                                cx.listener(move |this, (), _, cx| {
+                                    this.edit_cal = if open {
+                                        None
+                                    } else {
+                                        let text = due_input.read(cx).value().to_string();
+                                        Some(CalendarState::for_text(&text))
+                                    };
+                                    cx.notify();
+                                }),
+                            ))
                             .when_some(self.edit_cal, |d, cal| {
                                 let close = cx.entity();
                                 d.child(calendar::popover(

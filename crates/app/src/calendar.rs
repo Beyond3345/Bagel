@@ -1,11 +1,13 @@
 //! A compact `chrono::NaiveDate` month-grid calendar picker for due dates.
 
+use std::rc::Rc;
+
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnchoredPositionMode, App, Bounds, Div, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
-    anchored, deferred, div, point, px, size,
+    Anchor, AnchoredPositionMode, App, Bounds, ClickEvent, Div, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, size,
 };
 
 use crate::theme::{BagelTheme, Hue};
@@ -71,11 +73,28 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     u32::try_from((next - first).num_days()).unwrap_or(30)
 }
 
-/// Renders a compact month calendar card.
+/// The button that opens and closes a calendar. The mouse acts as it goes down, before the open
+/// popover hears the same press and closes; Return and Space arrive as a click.
+pub fn button(
+    id: &'static str,
+    t: &BagelTheme,
+    toggle: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let toggle = Rc::new(toggle);
+    let press = toggle.clone();
+    ui::icon_button(id, "cal", "Choose a date", t)
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| toggle(&(), w, cx))
+        .on_click(move |e, w, cx| {
+            if matches!(e, ClickEvent::Keyboard(_)) {
+                press(&(), w, cx);
+            }
+        })
+}
+
 /// Floats a calendar under the 28 pt button it belongs to, over the page, so opening it never
 /// pushes the form apart; it opens above when there is no room below. Put it in a `relative`
-/// wrapper around the button. A click anywhere else closes it; the button should toggle on
-/// mouse down with the state it was drawn with, because this closes on mouse down too.
+/// wrapper around its [`button`], which toggles from the state it was drawn with. A click anywhere
+/// else closes it.
 pub fn popover(cal: Div, on_close: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let button = Bounds::new(point(px(0.), px(0.)), size(px(28.), px(28.)));
     deferred(
@@ -93,6 +112,7 @@ pub fn popover(cal: Div, on_close: impl Fn(&mut Window, &mut App) + 'static) -> 
     .with_priority(1)
 }
 
+/// Renders a compact month calendar card.
 pub fn view(
     id_prefix: &'static str,
     state: CalendarState,
