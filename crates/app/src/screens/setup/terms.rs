@@ -25,8 +25,10 @@ impl Setup {
             .collect();
         let first =
             date(&shown[0][1]).unwrap_or_else(|| default_start(chrono::Local::now().date_naive()));
+        // terms the first run stored itself, before a later step failed, still hold its defaults
+        let had = if self.again { self.ids.len() } else { 0 };
         // a year that has "Semester 1" goes on with "Semester 2"
-        let word = if self.ids.is_empty() {
+        let word = if had == 0 {
             ["Semester", "Trimester", "Term"][self.kind]
         } else {
             match shown[0][0].trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ') {
@@ -34,7 +36,7 @@ impl Setup {
                 w => w,
             }
         };
-        let new = fill_rows(&shown, &self.filled, self.ids.len(), word, first, space_out);
+        let new = fill_rows(&shown, &self.filled, had, word, first, space_out);
         for (r, (old, new)) in shown.iter().zip(new).enumerate() {
             for (c, v) in new.into_iter().enumerate() {
                 if v != old[c] {
@@ -46,8 +48,7 @@ impl Setup {
         cx.notify();
     }
 
-    /// Stores the terms. Under the same year name the terms Bagel had are changed in place;
-    /// another year name adds that year's terms.
+    /// Stores the terms. The ones `known` are changed in place, the others added.
     pub(super) fn save_terms(
         &mut self,
         terms: Vec<TermInput>,
@@ -55,27 +56,29 @@ impl Setup {
     ) -> bagel_core::Result<()> {
         let conn = db(cx);
         let scale = Scale::ALL[self.scale];
-        if !self.again {
-            return study::first_run(&conn, scale, &terms);
-        }
         let year = terms.first().map_or_default(|t| t.year.clone());
         let ids = self.known(&year).to_vec();
-        let rows: Vec<_> = terms
-            .into_iter()
-            .enumerate()
-            .map(|(i, t)| (ids.get(i).copied(), t))
-            .collect();
-        let mut saved = study::run_again(&conn, scale, &rows)?;
-        // pressing Save again, after a problem with the folder, changes these and adds none
+        let mut saved = if !self.again && ids.is_empty() {
+            study::first_run(&conn, scale, &terms)?
+        } else {
+            let rows: Vec<_> = terms
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| (ids.get(i).copied(), t))
+                .collect();
+            study::run_again(&conn, scale, &rows)?
+        };
+        // pressing the button again, after a problem with the folder, changes these and adds none
         saved.extend(ids.into_iter().skip(saved.len()));
         self.ids = saved;
         self.ids_year = year;
         Ok(())
     }
 
-    /// The ids of the rows that are terms Bagel has, when the year is still called `year`.
+    /// The ids of the rows that are terms Bagel has. Run again, another name for the year means
+    /// another year's terms; in the first run it only renames the year being entered.
     pub(super) fn known(&self, year: &str) -> &[i64] {
-        if year.trim() == self.ids_year.trim() {
+        if !self.again || year.trim() == self.ids_year.trim() {
             &self.ids
         } else {
             &[]

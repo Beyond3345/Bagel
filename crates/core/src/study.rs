@@ -16,9 +16,10 @@ pub fn scale(conn: &Connection) -> Result<Option<Scale>> {
 }
 
 /// First run: stores the grading system with its starting bands, and the user's terms with
-/// their dates and exam periods. Nothing is stored if any term breaks a rule.
-pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result<()> {
-    // pressed again after a later step failed: the terms are there already
+/// their dates and exam periods. Nothing is stored if any term breaks a rule. Returns every
+/// term's id, in order: a later change to them goes through `run_again`.
+pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result<Vec<i64>> {
+    // a term Bagel has already isn't added twice
     let existing = courses::terms(conn)?;
     let rows: Vec<_> = terms
         .iter()
@@ -29,7 +30,7 @@ pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result
             (same.map(|e| e.id), t.clone())
         })
         .collect();
-    run_again(conn, scale, &rows).map(drop)
+    run_again(conn, scale, &rows)
 }
 
 /// Settings › Run setup again: a term with an id is that term, renamed or re-dated; one without
@@ -59,6 +60,14 @@ pub fn run_again(
         }
     }
     let existing = courses::terms(&tx)?;
+    // names may move between these terms (a swap, or each taking the next one's), so every name
+    // being given up is out of the way before the first is written
+    for (id, t) in terms {
+        tx.execute(
+            "UPDATE terms SET name = 'renaming ' || id WHERE id = ?1 AND (year <> ?2 OR name <> ?3)",
+            params![id, t.year.trim(), t.name.trim()],
+        )?;
+    }
     let mut ids = Vec::with_capacity(terms.len());
     for (id, t) in terms {
         // one removed meanwhile (on another computer) is added again
@@ -229,6 +238,93 @@ mod tests {
         ];
         assert!(run_again(&conn, Scale::Four, &clash).is_err());
         assert_eq!(names(), year("Year 1", &["Autumn", "Spring"]));
+
+        // names move between the terms, or to a new one; each id keeps its own row
+        let set = |to: [&str; 2]| {
+            let rows = [
+                (Some(ids[0]), term("Year 1", to[0])),
+                (Some(ids[1]), term("Year 1", to[1])),
+            ];
+            run_again(&conn, Scale::Four, &rows)
+        };
+        let now = || {
+            let all = crate::courses::terms(&conn).unwrap();
+            [ids[0], ids[1]].map(|id| all.iter().find(|t| t.id == id).unwrap().name.clone())
+        };
+        for to in [
+            ["Spring", "Autumn"],
+            ["Autumn", "Winter"],
+            ["Winter", "Summer"],
+        ] {
+            assert_eq!(set(to).unwrap(), ids);
+            assert_eq!(now(), to);
+        }
+        assert!(set(["Fall", "Fall"]).is_err(), "one name twice");
+        let new = crate::courses::add_term(&conn, "Year 1", "Fall", None, None).unwrap();
+        assert!(set(["Summer", "Fall"]).is_err(), "a term not in the form");
+        assert_eq!(now(), ["Winter", "Summer"]);
+        crate::courses::remove_term(&conn, new).unwrap();
+        let taken = [
+            (Some(ids[0]), term("Year 1", "Fall")),
+            (None, term("Year 1", "Winter")),
+        ];
+        run_again(&conn, Scale::Four, &taken).unwrap();
+        assert_eq!(names(), year("Year 1", &["Fall", "Summer", "Winter"]));
+    }
+
+    #[test]
+    fn names_that_move_sync_as_they_end_up() {
+        use crate::sync::capture::{flush, install};
+        let conn = crate::db::open_in_memory().unwrap();
+        install(&conn).unwrap();
+        let term = |name: &str| TermInput {
+            year: "Year 1".into(),
+            name: name.into(),
+            ..TermInput::default()
+        };
+        let first = [term("Semester 1"), term("Semester 2"), term("Semester 3")];
+        let ids = first_run(&conn, Scale::Four, &first).unwrap();
+        flush(&conn, "aaaa", 1_000).unwrap();
+        let rows = [
+            (Some(ids[0]), term("Semester 2")),
+            (Some(ids[1]), term("Semester 1")),
+            (Some(ids[2]), term("Semester 3")),
+        ];
+        run_again(&conn, Scale::Four, &rows).unwrap();
+        let sent: Vec<_> = flush(&conn, "aaaa", 2_000)
+            .unwrap()
+            .into_iter()
+            .filter(|op| op.t == "terms")
+            .map(|op| (op.id, serde_json::Value::from(op.set.unwrap())))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                (ids[0].into(), serde_json::json!({ "name": "Semester 2" })),
+                (ids[1].into(), serde_json::json!({ "name": "Semester 1" })),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_first_run_pressed_again_changes_its_own_terms() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let term = |year: &str, name: &str| TermInput {
+            year: year.into(),
+            name: name.into(),
+            ..TermInput::default()
+        };
+        let first = [term("Year 1", "Semester 1"), term("Year 1", "Semester 2")];
+        let ids = first_run(&conn, Scale::Four, &first).unwrap();
+        // the folder step failed; the user renames a term and the year, and presses Start again
+        let rows = [
+            (Some(ids[0]), term("Year 2", "Autumn")),
+            (Some(ids[1]), term("Year 2", "Semester 2")),
+        ];
+        assert_eq!(run_again(&conn, Scale::Four, &rows).unwrap(), ids);
+        let got = crate::courses::terms(&conn).unwrap();
+        let got: Vec<_> = got.iter().map(|t| (&*t.year, &*t.name)).collect();
+        assert_eq!(got, [("Year 2", "Autumn"), ("Year 2", "Semester 2")]);
     }
 
     #[test]

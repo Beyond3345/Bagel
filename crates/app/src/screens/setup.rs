@@ -166,7 +166,7 @@ impl Setup {
                     let v = row.clone().map(|i| i.read(cx).value().to_string());
                     let t = term_input(&year, &v)?;
                     // a term Bagel has may be without dates (an imported folder has none)
-                    let known = self.known(&year).get(i).is_some();
+                    let known = self.again && self.known(&year).get(i).is_some();
                     if !known && (t.starts.is_none() || t.ends.is_none()) {
                         return Err(Error::Rule(format!(
                             "Give {} a start and an end date.",
