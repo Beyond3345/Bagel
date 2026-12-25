@@ -1,17 +1,25 @@
 //! What the page may do: the one file, alerts, and which pages load.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol};
-use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSModalResponse, NSWindowDelegate};
+use objc2::{
+    DefinedClass as _, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
+};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSTextField,
+    NSView, NSWindow, NSWindowDelegate,
+};
 use objc2_foundation::{
-    NSArray, NSError, NSNotification, NSObject, NSString, NSURL, NSURLErrorCancelled,
-    NSURLErrorCannotFindHost, NSURLErrorClientCertificateRequired,
+    NSArray, NSError, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLAuthenticationChallenge, NSURLAuthenticationMethodHTTPBasic,
+    NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM, NSURLCredential,
+    NSURLErrorCancelled, NSURLErrorCannotFindHost, NSURLErrorClientCertificateRequired,
     NSURLErrorNotConnectedToInternet, NSURLErrorSecureConnectionFailed, NSURLErrorTimedOut,
+    NSURLSessionAuthChallengeDisposition,
 };
 use objc2_web_kit::{
     WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
@@ -24,6 +32,7 @@ pub(super) const LOADING: &str = "Loading…";
 const NOT_SECURE: &str = "Bagel only opens secure web pages (https).";
 const NO_DOWNLOADS: &str = "This window can't download files. Use your own browser for that.";
 const NO_POPUPS: &str = "The page needs a second window. Use your own browser for this one.";
+const NO_SIGN_IN: &str = "This page asks for its password in a pop-up, which this window doesn't have. Use your own browser.";
 const STOPPED: &str = "The page stopped. Press ⌘R to load it again.";
 
 /// `WebKit`'s "frame load interrupted": the link turned out to be a download, or was refused.
@@ -46,6 +55,8 @@ pub(super) fn load_error(code: isize) -> &'static str {
 
 pub(super) struct GuideState {
     file: PathBuf,
+    /// The page got the file and no page has loaded since: it may still be uploading.
+    uploading: Cell<bool>,
     /// The host of the page on screen, not of one still loading: a page must not be able to show
     /// another site's name.
     host: RefCell<String>,
@@ -65,6 +76,16 @@ define_class!(
 
     // SAFETY: the signature matches the protocol.
     unsafe impl NSWindowDelegate for Guide {
+        /// Closing (the red button, ⌘W) stops an upload, so it asks first.
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, window: &NSWindow) -> bool {
+            let uploading = self.ivars().uploading.get();
+            if uploading {
+                self.ask_to_close(window);
+            }
+            !uploading
+        }
+
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _: &NSNotification) {
             // closed by hand: AppKit is still using the window, so it goes at the end of the event
@@ -123,6 +144,7 @@ define_class!(
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, page: &WKWebView, _: Option<&WKNavigation>) {
+            self.ivars().uploading.set(false);
             if *self.ivars().note.borrow() == LOADING {
                 self.say(page, "");
             }
@@ -136,6 +158,35 @@ define_class!(
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn failed_part_way(&self, page: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
             self.failed(page, error);
+        }
+
+        /// Certificates are checked by the system. A password the browser itself would ask for is
+        /// never typed into Bagel: the page is told no, and the subtitle says what to do.
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn challenged(
+            &self,
+            page: &WKWebView,
+            challenge: &NSURLAuthenticationChallenge,
+            answer: &DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>,
+        ) {
+            let method = challenge.protectionSpace().authenticationMethod();
+            // SAFETY: Foundation's constant strings.
+            let password = unsafe {
+                [
+                    NSURLAuthenticationMethodHTTPBasic,
+                    NSURLAuthenticationMethodHTTPDigest,
+                    NSURLAuthenticationMethodNTLM,
+                ]
+            }
+            .iter()
+            .any(|m| method.isEqualToString(m));
+            let how = if password {
+                self.say(page, NO_SIGN_IN);
+                NSURLSessionAuthChallengeDisposition::RejectProtectionSpace
+            } else {
+                NSURLSessionAuthChallengeDisposition::PerformDefaultHandling
+            };
+            answer.call((how, std::ptr::null_mut()));
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
@@ -158,6 +209,7 @@ define_class!(
             let file = &self.ivars().file;
             if let Some(url) = NSURL::from_file_path(file).filter(|_| file.is_file()) {
                 let files = NSArray::from_retained_slice(&[url]);
+                self.ivars().uploading.set(true);
                 done.call((Retained::as_ptr(&files).cast_mut(),));
                 self.say(page, &format!("The page got “{}”.", self.file_name()));
             } else {
@@ -208,7 +260,7 @@ define_class!(
             done: &DynBlock<dyn Fn()>,
         ) {
             let done = done.copy();
-            self.ask(page, message, frame, &["OK"], move |_| done.call(()));
+            self.ask(page, message, frame, &["OK"], None, move |_| done.call(()));
         }
 
         #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
@@ -220,9 +272,41 @@ define_class!(
             done: &DynBlock<dyn Fn(Bool)>,
         ) {
             let done = done.copy();
-            self.ask(page, message, frame, &["OK", "Cancel"], move |ok| {
+            self.ask(page, message, frame, &["OK", "Cancel"], None, move |ok| {
                 done.call((Bool::new(ok),));
             });
+        }
+
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        fn prompt(
+            &self,
+            page: &WKWebView,
+            message: &NSString,
+            text: Option<&NSString>,
+            frame: &WKFrameInfo,
+            done: &DynBlock<dyn Fn(*mut NSString)>,
+        ) {
+            let done = done.copy();
+            let empty = NSString::new();
+            let field = NSTextField::textFieldWithString(text.unwrap_or(&empty), self.mtm());
+            field.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(260., 24.)));
+            let typed = field.clone();
+            self.ask(
+                page,
+                message,
+                frame,
+                &["OK", "Cancel"],
+                Some(&field),
+                move |ok| {
+                    let text = typed.stringValue();
+                    let answer = if ok {
+                        Retained::as_ptr(&text).cast_mut()
+                    } else {
+                        std::ptr::null_mut()
+                    };
+                    done.call((answer,));
+                },
+            );
         }
     }
 );
@@ -231,6 +315,7 @@ impl Guide {
     pub(super) fn new(mtm: MainThreadMarker, file: &Path, home: &NSURL) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(GuideState {
             file: file.to_path_buf(),
+            uploading: Cell::new(false),
             host: RefCell::new(home.host().map_or_default(|h| h.to_string())),
             note: RefCell::default(),
         });
@@ -260,10 +345,34 @@ impl Guide {
         window.setSubtitle(&NSString::from_str(&text));
     }
 
+    fn ask_to_close(&self, window: &NSWindow) {
+        let text = format!(
+            "The page has “{}”, but no page has loaded since. If it is still uploading, closing stops it. Look for the page's own confirmation first.",
+            self.file_name()
+        );
+        let closing = window.retain();
+        sheet(
+            self.mtm(),
+            window,
+            "Close the hand-in page?",
+            &NSString::from_str(&text),
+            &["Keep open", "Close"],
+            None,
+            move |r| {
+                if r == NSAlertSecondButtonReturn {
+                    closing.close();
+                }
+            },
+        );
+    }
+
     fn failed(&self, page: &WKWebView, error: &NSError) {
         let code = error.code();
         // cancelled: another page took over. Interrupted after a refusal: already explained.
-        let explained = code == LOAD_INTERRUPTED && *self.ivars().note.borrow() == NOT_SECURE;
+        let explained = {
+            let note = self.ivars().note.borrow();
+            *note == NO_SIGN_IN || (code == LOAD_INTERRUPTED && *note == NOT_SECURE)
+        };
         if code != NSURLErrorCancelled && !explained {
             self.say(page, load_error(code));
         }
@@ -276,13 +385,15 @@ impl Guide {
         );
     }
 
-    /// A page's alert or question, as a sheet. `done` gets whether the first button was clicked.
+    /// A page's alert or question, as a sheet, with a field to type in for a prompt. `done` gets
+    /// whether the first button was clicked.
     fn ask(
         &self,
         page: &WKWebView,
         message: &NSString,
         frame: &WKFrameInfo,
         buttons: &[&str],
+        field: Option<&NSView>,
         done: impl Fn(bool) + 'static,
     ) {
         let Some(window) = page.window() else {
@@ -295,13 +406,38 @@ impl Guide {
         } else {
             host
         };
-        let alert = NSAlert::new(self.mtm());
-        alert.setMessageText(&NSString::from_str(&format!("{host} says")));
-        alert.setInformativeText(message);
-        for button in buttons {
-            alert.addButtonWithTitle(&NSString::from_str(button));
-        }
-        let answered = RcBlock::new(move |r: NSModalResponse| done(r == NSAlertFirstButtonReturn));
-        alert.beginSheetModalForWindow_completionHandler(&window, Some(&answered));
+        sheet(
+            self.mtm(),
+            &window,
+            &format!("{host} says"),
+            message,
+            buttons,
+            field,
+            move |r| done(r == NSAlertFirstButtonReturn),
+        );
     }
+}
+
+/// A question on the hand-in window. `done` gets which button ended it.
+fn sheet(
+    mtm: MainThreadMarker,
+    window: &NSWindow,
+    title: &str,
+    text: &NSString,
+    buttons: &[&str],
+    field: Option<&NSView>,
+    done: impl Fn(NSModalResponse) + 'static,
+) {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(text);
+    for button in buttons {
+        alert.addButtonWithTitle(&NSString::from_str(button));
+    }
+    if let Some(field) = field {
+        alert.setAccessoryView(Some(field));
+        alert.window().setInitialFirstResponder(Some(field));
+    }
+    let answered = RcBlock::new(done);
+    alert.beginSheetModalForWindow_completionHandler(window, Some(&answered));
 }

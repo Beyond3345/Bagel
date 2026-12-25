@@ -1,11 +1,11 @@
 //! The title bar (36 px, like Spectrum's) and the status bar (26 px).
 
-use bagel_core::{courses, cv};
+use bagel_core::{courses, cv, study};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Context, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{CvAt, Route, Shell, db};
@@ -13,6 +13,29 @@ use crate::theme::BagelTheme;
 use crate::ui::{self, hue_of, non_drag};
 
 pub const TITLE_BAR_HEIGHT: f32 = 36.;
+
+/// The Settings section last shown, so that a refresh and "Run setup again" come back to it.
+#[derive(Default)]
+struct Pane(usize);
+impl Global for Pane {}
+
+pub fn settings_pane(cx: &App) -> usize {
+    cx.try_global::<Pane>().map_or(0, |p| p.0)
+}
+
+pub fn remember_pane(pane: usize, cx: &mut App) {
+    cx.default_global::<Pane>().0 = pane;
+}
+
+/// Where a request to go somewhere leads. Until the first-run questions are answered only
+/// Settings opens, to restore or join; everything else leads back to them.
+pub(super) fn reachable(route: Route, cx: &App) -> Route {
+    if route == Route::Settings || matches!(study::scale(&db(cx)), Ok(Some(_))) {
+        route
+    } else {
+        Route::Setup
+    }
+}
 
 impl Shell {
     /// Another device changed data: reload, and rebuild the open screen from the new data unless

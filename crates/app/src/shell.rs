@@ -24,6 +24,7 @@ use crate::screens::{
 use crate::theme::BagelTheme;
 use crate::ui;
 use chrome::{Blank, nav_item};
+pub use chrome::{remember_pane, settings_pane};
 
 /// The open database, shared by every screen.
 pub struct Db(pub Rc<Connection>);
@@ -208,10 +209,10 @@ impl Shell {
         if self.route.is_none() {
             self.reload(cx);
         }
+        let (route, term) = (chrome::reachable(route, cx), self.term);
         self.route = Some(route);
         self.term_menu = false;
         self.status = SharedString::default();
-        let term = self.term;
         match route {
             Route::Today => {
                 let v = cx.new(|cx| Today::new(term, window, cx));

@@ -1,0 +1,206 @@
+//! The setup page's term rows: the defaults they are filled with, and storing them.
+
+use bagel_core::calendar::default_terms;
+use bagel_core::courses::TermInput;
+use bagel_core::grades::Scale;
+use bagel_core::study;
+use chrono::{Datelike, NaiveDate};
+use gpui_kit::{Context, Window};
+
+use super::Setup;
+use crate::screens::parse_date;
+use crate::shell::db;
+
+/// One term row's name, start and end as text.
+pub(super) type Filled = [String; 3];
+
+impl Setup {
+    /// Fills the shown rows' names and dates, back to back from the first start, leaving what was
+    /// typed and the terms Bagel has. `space_out`: the user asked for new dates in every row.
+    /// Exam dates are left as they are.
+    pub(super) fn fill(&mut self, space_out: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let shown: Vec<Filled> = self.rows[..self.terms()]
+            .iter()
+            .map(|r| [0, 1, 2].map(|i| r[i].read(cx).value().to_string()))
+            .collect();
+        let first =
+            date(&shown[0][1]).unwrap_or_else(|| default_start(chrono::Local::now().date_naive()));
+        // a year that has "Semester 1" goes on with "Semester 2"
+        let word = if self.ids.is_empty() {
+            ["Semester", "Trimester", "Term"][self.kind]
+        } else {
+            match shown[0][0].trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ') {
+                "" => "Term",
+                w => w,
+            }
+        };
+        let new = fill_rows(&shown, &self.filled, self.ids.len(), word, first, space_out);
+        for (r, (old, new)) in shown.iter().zip(new).enumerate() {
+            for (c, v) in new.into_iter().enumerate() {
+                if v != old[c] {
+                    self.rows[r][c].update(cx, |i, cx| i.set_value(v.clone(), window, cx));
+                    self.filled[r][c] = v;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Stores the terms. Under the same year name the terms Bagel had are changed in place;
+    /// another year name adds that year's terms.
+    pub(super) fn save_terms(
+        &mut self,
+        terms: Vec<TermInput>,
+        cx: &Context<Self>,
+    ) -> bagel_core::Result<()> {
+        let conn = db(cx);
+        let scale = Scale::ALL[self.scale];
+        if !self.again {
+            return study::first_run(&conn, scale, &terms);
+        }
+        let year = terms.first().map_or_default(|t| t.year.clone());
+        let ids = self.known(&year).to_vec();
+        let rows: Vec<_> = terms
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| (ids.get(i).copied(), t))
+            .collect();
+        let mut saved = study::run_again(&conn, scale, &rows)?;
+        // pressing Save again, after a problem with the folder, changes these and adds none
+        saved.extend(ids.into_iter().skip(saved.len()));
+        self.ids = saved;
+        self.ids_year = year;
+        Ok(())
+    }
+
+    /// The ids of the rows that are terms Bagel has, when the year is still called `year`.
+    pub(super) fn known(&self, year: &str) -> &[i64] {
+        if year.trim() == self.ids_year.trim() {
+            &self.ids
+        } else {
+            &[]
+        }
+    }
+}
+
+fn date(text: &str) -> Option<NaiveDate> {
+    parse_date(text).ok().flatten()
+}
+
+/// The shown rows with defaults in every field that is empty or still holds one (`filled`). The
+/// first `had` rows are terms Bagel has: only `space_out` changes those, and only their dates.
+fn fill_rows(
+    shown: &[Filled],
+    filled: &[Filled],
+    had: usize,
+    word: &str,
+    first: NaiveDate,
+    space_out: bool,
+) -> Vec<Filled> {
+    let n = u32::try_from(shown.len()).unwrap_or(2);
+    let defaults = default_terms(word, n, first);
+    let free =
+        |r: usize, c: usize| r >= had && (shown[r][c].is_empty() || shown[r][c] == filled[r][c]);
+    let mut names: Vec<String> = (0..shown.len())
+        .filter(|&r| !free(r, 0))
+        .map(|r| shown[r][0].trim().to_owned())
+        .collect();
+    let mut start = first;
+    let mut out = shown.to_vec();
+    for (r, row) in out.iter_mut().enumerate() {
+        if free(r, 0) {
+            let name = (r + 1..=r + 1 + names.len())
+                .map(|k| format!("{word} {k}"))
+                .find(|name| !names.contains(name))
+                .unwrap_or_default();
+            names.push(name.clone());
+            row[0] = name;
+        }
+        if space_out || free(r, 1) {
+            row[1] = ymd(start);
+        }
+        let from = date(&row[1]).unwrap_or(start);
+        let end = from + (defaults[r].2 - defaults[r].1);
+        if space_out || free(r, 2) {
+            row[2] = ymd(end);
+        }
+        // the usual break, then the next one
+        if let Some(next) = defaults.get(r + 1) {
+            start = date(&row[2]).unwrap_or(end) + (next.1 - defaults[r].2);
+        }
+    }
+    out
+}
+
+/// The first row's start before the user types one: the latest 1 February or 1 September.
+fn default_start(today: NaiveDate) -> NaiveDate {
+    let (y, m) = match today.month() {
+        9.. => (today.year(), 9),
+        2..=8 => (today.year(), 2),
+        _ => (today.year() - 1, 9),
+    };
+    NaiveDate::from_ymd_opt(y, m, 1).unwrap_or(today)
+}
+
+pub(super) fn ymd(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::term_input;
+
+    #[test]
+    fn filling_leaves_what_was_typed() {
+        let row = |a: &str, b: &str, c: &str| [a, b, c].map(String::from);
+        let first = NaiveDate::from_ymd_opt(2026, 9, 1).unwrap();
+        let blank = vec![Filled::default(); 3];
+        let two = fill_rows(&blank[..2], &blank, 0, "Semester", first, false);
+        assert_eq!((&*two[0][0], &*two[1][0]), ("Semester 1", "Semester 2"));
+        assert_eq!(two[0][1], "2026-09-01");
+
+        // untouched defaults follow the choice, typed fields stay
+        let mut typed = two.clone();
+        typed[1][0] = "Spring".into();
+        typed[0][2] = "2026-12-20".into();
+        typed.push(Filled::default());
+        let mut filled = two.clone();
+        filled.push(Filled::default());
+        let three = fill_rows(&typed, &filled, 0, "Trimester", first, false);
+        assert_eq!(three[0][0], "Trimester 1");
+        assert_eq!(three[0][2], "2026-12-20");
+        assert_eq!(three[1][0], "Spring");
+        assert!(three[1][1] > three[0][2] && three[2][1] > three[1][2]);
+
+        // terms Bagel has are left alone, even an empty date; the extra one follows them
+        let had = [
+            row("Semester 2", "2026-09-07", "2026-12-18"),
+            row("Semester 3", "", ""),
+            Filled::default(),
+        ];
+        let more = fill_rows(&had, &blank, 2, "Semester", first, false);
+        assert_eq!(more[..2], had[..2]);
+        assert_eq!(more[2][0], "Semester 4", "no name twice");
+        assert!(more[2][1].as_str() > "2026-12-18");
+
+        // "Space out" is asked for: the dates move, the names stay
+        let spaced = fill_rows(&had, &blank, 2, "Semester", first, true);
+        assert_eq!(spaced[0][1], "2026-09-01");
+        assert_eq!(spaced[1][0], "Semester 3");
+        assert_ne!(spaced[1][1], "");
+    }
+
+    #[test]
+    fn a_row_takes_both_or_no_exam_dates() {
+        let row =
+            |e1: &str, e2: &str| ["Term 1", "2027-01-11", "2027-03-26", e1, e2].map(String::from);
+        let t = term_input("Year 1", &row("2027-03-15", "2027-03-26")).unwrap();
+        assert_eq!(t.exams.map(|e| e.0.day()), Some(15));
+        assert!(term_input("Year 1", &row("", "")).unwrap().exams.is_none());
+        assert!(term_input("Year 1", &row("2027-03-15", "")).is_err());
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        assert_eq!(default_start(d(2027, 1, 5)), d(2026, 9, 1));
+        assert_eq!(default_start(d(2027, 3, 5)), d(2027, 2, 1));
+    }
+}

@@ -18,12 +18,32 @@ pub fn scale(conn: &Connection) -> Result<Option<Scale>> {
 /// First run: stores the grading system with its starting bands, and the user's terms with
 /// their dates and exam periods. Nothing is stored if any term breaks a rule.
 pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result<()> {
+    // pressed again after a later step failed: the terms are there already
+    let existing = courses::terms(conn)?;
+    let rows: Vec<_> = terms
+        .iter()
+        .map(|t| {
+            let same = existing
+                .iter()
+                .find(|e| e.year.trim() == t.year.trim() && e.name.trim() == t.name.trim());
+            (same.map(|e| e.id), t.clone())
+        })
+        .collect();
+    run_again(conn, scale, &rows).map(drop)
+}
+
+/// Settings › Run setup again: a term with an id is that term, renamed or re-dated; one without
+/// is new. Nothing is deleted, and the bands are only reset when the grading system changes.
+/// Returns every term's id, in order.
+pub fn run_again(
+    conn: &Connection,
+    scale: Scale,
+    terms: &[(Option<i64>, TermInput)],
+) -> Result<Vec<i64>> {
     if terms.is_empty() {
         return Err(Error::Rule("Add at least one term.".into()));
     }
     let tx = conn.unchecked_transaction()?;
-    // Run again from Settings: a term already there (same year and name) gets the new dates,
-    // and the bands are only reset when the grading system changes. Nothing is deleted.
     let same_scale = self::scale(&tx)? == Some(scale);
     tx.execute(
         "INSERT OR REPLACE INTO study (id, scale) VALUES (1, ?1)",
@@ -39,18 +59,18 @@ pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result
         }
     }
     let existing = courses::terms(&tx)?;
-    for t in terms {
-        let id = match existing
-            .iter()
-            .find(|e| e.year.trim() == t.year.trim() && e.name.trim() == t.name.trim())
-        {
-            Some(e) => e.id,
+    let mut ids = Vec::with_capacity(terms.len());
+    for (id, t) in terms {
+        // one removed meanwhile (on another computer) is added again
+        let id = match id.filter(|id| existing.iter().any(|e| e.id == *id)) {
+            Some(id) => id,
             None => courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?,
         };
         courses::update_term(&tx, id, t)?;
+        ids.push(id);
     }
     tx.commit()?;
-    Ok(())
+    Ok(ids)
 }
 
 /// Settings: a new grading system. Its starting bands replace the old ones; every GPA is
@@ -169,6 +189,46 @@ mod tests {
         assert_eq!((got[0].starts, got[1].exams), (d(1, 11), terms[1].exams));
         assert_eq!(bands(&conn).unwrap()[0].grade, "A+");
         assert_eq!(gpa(&conn, &[]).unwrap(), None);
+        first_run(&conn, Scale::FourThree, &terms).unwrap();
+        assert_eq!(crate::courses::terms(&conn).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn setup_again_renames_terms_and_never_doubles_them() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let term = |year: &str, name: &str| TermInput {
+            year: year.into(),
+            name: name.into(),
+            ..TermInput::default()
+        };
+        let names = || {
+            let mut n: Vec<_> = crate::courses::terms(&conn)
+                .unwrap()
+                .into_iter()
+                .map(|t| (t.year, t.name))
+                .collect();
+            n.sort();
+            n
+        };
+        let year = |y: &str, n: &[&str]| -> Vec<_> {
+            n.iter().map(|n| (y.to_owned(), (*n).to_owned())).collect()
+        };
+        first_run(&conn, Scale::Four, &[term("Year 1", "Semester 1")]).unwrap();
+        let id = crate::courses::terms(&conn).unwrap()[0].id;
+        let rows = [
+            (Some(id), term("Year 1", "Autumn")),
+            (None, term("Year 1", "Spring")),
+        ];
+        let ids = run_again(&conn, Scale::Four, &rows).unwrap();
+        assert_eq!((ids.len(), ids[0]), (2, id));
+        assert_eq!(names(), year("Year 1", &["Autumn", "Spring"]));
+        // a new term can't take over one that is there, and a refusal changes nothing
+        let clash = [
+            (Some(id), term("Year 1", "Fall")),
+            (None, term("Year 1", "Spring")),
+        ];
+        assert!(run_again(&conn, Scale::Four, &clash).is_err());
+        assert_eq!(names(), year("Year 1", &["Autumn", "Spring"]));
     }
 
     #[test]
