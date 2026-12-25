@@ -1,7 +1,7 @@
 use objc2::ClassType as _;
 
 use super::guide::{Guide, load_error};
-use super::page::PageView;
+use super::page::{PageView, PromptField};
 use super::{allowed, holds_file};
 
 #[test]
@@ -54,4 +54,5 @@ fn certificate_errors_say_so() {
 fn the_page_and_window_methods_have_apples_signatures() {
     assert!(Guide::class().superclass().is_some());
     assert!(PageView::class().superclass().is_some());
+    assert!(PromptField::class().superclass().is_some());
 }

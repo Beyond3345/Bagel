@@ -10,23 +10,22 @@ use objc2::{
     DefinedClass as _, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
 };
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSTextField,
-    NSView, NSWindow, NSWindowDelegate,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSView,
+    NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
-    NSArray, NSError, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLAuthenticationChallenge, NSURLAuthenticationMethodHTTPBasic,
-    NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM, NSURLCredential,
-    NSURLErrorCancelled, NSURLErrorCannotFindHost, NSURLErrorClientCertificateRequired,
-    NSURLErrorNotConnectedToInternet, NSURLErrorSecureConnectionFailed, NSURLErrorTimedOut,
-    NSURLSessionAuthChallengeDisposition,
+    NSArray, NSError, NSNotification, NSObject, NSString, NSURL, NSURLAuthenticationChallenge,
+    NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+    NSURLAuthenticationMethodNTLM, NSURLCredential, NSURLErrorCancelled, NSURLErrorCannotFindHost,
+    NSURLErrorClientCertificateRequired, NSURLErrorNotConnectedToInternet,
+    NSURLErrorSecureConnectionFailed, NSURLErrorTimedOut, NSURLSessionAuthChallengeDisposition,
 };
 use objc2_web_kit::{
     WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKOpenPanelParameters, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 
-use super::{OPEN, url_allowed};
+use super::{OPEN, page::PromptField, url_allowed};
 
 pub(super) const LOADING: &str = "Loading…";
 const NOT_SECURE: &str = "Bagel only opens secure web pages (https).";
@@ -288,8 +287,7 @@ define_class!(
         ) {
             let done = done.copy();
             let empty = NSString::new();
-            let field = NSTextField::textFieldWithString(text.unwrap_or(&empty), self.mtm());
-            field.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(260., 24.)));
+            let field = PromptField::new(self.mtm(), text.unwrap_or(&empty));
             let typed = field.clone();
             self.ask(
                 page,
