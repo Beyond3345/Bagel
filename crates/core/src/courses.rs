@@ -11,6 +11,7 @@ mod final_grade;
 mod projects;
 mod terms;
 use final_grade::decided;
+pub(crate) use final_grade::is_note;
 pub use final_grade::{save_course, set_final_grade};
 pub use projects::*;
 pub use terms::*;

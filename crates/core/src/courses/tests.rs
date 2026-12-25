@@ -328,7 +328,7 @@ fn clearing_a_final_grade_puts_back_only_what_it_submitted() {
     set_status(&c, later, "pending").unwrap();
     set_status(&c, later, "submitted").unwrap();
     c.execute(
-        "UPDATE assessments SET handed_at = '2026-10-01T10:00' WHERE id = ?1",
+        "UPDATE assessments SET handed_file = 'quiz.pdf', handed_at = '2026-10-01T10:00' WHERE id = ?1",
         [handed],
     )
     .unwrap();
@@ -344,6 +344,36 @@ fn clearing_a_final_grade_puts_back_only_what_it_submitted() {
         (status(waiting), status(sent)),
         ("pending".into(), "submitted".into())
     );
+}
+
+/// The user's later "not submitted" outweighs an old hand-in, a new hand-in outweighs that.
+#[test]
+fn clearing_a_final_grade_goes_by_the_latest_hand_in() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10, "2026-10-01")).unwrap();
+    let hand_in = |at: &str| {
+        c.execute(
+            "UPDATE assessments SET handed_file = 'quiz.pdf', handed_at = ?2, \
+             status = 'submitted' WHERE id = ?1",
+            params![a, at],
+        )
+        .unwrap();
+    };
+    let status = || assessment(&c, a).unwrap().status;
+
+    hand_in("2026-10-01T10:00");
+    set_status(&c, a, "pending").unwrap();
+    set_final_grade(&c, id, Some("70")).unwrap();
+    assert_eq!(status(), "submitted");
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(status(), "pending");
+
+    set_final_grade(&c, id, Some("70")).unwrap();
+    hand_in("2026-10-02T10:00");
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(status(), "submitted");
 }
 
 #[test]

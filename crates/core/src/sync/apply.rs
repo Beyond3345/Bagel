@@ -134,7 +134,8 @@ fn one(conn: &Connection, op: &Op, conflicts: &mut Vec<Conflict>) -> Result<Done
         let unseen = mine
             .as_deref()
             .is_some_and(|m| op.was.get(c).and_then(Json::as_str) != Some(m));
-        let clash = unseen && local.as_ref().is_some_and(|l| l != v);
+        let note = t == "settings" && op.id.as_str().is_some_and(crate::courses::is_note);
+        let clash = unseen && !note && local.as_ref().is_some_and(|l| l != v);
         match mine {
             Some(m) if m >= op.h => {
                 if clash {
