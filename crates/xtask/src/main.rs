@@ -93,10 +93,10 @@ fn found(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok()
 }
 
-/// `cargo build --release -p bagel` for the host; returns the binary.
+/// `cargo build --release --locked -p bagel` for the host; returns the binary.
 fn build_release() -> anyhow::Result<PathBuf> {
     run(Command::new(env!("CARGO"))
-        .args(["build", "--release", "-p", "bagel"])
+        .args(["build", "--release", "--locked", "-p", "bagel"])
         .current_dir(root()))?;
     let exe = root()
         .join("target/release")

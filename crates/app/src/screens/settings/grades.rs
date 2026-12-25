@@ -7,7 +7,7 @@ use bagel_core::grades::{self, Changed, Scale};
 use bagel_core::study;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, Focusable as _, FontWeight, ParentElement as _,
+    App, AppContext as _, Context, Entity, Focusable as _, FontWeight, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -15,6 +15,46 @@ use super::{Opt, SettingsPage, opt, trim};
 use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
+
+/// What changing to `scale` does to the final grades already entered, one course a line.
+pub fn scale_question(scale: Scale, cx: &App) -> String {
+    let bands = if scale == Scale::Wam {
+        "WAM has no grade bands."
+    } else {
+        "The bands go back to the common ones for this system."
+    };
+    let same = format!("{bands} Every average is worked out again. Marks are not changed.");
+    let changed = match grades::scale_change(&db(cx), scale) {
+        Ok(c) if c.is_empty() => return same,
+        Ok(c) => c,
+        Err(e) => {
+            return format!("{same} Bagel couldn't check your final grades: {e}");
+        }
+    };
+    let points = |p: Option<f64>| p.map_or("nothing".to_owned(), |p| format!("{p:.1}"));
+    let (out, moved): (Vec<&Changed>, Vec<&Changed>) = changed.iter().partition(|c| c.to.is_none());
+    let mut text = same;
+    if !out.is_empty() {
+        text += "\nLeft out of the average until you enter a grade from the new system:";
+        for c in out {
+            let _ = write!(text, "\n· {}, final {}", c.code, c.grade);
+        }
+    }
+    if !moved.is_empty() {
+        text += "\nCounted with another value:";
+        for c in moved {
+            let _ = write!(
+                text,
+                "\n· {}, final {}: {} becomes {}",
+                c.code,
+                c.grade,
+                points(c.from),
+                points(c.to)
+            );
+        }
+    }
+    text
+}
 
 impl SettingsPage {
     pub(super) fn load_bands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,47 +143,6 @@ impl SettingsPage {
         self.done(r, cx);
     }
 
-    /// What changing to `scale` does to the final grades already entered, one course a line.
-    fn scale_question(scale: Scale, cx: &Context<Self>) -> String {
-        let bands = if scale == Scale::Wam {
-            "WAM has no grade bands."
-        } else {
-            "The bands go back to the common ones for this system."
-        };
-        let same = format!("{bands} Every average is worked out again. Marks are not changed.");
-        let changed = match grades::scale_change(&db(cx), scale) {
-            Ok(c) if c.is_empty() => return same,
-            Ok(c) => c,
-            Err(e) => {
-                return format!("{same} Bagel couldn't check your final grades: {e}");
-            }
-        };
-        let points = |p: Option<f64>| p.map_or("nothing".to_owned(), |p| format!("{p:.1}"));
-        let (out, moved): (Vec<&Changed>, Vec<&Changed>) =
-            changed.iter().partition(|c| c.to.is_none());
-        let mut text = same;
-        if !out.is_empty() {
-            text += "\nLeft out of the average until you enter a grade from the new system:";
-            for c in out {
-                let _ = write!(text, "\n· {}, final {}", c.code, c.grade);
-            }
-        }
-        if !moved.is_empty() {
-            text += "\nCounted with another value:";
-            for c in moved {
-                let _ = write!(
-                    text,
-                    "\n· {}, final {}: {} becomes {}",
-                    c.code,
-                    c.grade,
-                    points(c.from),
-                    points(c.to)
-                );
-            }
-        }
-        text
-    }
-
     pub(super) fn grades(&self, t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
         let Ok(Some(scale)) = study::scale(&db(cx)) else {
             return vec![opt("Terms", "Finish the first-run setup first.", div())];
@@ -183,7 +182,7 @@ impl SettingsPage {
         if let Some(p) = self.scale_pending {
             out.push(opt(
                 "Change the grading system?",
-                Self::scale_question(p, cx),
+                scale_question(p, cx),
                 div()
                     .flex()
                     .gap(px(6.))

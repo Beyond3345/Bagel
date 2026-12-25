@@ -1,10 +1,11 @@
 //! First run: the user's terms with their own dates and exam periods, and the grading system.
 //! Asked once; terms are edited later on the Courses page, the grading system and files in Settings.
 
-use bagel_core::calendar::default_terms;
+mod terms;
+
 use bagel_core::grades::Scale;
 use bagel_core::{Error, files, links, study};
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -13,10 +14,11 @@ use gpui_kit::{
     div, px,
 };
 
-use crate::screens::{parse_date, term_input};
-use crate::shell::{Nav, Route, db};
+use crate::screens::{settings, term_input};
+use crate::shell::{Nav, Route, db, remember_pane};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
+use terms::{Filled, ymd};
 
 const MAX_TERMS: usize = 6;
 const DATE_W: f32 = 108.;
@@ -28,6 +30,12 @@ pub struct Setup {
     kind: usize,
     count: usize,
     rows: Vec<Row>,
+    /// What `fill` last wrote in each row's name, start and end: a field that still holds it was
+    /// not touched, so it may be filled again.
+    filled: Vec<Filled>,
+    /// The terms shown that Bagel already has, by row, and the year they belong to.
+    ids: Vec<i64>,
+    ids_year: String,
     scale: usize,
     /// Files organised in a University folder (this one), or linked where they are.
     organise: bool,
@@ -54,6 +62,9 @@ impl Setup {
             kind: 0,
             count: 4,
             rows,
+            filled: vec![Filled::default(); MAX_TERMS],
+            ids: Vec::new(),
+            ids_year: String::new(),
             scale: 0,
             organise: false,
             folder: None,
@@ -62,23 +73,20 @@ impl Setup {
             original: false,
             again: false,
         };
-        s.fill(
-            Some(default_start(chrono::Local::now().date_naive())),
-            window,
-            cx,
-        );
+        s.fill(false, window, cx);
         s
     }
 
     /// Settings › Run setup again: the latest year's terms, the grading system and the folder as
-    /// they are now, ready to change.
+    /// they are now, ready to change. Before the first run is finished it is the first run.
     pub fn again(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut s = Self::new(window, cx);
-        s.again = true;
         let conn = db(cx);
-        if let Ok(Some(scale)) = study::scale(&conn) {
-            s.scale = Scale::ALL.iter().position(|x| *x == scale).unwrap_or(0);
-        }
+        let Ok(Some(scale)) = study::scale(&conn) else {
+            return s;
+        };
+        s.again = true;
+        s.scale = Scale::ALL.iter().position(|x| *x == scale).unwrap_or(0);
         s.organise = files::organising(&conn).unwrap_or(false);
         s.folder = files::root(&conn).ok().flatten();
         let terms = bagel_core::courses::terms(&conn).unwrap_or_default();
@@ -92,6 +100,8 @@ impl Setup {
             .collect();
         s.kind = 2;
         s.count = these.len().max(1);
+        s.ids = these.iter().map(|t| t.id).collect();
+        s.ids_year.clone_from(&year);
         s.year
             .update(cx, |i, cx| i.set_value(year.clone(), window, cx));
         let opt = |d: Option<NaiveDate>| d.map_or_default(ymd);
@@ -107,6 +117,8 @@ impl Setup {
                 input.update(cx, |i, cx| i.set_value(v, window, cx));
             }
         }
+        // the rows after them, for a term more
+        s.fill(false, window, cx);
         s
     }
 
@@ -117,22 +129,6 @@ impl Setup {
             1 => 3,
             _ => self.count,
         }
-    }
-
-    /// Refills the shown rows' names and dates, back to back from `first` (or from the first
-    /// row's start as typed). Exam dates are left as they are.
-    fn fill(&mut self, first: Option<NaiveDate>, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = parse_date(&self.rows[0][1].read(cx).value()).ok().flatten();
-        let today = chrono::Local::now().date_naive();
-        let first = first.or(typed).unwrap_or_else(|| default_start(today));
-        let word = ["Semester", "Trimester", "Term"][self.kind];
-        let n = u32::try_from(self.terms()).unwrap_or(2);
-        for (row, (name, s, e)) in self.rows.iter().zip(default_terms(word, n, first)) {
-            for (input, v) in row.iter().zip([name, ymd(s), ymd(e)]) {
-                input.update(cx, |i, cx| i.set_value(v, window, cx));
-            }
-        }
-        cx.notify();
     }
 
     fn choose_folder(window: &mut Window, cx: &mut Context<Self>) {
@@ -165,10 +161,13 @@ impl Setup {
         let result = folder.and_then(|folder| {
             self.rows[..self.terms()]
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(i, row)| {
                     let v = row.clone().map(|i| i.read(cx).value().to_string());
                     let t = term_input(&year, &v)?;
-                    if t.starts.is_none() || t.ends.is_none() {
+                    // a term Bagel has may be without dates (an imported folder has none)
+                    let known = self.again && self.known(&year).get(i).is_some();
+                    if !known && (t.starts.is_none() || t.ends.is_none()) {
                         return Err(Error::Rule(format!(
                             "Give {} a start and an end date.",
                             t.name
@@ -177,7 +176,7 @@ impl Setup {
                     Ok(t)
                 })
                 .collect::<bagel_core::Result<Vec<_>>>()
-                .and_then(|terms| study::first_run(&db(cx), Scale::ALL[self.scale], &terms))
+                .and_then(|terms| self.save_terms(terms, cx))
                 .and_then(|()| match &folder {
                     Some(f) => {
                         let subs = files::subfolders(&db(cx))?;
@@ -207,6 +206,43 @@ impl Setup {
                 cx.notify();
             }
         }
+    }
+
+    /// For someone who has Bagel elsewhere: nothing below needs answering then.
+    fn returning(t: &BagelTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let open = |id, icon, label, pane| {
+            ui::button(id, Some(icon), label, t).on_click(cx.listener(move |_, _, _, cx| {
+                remember_pane(settings::pane(pane), cx);
+                cx.emit(Nav::Go(Route::Settings));
+            }))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(10.))
+            .bg(t.subtle)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("I already use Bagel"),
+                    )
+                    .child(ui::muted("Bring your courses and grades here instead.", t)),
+            )
+            .child(open(
+                "first-restore",
+                "folder",
+                "Restore a backup",
+                "Backup",
+            ))
+            .child(open("first-join", "sync", "Join my other computer", "Sync"))
     }
 
     fn files_field(&self, t: &BagelTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
@@ -275,20 +311,6 @@ impl Setup {
     }
 }
 
-/// The first row's start before the user types one: the latest 1 February or 1 September.
-fn default_start(today: NaiveDate) -> NaiveDate {
-    let (y, m) = match today.month() {
-        9.. => (today.year(), 9),
-        2..=8 => (today.year(), 2),
-        _ => (today.year() - 1, 9),
-    };
-    NaiveDate::from_ymd_opt(y, m, 1).unwrap_or(today)
-}
-
-fn ymd(d: NaiveDate) -> String {
-    d.format("%Y-%m-%d").to_string()
-}
-
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::shell::busy(cx);
@@ -319,7 +341,7 @@ impl Render for Setup {
             &t,
             pick(|s, i, w, cx| {
                 s.kind = i;
-                s.fill(None, w, cx);
+                s.fill(false, w, cx);
             }),
         );
         let count = ui::seg(
@@ -329,7 +351,7 @@ impl Render for Setup {
             &t,
             pick(|s, i, w, cx| {
                 s.count = i + 1;
-                s.fill(None, w, cx);
+                s.fill(false, w, cx);
             }),
         );
         let card = ui::panel(&t)
@@ -340,12 +362,13 @@ impl Render for Setup {
             .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(if self.again { "Setup again" } else { "Welcome to Bagel" }))
             .child(ui::muted(
                 if self.again {
-                    "Change the terms, the grading system or the folder. A term with the same year and name gets the new dates; one with a new name is added. Nothing is deleted, and courses and marks stay as they are."
+                    "Change the terms, the grading system or the folder. A term you rename or re-date keeps its courses and marks. Another name for the year adds that year's terms. Nothing is deleted."
                 } else {
                     "Enter this year's terms as your university sets them. You can rename or re-date them later on the Courses page."
                 },
                 &t,
             ))
+            .when(!self.again, |c| c.child(Self::returning(&t, cx)))
             .child(
                 div()
                     .flex()
@@ -367,7 +390,7 @@ impl Render for Setup {
                     )))
                     .child(
                         ui::ghost("refill", Some("sync"), "Space out from the first start", &t)
-                            .on_click(cx.listener(|this, _, w, cx| this.fill(None, w, cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.fill(true, w, cx))),
                     ),
             )
             .child(ui::field(
@@ -375,6 +398,10 @@ impl Render for Setup {
                 div().flex().child(ui::seg("scale", &["4.0 GPA", "4.3 GPA", "7-point GPA", "WAM"], self.scale, &t, pick(|s, i, _, _| s.scale = i))),
                 &t,
             ))
+            // what a change does to the final grades, as Settings asks before it
+            .when(self.again && study::scale(&db(cx)).ok().flatten() != Some(Scale::ALL[self.scale]), |c| {
+                c.child(ui::muted(settings::scale_question(Scale::ALL[self.scale], cx), &t))
+            })
             .child(self.files_field(&t, cx))
             .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("setup-err", p, self.original, &t, toggle)))
             .child(
@@ -398,23 +425,5 @@ impl Render for Setup {
                 .p(px(24.))
                 .child(card),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_row_takes_both_or_no_exam_dates() {
-        let row =
-            |e1: &str, e2: &str| ["Term 1", "2027-01-11", "2027-03-26", e1, e2].map(String::from);
-        let t = term_input("Year 1", &row("2027-03-15", "2027-03-26")).unwrap();
-        assert_eq!(t.exams.map(|e| e.0.day()), Some(15));
-        assert!(term_input("Year 1", &row("", "")).unwrap().exams.is_none());
-        assert!(term_input("Year 1", &row("2027-03-15", "")).is_err());
-        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
-        assert_eq!(default_start(d(2027, 1, 5)), d(2026, 9, 1));
-        assert_eq!(default_start(d(2027, 3, 5)), d(2027, 2, 1));
     }
 }

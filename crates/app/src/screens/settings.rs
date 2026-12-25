@@ -1,6 +1,7 @@
 //! Settings (render 11): panes on the left, one card of options on the right, and a search that
 //! matches options across every pane. Each option carries one sentence saying what it does.
 
+mod about;
 mod backup;
 mod folders;
 mod grades;
@@ -18,11 +19,13 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
-use super::files::{registry, short_path};
+use super::files::registry;
 use super::main_column;
-use crate::shell::{Nav, db};
+use crate::hand_browser;
+use crate::shell::{Nav, Route, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
 use crate::ui::{self, Problem};
+pub use grades::scale_question;
 
 pub const PANES: [(&str, &str); 8] = [
     ("Appearance", "sun"),
@@ -214,64 +217,52 @@ impl SettingsPage {
         )]
     }
 
-    fn about(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
-        let dir = cx.global::<crate::root::DataDir>().0.clone();
-        vec![
-            opt(
-                "Bagel",
-                format!(
-                    "Version {}. Courses, working files, a reference library and a CV.",
-                    env!("CARGO_PKG_VERSION")
-                ),
-                div(),
-            ),
-            Self::updates(t, cx),
-            opt(
-                "Data folder",
-                short_path(&dir),
-                ui::ghost("reveal-data", Some("folder"), "Show", t)
-                    .on_click(move |_, _, cx| cx.reveal_path(&dir)),
-            ),
-        ]
+    /// Security: what a university page leaves in the hand-in window, which only macOS has.
+    fn sign_ins(t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        opt(
+            "Hand-in sign-ins",
+            "The hand-in window keeps you signed in to your university's pages. Forget them on a shared computer.",
+            ui::ghost("forget-sign-ins", None, "Forget sign-ins", t).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let r = if hand_browser::is_open() {
+                        Err(bagel_core::Error::Rule(
+                            "Close the hand-in window first, then forget the sign-ins.".into(),
+                        ))
+                    } else {
+                        hand_browser::forget_sign_ins();
+                        cx.emit(Nav::Say(
+                            "Sign-ins forgotten. The next hand-in page asks again.".into(),
+                        ));
+                        Ok(())
+                    };
+                    this.problem = r.err().map(Into::into);
+                    cx.notify();
+                },
+            )),
+        )
     }
 
-    fn updates(t: &BagelTheme, cx: &Context<Self>) -> Opt {
-        use crate::update::State;
-        use bagel_core::update::{CURRENT, RELEASES, available};
-        let u = crate::update::updates(cx);
-        let page = |label| {
-            ui::button("update", Some("ext"), label, t)
-                .on_click(|_, _, cx| cx.open_url(RELEASES))
-                .into_any_element()
-        };
-        let act = |label| {
-            let u = u.clone();
-            ui::button("update", Some("sync"), label, t)
-                .on_click(move |_, _, cx| u.update(cx, crate::update::Updates::act))
-                .into_any_element()
-        };
-        let (about, control) = match &u.read(cx).state {
-            _ if !available() => (
-                "This build can't check for updates. New versions are on the release page.".into(),
-                page("Release page"),
-            ),
-            State::Idle | State::Checking => ("Checking for a new version…".into(), div().into_any_element()),
-            State::UpToDate => (format!("Bagel {CURRENT} is the latest version."), act("Check now")),
-            State::Available(r) => (
-                format!("Bagel {} is available. You have {CURRENT}.", r.version),
-                act("Download"),
-            ),
-            State::Downloading(..) => (
-                u.read(cx).notice().unwrap_or_default().to_string(),
-                div().into_any_element(),
-            ),
-            State::Ready(_) => (
-                "Downloaded and checked. Open the installer to finish; your data stays where it is.".into(),
-                act("Open installer"),
-            ),
-            State::Failed(e) => (e.clone(), act("Try again")),
-        };
-        opt("Updates", about, control)
+    /// Opened from the first-run questions, to restore or join: the way back to them.
+    fn unfinished(t: &BagelTheme, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(10.))
+            .bg(t.subtle)
+            .child(ui::ui_icon("info", 15., t.mute))
+            .child(div().flex_1().min_w(px(220.)).child(ui::muted(
+                "Bagel isn't set up yet. Restore a backup or join your other computer here, or answer the setup questions.",
+                t,
+            )))
+            .child(
+                ui::button("finish-setup", None, "Back to setup", t)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Setup)))),
+            )
     }
 
     fn options(&self, pane: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
@@ -281,7 +272,13 @@ impl SettingsPage {
             2 => self.folders(t, cx),
             3 => self.syncing(t, cx),
             4 => Self::spectrum(t),
-            5 => Self::security(t, cx),
+            5 => {
+                let mut opts = Self::security(t, cx);
+                if cfg!(target_os = "macos") {
+                    opts.push(Self::sign_ins(t, cx));
+                }
+                opts
+            }
             6 => Self::backup(t, cx),
             _ => Self::about(t, cx),
         }
@@ -327,16 +324,22 @@ fn card(title: &str, opts: Vec<Opt>, narrow: bool, t: &BagelTheme) -> Div {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::shell::remember_pane(self.pane, cx);
+        // a small window has the sections in a wrapped row above the options, not a tall list
         let narrow = window.viewport_size().width < px(1000.);
         let t = ui::theme(cx);
         let q = self.search.read(cx).value().trim().to_lowercase();
         let panes = div()
-            .w(px(190.))
             .flex_none()
             .flex()
-            .flex_col()
             .gap(px(2.))
-            .child(div().pb(px(8.)).child(Input::new(&self.search)))
+            .when(narrow, |d| d.w_full().flex_wrap().items_center())
+            .when(!narrow, |d| d.w(px(190.)).flex_col())
+            .child(
+                div()
+                    .when(narrow, |d| d.w(px(180.)).pr(px(6.)))
+                    .when(!narrow, |d| d.pb(px(8.)))
+                    .child(Input::new(&self.search)),
+            )
             .children(PANES.iter().enumerate().map(|(i, (name, icon))| {
                 let on = i == self.pane && q.is_empty();
                 div()
@@ -348,6 +351,7 @@ impl Render for SettingsPage {
                     .gap(px(8.))
                     .px(px(8.))
                     .py(px(5.))
+                    .min_h(px(28.))
                     .rounded(px(7.))
                     .cursor_pointer()
                     .when(on, |d| d.bg(t.subtle).font_weight(FontWeight::SEMIBOLD))
@@ -398,6 +402,7 @@ impl Render for SettingsPage {
         let body = div()
             .flex_grow(1.)
             .min_w_0()
+            .when(narrow, gpui_kit::Styled::w_full)
             .flex()
             .flex_col()
             .gap(px(14.))
@@ -406,6 +411,7 @@ impl Render for SettingsPage {
             })
             .children(cards);
         let sheet = self.safety_sheet(&t, cx);
+        let set_up = matches!(bagel_core::study::scale(&db(cx)), Ok(Some(_)));
         div()
             .size_full()
             .relative()
@@ -419,6 +425,7 @@ impl Render for SettingsPage {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
                     )
+                    .when(!set_up, |m| m.child(Self::unfinished(&t, cx)))
                     .child(
                         div()
                             .flex()

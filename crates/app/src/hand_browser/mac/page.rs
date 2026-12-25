@@ -1,12 +1,15 @@
-//! The web view, minus the ways to drop or paste a file.
+//! The web view, minus the ways to drop or paste a file, and the field a page's prompt gets.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{
+    ClassType as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+};
 use objc2_app_kit::{
     NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardType,
+    NSResponder, NSTextField,
 };
-use objc2_foundation::{NSRect, NSURL, NSURLRequest};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
 use super::{board_holds_file, guide::Guide};
@@ -88,7 +91,7 @@ define_class!(
                 // again when the page leaves it, and answers false that time.
                 // SAFETY: WKWebView implements this.
                 let taken: bool = unsafe { msg_send![super(self), performKeyEquivalent: event] };
-                taken || (command && self.edit(&key, shift))
+                taken || (command && edit(self, &key, shift))
             }
         }
     }
@@ -130,26 +133,60 @@ impl PageView {
             }
         }
     }
+}
 
-    fn edit(&self, key: &str, shift: bool) -> bool {
-        let none = None::<&AnyObject>;
-        // SAFETY: WKWebView implements the standard edit actions, which take a sender or nil.
-        unsafe {
-            match (key, shift) {
-                ("x", false) => msg_send![self, cut: none],
-                ("c", false) => msg_send![self, copy: none],
-                ("v", false) => msg_send![self, paste: none],
-                ("a", false) => msg_send![self, selectAll: none],
-                ("z", _) => {
-                    if let Some(undo) = self.undoManager() {
-                        if shift { undo.redo() } else { undo.undo() }
-                    }
-                }
-                _ => return false,
-            }
+define_class!(
+    // SAFETY: NSTextField may be subclassed; the override calls super. No Drop.
+    /// The field of a page's `prompt()`. Its sheet is a window of its own, which `PageView`'s
+    /// shortcuts don't reach.
+    #[unsafe(super(NSTextField))]
+    #[thread_kind = MainThreadOnly]
+    pub(super) struct PromptField;
+
+    // SAFETY: the signature matches NSView's.
+    impl PromptField {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn key_equivalent(&self, event: &NSEvent) -> bool {
+            let (command, shift, key) = pressed(event);
+            (command
+                && self
+                    .currentEditor()
+                    .is_some_and(|text| edit(&text, &key, shift)))
+                // SAFETY: NSTextField implements this.
+                || unsafe { msg_send![super(self), performKeyEquivalent: event] }
         }
-        true
     }
+);
+
+impl PromptField {
+    pub(super) fn new(_: MainThreadMarker, text: &NSString) -> Retained<Self> {
+        // SAFETY: NSTextField's class method, which makes one of the class it is sent to (this one
+        // has no ivars to set up). The marker says this is the main thread.
+        let this: Retained<Self> = unsafe { msg_send![Self::class(), textFieldWithString: text] };
+        this.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(260., 24.)));
+        this
+    }
+}
+
+/// The Edit menu's shortcuts, done by the page or by a field's editor. `false` for other keys.
+fn edit(on: &NSResponder, key: &str, shift: bool) -> bool {
+    let none = None::<&AnyObject>;
+    // SAFETY: WKWebView and NSText implement the standard edit actions, which take a sender or nil.
+    unsafe {
+        match (key, shift) {
+            ("x", false) => msg_send![on, cut: none],
+            ("c", false) => msg_send![on, copy: none],
+            ("v", false) => msg_send![on, paste: none],
+            ("a", false) => msg_send![on, selectAll: none],
+            ("z", _) => {
+                if let Some(undo) = on.undoManager() {
+                    if shift { undo.redo() } else { undo.undo() }
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Whether ⌘ is held (with nothing else but shift), whether shift is, and the key.

@@ -310,6 +310,7 @@ impl Shell {
         if self.route.is_none() {
             self.reload(cx);
         }
+        let (route, term) = (chrome::reachable(route, cx), self.term);
         self.route = Some(route);
         self.term_menu = false;
         self.stale = false;
@@ -317,7 +318,6 @@ impl Shell {
         if left == Left::Saved {
             self.status = left.note();
         }
-        let term = self.term;
         match route {
             Route::Today => {
                 let v = cx.new(|cx| Today::new(term, window, cx));

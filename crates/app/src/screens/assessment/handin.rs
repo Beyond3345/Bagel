@@ -61,7 +61,7 @@ pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
 /// What the assessment page keeps about handing in.
 #[derive(Default)]
 pub(super) struct State {
-    info: HandIn,
+    pub(super) info: HandIn,
     kept: Option<PathBuf>,
     pub panel: Option<Panel>,
 }

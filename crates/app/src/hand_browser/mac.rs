@@ -11,15 +11,17 @@ mod page;
 use std::cell::RefCell;
 use std::path::Path;
 
+use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSBackingStoreType, NSModalResponseAbort, NSPasteboard, NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{
     WKContentWorld, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration,
+    WKWebsiteDataStore,
 };
 
 use guide::{Guide, LOADING};
@@ -116,6 +118,23 @@ pub fn close() {
         window.endSheet_returnCode(&sheet, NSModalResponseAbort);
     }
     window.close();
+}
+
+/// Signs out of every page the hand-in window has shown: its cookies, storage and caches go. The
+/// store is Bagel's own, so Safari's sign-ins stay.
+pub fn forget_sign_ins() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    // SAFETY: the default store and WebKit's own list of data types; the block is copied by WebKit.
+    unsafe {
+        WKWebsiteDataStore::defaultDataStore(mtm)
+            .removeDataOfTypes_modifiedSince_completionHandler(
+                &WKWebsiteDataStore::allWebsiteDataTypes(mtm),
+                &NSDate::distantPast(),
+                &RcBlock::new(|| {}),
+            );
+    }
 }
 
 /// Whether the hand-in window is open (minimised counts).

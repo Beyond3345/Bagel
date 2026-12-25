@@ -173,7 +173,7 @@ impl AssessmentPage {
         self.scroll.scroll_to_item(if self.handin.panel.is_some() {
             panel
         } else {
-            let line = self.handed_line(&ui::theme(cx)).is_some();
+            let line = self.handin.info.handed.is_some();
             panel + 1 + usize::from(line)
         });
         cx.notify();
@@ -411,7 +411,7 @@ impl Render for AssessmentPage {
                 m.child(div().flex_none().child(panel))
             })
             .child(tags)
-            .children(self.handed_line(&t))
+            .children(self.handed_line(&t, cx))
             .children(in_page)
             .child(
                 div()

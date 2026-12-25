@@ -1,4 +1,7 @@
-use super::guide::load_error;
+use objc2::ClassType as _;
+
+use super::guide::{Guide, load_error};
+use super::page::{PageView, PromptField};
 use super::{allowed, holds_file};
 
 #[test]
@@ -44,4 +47,12 @@ fn certificate_errors_say_so() {
         assert!(load_error(code).contains("isn't secure"), "{code}");
     }
     assert!(!load_error(-1004).contains("isn't secure"));
+}
+
+/// Registering a class makes objc2 compare every method with Apple's protocol, in debug builds.
+#[test]
+fn the_page_and_window_methods_have_apples_signatures() {
+    assert!(Guide::class().superclass().is_some());
+    assert!(PageView::class().superclass().is_some());
+    assert!(PromptField::class().superclass().is_some());
 }
