@@ -54,6 +54,7 @@ pub fn add_term(
         exams: None,
     };
     let (year, name) = check(&t)?;
+    check_numbers(year, name)?;
     let new_id = crate::db::new_id();
     conn.execute(
         "INSERT INTO terms (id, year, name, starts, ends) VALUES (?5, ?1, ?2, ?3, ?4)",
@@ -90,6 +91,13 @@ pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
 /// A term renamed or re-dated, with its exam period (which must fall inside the term).
 pub fn update_term(conn: &Connection, id: i64, t: &TermInput) -> Result<()> {
     let (year, name) = check(t)?;
+    // only what is new: a term that already has an odd name can still be re-dated
+    let same = terms(conn)?
+        .iter()
+        .any(|o| o.id == id && o.year == year && o.name == name);
+    if !same {
+        check_numbers(year, name)?;
+    }
     conn.execute(
         "UPDATE terms SET year = ?2, name = ?3, starts = ?4, ends = ?5, exam_starts = ?6, exam_ends = ?7 WHERE id = ?1",
         params![
@@ -138,4 +146,25 @@ fn check(t: &TermInput) -> Result<(&str, &str)> {
         }
     }
     Ok((year, name))
+}
+
+/// Years and terms are free text, but a number in one is a year of study or a term (1 to 10), or a
+/// calendar year: "-5" or "Year 99999" is a slip.
+fn check_numbers(year: &str, name: &str) -> Result<()> {
+    let odd = |s: &str| {
+        s.split_whitespace()
+            .filter_map(|w| w.parse::<i64>().ok())
+            .any(|n| !(1..=10).contains(&n) && !(1900..=2199).contains(&n))
+    };
+    if odd(year) {
+        return Err(Error::Rule(
+            "Enter the year as 1 to 10 or in words, for example Year 2 or 2026/27.".into(),
+        ));
+    }
+    if odd(name) {
+        return Err(Error::Rule(
+            "Enter the term as 1 to 10 or in words, for example Semester 1 or Summer.".into(),
+        ));
+    }
+    Ok(())
 }

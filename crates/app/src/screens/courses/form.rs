@@ -1,7 +1,7 @@
 //! The course and term forms, their save logic, and the legacy and timetable imports.
 
 use bagel_core::courses::{self, CourseInput};
-use bagel_core::{Error, import, timetable};
+use bagel_core::{Error, grades, import, study, timetable};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
@@ -15,6 +15,16 @@ use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursesPage {
+    fn on_wam(cx: &Context<Self>) -> bool {
+        study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam)
+    }
+
+    pub(super) fn add_course(&mut self, term: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let target = if Self::on_wam(cx) { "80" } else { "80 or 4.0" };
+        let ph = ["CIVL2101", "Structural Analysis", "3", target, "", ""];
+        self.open_form(Form::Course(term), ph, window, cx);
+    }
+
     pub(super) fn open_form(
         &mut self,
         form: Form,
@@ -24,6 +34,8 @@ impl CoursesPage {
     ) {
         self.form = form;
         self.problem = None;
+        // it opens under the header, perhaps far above the term it was opened from
+        self.scroll.scroll_to_item(0);
         for (input, ph) in self.inputs.iter().zip(placeholders) {
             input.update(cx, |s, cx| {
                 s.set_value("", window, cx);
@@ -82,7 +94,7 @@ impl CoursesPage {
         let result = match self.form {
             Form::None => return,
             Form::Course(term) => {
-                let bands = bagel_core::study::bands(&conn).unwrap_or_default();
+                let bands = study::bands(&conn).unwrap_or_default();
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
                     .and_then(|input| courses::add_course(&conn, term, &input))
                     .map(|_| ())
@@ -97,18 +109,32 @@ impl CoursesPage {
                 term_input(&v[0], &v[1..]).and_then(|t| courses::update_term(&conn, id, &t))
             }
         };
-        // the organised folder gets the new term's or course's folders (no-op when not organising)
-        let result = result.and_then(|()| bagel_core::files::ensure_all(&conn).map(|_| ()));
-        match result {
-            Ok(()) => {
-                self.form = Form::None;
-                self.problem = None;
-                self.load(cx);
-                cx.emit(Nav::Changed);
-                cx.notify();
-            }
-            Err(e) => self.fail(e, cx),
+        if let Err(e) = result {
+            return self.fail(e, cx);
         }
+        let what = if matches!(self.form, Form::Course(_)) {
+            "course"
+        } else {
+            "term"
+        };
+        self.form = Form::None;
+        self.problem = None;
+        self.load(cx);
+        // The organised folder gets the new term's or course's folders (no-op when not
+        // organising). It is saved by now, so a failure is told without keeping the form open:
+        // adding again would only say it already exists.
+        if let Err(e) = bagel_core::files::ensure_all(&conn) {
+            let problem = ui::Problem {
+                plain: format!(
+                    "The {what} is saved, but its folder couldn't be made. Check that your University folder is there and can be written to. {e}"
+                )
+                .into(),
+                original: e.original().into(),
+            };
+            self.fail(problem, cx);
+        }
+        cx.emit(Nav::Changed);
+        cx.notify();
     }
 
     pub(super) fn import(&mut self, cx: &mut Context<Self>) {
@@ -146,7 +172,7 @@ impl CoursesPage {
                         this.load(cx);
                         cx.emit(Nav::Changed);
                     }
-                    Err(e) => this.problem = Some(e.into()),
+                    Err(e) => this.fail(e, cx),
                 }
                 cx.notify();
             })
@@ -185,7 +211,7 @@ impl CoursesPage {
                         cx.emit(Nav::Say(format!("Imported {n} classes{more}.").into()));
                         cx.emit(Nav::Changed);
                     }
-                    Err(e) => this.problem = Some(e.into()),
+                    Err(e) => this.fail(e, cx),
                 }
                 cx.notify();
             })
@@ -195,6 +221,12 @@ impl CoursesPage {
     }
 
     pub(super) fn form_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let target = if Self::on_wam(cx) {
+            "Target %"
+        } else {
+            "Target (% / GPA)"
+        };
+        let course_names = ["Code", "Name", "Credits", target];
         let (title, names): (String, &[&str]) = match self.form {
             Form::None => return div(),
             Form::Course(term) => {
@@ -203,10 +235,7 @@ impl CoursesPage {
                     .iter()
                     .find(|(x, _)| x.id == term)
                     .map_or_default(|(x, _)| format!("{} · {}", x.year, x.name));
-                (
-                    format!("New course in {name}"),
-                    &["Code", "Name", "Credits", "Target (% / GPA)"],
-                )
+                (format!("New course in {name}"), &course_names)
             }
             Form::Term | Form::EditTerm(_) => (
                 if self.form == Form::Term {
@@ -268,7 +297,7 @@ fn course_input(
     name: &str,
     credits: &str,
     target: &str,
-    bands: &[bagel_core::grades::Band],
+    bands: &[grades::Band],
 ) -> bagel_core::Result<CourseInput> {
     let credits = credits
         .parse::<u32>()
@@ -277,7 +306,7 @@ fn course_input(
         .ok_or_else(|| {
             Error::Rule("Credits must be a whole number above 0, for example 3.".into())
         })?;
-    let target = bagel_core::grades::parse_target(target, bands)?;
+    let target = grades::parse_target(target, bands)?;
     let icon = bagel_core::icons::suggest(name).into_iter().next();
     let hue = icon.as_deref().and_then(bagel_core::icons::hue_of);
     Ok(CourseInput {

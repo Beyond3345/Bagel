@@ -21,12 +21,10 @@ use crate::shell::db;
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem};
 
-/// The `.bib` an assessment follows, and the last read.
+/// The `.bib` an assessment follows, and what the last read did; `None` when it failed.
 pub struct Bib {
     pub path: PathBuf,
-    pub read: SystemTime,
-    /// `None` when it couldn't be read; the page's problem says why.
-    pub synced: Option<library::Synced>,
+    pub read: Option<(SystemTime, library::Synced)>,
 }
 
 /// The `.bib` of the assessment's own Spectrum project, when it has one.
@@ -55,15 +53,14 @@ impl AssessmentPage {
     pub(super) fn sync(&mut self, aid: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
         let mut read = Ok(());
-        self.bib = project_bib(&self.links).map(|path| {
-            let synced = library::sync_project_bib(&conn, aid, &path);
-            Bib {
-                path,
-                read: SystemTime::now(),
-                synced: synced.map_err(|e| read = Err(e)).ok(),
-            }
+        // one that can't be read is still followed, and doesn't hide the references already saved
+        self.bib = project_bib(&self.links).map(|path| Bib {
+            read: library::sync_project_bib(&conn, aid, &path)
+                .map(|synced| (SystemTime::now(), synced))
+                .map_err(|e| read = Err(e))
+                .ok(),
+            path,
         });
-        // what Bagel knows is listed even when the file can't be read
         self.refs = library::assessment_references(&conn, aid)?;
         read
     }
@@ -95,11 +92,9 @@ impl AssessmentPage {
     pub(super) fn refs_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut p = ui::panel(t);
         if let Some(b) = &self.bib {
-            let (green, _) = t.hue(Hue::Emerald);
-            let (amber, _) = t.hue(Hue::Amber);
-            let name = file_name(&b.path);
-            let (icon, title, detail) = match &b.synced {
-                Some(s) => {
+            let file = file_name(&b.path);
+            let (icon, hue, title, detail) = match &b.read {
+                Some((at, s)) => {
                     let what = if s.changed {
                         format!(
                             "{} added, {} matched, {} removed",
@@ -109,20 +104,23 @@ impl AssessmentPage {
                         "nothing changed".to_owned()
                     };
                     (
-                        ui::ui_icon("sync", 15., green),
-                        format!("Synced with {name}"),
-                        format!("Read {} · {what}", ago(b.read)),
+                        "sync",
+                        Hue::Emerald,
+                        format!("Synced with {file}"),
+                        format!("Read {} · {what}", ago(*at)),
                     )
                 }
                 None => (
-                    ui::ui_icon("alert", 15., amber),
-                    format!("Couldn't read {name}"),
-                    "Check that it is on this computer, then choose Sync now".to_owned(),
+                    "alert",
+                    Hue::Amber,
+                    format!("Couldn't read {file}"),
+                    "These are the references saved before. Check the file, then sync again."
+                        .to_owned(),
                 ),
             };
             p = p.child(
                 ui::row(t, false)
-                    .child(icon)
+                    .child(ui::ui_icon(icon, 15., t.hue(hue).0))
                     .child(ui::title_detail(title, detail, t))
                     .child(
                         ui::ghost("sync-now", None, "Sync now", t)

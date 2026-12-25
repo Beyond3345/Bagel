@@ -13,7 +13,6 @@ use crate::{Error, Result};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub table: String,
-    pub row: i64,
     pub column: String,
     pub kept: String,
     pub replaced: String,
@@ -23,17 +22,16 @@ pub struct Listed {
 /// Conflicts listed for the user, newest first.
 pub fn conflicts(conn: &Connection) -> Result<Vec<Listed>> {
     let mut st = conn.prepare(
-        "SELECT tbl, row_id, col, kept, lost, at FROM sync_conflicts ORDER BY id DESC LIMIT 200",
+        "SELECT tbl, col, kept, lost, at FROM sync_conflicts ORDER BY id DESC LIMIT 200",
     )?;
     Ok(st
         .query_map([], |r| {
             Ok(Listed {
                 table: r.get(0)?,
-                row: r.get(1)?,
-                column: r.get(2)?,
-                kept: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                replaced: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                at: r.get(5)?,
+                column: r.get(1)?,
+                kept: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                replaced: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                at: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

@@ -7,8 +7,12 @@ use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
 use crate::{Error, Result, dates, library, search};
 
+mod final_grade;
 mod projects;
 mod terms;
+use final_grade::decided;
+pub(crate) use final_grade::is_note;
+pub use final_grade::{save_course, set_final_grade};
 pub use projects::*;
 pub use terms::*;
 
@@ -194,27 +198,6 @@ pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> 
     library::reindex_users(conn, Owner::Course(id))
 }
 
-/// The final grade, entered when the term is over: a letter for a points scale, a mark for WAM.
-/// Sets or clears a course's final grade (see `grades::parse_final`). Universities often give
-/// only this, so once it is set, work still waiting for a mark counts as handed in.
-pub fn set_final_grade(conn: &Connection, id: i64, grade: Option<&str>) -> Result<()> {
-    let grade = match grade.map(str::trim).filter(|g| !g.is_empty()) {
-        Some(g) => Some(crate::grades::parse_final(g, &crate::study::bands(conn)?)?),
-        None => None,
-    };
-    conn.execute(
-        "UPDATE courses SET grade = ?2 WHERE id = ?1",
-        params![id, grade],
-    )?;
-    if grade.is_some() {
-        conn.execute(
-            "UPDATE assessments SET status = 'submitted' WHERE course_id = ?1 AND status = 'pending'",
-            [id],
-        )?;
-    }
-    Ok(())
-}
-
 pub fn course(conn: &Connection, id: i64) -> Result<Course> {
     conn.query_row(
         &format!("SELECT {COURSE_COLS} FROM courses WHERE id = ?1"),
@@ -338,7 +321,8 @@ pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) ->
 pub fn update_assessment(conn: &Connection, id: i64, a: &AssessmentInput) -> Result<()> {
     let old = assessment(conn, id)?;
     let due = check_assessment(a)?;
-    if !course(conn, old.course_id)?.is_project() {
+    // two devices can add up to more than 100%: a change that doesn't add weight is always fine
+    if a.weight > old.weight && !course(conn, old.course_id)?.is_project() {
         grades::check_weight(&other_weights(conn, old.course_id, Some(id))?, a.weight)?;
     }
     let max = a.max_score.unwrap_or(old.max_score);
@@ -377,7 +361,7 @@ pub fn set_score(conn: &Connection, id: i64, score: Option<f64>) -> Result<()> {
         "UPDATE assessments SET score = ?2, status = ?3 WHERE id = ?1",
         params![id, score, status],
     )?;
-    Ok(())
+    decided(conn, id, status)
 }
 
 pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
@@ -393,7 +377,7 @@ pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
         "UPDATE assessments SET status = ?2, score = ?3 WHERE id = ?1",
         params![id, status, score],
     )?;
-    Ok(())
+    decided(conn, id, status)
 }
 
 pub fn assessment(conn: &Connection, id: i64) -> Result<Assessment> {

@@ -2,7 +2,7 @@
 
 use bagel_core::Error;
 use bagel_core::courses::{self, Assessment, Course};
-use bagel_core::grades;
+use bagel_core::grades::{self, Need};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
@@ -78,6 +78,11 @@ impl AssessmentPage {
                 .collect();
             grades::standing(&marks, c.target)
         };
+        let on_the_rest = |need: Need, before: &str, after: &str| match need {
+            Need::Percent(n) => format!(" {before} {} {after}", percent(n)),
+            Need::Reached => " That already reaches the target.".into(),
+            Need::OutOfReach => " Full marks on the rest can't reach the target.".into(),
+        };
         let (title, detail) = match (a.score, self.typed_score(cx)) {
             (_, Some(Ok(v))) => {
                 let s = standing(Some(v));
@@ -93,9 +98,10 @@ impl AssessmentPage {
                         c.code,
                         s.so_far.map_or("–".into(), percent),
                         (s.banked * 10.0).round() / 10.0,
-                        s.needed.map_or_default(|n| format!(
-                            " You would need {} on the rest.",
-                            percent(n)
+                        s.need().map_or_default(|n| on_the_rest(
+                            n,
+                            "You would need",
+                            "on the rest."
                         ))
                     ),
                 )
@@ -117,9 +123,10 @@ impl AssessmentPage {
                         "Counts {}% toward {}.{}",
                         a.weight,
                         c.code,
-                        s.needed.map_or_default(|n| format!(
-                            " You need {} across what is left.",
-                            percent(n)
+                        s.need().map_or_default(|n| on_the_rest(
+                            n,
+                            "You need",
+                            "across what is left."
                         ))
                     ),
                 )

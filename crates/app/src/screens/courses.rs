@@ -5,13 +5,13 @@ mod form;
 use std::collections::HashSet;
 
 use bagel_core::courses::{self, Course, Term};
-use bagel_core::study;
+use bagel_core::{grades, study};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::{heading, main_column, percent};
@@ -35,6 +35,7 @@ pub struct CoursesPage {
     form: Form,
     inputs: [Entity<InputState>; 6],
     problem: Option<Problem>,
+    scroll: ScrollHandle,
     original: bool,
 }
 
@@ -51,6 +52,7 @@ impl CoursesPage {
             form: Form::None,
             inputs,
             problem: None,
+            scroll: ScrollHandle::new(),
             original: false,
         };
         me.load(cx);
@@ -78,14 +80,16 @@ impl CoursesPage {
 
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
         self.problem = Some(e.into());
+        // the page's children: the header, the form when open, the problem
+        self.scroll
+            .scroll_to_item(1 + usize::from(self.form != Form::None));
         cx.notify();
     }
 
     fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
         let conn = db(cx);
         let all: Vec<Course> = self.terms.iter().flat_map(|(_, c)| c.clone()).collect();
-        let finished = all.iter().filter(|c| c.grade.is_some());
-        let earned: u32 = finished.clone().map(|c| c.credits).sum();
+        let (credits, earned) = grades::credits(&conn, &all).unwrap_or_default();
         let in_progress: u32 = all
             .iter()
             .filter(|c| c.grade.is_none())
@@ -96,20 +100,32 @@ impl CoursesPage {
             .iter()
             .find(|(x, _)| Some(x.id) == self.current)
             .map_or_default(|(_, c)| c.clone());
-        let show = |g: Option<(bagel_core::grades::Scale, bagel_core::grades::Gpa)>| {
-            g.map_or("–".to_owned(), |(s, g)| {
-                if s == bagel_core::grades::Scale::Wam {
-                    percent(g.value)
-                } else {
-                    format!("{:.2}", g.value)
-                }
-            })
+        let show = |g: Option<(grades::Scale, grades::Gpa)>| {
+            g.map_or("–".to_owned(), |(s, g)| average(s, &g))
         };
         let cumulative = study::gpa(&conn, &all).ok().flatten();
         let projected = cumulative.as_ref().is_some_and(|(_, g)| g.projected);
-        let word = match study::scale(&conn).ok().flatten() {
-            Some(bagel_core::grades::Scale::Wam) => "WAM",
-            _ => "GPA",
+        let word = study::scale(&conn)
+            .ok()
+            .flatten()
+            .map_or("GPA", grades::Scale::word);
+        let from = if projected {
+            "includes marks so far"
+        } else {
+            "from final grades"
+        };
+        // a grade entered under another grading system: say so, or the average is silently wrong
+        let left_out = grades::left_out(&conn, &all).unwrap_or_default();
+        let from = match left_out.as_slice() {
+            [] => from.to_owned(),
+            [one] => format!("{from}, without {one}: its final grade isn't in this scale"),
+            [one, two] => {
+                format!("{from}, without {one} and {two}: their final grades aren't in this scale")
+            }
+            [one, two, more @ ..] => format!(
+                "{from}, without {one}, {two} and {} more: their final grades aren't in this scale",
+                more.len()
+            ),
         };
         div()
             .flex()
@@ -117,16 +133,17 @@ impl CoursesPage {
             .child(tile(
                 format!("Cumulative {word}"),
                 show(cumulative),
-                if projected {
-                    "includes marks so far"
-                } else {
-                    "from final grades"
-                },
+                &from,
                 t,
             ))
             .child(tile(
-                "Credits earned".into(),
-                earned.to_string(),
+                if earned {
+                    "Credits earned"
+                } else {
+                    "Credits taken"
+                }
+                .into(),
+                credits.to_string(),
                 &format!("{in_progress} more in progress"),
                 t,
             ))
@@ -256,12 +273,7 @@ impl CoursesPage {
                     t,
                 )
                 .on_click(cx.listener(move |this, _, w, cx| {
-                    this.open_form(
-                        Form::Course(id),
-                        ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""],
-                        w,
-                        cx,
-                    );
+                    this.add_course(id, w, cx);
                 })),
             );
         let n = list.len();
@@ -290,11 +302,7 @@ impl CoursesPage {
             .ok()
             .flatten()
             .map_or_else(String::new, |(s, g)| {
-                if s == bagel_core::grades::Scale::Wam {
-                    format!("WAM {}", percent(g.value))
-                } else {
-                    format!("GPA {:.2}", g.value)
-                }
+                format!("{} {}", s.word(), average(s, &g))
             });
         let credits: u32 = list.iter().map(|c| c.credits).sum();
         div()
@@ -323,9 +331,19 @@ impl CoursesPage {
     }
 }
 
+/// An average as its scale writes it: "72.7%" for WAM, "3.65" for a GPA.
+pub(super) fn average(scale: grades::Scale, g: &grades::Gpa) -> String {
+    if scale == grades::Scale::Wam {
+        percent(g.value)
+    } else {
+        format!("{:.2}", g.value)
+    }
+}
+
 fn tile(label: String, value: String, detail: &str, t: &BagelTheme) -> Div {
     ui::panel(t)
         .flex_1()
+        .min_w_0() // or a long detail widens the tile instead of wrapping
         .px(px(12.))
         .py(px(9.))
         .child(ui::muted(label, t))
@@ -379,12 +397,7 @@ impl Render for CoursesPage {
                 h.child(
                     ui::button("add-course", Some("plus"), "Add course", &t).on_click(cx.listener(
                         move |this, _, w, cx| {
-                            this.open_form(
-                                Form::Course(term),
-                                ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""],
-                                w,
-                                cx,
-                            );
+                            this.add_course(term, w, cx);
                         },
                     )),
                 )
@@ -408,6 +421,7 @@ impl Render for CoursesPage {
         let mut col = main_column()
             .gap(px(10.))
             .id("courses")
+            .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .child(head)
             .when(self.form != Form::None, |c| c.child(self.form_view(&t, cx)))
@@ -428,7 +442,9 @@ impl Render for CoursesPage {
                 let gpa = study::gpa(&db(cx), &list)
                     .ok()
                     .flatten()
-                    .map_or_else(String::new, |(_, g)| format!(" · GPA {:.2}", g.value));
+                    .map_or_else(String::new, |(s, g)| {
+                        format!(" · {} {}", s.word(), average(s, &g))
+                    });
                 col = col.child(ui::label(format!("{year}{gpa} · {credits} credits"), &t));
                 let n = idx.len();
                 let mut folded = ui::panel(&t);

@@ -2,7 +2,7 @@
 
 use bagel_core::Error;
 use bagel_core::courses::{self, AssessmentInput};
-use bagel_core::cv;
+use bagel_core::{cv, dates, grades};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -62,6 +62,7 @@ impl AssessmentPage {
                 || (a.due.clone(), "23:59".to_owned()),
                 |(d, t)| (d.to_owned(), t.to_owned()),
             );
+        self.confirm_remove = false;
         self.importance = bagel_core::next::importance(a.weight);
         let values = [a.title, a.weight.to_string(), date, time, trim(a.max_score)];
         self.edit = Some(values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v))));
@@ -74,25 +75,16 @@ impl AssessmentPage {
             return;
         };
         let [title, weight, date, time, max] = edit.map(|i| i.read(cx).value().trim().to_owned());
-        let due = if date.is_empty() || date.contains(' ') || date.contains('T') || time.is_empty()
-        {
-            date
-        } else {
-            format!("{date} {time}")
-        };
         let project = self
             .course
             .as_ref()
             .is_some_and(courses::Course::is_project);
-        let weight = if project {
-            bagel_core::next::IMPORTANCE[self.importance].1.to_string()
-        } else {
-            weight
-        };
         let r = (|| -> bagel_core::Result<()> {
-            let weight = weight.trim_end_matches('%').parse::<u32>().map_err(|_| {
-                Error::Rule("Enter the weight as a whole percentage, for example 15.".into())
-            })?;
+            let weight = if project {
+                bagel_core::next::IMPORTANCE[self.importance].1
+            } else {
+                grades::parse_weight(&weight)?
+            };
             let max = max
                 .parse::<f64>()
                 .ok()
@@ -109,7 +101,7 @@ impl AssessmentPage {
                     kind: a.kind.clone(),
                     title,
                     weight,
-                    due,
+                    due: dates::join(&date, &time)?,
                     max_score: Some(max),
                 },
             )
@@ -119,6 +111,50 @@ impl AssessmentPage {
             self.edit_cal = None;
         }
         self.done(r, cx);
+    }
+
+    /// "Remove assessment", then a question that says what goes with it.
+    fn remove_row(&self, project: bool, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let what = if project { "deadline" } else { "assessment" };
+        if !self.confirm_remove {
+            return div().child(
+                ui::ghost("remove-a", None, &format!("Remove {what}"), t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_remove = true;
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        let (red, _) = t.hue(crate::theme::Hue::Red);
+        div()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(red)
+                    .child(format!(
+                        "Remove this {what}? Its steps{} and links go too.",
+                        if project { "" } else { ", mark" }
+                    )),
+            )
+            .child(
+                ui::button("remove-yes", None, "Remove", t)
+                    .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+            )
+            .child(
+                ui::ghost("remove-keep", None, "Keep it", t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_remove = false;
+                        cx.notify();
+                    },
+                )),
+            )
     }
 
     #[allow(clippy::too_many_lines)] // the fields in one row, then the calendar
@@ -273,19 +309,7 @@ impl AssessmentPage {
                         )),
                     )
                     .child(div().flex_grow(1.))
-                    .child(
-                        ui::ghost(
-                            "remove-a",
-                            None,
-                            if project {
-                                "Remove deadline"
-                            } else {
-                                "Remove assessment"
-                            },
-                            t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
-                    ),
+                    .child(self.remove_row(project, t, cx)),
             )
     }
 }

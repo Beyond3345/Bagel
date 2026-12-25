@@ -184,6 +184,12 @@ fn weighted_average_mark() {
     assert!((w.value - 72.666_666).abs() < 1e-5);
     assert!(w.projected);
     assert_eq!(wam(&courses[2..]), None);
+    let letter = GpaCourse {
+        credits: 3,
+        final_grade: Some("A"),
+        projected: Some(50.0),
+    };
+    assert_eq!(wam(&[letter]), None, "not in this system: left out");
 }
 
 #[test]
@@ -212,4 +218,134 @@ fn final_grade_as_letter_or_points() {
     assert!(parse_final("3.35", &bands).is_err());
     assert_eq!(parse_final("78", &[]).unwrap(), "78", "WAM keeps the mark");
     assert!(parse_final("B+", &[]).is_err());
+}
+
+/// The same mark on every piece of work earns the band that starts there, whatever the weights.
+#[test]
+fn a_mark_on_a_band_edge_is_in_the_band() {
+    for scale in [Scale::Four, Scale::FourThree, Scale::Seven] {
+        let bands = scale.preset_bands();
+        for b in &bands {
+            for w1 in 1..100u32 {
+                for w2 in 1..=(100 - w1) {
+                    for max_score in [100.0, 50.0, 20.0, 10.0] {
+                        let mark = |weight| Mark {
+                            weight,
+                            score: Some(b.from * max_score / 100.0),
+                            max_score,
+                        };
+                        let so_far = standing(&[mark(w1), mark(w2)], None).so_far.unwrap();
+                        assert_eq!(band_at(&bands, so_far).unwrap().grade, b.grade, "{so_far}");
+                    }
+                }
+            }
+        }
+    }
+    let four = Scale::Four.preset_bands();
+    assert_eq!(band_at(&four, 89.999_999_999_999_99).unwrap().grade, "A-");
+    assert_eq!(band_at(&four, 89.99).unwrap().grade, "B+");
+}
+
+#[test]
+fn a_target_from_a_grade_reaches_that_grade() {
+    let mut bands = Scale::FourThree.preset_bands();
+    bands[1].from = 84.4;
+    assert_eq!(parse_target("A", &bands).unwrap(), Some(85));
+    assert_eq!(parse_target("4.0", &bands).unwrap(), Some(85));
+    assert!(target_label(85, &bands).contains("(A ·"));
+}
+
+#[test]
+fn needed_says_reached_or_out_of_reach() {
+    let need = |score, target| standing(&[m(50, Some(score))], Some(target)).need();
+    assert_eq!(need(90.0, 40), Some(Need::Reached));
+    assert_eq!(need(80.0, 40), Some(Need::Reached), "exactly there");
+    assert_eq!(need(40.0, 70), Some(Need::Percent(100.0)));
+    assert_eq!(need(20.0, 70), Some(Need::OutOfReach));
+    assert_eq!(standing(&[m(50, None)], None).need(), None);
+}
+
+#[test]
+fn weights_as_typed() {
+    for typed in ["15", "15%", "15 %", " 15 % "] {
+        assert_eq!(parse_weight(typed).unwrap(), 15, "{typed}");
+    }
+    for bad in ["", "%", "-5", "15%%", "12.5"] {
+        assert!(parse_weight(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn final_grades_across_a_change_of_scale() {
+    use crate::courses::{self, CourseInput, TermInput};
+    let conn = crate::db::open_in_memory().unwrap();
+    let year = |y: &str| TermInput {
+        year: y.into(),
+        name: "Semester 1".into(),
+        ..TermInput::default()
+    };
+    crate::study::first_run(&conn, Scale::FourThree, &[year("Year 1"), year("Year 2")]).unwrap();
+    let terms = courses::terms(&conn).unwrap();
+    let add = |term: usize, code: &str, grade: &str| {
+        let input = CourseInput {
+            code: code.into(),
+            name: code.into(),
+            credits: 3,
+            ..CourseInput::default()
+        };
+        let id = courses::add_course(&conn, terms[term].id, &input).unwrap();
+        courses::set_final_grade(&conn, id, Some(grade)).unwrap();
+    };
+    add(0, "AA100", "A+");
+    add(0, "BB100", "D");
+    add(0, "CC100", "F");
+    add(1, "CC100", "B"); // retaken after the fail
+    add(1, "AA100", "A"); // passed twice
+    let all = || -> Vec<_> {
+        terms
+            .iter()
+            .flat_map(|t| courses::courses(&conn, t.id).unwrap())
+            .collect()
+    };
+    assert_eq!(credits(&conn, &all()).unwrap(), (9, true));
+
+    let changed = scale_change(&conn, Scale::Seven).unwrap();
+    let of = |code: &str, grade: &str| {
+        let c = changed.iter().find(|c| c.code == code && c.grade == grade);
+        c.map(|c| (c.from, c.to))
+    };
+    assert_eq!(
+        of("AA100", "A+"),
+        Some((Some(4.3), None)),
+        "not in the 7-point scale"
+    );
+    assert_eq!(of("BB100", "D"), Some((Some(1.0), Some(6.0))), "worth more");
+    assert_eq!(of("CC100", "F"), None, "0 points in both");
+
+    crate::study::set_scale(&conn, Scale::Seven).unwrap();
+    assert_eq!(
+        left_out(&conn, &all()).unwrap(),
+        ["AA100", "AA100", "CC100"]
+    );
+    assert_eq!(
+        credits(&conn, &all()).unwrap(),
+        (15, false),
+        "passes unknown"
+    );
+
+    // on WAM too, what is said to be left out is what the average leaves out
+    let marked = all().remove(0);
+    let quiz = courses::AssessmentInput {
+        kind: "quiz".into(),
+        title: "Quiz".into(),
+        weight: 10,
+        due: "2026-10-01".into(),
+        ..Default::default()
+    };
+    let quiz = courses::add_assessment(&conn, marked.id, &quiz).unwrap();
+    courses::set_score(&conn, quiz, Some(50.0)).unwrap();
+    crate::study::set_scale(&conn, Scale::Wam).unwrap();
+    let one = [marked];
+    assert_eq!(left_out(&conn, &one).unwrap(), [one[0].code.as_str()]);
+    assert_eq!(crate::study::gpa(&conn, &one).unwrap(), None);
 }

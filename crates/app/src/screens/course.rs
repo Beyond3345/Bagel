@@ -12,18 +12,19 @@ mod table;
 use bagel_core::courses::{self, Assessment, Course, CourseInput};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
+use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    IntoElement, ParentElement, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::main_column;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 use picker::Picker;
@@ -74,6 +75,7 @@ pub struct CoursePage {
     pending_read: Option<String>,
     sub: usize,
     problem: Option<Problem>,
+    scroll: ScrollHandle,
     original: bool,
     /// Remove was clicked on a course with this many assessments: asking before removing them.
     confirm_remove: Option<usize>,
@@ -171,6 +173,7 @@ impl CoursePage {
             pending_read: None,
             sub: 0,
             problem: None,
+            scroll: ScrollHandle::new(),
             original: false,
             confirm_remove: None,
             pulse: None,
@@ -216,32 +219,22 @@ impl CoursePage {
                 self.load(self.id(), cx);
                 cx.emit(Nav::Changed);
             }
-            Err(e) => self.problem = Some(e.into()),
+            Err(e) => self.fail(e, cx),
         }
         cx.notify();
     }
 
-    fn remove(&mut self, with_assessments: bool, cx: &mut Context<Self>) {
-        let n = courses::assessment_count(&db(cx), self.id()).unwrap_or(0);
-        if n > 0 && !with_assessments {
-            self.confirm_remove = Some(n);
-            return cx.notify();
-        }
-        let back = if self.is_project() {
-            Route::Projects
+    /// Shows a problem and scrolls to it: under the open panel at the top, else at the end,
+    /// below the add row.
+    fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
+        self.problem = Some(e.into());
+        if self.panel == Panel::None {
+            self.scroll.scroll_to_bottom();
         } else {
-            Route::Courses
-        };
-        match bagel_core::files::remove_course(&db(cx), self.id(), with_assessments) {
-            Ok(note) => {
-                cx.emit(Nav::Changed);
-                cx.emit(note.map_or(Nav::Go(back), |n| Nav::GoSay(back, n.into())));
-            }
-            Err(e) => {
-                self.problem = Some(e.into());
-                cx.notify();
-            }
+            // the page's children: the header, the panel, the problem
+            self.scroll.scroll_to_item(2);
         }
+        cx.notify();
     }
 
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -325,6 +318,8 @@ impl Render for CoursePage {
             .child(badge)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(
@@ -335,7 +330,6 @@ impl Render for CoursePage {
                     )
                     .child(ui::muted(detail, &t)),
             )
-            .child(div().flex_grow(1.))
             .when(!c.is_project(), |h| {
                 h.child(
                     ui::ghost("paste", Some("clip"), "Paste a table", &t).on_click(cx.listener(
@@ -400,21 +394,36 @@ impl Render for CoursePage {
                             .on_click(cx.listener(|this, _, w, cx| this.import_paste(w, cx))),
                     )
                     .child(ui::muted(
-                        "Header and total rows are skipped. The kind is guessed from each title.",
+                        "The header and the Total row are skipped. The kind is guessed from each title.",
                         &t,
                     )),
             );
+        let problem = self
+            .problem
+            .as_ref()
+            .map(|p| ui::error_box("course-err", p, self.original, &t, toggle));
+        let (at_top, at_end) = if self.panel == Panel::None {
+            (None, problem)
+        } else {
+            (problem, None)
+        };
+        // `overflow_y_scrollbar` with our own handle, for `fail`. The reveals must not shrink.
         let page = main_column()
             .id("course")
-            .overflow_y_scrollbar()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .lock_scroll_axis()
             .child(head)
             .when(self.panel == Panel::Edit, |m| {
                 let panel = self.edit_panel(&t, cx);
-                m.child(crate::motion::reveal("edit-reveal", panel, window, cx))
+                let panel = crate::motion::reveal("edit-reveal", panel, window, cx);
+                m.child(div().flex_none().child(panel))
             })
             .when(self.panel == Panel::Paste, |m| {
-                m.child(crate::motion::reveal("paste-reveal", paste, window, cx))
+                let panel = crate::motion::reveal("paste-reveal", paste, window, cx);
+                m.child(div().flex_none().child(panel))
             })
+            .children(at_top)
             .child(self.tiles(&t, cx))
             .when(!c.is_project(), |m| m.child(self.slots(&t, cx)))
             .child(div().flex().child(ui::seg(
@@ -461,13 +470,17 @@ impl Render for CoursePage {
                         &t,
                     ))
             })
-            .when_some(self.problem.as_ref(), |m, p| {
-                m.child(ui::error_box("course-err", p, self.original, &t, toggle))
-            });
+            .children(at_end);
         div()
             .size_full()
             .relative()
-            .child(page)
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .child(ScrollBounce::new("course-bounce", &self.scroll, page))
+                    .vertical_scrollbar(&self.scroll),
+            )
             .when_some(self.picker.clone(), ParentElement::child)
             .when_some(
                 self.sheet.as_ref().map(|(s, _)| s.clone()),

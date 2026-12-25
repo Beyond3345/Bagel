@@ -1,6 +1,6 @@
 //! The course page's three tiles: so far, needed on the rest, banked, with a trial score.
 
-use bagel_core::grades::{self, Standing};
+use bagel_core::grades::{self, Need, Standing};
 use gpui_kit::{Context, Div, FontWeight, ParentElement as _, Styled as _, div, px};
 
 use super::CoursePage;
@@ -10,21 +10,28 @@ use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursePage {
-    /// Standing with the trial score in place, when one is typed.
-    fn shown_standing(&self, cx: &Context<Self>) -> Option<(Standing, bool)> {
+    /// Standing with the trial score in place, when one is typed, and what to say about it.
+    fn shown_standing(&self, cx: &Context<Self>) -> Option<(Standing, String)> {
         let c = self.course.as_ref()?;
-        let trial = self.trial.and_then(|id| {
-            let v = self
-                .trial_input
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<f64>()
-                .ok()?;
-            Some((id, v))
-        });
+        let typed = self.trial_input.read(cx).value().trim().to_owned();
+        let trial = self
+            .trial
+            .and_then(|id| self.list.iter().find(|a| a.id == id))
+            .filter(|_| !typed.is_empty())
+            .map(|a| {
+                let v = typed.parse::<f64>().ok();
+                v.filter(|v| (0.0..=a.max_score).contains(v))
+                    .map(|v| (a.id, v))
+                    .ok_or(a.max_score)
+            });
         match trial {
-            Some((id, v)) => {
+            Some(Err(max)) => self.standing.as_ref().map(|s| {
+                (
+                    Standing { ..*s },
+                    format!(" · try a score from 0 to {}", trim(max)),
+                )
+            }),
+            Some(Ok((id, v))) => {
                 let marks: Vec<_> = self
                     .list
                     .iter()
@@ -39,9 +46,15 @@ impl CoursePage {
                         }
                     })
                     .collect();
-                Some((grades::standing(&marks, c.target), true))
+                Some((
+                    grades::standing(&marks, c.target),
+                    " · trying a score, not saved".into(),
+                ))
             }
-            None => self.standing.as_ref().map(|s| (Standing { ..*s }, false)),
+            None => self
+                .standing
+                .as_ref()
+                .map(|s| (Standing { ..*s }, String::new())),
         }
     }
 
@@ -63,15 +76,28 @@ impl CoursePage {
                 t,
             )));
         }
-        let Some((s, pretend)) = self.shown_standing(cx) else {
+        let Some((s, note)) = self.shown_standing(cx) else {
             return div();
         };
         let target = self.course.as_ref().and_then(|c| c.target);
         let marked = 100 - s.remaining;
-        let note = if pretend {
-            " · trying a score, not saved"
-        } else {
-            ""
+        let goal = target.map_or("set a target to see this".into(), |tg| {
+            format!("to finish on {}", grades::target_label(tg, &bands))
+        });
+        let (needed, goal) = match s.need() {
+            None => ("–".into(), goal),
+            Some(Need::Percent(n)) => (percent(n), goal),
+            Some(Need::Reached) => (
+                "Already reached".into(),
+                goal.replacen("to finish on", "the marks so far secure", 1),
+            ),
+            Some(Need::OutOfReach) => (
+                "Out of reach".into(),
+                format!(
+                    "full marks on the rest can't get {}",
+                    goal.trim_start_matches("to finish on ")
+                ),
+            ),
         };
         div()
             .flex()
@@ -84,10 +110,8 @@ impl CoursePage {
             ))
             .child(tile(
                 &format!("Needed on the remaining {}%", s.remaining),
-                s.needed.map_or("–".into(), percent),
-                &target.map_or("set a target to see this".into(), |tg| {
-                    format!("to finish on {}", grades::target_label(tg, &bands))
-                }),
+                needed,
+                &goal,
                 t,
             ))
             .child(tile(
@@ -110,6 +134,7 @@ pub(super) fn trim(v: f64) -> String {
 fn tile(label: &str, value: String, detail: &str, t: &BagelTheme) -> Div {
     ui::panel(t)
         .flex_1()
+        .min_w_0() // or a long detail widens the tile instead of wrapping
         .px(px(12.))
         .py(px(10.))
         .child(ui::muted(label.to_owned(), t))

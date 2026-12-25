@@ -467,3 +467,10 @@ fn a_link_with_its_own_path_here_still_uses_the_shared_one() {
     assert!(l.path == file && !l.missing);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_time_in_a_course_file_is_not_a_linked_file() {
+    let f = adopt::parse_course_file("Exam | 50% | 2027-12-14 | 17:00 | notes.pdf");
+    assert_eq!(f.rows[0].assessment.due, "2027-12-14T17:00");
+    assert_eq!(f.rows[0].files, ["notes.pdf"]);
+}

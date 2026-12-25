@@ -283,3 +283,147 @@ fn projects_run_across_terms_with_unweighted_deadlines() {
     update_course(&c, robocon, &input).unwrap();
     assert_eq!(course(&c, robocon).unwrap().name, "Robocon 2027");
 }
+
+#[test]
+fn a_course_and_its_final_grade_are_saved_together() {
+    let c = db::open_in_memory().unwrap();
+    let term = TermInput {
+        year: "Year 1".into(),
+        name: "Semester 1".into(),
+        ..TermInput::default()
+    };
+    crate::study::first_run(&c, grades::Scale::FourThree, &[term]).unwrap();
+    let term = terms(&c).unwrap()[0].id;
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let renamed = course_input("AA100", "Dynamics");
+    assert!(save_course(&c, id, &renamed, Some("Z")).is_err());
+    assert_eq!(course(&c, id).unwrap().name, "Statics", "nothing kept");
+    save_course(&c, id, &renamed, Some("b+")).unwrap();
+    let got = course(&c, id).unwrap();
+    assert_eq!(
+        (got.name.as_str(), got.grade.as_deref()),
+        ("Dynamics", Some("B+"))
+    );
+    // a grade from an earlier grading system doesn't block editing the rest
+    crate::study::set_scale(&c, grades::Scale::Seven).unwrap();
+    save_course(&c, id, &course_input("AA100", "Statics 2"), Some("B+")).unwrap();
+    assert_eq!(course(&c, id).unwrap().grade.as_deref(), Some("B+"));
+}
+
+#[test]
+fn clearing_a_final_grade_puts_back_only_what_it_submitted() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let add = |title: &str| add_assessment(&c, id, &task("quiz", title, 10, "2026-10-01")).unwrap();
+    let [waiting, sent, marked, later, handed] =
+        ["Waiting", "Sent", "Marked", "Later", "Handed"].map(add);
+    set_status(&c, sent, "submitted").unwrap();
+    set_score(&c, marked, Some(70.0)).unwrap();
+    let status = |a| assessment(&c, a).unwrap().status;
+
+    set_final_grade(&c, id, Some("78")).unwrap();
+    assert_eq!(status(waiting), "submitted");
+    // the user says so themselves while the grade is there
+    set_status(&c, later, "pending").unwrap();
+    set_status(&c, later, "submitted").unwrap();
+    c.execute(
+        "UPDATE assessments SET handed_file = 'quiz.pdf', handed_at = '2026-10-01T10:00' WHERE id = ?1",
+        [handed],
+    )
+    .unwrap();
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(
+        [waiting, sent, marked, later, handed].map(status),
+        ["pending", "submitted", "graded", "submitted", "submitted"]
+    );
+    // and again
+    set_final_grade(&c, id, Some("80")).unwrap();
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(
+        (status(waiting), status(sent)),
+        ("pending".into(), "submitted".into())
+    );
+}
+
+/// The user's later "not submitted" outweighs an old hand-in, a new hand-in outweighs that.
+#[test]
+fn clearing_a_final_grade_goes_by_the_latest_hand_in() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10, "2026-10-01")).unwrap();
+    let hand_in = |at: &str| {
+        c.execute(
+            "UPDATE assessments SET handed_file = 'quiz.pdf', handed_at = ?2, \
+             status = 'submitted' WHERE id = ?1",
+            params![a, at],
+        )
+        .unwrap();
+    };
+    let status = || assessment(&c, a).unwrap().status;
+
+    hand_in("2026-10-01T10:00");
+    set_status(&c, a, "pending").unwrap();
+    set_final_grade(&c, id, Some("70")).unwrap();
+    assert_eq!(status(), "submitted");
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(status(), "pending");
+
+    set_final_grade(&c, id, Some("70")).unwrap();
+    hand_in("2026-10-02T10:00");
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(status(), "submitted");
+}
+
+#[test]
+fn saving_an_unchanged_final_grade_keeps_the_statuses() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10, "2026-10-01")).unwrap();
+    set_final_grade(&c, id, Some("78")).unwrap();
+    set_status(&c, a, "pending").unwrap();
+    save_course(&c, id, &course_input("AA100", "Renamed"), Some("78")).unwrap();
+    assert_eq!(assessment(&c, a).unwrap().status, "pending");
+}
+
+#[test]
+fn over_100_after_a_merge_can_still_be_edited() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let a = add_assessment(&c, id, &task("exam", "A", 60, "2026-12-01")).unwrap();
+    let b = add_assessment(&c, id, &task("exam", "B", 40, "2026-12-02")).unwrap();
+    // merged from another device
+    c.execute("UPDATE assessments SET weight = 60 WHERE id = ?1", [b])
+        .unwrap();
+    update_assessment(&c, a, &task("exam", "A renamed", 60, "2026-12-03")).unwrap();
+    update_assessment(&c, a, &task("exam", "A", 50, "2026-12-03")).unwrap();
+    assert!(update_assessment(&c, a, &task("exam", "A", 55, "2026-12-03")).is_err());
+}
+
+#[test]
+fn years_and_terms_make_sense() {
+    let c = db::open_in_memory().unwrap();
+    for (year, name) in [
+        ("Year 2", "Semester 1"),
+        ("Foundation", "Summer 2027"),
+        ("2026/27", "3"),
+        ("2027", "Term 2"),
+    ] {
+        add_term(&c, year, name, None, None).unwrap();
+    }
+    for (year, name) in [
+        ("-5", "Semester 1"),
+        ("Year 99999", "Semester 1"),
+        ("0", "Semester 1"),
+        ("Year 3", "Semester -1"),
+        ("Year 3", "99999"),
+    ] {
+        assert!(
+            add_term(&c, year, name, None, None).is_err(),
+            "{year} {name}"
+        );
+    }
+}

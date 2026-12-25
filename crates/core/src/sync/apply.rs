@@ -244,7 +244,8 @@ fn newer(
         let wins = since
             .then_with(|| Some(theirs).cmp(&mine.as_deref()))
             .is_gt();
-        if let Some(l) = local.filter(|l| unseen && l != v) {
+        let note = t == "settings" && op.id.as_str().is_some_and(crate::courses::is_note);
+        if let Some(l) = local.filter(|l| unseen && !note && l != v) {
             let (kept, lost) = if wins { (v.clone(), l) } else { (l, v.clone()) };
             clashes.push(conflict(t, &op.id, c, kept, lost));
         }

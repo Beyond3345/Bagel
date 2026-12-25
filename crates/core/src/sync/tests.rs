@@ -188,3 +188,75 @@ fn a_hand_in_reaches_the_other_device() {
     assert_eq!(there, crate::handin::get(&a, id).unwrap());
     assert_eq!(there.handed.unwrap().0, "quiz.pdf");
 }
+
+/// Whichever device's edit is stamped later, clearing the grade keeps what the user submitted.
+#[test]
+fn clearing_a_grade_keeps_work_submitted_on_the_other_device() {
+    for (a_ms, b_ms) in [(2_000, 3_000), (3_000, 2_000)] {
+        let (a, b) = (device("a"), device("b"));
+        let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+        let id = course(&a, term, "CIVL2101");
+        let input = AssessmentInput {
+            kind: "quiz".into(),
+            title: "Quiz 1".into(),
+            weight: 10,
+            due: "2027-03-01".into(),
+            ..Default::default()
+        };
+        let quiz = courses::add_assessment(&a, id, &input).unwrap();
+        send(&a, "aaaa", &b, "bbbb", 1_000);
+
+        courses::set_status(&b, quiz, "submitted").unwrap();
+        courses::set_final_grade(&a, id, Some("78")).unwrap();
+        let (from_a, from_b) = (
+            flush(&a, "aaaa", a_ms).unwrap(),
+            flush(&b, "bbbb", b_ms).unwrap(),
+        );
+        apply(&b, &from_a, "bbbb").unwrap();
+        apply(&a, &from_b, "aaaa").unwrap();
+        courses::set_final_grade(&a, id, None).unwrap();
+        assert_eq!(courses::assessment(&a, quiz).unwrap().status, "submitted");
+    }
+}
+
+/// The notes behind a status are not conflicts of their own, and a setting's text key (stored by
+/// earlier versions) doesn't hide the list.
+#[test]
+fn conflicts_are_listed_whatever_their_key() {
+    let (a, b) = (device("a"), device("b"));
+    let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    let input = AssessmentInput {
+        kind: "quiz".into(),
+        title: "Quiz 1".into(),
+        weight: 10,
+        due: "2027-03-01".into(),
+        ..Default::default()
+    };
+    let quiz = courses::add_assessment(&a, course(&a, term, "CIVL2101"), &input).unwrap();
+    send(&a, "aaaa", &b, "bbbb", 1_000);
+
+    courses::set_status(&a, quiz, "submitted").unwrap();
+    courses::set_status(&b, quiz, "submitted").unwrap();
+    courses::set_status(&b, quiz, "pending").unwrap();
+    let from_a = flush(&a, "aaaa", 2_000).unwrap();
+    let from_b = flush(&b, "bbbb", 3_000).unwrap();
+    apply(&b, &from_a, "bbbb").unwrap();
+    apply(&a, &from_b, "aaaa").unwrap();
+    assert_eq!(dump(&a), dump(&b));
+    let columns = |c: &Connection| -> Vec<String> {
+        conflicts(c)
+            .unwrap()
+            .into_iter()
+            .map(|x| x.column)
+            .collect()
+    };
+    assert_eq!(columns(&a), ["status"]);
+
+    a.execute(
+        "INSERT INTO sync_conflicts (tbl, row_id, col, kept, lost, at) \
+         VALUES ('settings', 'files.subfolders', 'value', '\"[]\"', '\"\"', '2026-10-01T10:00')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(columns(&a), ["value", "status"]);
+}

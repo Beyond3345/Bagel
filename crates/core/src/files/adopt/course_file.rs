@@ -96,7 +96,7 @@ pub fn parse_course_file(text: &str) -> CourseFile {
                 let cells = crate::import::split_cells(line);
                 let score = cells.iter().copied().find_map(score_cell);
                 a.max_score = score.map(|(_, m)| m);
-                // after the title, a cell that isn't a weight, date or score lists files
+                // after the title, a cell that isn't a weight, date, time or score lists files
                 // (one may have the title's own name)
                 let files = cells
                     .into_iter()
@@ -105,6 +105,7 @@ pub fn parse_course_file(text: &str) -> CourseFile {
                     .filter(|c| {
                         !c.ends_with('%')
                             && crate::import::parse_date(c).is_none()
+                            && crate::import::time_cell(c).is_none()
                             && score_cell(c).is_none()
                     })
                     .flat_map(|c| c.split(';'))
