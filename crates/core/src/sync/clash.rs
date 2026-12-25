@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value as Json};
 
 use super::apply::{Conflict, conflict, tell, update};
-use super::capture::from_json;
+use super::capture::{from_json, read_row};
 use super::reindex::reindex;
 use crate::Result;
 
@@ -78,4 +78,29 @@ pub(super) fn rename(
         Json::from(new),
         Json::from(name),
     )))
+}
+
+/// The names from `rename` that are still there once the round is over. Two rows that swapped
+/// names on another device clash only until the second one's change is applied: nothing was
+/// lost, and there is no choice of this device to send.
+pub(super) fn lasting(conn: &Connection, renamed: Vec<Conflict>) -> Result<Vec<Conflict>> {
+    let mut out: Vec<Conflict> = Vec::new();
+    let mut passing = Vec::new();
+    for c in renamed {
+        let id = from_json(&c.id);
+        let now = read_row(conn, &c.table, "id", &id, std::slice::from_ref(&c.column))?;
+        if now.and_then(|r| r.get(&c.column).cloned()).as_ref() == Some(&c.kept) {
+            out.push(c);
+        } else {
+            passing.push(c);
+        }
+    }
+    let same = |a: &Conflict, b: &Conflict| a.table == b.table && a.id == b.id;
+    for c in passing.iter().filter(|c| !out.iter().any(|o| same(o, c))) {
+        conn.execute(
+            "DELETE FROM sync_dirty WHERE tbl = ?1 AND id = ?2 AND col = ?3",
+            params![c.table, from_json(&c.id), c.column],
+        )?;
+    }
+    Ok(out)
 }

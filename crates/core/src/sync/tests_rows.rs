@@ -221,6 +221,33 @@ fn a_name_freed_in_the_same_batch_is_no_clash() {
 }
 
 #[test]
+fn names_that_change_places_are_no_clash() {
+    let (a, b) = (device(), device());
+    let term = |n| courses::add_term(&a, "Year 1", n, None, None).unwrap();
+    let ids = ["T1", "T2", "T3"].map(term);
+    apply(&b, &flush(&a, "aaaa", 1_000).unwrap(), "bbbb").unwrap();
+    // two swap, then all three go round, one way and the other
+    for (at, names) in [
+        (2_000, ["T2", "T1", "T3"]),
+        (3_000, ["T1", "T3", "T2"]),
+        (4_000, ["T3", "T2", "T1"]),
+    ] {
+        a.execute("UPDATE terms SET name = 'renaming ' || id", [])
+            .unwrap();
+        for (id, name) in ids.iter().zip(names) {
+            a.execute(
+                "UPDATE terms SET name = ?1 WHERE id = ?2",
+                rusqlite::params![name, id],
+            )
+            .unwrap();
+        }
+        let found = apply(&b, &flush(&a, "aaaa", at).unwrap(), "bbbb").unwrap();
+        assert_eq!((dump(&b), found), (dump(&a), vec![]));
+        assert_eq!(flush(&b, "bbbb", at + 1).unwrap(), [], "nothing to add");
+    }
+}
+
+#[test]
 fn a_snapshot_keeps_each_fields_own_stamp_and_what_was_waiting() {
     let dir = super::tests_folder::folder("stamps");
     let (a, b, c) = (

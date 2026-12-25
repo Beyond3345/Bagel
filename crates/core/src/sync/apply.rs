@@ -45,7 +45,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     conn.execute("DELETE FROM sync_pending", [])?;
     queue.extend(ops.iter().cloned());
     queue.sort_by(|a, b| a.h.cmp(&b.h));
-    let mut conflicts = Vec::new();
+    let (mut conflicts, mut renamed) = (Vec::new(), Vec::new());
     let mut last = super::state(conn, super::HLC)?.unwrap_or_default();
     let mut touched = Vec::new();
     // a change can wait on another in this same round (a child before its parent, a name still
@@ -56,7 +56,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
         let before = queue.len();
         let mut waiting = Vec::new();
         for op in std::mem::take(&mut queue) {
-            match one(conn, &op, settle, &mut conflicts)? {
+            match one(conn, &op, settle, &mut conflicts, &mut renamed)? {
                 Done::Applied => {
                     last = hlc::observe(&last, &op.h, device);
                     touched.push((op.t.clone(), op.id.clone()));
@@ -77,6 +77,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
         }
         queue = waiting;
     }
+    conflicts.extend(clash::lasting(conn, renamed)?);
     for c in &conflicts {
         conn.execute(
             "INSERT INTO sync_conflicts (tbl, row_id, col, kept, lost, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -102,7 +103,13 @@ pub(super) fn pending(conn: &Connection) -> Result<Vec<Op>> {
 
 /// One change. `settle` renames a row whose name clashes; without it the change waits, since
 /// the row holding the name may be about to change too.
-fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> Result<Done> {
+fn one(
+    conn: &Connection,
+    op: &Op,
+    settle: bool,
+    found: &mut Vec<Conflict>,
+    renamed: &mut Vec<Conflict>,
+) -> Result<Done> {
     let Some(&(t, pk)) = TABLES.iter().find(|(x, _)| *x == op.t) else {
         return Ok(Done::Applied); // a table this version doesn't know: skip
     };
@@ -158,7 +165,8 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
         Some(_) => None,
     };
     let local = current.as_ref().or(saved.as_ref());
-    let (mut win, mut clashes) = newer(conn, (t, &id), op, &known, local, since)?;
+    let (mut win, clashes) = newer(conn, (t, &id), op, &known, local, since)?;
+    let mut new_name = None;
     if !win.is_empty() {
         let put = |win: &Map<String, Json>| {
             if current.is_some() {
@@ -173,7 +181,7 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
             && failed(&r, "UNIQUE")
             && let Some(c) = clash::rename(conn, (t, pk), &op.id, current.as_ref(), &mut win)?
         {
-            clashes.push(c);
+            new_name = Some(c);
             r = put(&win);
         }
         // after the name: SQLite reports a missing row only once the name is free
@@ -215,6 +223,7 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
         raise(conn, t, &id, c, op.stamp(c))?;
     }
     found.extend(clashes);
+    renamed.extend(new_name);
     Ok(Done::Applied)
 }
 
