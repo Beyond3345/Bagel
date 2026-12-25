@@ -122,6 +122,61 @@ fn is_skills(title: &str) -> bool {
         || ["技能", "語言", "语言"].iter().any(|w| t.contains(w))
 }
 
+/// Under a skills heading a line in capitals is mostly a skill (SQL, AUTOCAD). It is a heading if
+/// it has a word that CV headings use, or if a line with dates follows, which no skill has.
+fn ends_skills(line: &str, next: Option<&str>) -> bool {
+    const WORDS: [&str; 42] = [
+        "about",
+        "academic",
+        "achievements",
+        "activities",
+        "additional",
+        "affiliations",
+        "awards",
+        "career",
+        "certificates",
+        "certifications",
+        "competitions",
+        "conferences",
+        "contact",
+        "courses",
+        "education",
+        "employment",
+        "experience",
+        "extracurricular",
+        "hobbies",
+        "honors",
+        "honours",
+        "interests",
+        "internships",
+        "involvement",
+        "leadership",
+        "memberships",
+        "objective",
+        "personal",
+        "portfolio",
+        "positions",
+        "presentations",
+        "profile",
+        "projects",
+        "publications",
+        "qualifications",
+        "referees",
+        "references",
+        "scholarships",
+        "summary",
+        "training",
+        "volunteering",
+        "work",
+    ];
+    is_skills(line)
+        || next.is_some_and(|n| bullet(n).is_none() && trailing(n).is_some())
+        || line
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| WORDS.contains(&w))
+}
+
 /// `===`, `---` or `***`: an underline or a horizontal rule.
 fn rule(line: &str) -> bool {
     line.len() >= 3 && line.bytes().all(|b| matches!(b, b'=' | b'-' | b'*' | b'_'))
@@ -224,7 +279,10 @@ pub fn parse_text(text: &str) -> Vec<Imported> {
         if rule(line) {
             continue; // an underline or a horizontal rule
         }
-        let found = heading(line, lines.get(i + 1).copied());
+        let next = lines.get(i + 1).copied();
+        let in_skills = r.out.last().is_some_and(|s| is_skills(&s.title));
+        let found = heading(line, next)
+            .filter(|h| matches!(h, Heading::Marked(_)) || !in_skills || ends_skills(line, next));
         if let Some(h) = found {
             r.end_heading();
             let (Heading::Marked(title) | Heading::Capitals(title)) = &h;

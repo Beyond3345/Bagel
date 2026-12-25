@@ -287,3 +287,39 @@ fn word_text_boxes_and_chinese_headings() {
         "me@example.com\nChan Tai Man\n# 工作經驗\nOnly here\n實習生\n# 獎項\n獎學金\n"
     );
 }
+
+#[test]
+fn skills_in_capitals_stay_under_their_heading() {
+    let titles = |text: &str| {
+        parse_text(text)
+            .into_iter()
+            .map(|s| {
+                let records: Vec<_> = s.records.into_iter().map(|r| r.title).collect();
+                (s.title, records.join(", "))
+            })
+            .collect::<Vec<_>>()
+    };
+    let is = |title: &str, records: &str| (title.to_owned(), records.to_owned());
+    assert_eq!(
+        titles(
+            "EXPERIENCE\nTutor, Sep 2025 – Present\n- a\nSKILLS\nAUTOCAD\nSQL\nPython\n\
+             LANGUAGES\nENGLISH\nAWARDS AND PRIZES\nPrize"
+        ),
+        [
+            is("EXPERIENCE", "Tutor"),
+            is("SKILLS", "AUTOCAD, SQL, Python"),
+            is("LANGUAGES", "ENGLISH"),
+            is("AWARDS AND PRIZES", "Prize"),
+        ]
+    );
+    // an unknown heading shows by the dates after it, and a marked one always counts
+    assert_eq!(
+        titles("SKILLS\nSQL\nSOCIETIES\nChair, Sep 2025 – Present\n# SKILLS\nCAD\n# MISC\nX"),
+        [
+            is("SKILLS", "SQL"),
+            is("SOCIETIES", "Chair"),
+            is("SKILLS", "CAD"),
+            is("MISC", "X"),
+        ]
+    );
+}
