@@ -143,24 +143,19 @@ pub fn parse_table(text: &str) -> Vec<PastedRow> {
 }
 
 pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
-    let cells: Vec<&str> = split_cells(line);
     // blank, or a Markdown table's `|---|---|`
     if !line.chars().any(char::is_alphanumeric) {
         return None;
     }
-    let (mut title, mut weight, mut due, mut time) = (None, None, None, None);
-    for cell in &cells {
-        if let Some(w) = weight_cell(cell) {
-            weight = Some(w);
-        } else if let Some(d) = parse_date(cell) {
-            due = Some(d);
-        } else if let Some(t) = time_cell(cell) {
-            time = Some(t);
-        } else if title.is_none() {
-            title = Some((*cell).to_owned());
-        }
-    }
-    let Some(title) = title else {
+    let cells = split_cells(line);
+    let Read {
+        title,
+        weight,
+        due,
+        time,
+        ..
+    } = read(&cells);
+    let Some(title) = title.map(str::to_owned) else {
         return Some(Err(format!(
             "\u{201c}{}\u{201d} has no title.",
             cells.join(" ")
@@ -209,6 +204,50 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
     }))
 }
 
+/// What each cell of a row was read as. Of two weights, dates or times the last counts.
+#[derive(Default)]
+struct Read<'a> {
+    title: Option<&'a str>,
+    weight: Option<f64>,
+    due: Option<String>,
+    time: Option<Result<&'a str>>,
+    unused: Vec<&'a str>,
+}
+
+fn read<'a>(cells: &[&'a str]) -> Read<'a> {
+    let mut r = Read::default();
+    let (mut weight, mut due, mut time) = (None, None, None);
+    for (i, &cell) in cells.iter().enumerate() {
+        let earlier = if let Some(w) = weight_cell(cell) {
+            r.weight = Some(w);
+            weight.replace(cell)
+        } else if let Some(d) = parse_date(cell) {
+            r.due = Some(d);
+            due.replace(cell)
+        } else if let Some(t) = time_cell(cell) {
+            r.time = Some(t);
+            time.replace(cell)
+        } else if r.title.is_none() {
+            r.title = Some(cell);
+            None
+        } else if i == 1 && r.title.is_some_and(is_week) {
+            r.title.replace(cell)
+        } else {
+            Some(cell)
+        };
+        r.unused.extend(earlier);
+    }
+    r
+}
+
+/// `Week 5` or `Week 3-4`: when, not what, if a title stands right after it.
+fn is_week(cell: &str) -> bool {
+    cell.to_lowercase().strip_prefix("week").is_some_and(|n| {
+        n.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '\u{2013}'))
+    })
+}
+
 fn weight_cell(cell: &str) -> Option<f64> {
     cell.strip_suffix('%')?.trim().parse().ok()
 }
@@ -252,9 +291,12 @@ pub(crate) fn split_cells(line: &str) -> Vec<&str> {
         .map(str::trim)
         .filter(|c| !c.is_empty())
         .collect();
-    if let [number, next, ..] = cells.as_slice() {
+    if let [number, rest @ ..] = cells.as_slice() {
         let digits = number.trim_matches(['#', '.', '(', ')']);
-        let title_follows = next.chars().any(char::is_alphabetic) && parse_date(next).is_none();
+        // in any column: `No | Date | Task` and `No | Weight | Task` are common too
+        let title_follows = rest.iter().any(|c| {
+            c.chars().any(char::is_alphabetic) && parse_date(c).is_none() && time_cell(c).is_none()
+        });
         if title_follows && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
             cells.remove(0);
         }
@@ -271,25 +313,33 @@ pub(crate) fn parse_date(cell: &str) -> Option<String> {
     )
 }
 
+/// What a pasted table added.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Added {
+    pub count: usize,
+    /// One line per row with cells that weren't used, such as a time in an unknown form.
+    pub unused: Vec<String>,
+}
+
 /// Adds a pasted table to a course: all of it, or nothing and a list of every row to correct, so
 /// a corrected table can be pasted again without doubling what was fine.
-pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<usize> {
+pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added> {
     let tx = conn.unchecked_transaction()?;
-    let (mut added, mut wrong) = (0, Vec::new());
+    let (mut count, mut unused, mut wrong) = (0, Vec::new(), Vec::new());
     for line in text.lines() {
+        let quoted = || -> Vec<String> {
+            let cells = read(&split_cells(line)).unused;
+            cells
+                .iter()
+                .map(|c| format!("\u{201c}{c}\u{201d}"))
+                .collect()
+        };
         match parse_row(line) {
             None => {}
             Some(Err(e)) => wrong.push(e),
             Some(Ok(row)) if row.due.is_empty() => {
                 // what stands where the date should be: "TBA", "Week 5", "5/10/2026"
-                let said: Vec<String> = split_cells(line)
-                    .into_iter()
-                    .filter(|c| {
-                        *c != row.title && weight_cell(c).is_none() && time_cell(c).is_none()
-                    })
-                    .map(|c| format!("\u{201c}{c}\u{201d}"))
-                    .collect();
-                wrong.push(match said.as_slice() {
+                wrong.push(match quoted().as_slice() {
                     [] => format!("\u{201c}{}\u{201d} has no due date.", row.title),
                     [one] => format!(
                         "\u{201c}{}\u{201d}: {one} isn't a date Bagel can read.",
@@ -303,7 +353,17 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<usize>
                 });
             }
             Some(Ok(row)) => match courses::add_assessment(&tx, course_id, &row) {
-                Ok(_) => added += 1,
+                Ok(_) => {
+                    count += 1;
+                    let cells = quoted();
+                    if !cells.is_empty() {
+                        unused.push(format!(
+                            "\u{201c}{}\u{201d}: {}",
+                            row.title,
+                            cells.join(", ")
+                        ));
+                    }
+                }
                 Err(e @ Error::Rule(_)) => {
                     wrong.push(format!("\u{201c}{}\u{201d}: {e}", row.title));
                 }
@@ -323,7 +383,7 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<usize>
             wrong.join("\n")
         )));
     }
-    if added == 0 {
+    if count == 0 {
         return Err(Error::Rule(
             "No assessments found. Paste one per line, with its title, a weight such as 20% and \
              a due date."
@@ -331,7 +391,7 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<usize>
         ));
     }
     tx.commit()?;
-    Ok(added)
+    Ok(Added { count, unused })
 }
 
 #[cfg(test)]

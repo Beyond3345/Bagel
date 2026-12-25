@@ -95,7 +95,8 @@ fn pasted_tables() {
     let fixed = text
         .replace("60%", "60%  14 Dec 2026")
         .replace("Participation\n", "");
-    assert_eq!(add_table(&c, id, &fixed).unwrap(), 3);
+    let added = add_table(&c, id, &fixed).unwrap();
+    assert_eq!((added.count, added.unused.len()), (3, 0));
 }
 
 #[test]
@@ -112,6 +113,21 @@ fn pasted_rows_are_read_or_reported() {
         (r.title.as_str(), r.due.as_str()),
         ("Report", "2026-10-05T17:00")
     );
+    // whatever column the title is in
+    for line in [
+        "1 | 5 Oct 2026 | Quiz | 20%",
+        "1 | 20% | Quiz | 5 Oct 2026",
+        "1 | 5 Oct 2026 | 5pm | Quiz | 20%",
+        "Week 5 | Quiz | 20% | 5 Oct 2026",
+    ] {
+        assert_eq!(row(line).title, "Quiz", "{line}");
+    }
+    for (line, title) in [
+        ("1984 | 20% | 5 Oct 2026", "1984"),
+        ("Week 5 | 20% | 5 Oct 2026 | Hall 3", "Week 5"),
+    ] {
+        assert_eq!(row(line).title, title, "{line}");
+    }
     assert_eq!(row("Total station survey | 20% | 2027-10-01").weight, 20);
     assert!(
         !row("Quiz 2  10%  11 Dec").due.is_empty(),
@@ -176,4 +192,30 @@ fn a_time_cell_is_only_a_certain_time() {
         let e = due(unclear).unwrap_err();
         assert!(e.contains("isn't clear when"), "{e}");
     }
+}
+
+#[test]
+fn cells_a_row_did_not_use_are_named() {
+    let c = db::open_in_memory().unwrap();
+    let term = courses::add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
+    let input = CourseInput {
+        code: "X1".into(),
+        name: "X".into(),
+        credits: 3,
+        ..Default::default()
+    };
+    let id = courses::add_course(&c, term, &input).unwrap();
+    let text = "1 | Quiz | 10% | 5 Oct 2026 | 17:00\n\
+                2 | Exam | 50% | 14 Dec 2026 | 1730\n\
+                Week 5 | Report | 20% | 1 Oct 2026 | 9 Oct 2026 | noon";
+    let added = add_table(&c, id, text).unwrap();
+    assert_eq!(added.count, 3);
+    assert_eq!(
+        added.unused,
+        [
+            "\u{201c}Exam\u{201d}: \u{201c}1730\u{201d}",
+            "\u{201c}Report\u{201d}: \u{201c}Week 5\u{201d}, \u{201c}1 Oct 2026\u{201d}, \
+             \u{201c}noon\u{201d}",
+        ]
+    );
 }
