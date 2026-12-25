@@ -111,7 +111,9 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
         return Ok(Done::Applied);
     }
     if op.del {
-        if stamp(conn, t, &id, "+")?.is_none_or(|back| back < op.h) {
+        // at the same stamp the deletion wins, as in `dead`: a row brought back that goes with its
+        // deleted parent is deleted under the stamp it came with
+        if stamp(conn, t, &id, "+")?.is_none_or(|back| back <= op.h) {
             remove(conn, t, pk, &id, &op.h)?;
             // every device hears of this one from its author: nothing to add
             conn.execute(
@@ -167,9 +169,6 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
         };
         let failed = |r: &Result<()>, kind| r.as_ref().is_err_and(|e| broke(e, kind));
         let mut r = put(&win);
-        if failed(&r, "FOREIGN KEY") && clear_optional(conn, t, &id, &mut win)? {
-            r = put(&win);
-        }
         if settle
             && failed(&r, "UNIQUE")
             && let Some(c) = clash::rename(conn, (t, pk), &op.id, current.as_ref(), &mut win)?
@@ -177,12 +176,11 @@ fn one(conn: &Connection, op: &Op, settle: bool, found: &mut Vec<Conflict>) -> R
             clashes.push(c);
             r = put(&win);
         }
-        // unless this change knows its parent is back, and that has yet to arrive
-        if settle
-            && failed(&r, "FOREIGN KEY")
-            && let Some(gone) = parent_deleted(conn, t, &win)?
-            && op.at.get("+").and_then(Json::as_str) < Some(&gone)
-        {
+        // after the name: SQLite reports a missing row only once the name is free
+        if failed(&r, "FOREIGN KEY") && clear_optional(conn, t, &id, &mut win)? {
+            r = put(&win);
+        }
+        if settle && failed(&r, "FOREIGN KEY") && parent_deleted(conn, op, &win)? {
             // its parent was deleted elsewhere: keep it restorable and drop it
             if current.is_none() {
                 keep_removed(conn, t, &id, win)?;
@@ -394,16 +392,18 @@ pub(super) fn insert(
     Ok(())
 }
 
-/// When one of the row's parents was deleted, if one was.
-fn parent_deleted(conn: &Connection, t: &str, set: &Map<String, Json>) -> Result<Option<String>> {
-    for (col, parent, _) in parents(conn, t)? {
+/// Whether a row this one belongs to was deleted, unless `op` knows of a later return of it,
+/// which has yet to arrive here. At the same stamp it is deleted, as in `dead`.
+fn parent_deleted(conn: &Connection, op: &Op, set: &Map<String, Json>) -> Result<bool> {
+    for (col, parent, _) in parents(conn, &op.t)?.into_iter().filter(|p| !p.2) {
         if let Some(v) = set.get(&col).filter(|v| !v.is_null())
             && dead(conn, &parent, &from_json(v))?
+            && op.parent_back(&col) <= stamp(conn, &parent, &from_json(v), "-")?.as_deref()
         {
-            return stamp(conn, &parent, &from_json(v), "-");
+            return Ok(true);
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// Empties the columns that point at a deleted row and may be empty, as deleting that row does.

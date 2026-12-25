@@ -353,3 +353,80 @@ fn a_clock_far_ahead_is_said() {
     assert!(ahead > 2 * 3_600_000);
     done(&dir);
 }
+
+#[test]
+fn a_stopped_computer_can_still_be_edited_and_join_again() {
+    let dir = folder("stopped-edit");
+    let (a, course, code) = first(&dir);
+    let input = courses::AssessmentInput {
+        kind: "quiz".into(),
+        title: "Quiz 1".into(),
+        weight: 10,
+        due: "2027-03-01".into(),
+        ..Default::default()
+    };
+    let quiz = courses::add_assessment(&a, course, &input).unwrap();
+    let section = crate::cv::add_section(&a, "Records", "entries", false).unwrap();
+    a.execute("UPDATE assessments SET status = 'graded'", [])
+        .unwrap();
+    a.execute("INSERT INTO people (id, name) VALUES (9, 'Dr Sample')", [])
+        .unwrap();
+    let b = joined(&a, &dir, &code, "Laptop");
+    run(&b).unwrap();
+    remove_device(&a, &this_device(&b).unwrap().unwrap()).unwrap();
+    assert!(run(&b).is_err());
+    // nothing is sent from now on, so what changed stays noted while the rows it names go
+    crate::cv::save_assessment(&b, quiz, section).unwrap();
+    courses::remove_assessment(&b, quiz).unwrap();
+    b.execute("UPDATE courses SET lecturer_id = 9", []).unwrap();
+    add_device(&a).unwrap();
+    join(&b, &dir, &code, "Laptop").unwrap();
+    assert_eq!(dump(&a), dump(&b));
+    assert!(!unsent(&b).unwrap());
+    done(&dir);
+}
+
+#[test]
+fn a_computer_missing_changes_makes_no_copy() {
+    let dir = folder("missing-copy");
+    let (a, course, code) = first(&dir);
+    let b = joined(&a, &dir, &code, "Laptop");
+    run(&a).unwrap();
+    target(&a, course, 70);
+    run(&a).unwrap();
+    std::fs::remove_file(log_of(&a, &dir).join("00000001.ops")).unwrap();
+    set_state(&a, GONE, "1").unwrap();
+    run(&a).unwrap();
+    let copies = || vault::snapshots(&vault::root(&dir)).len();
+    let before = copies();
+    let said = add_device(&b).unwrap_err().to_string();
+    assert!(said.contains("Add a device on Desk"), "{said}");
+    assert_eq!(copies(), before);
+    // once that computer is gone for good, this one's data is all there is
+    remove_device(&b, &this_device(&a).unwrap().unwrap()).unwrap();
+    add_device(&b).unwrap();
+    done(&dir);
+}
+
+#[test]
+fn a_copy_still_on_its_way_holds_the_logs() {
+    let dir = folder("slow-copy");
+    let (a, course, code) = first(&dir);
+    let b = joined(&a, &dir, &code, "Laptop");
+    run(&a).unwrap();
+    add_device(&b).unwrap();
+    // the drive brings a small file, that b read this, before the large copy
+    let (copy, late) = (vault::root(&dir).join("snap"), dir.join("late"));
+    target(&a, course, 70);
+    run(&a).unwrap();
+    run(&b).unwrap();
+    std::fs::rename(&copy, &late).unwrap();
+    assert_eq!(run(&a).unwrap().pruned, 0);
+    std::fs::rename(&late, &copy).unwrap();
+    let c = db::open_in_memory().unwrap();
+    join(&c, &dir, &code, "Tablet").unwrap();
+    assert_eq!(dump(&a), dump(&c));
+    run(&b).unwrap();
+    assert_eq!(run(&a).unwrap().pruned, 1, "it has joined");
+    done(&dir);
+}

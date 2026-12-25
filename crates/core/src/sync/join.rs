@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::vault::{self, Header};
 use super::{
-    CODE, DEVICE, FROM, HLC, Op, apply, capture, hlc, run, schema, set_state, start, state,
+    CODE, COPY, DEVICE, FROM, HLC, Op, apply, capture, hlc, run, schema, set_state, start, state,
 };
 use crate::db::Key;
 use crate::{Error, Result};
@@ -21,7 +21,13 @@ pub fn add_device(conn: &Connection) -> Result<Zeroizing<String>> {
     let Some(m) = super::me(conn)? else {
         return Err(super::off());
     };
-    run(conn)?;
+    let lost = run(conn)?.lost;
+    if !lost.is_empty() {
+        let from = lost.join(", ");
+        return Err(Error::Rule(format!(
+            "This computer is missing changes from {from}, so a copy made here would miss them too. Choose Add a device on {from} instead. If you no longer use {from}, remove it under Devices, then try again here."
+        )));
+    }
     let mut covers: BTreeMap<String, u64> = super::peers(conn)?;
     covers.insert(m.id.clone(), super::seq(conn)?);
     let stamp = hlc::next(
@@ -37,12 +43,14 @@ pub fn add_device(conn: &Connection) -> Result<Zeroizing<String>> {
         seq: 0,
         covers,
     };
-    vault::write(
-        &m.root,
-        &vault::snapshot_name(&stamp, &m.id),
-        &m.key,
-        &vault::encode(&header, &everything(conn)?),
+    let name = vault::snapshot_name(&stamp, &m.id);
+    set_state(
+        conn,
+        COPY,
+        &serde_json::to_string(&(&name, &header.covers)).unwrap_or_default(),
     )?;
+    let copy = vault::encode(&header, &everything(conn)?);
+    vault::write(&m.root, &name, &m.key, &copy)?;
     Ok(Zeroizing::new(state(conn, CODE)?.unwrap_or_default()))
 }
 
@@ -177,6 +185,10 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
         let _ = run(conn);
     }
     let tx = conn.unchecked_transaction()?;
+    // the old rows go without being noted as deleted; `apply` turns noting on again
+    tx.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS sync_off (x); INSERT INTO sync_off VALUES (1);",
+    )?;
     for (t, _) in capture::TABLES.iter().rev() {
         if *t == "settings" {
             let keys: Vec<String> = {

@@ -14,6 +14,7 @@
 //! they don't expect (`3 (1).ops`, `x-DESKTOP-1.ops`) and files that don't open yet.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -68,15 +69,32 @@ pub fn open(key: &Key, name: &str, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> 
         .map(Zeroizing::new)
 }
 
-/// Writes `<root>/<name>` whole or not at all (a `.tmp` beside it, then a rename).
+/// Writes `<root>/<name>` whole or not at all (a `.tmp` beside it, then a rename), and on the
+/// disk by the time it returns: the caller then forgets what it wrote.
 pub fn write(root: &Path, name: &str, key: &Key, plain: &[u8]) -> Result<()> {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    const EIO: i32 = 5; // the disk failed
     let path = root.join(name);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    let dir = path.parent().unwrap_or(root);
+    std::fs::create_dir_all(dir)?;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, seal(key, name, plain)?)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&seal(key, name, plain)?)?;
+    // some network drives can't flush, which is no reason to stop syncing; a full or failing one is
+    match file.sync_all() {
+        Err(e)
+            if matches!(e.kind(), StorageFull | QuotaExceeded) || e.raw_os_error() == Some(EIO) =>
+        {
+            return Err(e.into());
+        }
+        _ => {}
+    }
+    drop(file); // Windows doesn't rename an open file
     std::fs::rename(&tmp, &path)?;
+    // the new name too, where a folder can be flushed; some network drives refuse, and the file
+    // is whole either way
+    #[cfg(unix)]
+    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     Ok(())
 }
 
@@ -218,6 +236,18 @@ pub struct Device {
     /// The snapshot it joined from, which nobody else can join from any more.
     #[serde(default)]
     pub from: String,
+    /// How far the snapshot it made reads each log, while a device may still join from that one:
+    /// what comes after is needed, also where the snapshot itself has yet to arrive.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keep: BTreeMap<String, u64>,
+}
+
+impl Device {
+    /// How far this device needs `id`'s log no more.
+    pub fn done_with(&self, id: &str) -> u64 {
+        let read = self.read.get(id).copied().unwrap_or_default();
+        self.keep.get(id).map_or(read, |k| read.min(*k))
+    }
 }
 
 fn device_name(id: &str) -> String {
@@ -436,12 +466,14 @@ pub fn snapshots(root: &Path) -> Vec<(String, Duration)> {
     out
 }
 
-/// Whether a device may still be joining: a recent snapshot no registered device came from. Its
-/// device needs every batch written since, so nothing is deleted meanwhile.
-pub fn joining(root: &Path, devices: &[Device]) -> bool {
+/// The snapshots a device may still be joining from: recent, and no registered device came from
+/// them. Such a device needs every batch written since, so nothing is deleted meanwhile.
+pub fn joining(root: &Path, devices: &[Device]) -> Vec<String> {
     snapshots(root)
-        .iter()
-        .any(|(name, age)| *age < JOIN_WITHIN && devices.iter().all(|d| d.from != *name))
+        .into_iter()
+        .filter(|(name, age)| *age < JOIN_WITHIN && devices.iter().all(|d| d.from != *name))
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// Deletes this device's snapshots nobody can join from any more.

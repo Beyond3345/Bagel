@@ -40,6 +40,8 @@ const SEQ: &str = "sync.seq";
 const JOINED: &str = "sync.joined";
 /// The snapshot this device joined from.
 const FROM: &str = "sync.from";
+/// The snapshot this device made last, and how far it reads each log.
+const COPY: &str = "sync.copy";
 /// How far this device has deleted its own log.
 const GONE: &str = "sync.gone";
 /// Why this device may no longer sync until it joins again (`REMOVED` or `OLDER`).
@@ -254,6 +256,8 @@ mod tests;
 mod tests_folder;
 #[cfg(test)]
 mod tests_merge;
+#[cfg(test)]
+mod tests_order;
 #[cfg(test)]
 mod tests_rows;
 #[cfg(test)]

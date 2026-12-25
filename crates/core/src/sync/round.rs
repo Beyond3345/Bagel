@@ -7,8 +7,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::vault::{self, Device, Header};
+use super::{COPY, set_state, state};
 use super::{Conflict, GONE, Me, OLDER, REMOVED, SEQ, STOPPED, apply, flush, now_ms, peers, seq};
-use super::{set_state, state};
 use crate::{Error, Result};
 
 const DAY: Duration = Duration::from_hours(24);
@@ -73,18 +73,15 @@ pub fn run(conn: &Connection) -> Result<Report> {
     let others: Vec<&Device> = roster.devices.iter().filter(|d| d.id != m.id).collect();
     let read = receive(conn, &m, mine, &others, &mut report)?;
 
+    let joining = vault::joining(&m.root, &roster.devices);
     // a device may be about to need this log: one still joining, or one whose entry can't be read
-    let hold = roster.unreadable.iter().any(|age| *age < GIVE_UP)
-        || vault::joining(&m.root, &roster.devices);
+    let hold = roster.unreadable.iter().any(|age| *age < GIVE_UP) || !joining.is_empty();
     let my_seq = seq(conn)?;
     let upto = if hold {
         0
     } else {
-        let read_by = others.iter().map(|d| d.read.get(&m.id).copied());
-        read_by
-            .map(Option::unwrap_or_default)
-            .min()
-            .unwrap_or(my_seq)
+        let done = others.iter().map(|d| d.done_with(&m.id));
+        done.min().unwrap_or(my_seq)
     };
     let gone = state(conn, GONE)?.and_then(|s| s.parse().ok()).unwrap_or(0);
     if upto > gone {
@@ -101,6 +98,10 @@ pub fn run(conn: &Connection) -> Result<Report> {
         read,
         gone: gone.max(upto),
         from: state(conn, super::FROM)?.unwrap_or_default(),
+        keep: state(conn, COPY)?
+            .and_then(|s| serde_json::from_str::<(String, _)>(&s).ok())
+            .filter(|(name, _)| joining.contains(name))
+            .map_or_default(|(_, covers)| covers),
     };
     vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
     report.pruned = vault::prune(&m.root, &m.id, upto)?;

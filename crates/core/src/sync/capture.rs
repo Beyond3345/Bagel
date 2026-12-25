@@ -68,7 +68,8 @@ pub struct Op {
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub was: Map<String, Json>,
     /// Stamps that differ from `h`: in a snapshot each field's own (`""` for a field never
-    /// edited while syncing), and under `+` when the row was last brought back after a deletion.
+    /// edited while syncing), under `+` when the row was last brought back after a deletion, and
+    /// under `^column` when the row that column names was.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub at: Map<String, Json>,
 }
@@ -89,6 +90,11 @@ impl Op {
     /// The stamp of one field.
     pub(crate) fn stamp(&self, col: &str) -> &str {
         self.at.get(col).and_then(Json::as_str).unwrap_or(&self.h)
+    }
+
+    /// When the row that `col` names was last brought back, as far as the sender knew.
+    pub(crate) fn parent_back(&self, col: &str) -> Option<&str> {
+        self.at.get(&format!("^{col}")).and_then(Json::as_str)
     }
 }
 
@@ -136,6 +142,14 @@ pub(crate) fn columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
 /// Creates the TEMP triggers (once per connection; they vanish when it closes).
 pub fn install(conn: &Connection) -> Result<()> {
     let mut sql = String::from("CREATE TEMP TABLE IF NOT EXISTS sync_off (x);\n");
+    // not OR IGNORE: SQLite drops that inside a trigger when a foreign key action or a statement
+    // with its own OR fires it, and the user's change then fails
+    let note = |t: &str, id: &str, col: &str, when: &str| {
+        format!(
+            "INSERT INTO sync_dirty SELECT '{t}', {id}, '{col}' WHERE {when} NOT EXISTS
+               (SELECT 1 FROM sync_dirty WHERE tbl = '{t}' AND id = {id} AND col = '{col}');"
+        )
+    };
     for (t, pk) in TABLES {
         let on = "NOT EXISTS (SELECT 1 FROM sync_off)";
         let (new_ok, old_ok) = if t == "settings" {
@@ -150,17 +164,25 @@ pub fn install(conn: &Connection) -> Result<()> {
         for c in columns(conn, t)?.iter().filter(|c| *c != pk) {
             let _ = writeln!(
                 upd,
-                "INSERT OR IGNORE INTO sync_dirty SELECT '{t}', NEW.{pk}, '{c}' WHERE OLD.\"{c}\" IS NOT NEW.\"{c}\";"
+                "{}",
+                note(
+                    t,
+                    &format!("NEW.{pk}"),
+                    c,
+                    &format!("OLD.\"{c}\" IS NOT NEW.\"{c}\" AND")
+                )
             );
         }
         let _ = write!(
             sql,
             "CREATE TEMP TRIGGER IF NOT EXISTS sync_i_{t} AFTER INSERT ON main.{t} WHEN {new_ok} BEGIN
-               INSERT OR IGNORE INTO sync_dirty VALUES ('{t}', NEW.{pk}, '*'); END;
+               {ins} END;
              CREATE TEMP TRIGGER IF NOT EXISTS sync_u_{t} AFTER UPDATE ON main.{t} WHEN {new_ok} BEGIN
                {upd} END;
              CREATE TEMP TRIGGER IF NOT EXISTS sync_d_{t} AFTER DELETE ON main.{t} WHEN {old_ok} BEGIN
-               INSERT OR IGNORE INTO sync_dirty VALUES ('{t}', OLD.{pk}, '-'); END;\n"
+               {del} END;\n",
+            ins = note(t, &format!("NEW.{pk}"), "*", ""),
+            del = note(t, &format!("OLD.{pk}"), "-", ""),
         );
     }
     conn.execute_batch(&sql)?;
@@ -226,17 +248,18 @@ pub(crate) fn key_json(v: &Value) -> Json {
     to_json(v.clone())
 }
 
-/// Whether a row belongs to one that was brought back: it then says so itself, in case it
-/// reaches a device that still has its parent as deleted.
-fn parent_back(conn: &Connection, t: &str, set: &Map<String, Json>) -> Result<bool> {
+/// When the rows this one belongs to were brought back, for those that were: a change says so
+/// (`^column`), in case it reaches a device that still has its parent as deleted.
+fn parents_back(conn: &Connection, t: &str, set: &Map<String, Json>) -> Result<Map<String, Json>> {
+    let mut out = Map::new();
     for (col, parent, optional) in super::apply::parents(conn, t)? {
         if let Some(v) = set.get(&col).filter(|v| !optional && !v.is_null())
-            && stamp(conn, &parent, &from_json(v), "+")?.is_some()
+            && let Some(back) = stamp(conn, &parent, &from_json(v), "+")?
         {
-            return Ok(true);
+            out.insert(format!("^{col}"), back.into());
         }
     }
-    Ok(false)
+    Ok(out)
 }
 
 /// When the grading system changed, notes all its bands as changed, and every other band as
@@ -310,9 +333,10 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
             }
             continue;
         };
+        let mut at = parents_back(conn, t, &set)?;
         if dead(conn, t, id)?
             || (natural(t) && want.len() == all.len())
-            || (whole && parent_back(conn, t, &set)?)
+            || (whole && !at.is_empty())
         {
             raise(conn, t, id, "+", &h)?;
         }
@@ -327,10 +351,9 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
             )?;
         }
         // every later change of a row brought back says so, in case it arrives first
-        let at = stamp(conn, t, id, "+")?
-            .map(|back| ("+".to_owned(), Json::from(back)))
-            .into_iter()
-            .collect();
+        if let Some(back) = stamp(conn, t, id, "+")? {
+            at.insert("+".into(), back.into());
+        }
         ops.push(Op {
             h,
             t: t.clone(),
