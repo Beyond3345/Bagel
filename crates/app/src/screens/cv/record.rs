@@ -9,13 +9,50 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use super::leave::Values;
 use super::show::month;
 use super::{
-    CvPage, New, Shown, ask_first, count, files_panel, fill, fill_area, joined, span, text, uid,
+    CvPage, New, Shown, ask_first, count, files_panel, fill, fill_area, joined, span, uid,
 };
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
+
+/// The record a form's values describe.
+fn input(v: &Values) -> EntryInput {
+    let [title, place, starts, ends, _, _, bullets, links] = &v.text;
+    let split = |s: &str| -> Vec<String> {
+        s.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    EntryInput {
+        title: title.clone(),
+        place: Some(place.clone()),
+        starts: Some(starts.clone()),
+        ends: Some(if v.flag {
+            "present".to_owned()
+        } else {
+            ends.clone()
+        }),
+        bullets: split(bullets),
+        links: split(links)
+            .into_iter()
+            .map(|l| match l.rsplit_once(' ') {
+                Some((label, url)) => EntryLink {
+                    label: label.into(),
+                    url: url.into(),
+                },
+                None => EntryLink {
+                    label: String::new(),
+                    url: l,
+                },
+            })
+            .collect(),
+    }
+}
 
 impl CvPage {
     pub(super) fn read_record(id: i64, cx: &App) -> bagel_core::Result<Shown> {
@@ -108,43 +145,14 @@ impl CvPage {
     }
 
     pub(super) fn write_record(&self, cx: &App) -> bagel_core::Result<i64> {
-        let [title, place, starts, ends, ..] = &self.fields;
-        let lines = |s: String| -> Vec<String> {
-            s.lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let input = EntryInput {
-            title: text(title, cx),
-            place: Some(text(place, cx)),
-            starts: Some(text(starts, cx)),
-            ends: Some(if self.flag {
-                "present".to_owned()
-            } else {
-                text(ends, cx)
-            }),
-            bullets: lines(self.areas[0].read(cx).value().to_string()),
-            links: lines(self.areas[1].read(cx).value().to_string())
-                .into_iter()
-                .map(|l| match l.rsplit_once(' ') {
-                    Some((label, url)) => EntryLink {
-                        label: label.into(),
-                        url: url.into(),
-                    },
-                    None => EntryLink {
-                        label: String::new(),
-                        url: l,
-                    },
-                })
-                .collect(),
-        };
+        let now = input(&self.now(cx));
         let conn = db(cx);
         match (self.new, self.at) {
-            (Some(New::Record(section)), _) => cv::add_entry(&conn, section, &input),
-            (Some(New::Role(parent)), _) => cv::add_role(&conn, parent, &input),
-            (_, CvAt::Record(id)) => cv::update_entry(&conn, id, &input).map(|()| id),
+            (Some(New::Record(section)), _) => cv::add_entry(&conn, section, &now),
+            (Some(New::Role(parent)), _) => cv::add_role(&conn, parent, &now),
+            (_, CvAt::Record(id)) => {
+                cv::edit_entry(&conn, id, &input(&self.clean), &now).map(|()| id)
+            }
             _ => Err(bagel_core::Error::Rule(
                 "Choose the record again, then save it.".into(),
             )),

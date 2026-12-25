@@ -34,15 +34,12 @@ pub struct LetterSheet {
     /// A new person: name, role, email.
     person: [Entity<InputState>; 3],
     /// The letter as it was last filled or saved.
-    clean: Typed,
+    clean: LetterInput,
     files: Vec<Attachment>,
     used: Vec<Application>,
     problem: Option<Problem>,
     original: bool,
 }
-
-/// The referee, the status and the text of `fields`.
-type Typed = (Option<i64>, usize, [String; 3]);
 
 impl EventEmitter<Closed> for LetterSheet {}
 
@@ -68,12 +65,13 @@ impl LetterSheet {
             choosing: id.is_none(),
             fields,
             person,
-            clean: Typed::default(),
+            clean: LetterInput::default(),
             files: Vec::new(),
             used: Vec::new(),
             problem: None,
             original: false,
         };
+        me.clean = me.typed(cx);
         if let Some(id) = id {
             me.load(id, window, cx);
         }
@@ -114,12 +112,17 @@ impl LetterSheet {
         self.clean = self.typed(cx);
     }
 
-    fn typed(&self, cx: &App) -> Typed {
-        (
-            self.referee.as_ref().map(|p| p.id),
-            self.status,
-            self.fields.each_ref().map(|f| text(f, cx)),
-        )
+    /// The letter as the sheet shows it.
+    fn typed(&self, cx: &App) -> LetterInput {
+        let [asked, received, purpose] = self.fields.each_ref().map(|f| Some(text(f, cx)));
+        LetterInput {
+            referee_id: self.referee.as_ref().map_or(0, |p| p.id),
+            asked_on: asked,
+            received_on: received,
+            purpose,
+            notes: None, // the sheet doesn't show them; editing leaves them alone
+            status: LETTER_STATUSES[self.status].into(),
+        }
     }
 
     fn unsaved(&self, cx: &App) -> bool {
@@ -148,26 +151,14 @@ impl LetterSheet {
         if self.person.iter().any(|f| !text(f, cx).is_empty()) {
             self.referee = Some(self.write_person(cx)?);
         }
-        let Some(referee) = self.referee.as_ref().map(|p| p.id) else {
+        if self.referee.is_none() {
             return Err(Error::Rule(
                 "Choose the referee first, or add them as a new person.".into(),
             ));
-        };
-        let [asked, received, purpose] = &self.fields;
-        let mut l = LetterInput {
-            referee_id: referee,
-            asked_on: Some(text(asked, cx)),
-            received_on: Some(text(received, cx)),
-            purpose: Some(text(purpose, cx)),
-            notes: None,
-            status: LETTER_STATUSES[self.status].into(),
-        };
-        let conn = db(cx);
+        }
+        let (l, conn) = (self.typed(cx), db(cx));
         match self.id {
-            Some(id) => {
-                l.notes = cv::letter(&conn, id)?.notes;
-                cv::update_letter(&conn, id, &l).map(|()| id)
-            }
+            Some(id) => cv::edit_letter(&conn, id, &self.clean, &l).map(|()| id),
             None => cv::add_letter(&conn, &l),
         }
     }

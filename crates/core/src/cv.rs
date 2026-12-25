@@ -11,6 +11,7 @@ use crate::library::opt;
 use crate::{Error, Result};
 
 mod applications;
+mod edit;
 mod entries;
 mod export;
 mod files;
@@ -18,16 +19,21 @@ mod import;
 mod matching;
 mod months;
 mod people;
+mod skills;
 
 pub use applications::{
     APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, add_application,
     application, application_entries, application_folder, application_letters, applications,
     duplicate_application, include_entry, include_letter, remove_application,
-    set_application_folder, upcoming_deadlines, update_application, used_in,
+    set_application_folder, upcoming_deadlines, used_in,
+};
+pub use edit::{
+    edit_application, edit_contact, edit_entry, edit_letter, edit_person, edit_profile,
+    edit_section, edit_skill,
 };
 pub use entries::{
     Entry, EntryInput, EntryLink, add_entry, add_role, entries, entry, move_entry, remove_entry,
-    roles, save_assessment, update_entry,
+    roles, save_assessment,
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
@@ -43,8 +49,14 @@ pub use import::{
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,
-    letters, people, person, remove_letter, remove_person, update_letter, update_person,
+    letters, people, person, remove_letter, remove_person,
 };
+// A whole row at once. Screens save with `edit_*`, which can't undo what a sync brought.
+pub(crate) use applications::update_application;
+pub(crate) use entries::update_entry;
+pub(crate) use people::{update_letter, update_person};
+pub(crate) use skills::update_skill;
+pub use skills::{Skill, add_skill, remove_skill, reorder_skills, skills};
 
 pub const CONTACT_KINDS: [&str; 3] = ["email", "phone", "link"];
 pub const SECTION_KINDS: [&str; 2] = ["entries", "skills"];
@@ -81,7 +93,7 @@ pub fn profile(conn: &Connection) -> Result<Option<Profile>> {
 }
 
 /// Saves the letterhead text. The photo is kept; it changes only through `set_photo`.
-pub fn set_profile(conn: &Connection, p: &Profile) -> Result<()> {
+pub(crate) fn set_profile(conn: &Connection, p: &Profile) -> Result<()> {
     let name = p.name.trim();
     if name.is_empty() {
         return Err(Error::Rule(
@@ -215,7 +227,7 @@ pub fn add_contact(conn: &Connection, kind: &str, label: &str, url: Option<&str>
     Ok(new_id)
 }
 
-pub fn update_contact(
+pub(crate) fn update_contact(
     conn: &Connection,
     id: i64,
     kind: &str,
@@ -287,7 +299,7 @@ pub fn add_section(conn: &Connection, title: &str, kind: &str, side: bool) -> Re
 }
 
 /// Renames a section or moves it between the main and side column. Its kind stays.
-pub fn update_section(conn: &Connection, id: i64, title: &str, side: bool) -> Result<()> {
+pub(crate) fn update_section(conn: &Connection, id: i64, title: &str, side: bool) -> Result<()> {
     let title = check_section_title(title)?;
     let n = conn
         .execute(
@@ -361,115 +373,6 @@ pub fn section(conn: &Connection, id: i64) -> Result<Section> {
 
 pub fn reorder_sections(conn: &Connection, ids: &[i64]) -> Result<()> {
     reorder(conn, "cv_sections", ids)
-}
-
-// ---- skills and languages
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Skill {
-    pub id: i64,
-    pub section_id: i64,
-    pub name: String,
-    /// Out of ten; `None` for a language, which prints its note instead.
-    pub rating: Option<u8>,
-    /// "Mother tongue, IELTS 8.5".
-    pub note: Option<String>,
-}
-
-pub fn add_skill(
-    conn: &Connection,
-    section_id: i64,
-    name: &str,
-    rating: Option<u8>,
-    note: Option<&str>,
-) -> Result<i64> {
-    let name = check_skill(conn, section_id, name, rating)?;
-    let new_id = crate::db::new_id();
-    conn.execute(
-        "INSERT INTO cv_skills (id, section_id, name, rating, note, sort)
-         VALUES (?5, ?1, ?2, ?3, ?4, (SELECT coalesce(max(sort), 0) + 1 FROM cv_skills))",
-        params![section_id, name, rating, opt(note), new_id],
-    )?;
-    let id = new_id;
-    crate::search::index(conn, "cv_skill", id, name)?;
-    Ok(id)
-}
-
-pub fn update_skill(
-    conn: &Connection,
-    id: i64,
-    name: &str,
-    rating: Option<u8>,
-    note: Option<&str>,
-) -> Result<()> {
-    let section_id: i64 = conn
-        .query_row(
-            "SELECT section_id FROM cv_skills WHERE id = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| Error::Rule("That skill no longer exists.".into()))?;
-    let name = check_skill(conn, section_id, name, rating)?;
-    conn.execute(
-        "UPDATE cv_skills SET name = ?2, rating = ?3, note = ?4 WHERE id = ?1",
-        params![id, name, rating, opt(note)],
-    )?;
-    crate::search::index(conn, "cv_skill", id, name)
-}
-
-fn check_skill<'a>(
-    conn: &Connection,
-    section_id: i64,
-    name: &'a str,
-    rating: Option<u8>,
-) -> Result<&'a str> {
-    if section(conn, section_id)?.kind != "skills" {
-        return Err(Error::Rule(
-            "Skills go in a skills section. Choose one, or add a section of skills.".into(),
-        ));
-    }
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(Error::Rule("Enter the skill or language.".into()));
-    }
-    if rating.is_some_and(|r| r > 10) {
-        return Err(Error::Rule("A rating is out of ten: 0 to 10.".into()));
-    }
-    Ok(name)
-}
-
-pub fn remove_skill(conn: &Connection, id: i64) -> Result<()> {
-    found(
-        conn.execute("DELETE FROM cv_skills WHERE id = ?1", [id])?,
-        "That skill",
-    )?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'cv_skill' AND row_id = ?1",
-        [id],
-    )?;
-    Ok(())
-}
-
-pub fn skills(conn: &Connection, section_id: i64) -> Result<Vec<Skill>> {
-    let mut st = conn.prepare(
-        "SELECT id, section_id, name, rating, note FROM cv_skills WHERE section_id = ?1 ORDER BY sort, id",
-    )?;
-    Ok(st
-        .query_map([section_id], |r| {
-            Ok(Skill {
-                id: r.get(0)?,
-                section_id: r.get(1)?,
-                name: r.get(2)?,
-                rating: r.get(3)?,
-                note: r.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn reorder_skills(conn: &Connection, ids: &[i64]) -> Result<()> {
-    reorder(conn, "cv_skills", ids)
 }
 
 // ---- shared

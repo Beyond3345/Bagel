@@ -48,12 +48,13 @@ pub(super) enum Part {
     Row,
 }
 
-/// The shared fields as they were when their form was filled or saved.
+/// The shared fields' values: now, or when their form was filled or saved.
 #[derive(Default)]
-pub(super) struct Clean {
-    text: [String; 8],
-    flag: bool,
-    pick: usize,
+pub(super) struct Values {
+    /// `fields`, then `areas`, trimmed.
+    pub text: [String; 8],
+    pub flag: bool,
+    pub pick: usize,
 }
 
 impl CvPage {
@@ -77,6 +78,15 @@ impl CvPage {
         match i {
             0..6 => text(&self.fields[i], cx),
             _ => self.areas[i - 6].read(cx).value().trim().to_owned(),
+        }
+    }
+
+    /// What the form holds now; `clean` is what it was filled with.
+    pub(super) fn now(&self, cx: &App) -> Values {
+        Values {
+            text: std::array::from_fn(|i| self.typed(i, cx)),
+            flag: self.flag,
+            pick: self.pick,
         }
     }
 

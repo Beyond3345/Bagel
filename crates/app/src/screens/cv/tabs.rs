@@ -9,6 +9,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use super::leave::Values;
 use super::{CvPage, New, ask_first, count, fill, fill_area, text, uid};
 use crate::assets;
 use crate::screens::files::add_row;
@@ -40,6 +41,18 @@ pub fn letter_tag(status: &str) -> (String, Option<Hue>) {
 pub fn day(d: &str) -> String {
     chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
         .map_or_else(|_| d.to_owned(), |d| d.format("%-d %b").to_string())
+}
+
+/// The person a form's values describe.
+fn person(v: &Values) -> PersonInput {
+    let [name, role, org, email, _, _, notes, _] = &v.text;
+    PersonInput {
+        name: name.clone(),
+        role: Some(role.clone()),
+        organisation: Some(org.clone()),
+        email: Some(email.clone()),
+        notes: Some(notes.clone()),
+    }
 }
 
 impl CvPage {
@@ -100,18 +113,13 @@ impl CvPage {
     }
 
     pub(super) fn write_person(&self, cx: &App) -> bagel_core::Result<i64> {
-        let [name, role, org, email, ..] = &self.fields;
-        let p = PersonInput {
-            name: text(name, cx),
-            role: Some(text(role, cx)),
-            organisation: Some(text(org, cx)),
-            email: Some(text(email, cx)),
-            notes: Some(self.areas[0].read(cx).value().trim().to_owned()),
-        };
+        let now = person(&self.now(cx));
         let conn = db(cx);
         match (self.new, self.at) {
-            (None, CvAt::People(Some(id))) => cv::update_person(&conn, id, &p).map(|()| id),
-            _ => cv::add_person(&conn, &p),
+            (None, CvAt::People(Some(id))) => {
+                cv::edit_person(&conn, id, &person(&self.clean), &now).map(|()| id)
+            }
+            _ => cv::add_person(&conn, &now),
         }
     }
 

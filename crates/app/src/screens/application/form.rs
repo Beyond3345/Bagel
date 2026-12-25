@@ -53,14 +53,26 @@ impl ApplicationPage {
         cx.notify();
     }
 
-    fn typed(&self, cx: &App) -> Vec<String> {
-        let fields = self.fields.iter().map(|f| f.read(cx).value().to_string());
-        let areas = self.areas.iter().map(|f| f.read(cx).value().to_string());
-        fields
-            .chain(areas)
-            .map(|v| v.trim().to_owned())
-            .chain([self.kind.to_string(), self.status.to_string()])
-            .collect()
+    /// The application as the form shows it.
+    fn typed(&self, cx: &App) -> ApplicationInput {
+        let [title, org, due, subject] = self
+            .fields
+            .each_ref()
+            .map(|f| f.read(cx).value().trim().to_owned());
+        let [description, recipient] = self
+            .areas
+            .each_ref()
+            .map(|f| f.read(cx).value().trim().to_owned());
+        ApplicationInput {
+            kind: APPLICATION_KINDS[self.kind].into(),
+            title,
+            organisation: Some(org),
+            due: Some(due),
+            description: Some(description),
+            recipient: Some(recipient),
+            subject: Some(subject),
+            status: APPLICATION_STATUSES[self.status].into(),
+        }
     }
 
     fn unsaved(&self, cx: &App) -> bool {
@@ -93,25 +105,7 @@ impl ApplicationPage {
     }
 
     fn write(&self, cx: &App) -> bagel_core::Result<()> {
-        let [title, org, due, subject] = self
-            .fields
-            .clone()
-            .map(|f| f.read(cx).value().trim().to_owned());
-        let [description, recipient] = self
-            .areas
-            .clone()
-            .map(|f| f.read(cx).value().trim().to_owned());
-        let a = ApplicationInput {
-            kind: APPLICATION_KINDS[self.kind].into(),
-            title,
-            organisation: Some(org),
-            due: Some(due),
-            description: Some(description),
-            recipient: Some(recipient),
-            subject: Some(subject),
-            status: APPLICATION_STATUSES[self.status].into(),
-        };
-        cv::update_application(&db(cx), self.id, &a)
+        cv::edit_application(&db(cx), self.id, &self.clean, &self.typed(cx))
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -8,7 +8,7 @@ mod parts;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use bagel_core::cv::{self, Application, Attachment, FileOwner, Letter, Match};
+use bagel_core::cv::{self, Application, ApplicationInput, Attachment, FileOwner, Letter, Match};
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,7 +17,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use super::cv::{bar, guard, status_tag};
+use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
 use crate::shell::{Nav, Route, db};
@@ -46,7 +46,7 @@ pub struct ApplicationPage {
     kind: usize,
     status: usize,
     /// The form as it was opened or saved.
-    clean: Vec<String>,
+    clean: ApplicationInput,
     export: Option<(Entity<ExportSheet>, Subscription)>,
     _quit: Subscription,
     problem: Option<Problem>,
@@ -86,7 +86,7 @@ impl ApplicationPage {
             editing: false,
             kind: 0,
             status: 0,
-            clean: Vec::new(),
+            clean: ApplicationInput::default(),
             export: None,
             _quit: cx.on_app_quit(|this, cx| {
                 this.save_on_quit(cx);
@@ -228,8 +228,14 @@ impl Render for ApplicationPage {
                     .on_click(cx.listener(|this, _, w, cx| this.open_form(w, cx))),
             )
             .child(
-                ui::ghost("a-copy", None, "Duplicate", &t)
-                    .on_click(cx.listener(|this, _, w, cx| this.duplicate(w, cx))),
+                ui::ghost("a-copy", None, "Duplicate", &t).on_click(cx.listener(
+                    |this, e, w, cx| {
+                        // the copy's page has this button in the same place
+                        if !second_click(e) {
+                            this.duplicate(w, cx);
+                        }
+                    },
+                )),
             );
         let now = chrono::Local::now().naive_local();
         let due = a

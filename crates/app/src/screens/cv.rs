@@ -32,9 +32,9 @@ use gpui_kit::{
 };
 
 pub use attach::{clear_opened, files_panel, keep_opened_private};
-pub use confirm::ask_first;
+pub use confirm::{ask_first, second_click};
 use import::ImportSheet;
-use leave::{Clean, Part};
+use leave::{Part, Values};
 pub use leave::{guard, may_leave};
 use letter::LetterSheet;
 pub use show::{count, joined, size, span};
@@ -105,7 +105,7 @@ pub struct CvPage {
     import_sheet: Option<(Entity<ImportSheet>, [Subscription; 2])>,
     export_sheet: Option<(Entity<ExportSheet>, Subscription)>,
     /// The form's text when it was last filled or saved.
-    clean: Clean,
+    clean: Values,
     /// "Move to another section" is showing its sections.
     moving: bool,
     problem: Option<Problem>,
@@ -234,7 +234,7 @@ impl CvPage {
             letter_sheet: None,
             import_sheet: None,
             export_sheet: None,
-            clean: Clean::default(),
+            clean: Values::default(),
             moving: false,
             problem: None,
             original: false,

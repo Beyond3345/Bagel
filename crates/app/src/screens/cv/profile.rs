@@ -10,12 +10,35 @@ use gpui_kit::{
 };
 
 use super::confirm::second_click;
-use super::{CvPage, Part, fill, fill_area, text, uid};
+use super::leave::Values;
+use super::{CvPage, Part, fill, fill_area, uid};
 use crate::shell::db;
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
 const KIND_GLYPH: [&str; 3] = ["mail", "phone", "link"];
+
+/// The letterhead a form's values describe.
+fn letterhead(v: &Values) -> Profile {
+    let [name, alt, headline, _, _, _, summary, _] = &v.text;
+    Profile {
+        name: name.clone(),
+        name_alt: Some(alt.clone()),
+        headline: Some(headline.clone()),
+        summary: Some(summary.clone()),
+        has_photo: false, // changes only through `set_photo`
+    }
+}
+
+/// The contact line in the add row; `id` is the one being edited.
+fn contact(id: Option<i64>, v: &Values) -> Contact {
+    Contact {
+        id: id.unwrap_or_default(),
+        kind: CONTACT_KINDS[v.pick].into(),
+        label: v.text[3].clone(),
+        url: Some(v.text[4].clone()).filter(|u| !u.is_empty()),
+    }
+}
 
 impl CvPage {
     pub(super) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -83,15 +106,11 @@ impl CvPage {
     }
 
     pub(super) fn write_profile(&self, cx: &App) -> bagel_core::Result<()> {
-        let [name, alt, headline, ..] = &self.fields;
-        let p = Profile {
-            name: text(name, cx),
-            name_alt: Some(text(alt, cx)),
-            headline: Some(text(headline, cx)),
-            summary: Some(self.areas[0].read(cx).value().trim().to_owned()),
-            has_photo: false,
-        };
-        cv::set_profile(&db(cx), &p)
+        cv::edit_profile(
+            &db(cx),
+            &letterhead(&self.clean),
+            &letterhead(&self.now(cx)),
+        )
     }
 
     fn save_profile(&mut self, cx: &mut Context<Self>) {
@@ -103,13 +122,12 @@ impl CvPage {
     }
 
     pub(super) fn write_contact(&self, cx: &App) -> bagel_core::Result<()> {
-        let (label, url) = (text(&self.fields[3], cx), text(&self.fields[4], cx));
-        let kind = CONTACT_KINDS[self.pick];
-        let url = Some(url.as_str()).filter(|u| !u.is_empty());
+        let now = contact(self.editing, &self.now(cx));
         let conn = db(cx);
-        match self.editing {
-            Some(id) => cv::update_contact(&conn, id, kind, &label, url),
-            None => cv::add_contact(&conn, kind, &label, url).map(|_| ()),
+        if self.editing.is_some() {
+            cv::edit_contact(&conn, &contact(self.editing, &self.clean), &now)
+        } else {
+            cv::add_contact(&conn, &now.kind, &now.label, now.url.as_deref()).map(|_| ())
         }
     }
 

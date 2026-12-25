@@ -2,7 +2,7 @@
 //! skills rated out of ten and languages with a note.
 
 use bagel_core::Error;
-use bagel_core::cv::{self, SECTION_KINDS};
+use bagel_core::cv::{self, SECTION_KINDS, Skill};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -11,10 +11,31 @@ use gpui_kit::{
 };
 
 use super::confirm::second_click;
-use super::{CvPage, New, Part, fill, text, uid};
+use super::leave::Values;
+use super::{CvPage, New, Part, fill, uid};
 use crate::shell::{CvAt, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
+
+/// The skill in the add row; `id` is the one being edited.
+fn skill(id: Option<i64>, v: &Values) -> bagel_core::Result<Skill> {
+    let [_, name, rating, note, ..] = &v.text;
+    let rating = match rating.trim_end_matches("/10").trim() {
+        "" => None,
+        r => Some(r.parse::<u8>().map_err(|_| {
+            Error::Rule(
+                "Enter the rating as a whole number from 0 to 10, or leave it empty.".into(),
+            )
+        })?),
+    };
+    Ok(Skill {
+        id: id.unwrap_or_default(),
+        name: name.clone(),
+        rating,
+        note: Some(note.clone()).filter(|n| !n.is_empty()),
+        ..Skill::default()
+    })
+}
 
 impl CvPage {
     pub(super) fn fill_section(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,11 +83,13 @@ impl CvPage {
     }
 
     pub(super) fn write_section(&self, id: Option<i64>, cx: &App) -> bagel_core::Result<i64> {
-        let title = text(&self.fields[0], cx);
+        let (was, now) = (&self.clean, self.now(cx));
         let conn = db(cx);
+        let title = &now.text[0];
         match id {
-            Some(id) => cv::update_section(&conn, id, &title, self.flag).map(|()| id),
-            None => cv::add_section(&conn, &title, SECTION_KINDS[self.pick], self.flag),
+            Some(id) => cv::edit_section(&conn, id, (&was.text[0], was.flag), (title, now.flag))
+                .map(|()| id),
+            None => cv::add_section(&conn, title, SECTION_KINDS[self.pick], self.flag),
         }
     }
 
@@ -93,21 +116,12 @@ impl CvPage {
     }
 
     pub(super) fn write_skill(&self, section: i64, cx: &App) -> bagel_core::Result<()> {
-        let [_, name, rating, note, ..] = &self.fields;
-        let (name, rating, note) = (text(name, cx), text(rating, cx), text(note, cx));
+        let now = skill(self.editing, &self.now(cx))?;
         let conn = db(cx);
-        let rating = match rating.trim_end_matches("/10").trim() {
-            "" => None,
-            r => Some(r.parse::<u8>().map_err(|_| {
-                Error::Rule(
-                    "Enter the rating as a whole number from 0 to 10, or leave it empty.".into(),
-                )
-            })?),
-        };
-        let note = Some(note.as_str()).filter(|n| !n.is_empty());
-        match self.editing {
-            Some(id) => cv::update_skill(&conn, id, &name, rating, note),
-            None => cv::add_skill(&conn, section, &name, rating, note).map(|_| ()),
+        if self.editing.is_some() {
+            cv::edit_skill(&conn, &skill(self.editing, &self.clean)?, &now)
+        } else {
+            cv::add_skill(&conn, section, &now.name, now.rating, now.note.as_deref()).map(|_| ())
         }
     }
 
