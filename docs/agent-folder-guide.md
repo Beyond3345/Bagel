@@ -204,12 +204,14 @@ target: 85%
 Before importing, Bagel shows the assessments it read from each file and any line it can't use.
 
 Bagel can read a `bagel-course.txt` again, by importing the folder again or with **Read
-bagel-course.txt** on the page of a course in an organised folder (Notes and files). It only adds what the course doesn't have: The button lists what is
-new and asks first: an assessment the user renamed in Bagel counts as new, so keep titles the same.
+bagel-course.txt** on the page of a course in an organised folder (Notes and files). It only adds what the course doesn't have:
 
 - assessments whose title isn't there yet;
 - a score for an assessment that has none;
 - files that aren't linked, and a target or final grade when the course has none.
+
+The button lists what is new and asks first. An assessment the user renamed in Bagel counts as
+new, so keep titles the same.
 
 It never changes a mark, weight, date or grade that is already in Bagel. Keep the titles the same,
 or an assessment is added a second time. The course page's "Paste a table" accepts the same table,
