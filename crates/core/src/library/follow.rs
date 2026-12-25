@@ -163,7 +163,11 @@ fn item_of(
     ident: &Identity,
     in_file: &[(Entry, Identity)],
 ) -> Option<i64> {
-    let here = || index.iter().filter(|k| under_key.contains(&k.id));
+    // in their order: this file's own come before those of the project's other files
+    let here = || {
+        let ids = under_key.iter();
+        ids.filter_map(|id| index.iter().find(|k| k.id == *id))
+    };
     here()
         .chain(index)
         .find(|k| k.is(e, ident))
