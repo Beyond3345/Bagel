@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use super::{Closed, Left, ask_first, count, files_panel, text};
 use crate::assets;
+use crate::form::{self, Unsaved};
 use crate::shell::db;
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
@@ -36,6 +37,7 @@ pub struct LetterSheet {
     person: [Entity<InputState>; 3],
     /// The letter as it was last filled or saved.
     clean: LetterInput,
+    asking: Unsaved,
     files: Vec<Attachment>,
     used: Vec<Application>,
     problem: Option<Problem>,
@@ -67,6 +69,7 @@ impl LetterSheet {
             fields,
             person,
             clean: LetterInput::default(),
+            asking: Unsaved::default(),
             files: Vec::new(),
             used: Vec::new(),
             problem: None,
@@ -76,6 +79,12 @@ impl LetterSheet {
         if let Some(id) = id {
             me.load(id, window, cx);
         }
+        let first = if me.choosing {
+            &me.person[0]
+        } else {
+            &me.fields[0]
+        };
+        first.update(cx, |s, cx| s.focus(window, cx));
         me
     }
 
@@ -111,6 +120,24 @@ impl LetterSheet {
         }
         self.choosing = false;
         self.clean = self.typed(cx);
+        self.asking.keep();
+    }
+
+    fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(true, window, cx);
+    }
+
+    fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(Closed(self.id.is_some()));
+    }
+
+    /// Escape: closes the sheet, or asks when something in it isn't saved.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unchanged = !self.unsaved(cx);
+        if self.asking.may_close_if(unchanged) {
+            self.cancel(window, cx);
+        }
+        cx.notify();
     }
 
     /// The letter as the sheet shows it.
@@ -354,48 +381,53 @@ impl Render for LetterSheet {
             .child(ui::label(format!("Used in · {}", self.used.len()), &t))
             .child(used)
             .children(remove);
-        let card =
-            ui::panel(&t)
-                .w(px(520.))
-                .max_h_full()
-                .rounded(px(12.))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .h(px(36.))
-                        .flex_none()
-                        .px(px(12.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .border_b_1()
-                        .border_color(t.line)
-                        .child(
-                            div()
-                                .flex_grow(1.)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Reference letter"),
-                        )
-                        .child(ui::ghost("l-cancel", None, "Cancel", &t).on_click(
-                            cx.listener(|this, _, _, cx| cx.emit(Closed(this.id.is_some()))),
-                        ))
-                        .child(
-                            ui::button("l-done", Some("check"), "Done", &t)
-                                .on_click(cx.listener(|this, _, w, cx| this.save(true, w, cx))),
-                        ),
-                )
-                .when_some(self.problem.as_ref(), |d, p| {
-                    // above the scrolling part, so it is seen wherever the sheet is scrolled to
-                    d.child(
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.asking.keep();
+        let asking = self.asking.question(&t, Self::cancel, keep, cx);
+        let card = ui::panel(&t)
+            .w(px(520.))
+            .max_h_full()
+            .rounded(px(12.))
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(36.))
+                    .flex_none()
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(
                         div()
-                            .flex_none()
-                            .px(px(16.))
-                            .pt(px(12.))
-                            .child(ui::error_box("letter-err", p, self.original, &t, toggle)),
+                            .flex_grow(1.)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Reference letter"),
                     )
-                })
-                .child(body);
-        div()
+                    .child(
+                        ui::ghost("l-cancel", None, "Cancel", &t)
+                            .on_click(cx.listener(|this, _, w, cx| this.cancel(w, cx))),
+                    )
+                    .child(
+                        ui::button("l-done", Some("check"), "Done", &t)
+                            .on_click(cx.listener(|this, _, w, cx| this.done(w, cx))),
+                    ),
+            )
+            .when_some(self.problem.as_ref(), |d, p| {
+                // above the scrolling part, so it is seen wherever the sheet is scrolled to
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(16.))
+                        .pt(px(12.))
+                        .child(ui::error_box("letter-err", p, self.original, &t, toggle)),
+                )
+            })
+            .when_some(asking, |d, q| {
+                d.child(div().flex_none().px(px(16.)).pt(px(12.)).child(q))
+            })
+            .child(body);
+        form::keys(div(), Self::done, Self::escape, cx)
             .id("letter-scrim")
             .occlude()
             .absolute()

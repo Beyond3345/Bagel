@@ -47,7 +47,7 @@ impl CvPage {
         self.fill_skill_row(None, window, cx);
     }
 
-    fn fill_skill_row(
+    pub(super) fn fill_skill_row(
         &mut self,
         skill: Option<&cv::Skill>,
         window: &mut Window,
@@ -93,7 +93,7 @@ impl CvPage {
         }
     }
 
-    fn save_section(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub(super) fn save_section(&mut self, id: i64, cx: &mut Context<Self>) {
         let r = self.write_section(Some(id), cx).map(|_| ());
         if r.is_ok() {
             self.mark(Part::Main, cx);
@@ -125,7 +125,7 @@ impl CvPage {
         }
     }
 
-    fn save_skill(&mut self, section: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_skill(&mut self, section: i64, window: &mut Window, cx: &mut Context<Self>) {
         let r = self.write_skill(section, cx);
         if r.is_ok() {
             self.fill_skill_row(None, window, cx);
@@ -206,7 +206,7 @@ impl CvPage {
 
     pub(super) fn new_section(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let me = cx.entity();
-        ui::panel(t)
+        Self::form_keys(ui::panel(t), cx)
             .p(px(14.))
             .gap(px(10.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("New section"))
@@ -237,22 +237,15 @@ impl CvPage {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        ui::button("s-add", Some("check"), "Add section", t).on_click(cx.listener(
-                            |this, _, w, cx| {
-                                let r = this.write_section(None, cx).map(CvAt::Section);
-                                this.done(r, w, cx);
-                            },
-                        )),
+                        ui::button("s-add", Some("check"), "Add section", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.save_form(w, cx))),
                     )
                     .child(
-                        ui::ghost("s-cancel", None, "Cancel", t).on_click(cx.listener(
-                            |this, _, w, cx| {
-                                let at = this.at;
-                                this.choose(at, w, cx);
-                            },
-                        )),
+                        ui::ghost("s-cancel", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.cancel_form(w, cx))),
                     ),
             )
+            .children(self.question(t, cx))
     }
 
     #[allow(clippy::too_many_lines)] // the section and its skills, read top to bottom
@@ -266,7 +259,7 @@ impl CvPage {
         } else {
             self.records.get(&id).map_or(0, Vec::len)
         };
-        let mut col = div()
+        let mut col = Self::form_keys(div(), cx)
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -384,7 +377,7 @@ impl CvPage {
         let [_, name, rating, note, ..] = &self.fields;
         let editing = self.editing.is_some();
         p = p.child(
-            div()
+            Self::row_keys(div(), cx)
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -412,6 +405,7 @@ impl CvPage {
         col = col
             .child(ui::label(format!("Skills and languages · {}", list.len()), t))
             .child(p)
+            .children(self.row_question(t, cx))
             .child(ui::muted(
                 "A skill takes a rating out of ten; a language takes a note instead. Both are optional.",
                 t,

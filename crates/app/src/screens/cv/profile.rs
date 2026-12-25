@@ -76,7 +76,7 @@ impl CvPage {
     }
 
     /// The row that adds a contact line, blank or with the line being edited.
-    fn fill_contact(
+    pub(super) fn fill_contact(
         &mut self,
         line: Option<&Contact>,
         window: &mut Window,
@@ -113,7 +113,7 @@ impl CvPage {
         )
     }
 
-    fn save_profile(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_profile(&mut self, cx: &mut Context<Self>) {
         let r = self.write_profile(cx);
         if r.is_ok() {
             self.mark(Part::Main, cx);
@@ -131,7 +131,7 @@ impl CvPage {
         }
     }
 
-    fn save_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let r = self.write_contact(cx);
         if r.is_ok() {
             self.fill_contact(None, window, cx);
@@ -238,7 +238,7 @@ impl CvPage {
         }
         let me = cx.entity();
         contacts = contacts.child(
-            div()
+            Self::row_keys(div(), cx)
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -283,7 +283,7 @@ impl CvPage {
                     )
                 }),
         );
-        div()
+        Self::form_keys(div(), cx)
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -382,6 +382,7 @@ impl CvPage {
             )
             .child(ui::label(format!("Contact lines · {n}"), t))
             .child(contacts)
+            .children(self.row_question(t, cx))
             .child(ui::muted(
                 "Each line's kind lets the style pick its icon. Email and phone lines point to \
                  mailto: and tel: unless you give an address.",

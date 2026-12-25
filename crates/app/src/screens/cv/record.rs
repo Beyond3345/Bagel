@@ -189,7 +189,7 @@ impl CvPage {
             Some(New::Record(_)) => Some("New record"),
             _ => None,
         };
-        div()
+        Self::form_keys(div(), cx)
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -263,27 +263,20 @@ impl CvPage {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        ui::button("r-save", Some("check"), "Save", t).on_click(cx.listener(
-                            |this, _, w, cx| {
-                                let r = this.write_record(cx).map(CvAt::Record);
-                                this.done(r, w, cx);
-                            },
-                        )),
+                        ui::button("r-save", Some("check"), "Save", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.save_form(w, cx))),
                     )
                     .children(self.discard(t, cx))
                     .when(id.is_none(), |d| {
                         d.child(
-                            ui::ghost("r-cancel", None, "Cancel", t).on_click(cx.listener(
-                                |this, _, w, cx| {
-                                    let at = this.at;
-                                    this.choose(at, w, cx);
-                                },
-                            )),
+                            ui::ghost("r-cancel", None, "Cancel", t)
+                                .on_click(cx.listener(|this, _, w, cx| this.cancel_form(w, cx))),
                         )
                     })
                     .child(div().flex_grow(1.))
                     .children(remove),
             )
+            .children(self.question(t, cx))
     }
 
     #[allow(clippy::too_many_lines)] // the record, its roles, files and uses, read top to bottom

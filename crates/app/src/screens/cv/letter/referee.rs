@@ -1,11 +1,11 @@
 //! The letter sheet's referee: one of the people saved, or a new one added on the spot.
 
 use bagel_core::cv::{self, Person, PersonInput};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Enter, Input};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    App, Context, Div, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::LetterSheet;
@@ -24,11 +24,17 @@ impl LetterSheet {
                 self.choosing = false;
                 self.problem = None;
                 self.clear_person(window, cx);
+                self.focus_dates(window, cx);
             }
             Err(e) => self.problem = Some(e.into()),
         }
         cx.notify();
         self.problem.is_none()
+    }
+
+    /// The field that had the keyboard goes away with the list of people.
+    fn focus_dates(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields[0].update(cx, |s, cx| s.focus(window, cx));
     }
 
     fn clear_person(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -65,6 +71,7 @@ impl LetterSheet {
                         this.problem = None; // it may be about the new person's name
                         // else Done would add who was half typed, and make them the referee
                         this.clear_person(w, cx);
+                        this.focus_dates(w, cx);
                         cx.notify();
                     },
                 )),
@@ -72,6 +79,10 @@ impl LetterSheet {
         }
         let [name, role, email] = &self.person;
         div()
+            // before the sheet's own Enter, which would also close it
+            .on_action(cx.listener(|this, _: &Enter, w, cx| {
+                this.add_person(w, cx);
+            }))
             .flex()
             .flex_col()
             .gap(px(8.))

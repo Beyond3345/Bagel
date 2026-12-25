@@ -4,7 +4,9 @@
 
 mod attach;
 mod confirm;
+mod fields;
 mod import;
+mod keys;
 mod leave;
 mod letter;
 mod list;
@@ -33,6 +35,7 @@ use gpui_kit::{
 
 pub use attach::{clear_opened, files_panel, keep_opened_private};
 pub use confirm::{ask_first, second_click};
+use fields::{fill, fill_area, text, uid};
 use import::ImportSheet;
 pub use leave::{Left, guard, may_leave};
 use leave::{Part, Values};
@@ -41,6 +44,7 @@ pub use show::{count, joined, size, span};
 pub use tabs::{day, letter_tag, status_tag};
 
 use super::application::ExportSheet;
+use crate::form::Unsaved;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
@@ -106,6 +110,8 @@ pub struct CvPage {
     export_sheet: Option<(Entity<ExportSheet>, Subscription)>,
     /// The form's text when it was last filled or saved.
     clean: Values,
+    /// Asking about what was typed in a form that Escape would close.
+    asking: Unsaved,
     /// "Move to another section" is showing its sections.
     moving: bool,
     problem: Option<Problem>,
@@ -114,45 +120,6 @@ pub struct CvPage {
 }
 
 impl EventEmitter<Nav> for CvPage {}
-
-/// Sets a shared field's text and placeholder.
-fn fill(
-    input: &Entity<InputState>,
-    value: impl Into<String>,
-    placeholder: &str,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let (value, placeholder) = (value.into(), placeholder.to_owned());
-    input.update(cx, |s, cx| {
-        s.set_placeholder(placeholder, window, cx);
-        s.set_value(value, window, cx);
-    });
-}
-
-fn fill_area(
-    area: &Entity<TextareaState>,
-    value: impl Into<String>,
-    placeholder: &str,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let (value, placeholder) = (value.into(), placeholder.to_owned());
-    area.update(cx, |s, cx| {
-        s.set_placeholder(placeholder, window, cx);
-        s.set_value(value, window, cx);
-    });
-}
-
-/// A row id as an element key.
-fn uid(id: i64) -> u64 {
-    u64::try_from(id).unwrap_or_default()
-}
-
-/// A field's trimmed text.
-fn text(input: &Entity<InputState>, cx: &App) -> String {
-    input.read(cx).value().trim().to_owned()
-}
 
 /// The top of every CV screen: the four tabs, always in the same place, and any problem, which
 /// stays in view however far the page is scrolled. `inside` is a page within the tab (one
@@ -235,6 +202,7 @@ impl CvPage {
             import_sheet: None,
             export_sheet: None,
             clean: Values::default(),
+            asking: Unsaved::default(),
             moving: false,
             problem: None,
             original: false,
@@ -330,7 +298,12 @@ impl CvPage {
                 self.open.insert(id);
                 self.fill_section(id, window, cx);
             }
-            CvAt::People(id) => self.fill_person(id, window, cx),
+            CvAt::People(id) => {
+                self.fill_person(id, window, cx);
+                if id.is_some() {
+                    self.focus_field(0, window, cx);
+                }
+            }
             CvAt::Records | CvAt::Letters(_) | CvAt::Applications => {}
         }
         self.mark(Part::Main, cx);
@@ -364,6 +337,12 @@ impl CvPage {
         }
         self.new = Some(new);
         self.mark(Part::Main, cx);
+        match new {
+            New::Choose => {}
+            // Place comes first there
+            New::Record(_) | New::Role(_) => self.focus_field(1, window, cx),
+            _ => self.focus_field(0, window, cx),
+        }
         cx.notify();
     }
 

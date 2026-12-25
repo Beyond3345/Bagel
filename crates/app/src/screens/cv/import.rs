@@ -7,18 +7,22 @@ use std::path::PathBuf;
 use bagel_core::cv::{self, Imported};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla, px,
+    Context, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
+    Window, div, hsla, px,
 };
 
 use super::show::month;
 use super::{Closed, count, joined};
+use crate::form;
 use crate::screens::files::short_path;
 use crate::shell::{Nav, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
 pub struct ImportSheet {
+    /// So that Escape reaches the sheet, which has no field.
+    focus: FocusHandle,
     file: Option<PathBuf>,
     parsed: Vec<Imported>,
     /// For each record of `parsed`: the CV has the same one.
@@ -33,8 +37,11 @@ impl EventEmitter<Closed> for ImportSheet {}
 impl EventEmitter<Nav> for ImportSheet {}
 
 impl ImportSheet {
-    pub fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         Self {
+            focus,
             file: None,
             parsed: Vec::new(),
             there: Vec::new(),
@@ -309,7 +316,9 @@ impl Render for ImportSheet {
                         )
                     }),
             );
-        div()
+        let escape = |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| cx.emit(Closed(false));
+        form::on_escape(div(), escape, cx)
+            .track_focus(&self.focus)
             .id("import-scrim")
             .occlude()
             .absolute()

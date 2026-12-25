@@ -136,7 +136,7 @@ impl CvPage {
         cv::add_application(&db(cx), &a)
     }
 
-    fn add_application(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_application(&mut self, cx: &mut Context<Self>) {
         match self.write_application(cx) {
             Ok(id) => {
                 // it is saved: leaving for its page must not add it again
@@ -231,56 +231,56 @@ impl CvPage {
         if self.new == Some(New::Application) {
             let [title, org, due, ..] = &self.fields;
             let me = cx.entity();
-            col = col.child(
-                ui::panel(t)
-                    .p(px(14.))
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("New application"),
-                    )
-                    .child(div().flex().child(ui::seg(
-                        "a-kind",
-                        &["Job", "Internship", "Scholarship", "Programme", "Other"],
-                        self.pick,
-                        t,
-                        move |i, _, cx| {
-                            me.update(cx, |this, cx| {
-                                this.pick = i;
-                                cx.notify();
-                            });
-                        },
-                    )))
-                    .child(ui::field("Title", Input::new(title), t))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(
-                                ui::field("Organisation", Input::new(org), t)
-                                    .flex_grow(1.)
-                                    .min_w(px(220.)),
-                            )
-                            .child(ui::field("Deadline", Input::new(due), t).w(px(150.))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                ui::button("a-add", Some("check"), "Add and open", t).on_click(
-                                    cx.listener(|this, _, _, cx| this.add_application(cx)),
-                                ),
-                            )
-                            .child(
-                                ui::ghost("a-cancel", None, "Cancel", t).on_click(cx.listener(
-                                    |this, _, w, cx| this.choose(CvAt::Applications, w, cx),
+            col =
+                col.child(
+                    Self::form_keys(ui::panel(t), cx)
+                        .p(px(14.))
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("New application"),
+                        )
+                        .child(div().flex().child(ui::seg(
+                            "a-kind",
+                            &["Job", "Internship", "Scholarship", "Programme", "Other"],
+                            self.pick,
+                            t,
+                            move |i, _, cx| {
+                                me.update(cx, |this, cx| {
+                                    this.pick = i;
+                                    cx.notify();
+                                });
+                            },
+                        )))
+                        .child(ui::field("Title", Input::new(title), t))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(8.))
+                                .child(
+                                    ui::field("Organisation", Input::new(org), t)
+                                        .flex_grow(1.)
+                                        .min_w(px(220.)),
+                                )
+                                .child(ui::field("Deadline", Input::new(due), t).w(px(150.))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(
+                                    ui::button("a-add", Some("check"), "Add and open", t).on_click(
+                                        cx.listener(|this, _, _, cx| this.add_application(cx)),
+                                    ),
+                                )
+                                .child(ui::ghost("a-cancel", None, "Cancel", t).on_click(
+                                    cx.listener(|this, _, w, cx| this.cancel_form(w, cx)),
                                 )),
-                            ),
-                    ),
-            );
+                        )
+                        .children(self.question(t, cx)),
+                );
         }
         let mut p = ui::panel(t);
         for a in &self.apps {
@@ -348,79 +348,77 @@ impl CvPage {
                     yes,
                 )
             });
-            col =
-                col.child(
-                    ui::panel(t)
-                        .p(px(14.))
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if id.is_some() {
-                                    "Edit person"
-                                } else {
-                                    "New person"
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(8.))
-                                .child(
-                                    ui::field("Name", Input::new(name), t)
-                                        .flex_grow(1.)
-                                        .min_w(px(220.)),
-                                )
-                                .child(
-                                    ui::field("Role", Input::new(role), t)
-                                        .flex_grow(1.)
-                                        .min_w(px(180.)),
+            col = col.child(
+                Self::form_keys(ui::panel(t), cx)
+                    .p(px(14.))
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(if id.is_some() {
+                                "Edit person"
+                            } else {
+                                "New person"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(
+                                ui::field("Name", Input::new(name), t)
+                                    .flex_grow(1.)
+                                    .min_w(px(220.)),
+                            )
+                            .child(
+                                ui::field("Role", Input::new(role), t)
+                                    .flex_grow(1.)
+                                    .min_w(px(180.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(
+                                ui::field("Organisation", Input::new(org), t)
+                                    .flex_grow(1.)
+                                    .min_w(px(220.)),
+                            )
+                            .child(
+                                ui::field("Email", Input::new(email), t)
+                                    .flex_grow(1.)
+                                    .min_w(px(220.)),
+                            ),
+                    )
+                    .child(ui::field(
+                        "Notes",
+                        div()
+                            .h(px(60.))
+                            .child(Textarea::new(&self.areas[0]).h_full()),
+                        t,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                ui::button("p-save", Some("check"), "Save", t)
+                                    .on_click(cx.listener(|this, _, w, cx| this.save_form(w, cx))),
+                            )
+                            .child(
+                                ui::ghost("p-cancel", None, "Cancel", t).on_click(
+                                    cx.listener(|this, _, w, cx| this.cancel_form(w, cx)),
                                 ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(8.))
-                                .child(
-                                    ui::field("Organisation", Input::new(org), t)
-                                        .flex_grow(1.)
-                                        .min_w(px(220.)),
-                                )
-                                .child(
-                                    ui::field("Email", Input::new(email), t)
-                                        .flex_grow(1.)
-                                        .min_w(px(220.)),
-                                ),
-                        )
-                        .child(ui::field(
-                            "Notes",
-                            div()
-                                .h(px(60.))
-                                .child(Textarea::new(&self.areas[0]).h_full()),
-                            t,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(ui::button("p-save", Some("check"), "Save", t).on_click(
-                                    cx.listener(|this, _, w, cx| {
-                                        let r = this.write_person(cx);
-                                        this.done(r.map(|id| CvAt::People(Some(id))), w, cx);
-                                    }),
-                                ))
-                                .child(ui::ghost("p-cancel", None, "Cancel", t).on_click(
-                                    cx.listener(|this, _, w, cx| {
-                                        this.choose(CvAt::People(None), w, cx);
-                                    }),
-                                ))
-                                .children(self.discard(t, cx))
-                                .child(div().flex_grow(1.))
-                                .children(remove),
-                        ),
-                );
+                            )
+                            .children(self.discard(t, cx))
+                            .child(div().flex_grow(1.))
+                            .children(remove),
+                    )
+                    .children(self.question(t, cx)),
+            );
         }
         let mut p = ui::panel(t);
         for person in &self.people {

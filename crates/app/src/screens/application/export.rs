@@ -10,11 +10,12 @@ use bagel_core::rusqlite::Connection;
 use bagel_core::settings;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    Context, Entity, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
     Window, div, hsla, px,
 };
 
+use crate::form;
 use crate::screens::cv::{Closed, count, joined};
 use crate::screens::files::{Say, open_in_spectrum, short_path};
 use crate::shell::{Nav, db};
@@ -22,6 +23,8 @@ use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
 pub struct ExportSheet {
+    /// So that Escape reaches the sheet, which has no field.
+    focus: FocusHandle,
     /// `None` exports the full CV.
     id: Option<i64>,
     format: Format,
@@ -53,7 +56,9 @@ fn folder(id: Option<i64>, conn: &Connection) -> Option<PathBuf> {
 }
 
 impl ExportSheet {
-    pub fn new(id: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         let conn = db(cx);
         let today = chrono::Local::now().date_naive();
         let counts = cv::document(&conn, id, today)
@@ -74,6 +79,7 @@ impl ExportSheet {
             _ => Format::Latex,
         };
         Self {
+            focus,
             id,
             format,
             style: None,
@@ -354,7 +360,9 @@ impl Render for ExportSheet {
                         )
                     }),
             );
-        div()
+        let escape = |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| cx.emit(Closed(false));
+        form::on_escape(div(), escape, cx)
+            .track_focus(&self.focus)
             .id("export-scrim")
             .occlude()
             .absolute()

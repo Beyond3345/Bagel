@@ -130,6 +130,7 @@ impl CvPage {
         for &i in self.uses(part) {
             self.clean.text[i] = self.typed(i, cx);
         }
+        self.asking.keep();
         match part {
             Part::Main => self.clean.flag = self.flag,
             Part::Row => self.clean.pick = self.pick,
@@ -168,7 +169,7 @@ impl CvPage {
         Ok(())
     }
 
-    fn write_main(&self, cx: &App) -> Result<CvAt> {
+    pub(super) fn write_main(&self, cx: &App) -> Result<CvAt> {
         match (self.new, self.at) {
             (Some(New::Record(_) | New::Role(_)), _) | (None, CvAt::Record(_)) => {
                 self.write_record(cx).map(CvAt::Record)
