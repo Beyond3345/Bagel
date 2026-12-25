@@ -143,5 +143,5 @@ fn pasted_rows_are_read_or_reported() {
     let over = refused("A | 60% | 2026-10-01\nB | 60% | 2026-10-02");
     assert!(over.contains("\u{201c}B\u{201d}: The weights would add up to 120%"));
     assert!(refused("Total | 100%").starts_with("No assessments found"));
-    assert!(courses::assessments(&c, id).unwrap().is_empty());
+    assert_eq!(courses::assessments(&c, id).unwrap(), Vec::new());
 }

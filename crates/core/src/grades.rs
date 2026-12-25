@@ -2,6 +2,9 @@
 
 use crate::{Error, Result};
 
+mod finals;
+pub use finals::*;
+
 /// One assessment as the maths sees it. `score` is `None` until marked ("not yet", never 0).
 #[derive(Clone, Copy, Debug)]
 pub struct Mark {
@@ -22,6 +25,33 @@ pub struct Standing {
     /// with nothing left to mark.
     pub needed: Option<f64>,
 }
+
+/// What a target asks of the work still to be marked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Need {
+    /// The marks already secured reach it.
+    Reached,
+    Percent(f64),
+    /// Full marks on the rest would not reach it.
+    OutOfReach,
+}
+
+impl Standing {
+    pub fn need(&self) -> Option<Need> {
+        self.needed.map(|n| {
+            if n <= EDGE {
+                Need::Reached
+            } else if n > 100.0 + EDGE {
+                Need::OutOfReach
+            } else {
+                Need::Percent(n)
+            }
+        })
+    }
+}
+
+/// Sums of marks land a hair off (89.999…9 for 90): closer than this counts as on the edge.
+const EDGE: f64 = 1e-9;
 
 pub fn standing(marks: &[Mark], target: Option<u32>) -> Standing {
     let (mut banked, mut marked) = (0.0, 0u32);
@@ -56,6 +86,17 @@ pub fn check_weight(existing: &[u32], new: u32) -> Result<()> {
     Ok(())
 }
 
+/// A weight as typed: `15`, `15%` or `15 %`.
+pub fn parse_weight(input: &str) -> Result<u32> {
+    let s = input.trim();
+    s.strip_suffix('%').unwrap_or(s).trim_end().parse().map_err(|_| {
+        Error::Rule(
+            "Enter the weight as a whole percentage, for example 15. Use 0 for work that does not count."
+                .into(),
+        )
+    })
+}
+
 /// One band of a GPA scale, kept in Settings › Courses and grades.
 #[derive(Clone, Debug)]
 pub struct Band {
@@ -63,6 +104,20 @@ pub struct Band {
     /// Lowest percentage that earns this grade, for projecting a grade before the final one.
     pub from: f64,
     pub points: f64,
+}
+
+impl Band {
+    /// The lowest whole percentage inside this band: 84.4 is reached at 85.
+    fn target(&self) -> u32 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to 0..=100
+        let pct = (self.from - EDGE).ceil().clamp(0.0, 100.0) as u32;
+        pct
+    }
+}
+
+/// The band a percentage falls in; `scale` is ordered from the highest band down.
+fn band_at(scale: &[Band], percent: f64) -> Option<&Band> {
+    scale.iter().find(|b| percent + EDGE >= b.from)
 }
 
 /// A course in a GPA sum: its credits and either its final grade or a projected percentage.
@@ -88,7 +143,7 @@ pub fn gpa(courses: &[GpaCourse], scale: &[Band]) -> Option<Gpa> {
             (Some(g), _) => scale.iter().find(|b| b.grade == g),
             (None, Some(p)) => {
                 projected = true;
-                scale.iter().find(|b| p >= b.from)
+                band_at(scale, p)
             }
             (None, None) => None,
         };
@@ -128,6 +183,11 @@ impl Scale {
             Self::Seven => "7",
             Self::Wam => "wam",
         }
+    }
+
+    /// What its average is called.
+    pub fn word(self) -> &'static str {
+        if self == Self::Wam { "WAM" } else { "GPA" }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -258,9 +318,7 @@ pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
             });
     }
     if let Some(b) = bands.iter().find(|b| b.grade.eq_ignore_ascii_case(s)) {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let pct = b.from.clamp(0.0, 100.0).round() as u32;
-        return Ok(Some(pct));
+        return Ok(Some(b.target()));
     }
     if !bands.is_empty()
         && let Ok(v) = s.parse::<f64>()
@@ -276,9 +334,7 @@ pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
                 )));
             }
             if let Some(b) = bands.iter().rev().find(|b| b.points + 1e-6 >= v) {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let pct = b.from.clamp(0.0, 100.0).round() as u32;
-                return Ok(Some(pct));
+                return Ok(Some(b.target()));
             }
         }
     }
@@ -293,7 +349,7 @@ pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
 
 /// Formats a stored target percentage alongside its matching grade and GPA when a scale is active.
 pub fn target_label(target: u32, bands: &[Band]) -> String {
-    if let Some(b) = bands.iter().find(|b| f64::from(target) >= b.from) {
+    if let Some(b) = band_at(bands, f64::from(target)) {
         format!("{target}% ({} · {:.1})", b.grade, b.points)
     } else {
         format!("{target}%")

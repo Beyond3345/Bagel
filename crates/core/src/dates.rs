@@ -132,12 +132,16 @@ fn parts(input: &str, today: NaiveDate) -> Result<(NaiveDate, Option<NaiveTime>)
     };
     let mut words: Vec<&str> = s.split_whitespace().collect();
     // `5:30 pm` is two words, `5:30pm` one
-    let n = words.len();
+    let count = words.len();
     let half = |w: &str| w.eq_ignore_ascii_case("am") || w.eq_ignore_ascii_case("pm");
-    let len = if n > 1 && half(words[n - 1]) { 2 } else { 1 };
-    let time = parse_time(&words[n.saturating_sub(len)..].join(" "));
+    let len = if count > 1 && half(words[count - 1]) {
+        2
+    } else {
+        1
+    };
+    let time = parse_time(&words[count.saturating_sub(len)..].join(" "));
     if time.is_some() {
-        words.truncate(n - len);
+        words.truncate(count - len);
     }
     // the weekday is only a check on the date
     let day_name = |w: &str| {
@@ -151,8 +155,8 @@ fn parts(input: &str, today: NaiveDate) -> Result<(NaiveDate, Option<NaiveTime>)
     words.retain(|w| day_name(w).is_none());
     let date = match words.as_slice() {
         [one] => numeric(one)?,
-        [a, b] => in_words(a, b, None, today)?,
-        [a, b, y] => in_words(a, b, Some(y), today)?,
+        [first, second] => in_words(first, second, None, today)?,
+        [first, second, year] => in_words(first, second, Some(year), today)?,
         _ => return Err(hint()),
     };
     if weekday.is_some_and(|w| w != date.weekday()) {
