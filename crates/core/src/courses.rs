@@ -5,10 +5,13 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
-use crate::{Error, Result, dates, library, search, settings};
+use crate::{Error, Result, dates, library, search};
 
+mod final_grade;
 mod projects;
 mod terms;
+use final_grade::decided;
+pub use final_grade::{save_course, set_final_grade};
 pub use projects::*;
 pub use terms::*;
 
@@ -194,65 +197,6 @@ pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> 
     library::reindex_users(conn, Owner::Course(id))
 }
 
-/// The edit form's course and final grade, saved together or not at all.
-pub fn save_course(conn: &Connection, id: i64, c: &CourseInput, grade: Option<&str>) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    update_course(&tx, id, c)?;
-    set_final_grade(&tx, id, grade)?;
-    Ok(tx.commit()?)
-}
-
-/// Notes which assessments the final grade marked submitted ("1"), so that clearing it can put
-/// them back. A setting per assessment: it syncs, and an older Bagel keeps it untouched. Set to
-/// "0" when it no longer holds, never deleted: a key deleted on one device stays deleted.
-fn by_grade(id: i64) -> String {
-    format!("final_grade.submitted.{id}")
-}
-
-/// The user (or a hand-in or mark) decided this assessment's status since.
-fn decided(conn: &Connection, id: i64) -> Result<()> {
-    if settings::get(conn, &by_grade(id))?.as_deref() == Some("1") {
-        settings::set(conn, &by_grade(id), Some("0"))?;
-    }
-    Ok(())
-}
-
-/// Sets or clears a course's final grade (see `grades::parse_final`): a letter for a points
-/// scale, a mark for WAM. Universities often give only this, so once it is set, work still
-/// waiting for a mark counts as handed in. Clearing it puts that work back to pending, but not
-/// what the user submitted.
-pub fn set_final_grade(conn: &Connection, id: i64, grade: Option<&str>) -> Result<()> {
-    let old = course(conn, id)?.grade;
-    let grade = match grade.map(str::trim).filter(|g| !g.is_empty()) {
-        // kept as it was, even when the grading system has changed since
-        Some(g) if old.as_deref() == Some(g) => old,
-        Some(g) => Some(grades::parse_final(g, &crate::study::bands(conn)?)?),
-        None => None,
-    };
-    conn.execute(
-        "UPDATE courses SET grade = ?2 WHERE id = ?1",
-        params![id, grade],
-    )?;
-    for a in assessments(conn, id)? {
-        if grade.is_some() && a.status == "pending" {
-            conn.execute(
-                "UPDATE assessments SET status = 'submitted' WHERE id = ?1",
-                [a.id],
-            )?;
-            settings::set(conn, &by_grade(a.id), Some("1"))?;
-        } else if grade.is_none() && settings::get(conn, &by_grade(a.id))?.as_deref() == Some("1") {
-            // one handed in since, through the hand-in window, stays submitted
-            conn.execute(
-                "UPDATE assessments SET status = 'pending' \
-                 WHERE id = ?1 AND status = 'submitted' AND handed_at IS NULL",
-                [a.id],
-            )?;
-            decided(conn, a.id)?;
-        }
-    }
-    Ok(())
-}
-
 pub fn course(conn: &Connection, id: i64) -> Result<Course> {
     conn.query_row(
         &format!("SELECT {COURSE_COLS} FROM courses WHERE id = ?1"),
@@ -416,7 +360,7 @@ pub fn set_score(conn: &Connection, id: i64, score: Option<f64>) -> Result<()> {
         "UPDATE assessments SET score = ?2, status = ?3 WHERE id = ?1",
         params![id, score, status],
     )?;
-    decided(conn, id)
+    decided(conn, id, status)
 }
 
 pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
@@ -432,7 +376,7 @@ pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
         "UPDATE assessments SET status = ?2, score = ?3 WHERE id = ?1",
         params![id, status, score],
     )?;
-    decided(conn, id)
+    decided(conn, id, status)
 }
 
 pub fn assessment(conn: &Connection, id: i64) -> Result<Assessment> {

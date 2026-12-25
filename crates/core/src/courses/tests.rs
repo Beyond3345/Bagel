@@ -347,6 +347,18 @@ fn clearing_a_final_grade_puts_back_only_what_it_submitted() {
 }
 
 #[test]
+fn saving_an_unchanged_final_grade_keeps_the_statuses() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10, "2026-10-01")).unwrap();
+    set_final_grade(&c, id, Some("78")).unwrap();
+    set_status(&c, a, "pending").unwrap();
+    save_course(&c, id, &course_input("AA100", "Renamed"), Some("78")).unwrap();
+    assert_eq!(assessment(&c, a).unwrap().status, "pending");
+}
+
+#[test]
 fn over_100_after_a_merge_can_still_be_edited() {
     let c = db::open_in_memory().unwrap();
     let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
