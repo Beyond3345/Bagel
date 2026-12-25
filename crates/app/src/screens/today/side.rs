@@ -29,16 +29,16 @@ impl Today {
         }
         let me = cx.entity();
         let n = self.working.len();
-        for (i, (l, place, fresh)) in self.working.iter().enumerate() {
-            let (glyph, hue) = files::glyph(&l.kind, &l.path);
+        for (i, work) in self.working.iter().enumerate() {
+            let (link, (glyph, hue)) = (&work.link, work.glyph);
             let (k, fill) = t.hue(hue);
-            let path = l.path.clone();
-            let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
+            let path = link.path.clone();
+            let spectrum = link.kind == "spectrum" || link.spectrum_id.is_some();
             let me = me.clone();
             p = p.child(
                 div()
                     .id(("work", i))
-                    .map(|d| ui::press(d, files::link_name(l), t))
+                    .map(|d| ui::press(d, work.name.clone(), t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
                     .child(
@@ -54,11 +54,7 @@ impl Today {
                                     .bg(fill)
                                     .child(ui::ui_icon(glyph, 14., k)),
                             )
-                            .child(ui::title_detail(
-                                files::link_name(l),
-                                format!("{place} · {fresh}"),
-                                t,
-                            )),
+                            .child(ui::title_detail(work.name.clone(), work.detail.clone(), t)),
                     )
                     .on_click(move |_, _, cx| {
                         if spectrum {

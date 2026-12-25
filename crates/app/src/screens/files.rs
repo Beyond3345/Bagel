@@ -79,12 +79,9 @@ pub fn registry() -> Vec<spectrum::Project> {
 
 /// `~/Documents/x` for a path under the home folder.
 pub fn short_path(p: &Path) -> String {
-    match std::env::var_os("HOME").map(PathBuf::from) {
-        Some(home) if p.starts_with(&home) => {
-            format!("~/{}", p.strip_prefix(&home).unwrap_or(p).display())
-        }
-        _ => p.display().to_string(),
-    }
+    std::env::home_dir()
+        .and_then(|home| Some(Path::new("~").join(p.strip_prefix(home).ok()?)))
+        .map_or_else(|| p.display().to_string(), |p| p.display().to_string())
 }
 
 /// The detail line: what it is and how fresh, e.g. "Spectrum project · main.tex edited 40 min ago · PDF built 38 min ago".

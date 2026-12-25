@@ -17,11 +17,20 @@ use gpui_kit::{
 };
 
 use super::courses::average;
-use super::files::ago;
+use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
+
+/// A line of "Continue working", read once: drawing must not read folders.
+struct Working {
+    link: Link,
+    name: String,
+    glyph: (&'static str, Hue),
+    /// Where it belongs, and "main.tex edited 40 min ago".
+    detail: String,
+}
 
 pub struct Today {
     term: Option<Term>,
@@ -32,8 +41,7 @@ pub struct Today {
     /// Applications in planning or drafting due within 30 days, or overdue.
     deadlines: Vec<bagel_core::cv::Application>,
     gpa: Option<(String, String)>,
-    /// Continue working: a link, where it belongs, and "main.tex edited 40 min ago".
-    working: Vec<(Link, String, String)>,
+    working: Vec<Working>,
     classes: Vec<bagel_core::timetable::Class>,
     now: NaiveDateTime,
     problem: Option<Problem>,
@@ -166,7 +174,12 @@ impl Today {
                     ),
                     (None, _) => "empty".to_owned(),
                 };
-                (l, place, fresh)
+                Working {
+                    name: files::link_name(&l),
+                    glyph: files::glyph(&l.kind, &l.path),
+                    detail: format!("{place} · {fresh}"),
+                    link: l,
+                }
             })
             .collect();
         self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;

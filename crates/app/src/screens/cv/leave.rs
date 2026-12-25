@@ -1,6 +1,7 @@
 //! Leaving a form for another record, tab or screen saves it; if it can't be saved, Bagel stays
-//! and says why, with "Discard changes" beside Save. Quit can wait for the same answer by asking
-//! `may_leave` first. Once Bagel is quitting it is too late: a form that can't be saved is lost.
+//! and says why, with "Discard changes" beside Save. ⌘Q and the
+//! close button ask the same (`Root::quit`). Quitting from the Dock or logging out can't wait: a
+//! form that can't be saved is lost then.
 //! Side actions (a file, a contact line, a skill) read the lists again and leave the fields alone.
 
 use std::rc::Rc;

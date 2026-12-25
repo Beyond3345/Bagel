@@ -182,20 +182,20 @@ impl Render for ApplicationPage {
         let t = ui::theme(cx);
         // below this the two columns are too narrow: stack them
         let narrow = window.viewport_size().width < px(1000.);
-        let Some(a) = self.app.clone() else {
-            return main_column()
-                .child(ui::muted("This application no longer exists.", &t))
-                .when_some(self.problem.as_ref(), |m, p| {
-                    m.child(ui::error_box("app-err", p, false, &t, |_, _| {}))
-                })
-                .into_any_element();
-        };
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut App| {
             me.update(cx, |this, cx| {
                 this.original = !this.original;
                 cx.notify();
             });
+        };
+        let Some(a) = self.app.clone() else {
+            return main_column()
+                .child(ui::muted("This application no longer exists.", &t))
+                .when_some(self.problem.as_ref(), |m, p| {
+                    m.child(ui::error_box("app-err", p, self.original, &t, toggle))
+                })
+                .into_any_element();
         };
         let detail = [Some(ui::kind_word(&a.kind)), a.organisation.clone()]
             .into_iter()

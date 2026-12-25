@@ -10,7 +10,7 @@ use bagel_core::spectrum::Project;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, hsla, px,
 };
@@ -42,6 +42,7 @@ pub struct LinkSheet {
     linked: Vec<(PathBuf, String)>,
     search: Entity<InputState>,
     problem: Option<Problem>,
+    original: bool,
     /// A tag every new link gets (the course page's Course guide, Lectures...).
     preset: Option<&'static str>,
     _sub: Subscription,
@@ -76,6 +77,7 @@ impl LinkSheet {
             linked,
             search,
             problem: None,
+            original: false,
             preset: None,
             _sub: sub,
         }
@@ -305,6 +307,13 @@ impl Render for LinkSheet {
     #[allow(clippy::too_many_lines)] // the sheet's two steps, read top to bottom
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
+        let me = cx.entity();
+        let toggle = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |this, cx| {
+                this.original = !this.original;
+                cx.notify();
+            });
+        };
         let rows: Vec<_> = self
             .ordered(cx)
             .into_iter()
@@ -394,7 +403,7 @@ impl Render for LinkSheet {
                         .px(px(16.))
                         .py(px(14.))
                         .child(Self::naming_body(n, &t))
-                        .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, false, &t, |_, _| {})))
+                        .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, self.original, &t, toggle.clone())))
                         .child(
                             div()
                                 .flex()
@@ -430,7 +439,7 @@ impl Render for LinkSheet {
                         c.child(Input::new(&self.search))
                             .child(ui::panel(&t).id("projects").max_h(px(260.)).overflow_y_scroll().children(rows))
                     })
-                    .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, false, &t, |_, _| {})))
+                    .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, self.original, &t, toggle.clone())))
                     .child(
                         div()
                             .flex()
