@@ -16,6 +16,16 @@ const MONTHS: [&str; 12] = [
     "december",
 ];
 
+const SHORT: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// `2026-09` → `("Sep", "2026")`.
+pub(super) fn month_year(s: &str) -> Option<(&'static str, &str)> {
+    let month: usize = s.get(5..7)?.parse().ok()?;
+    Some((SHORT.get(month.checked_sub(1)?)?, s.get(..4)?))
+}
+
 /// `Sep`, `Sept`, `September`, any case, with or without a full stop.
 fn named(word: &str) -> Option<usize> {
     let w = word.trim_end_matches('.').to_lowercase();
@@ -84,15 +94,66 @@ fn span(s: &str) -> Option<(String, Option<String>)> {
             let Some(ends) = parse_month(right) else {
                 continue;
             };
-            // "Jun to Aug 2026": the year is said once
-            let starts =
-                parse_month(left).or_else(|| named(left).map(|m| format!("{}-{m:02}", &ends[..4])));
+            // "Jun to Aug 2026", "Dec to Feb 2026": the year is said once, for the end
+            let starts = parse_month(left).or_else(|| {
+                let (m, year) = (named(left)?, digits(&ends[..4])?);
+                let same_year = format!("{year}-{m:02}");
+                Some(if same_year <= ends {
+                    same_year
+                } else {
+                    format!("{}-{m:02}", year - 1)
+                })
+            });
             if let Some(starts) = starts.filter(|s| *s <= ends) {
                 return Some((starts, Some(ends)));
             }
         }
     }
     None
+}
+
+/// Whether the text before a date goes on into it, so that the date is only a part of what the
+/// line says: a day (`1 Sep 2025`, `30/06/2026`), a year, or a word such as "expected". Before one
+/// month alone, also a range mark: it is the end of a range whose start couldn't be read.
+fn cut_short(before: &str, alone: bool) -> bool {
+    const WORDS: [&str; 21] = [
+        "to",
+        "until",
+        "till",
+        "through",
+        "from",
+        "since",
+        "by",
+        "before",
+        "after",
+        "early",
+        "mid",
+        "late",
+        "end",
+        "expected",
+        "anticipated",
+        "graduating",
+        "graduation",
+        "st",
+        "nd",
+        "rd",
+        "th",
+    ];
+    let before = before.trim_end();
+    let word = before
+        .rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    before
+        .trim_end_matches(['/', '.', '-'])
+        .ends_with(|c: char| c.is_ascii_digit())
+        || before.ends_with('/')
+        || WORDS.contains(&word.as_str())
+        || ["預計", "预计", "預期", "预期"]
+            .iter()
+            .any(|w| before.ends_with(w))
+        || alone && before.ends_with(['–', '—', '-', '~', '至'])
 }
 
 /// Splits the dates off the end of a line: `Tutor, Sep 2025 – Jun 2026` is `Tutor` and the two
@@ -108,6 +169,9 @@ pub(super) fn trailing(line: &str) -> Option<(String, String, Option<String>)> {
             continue;
         }
         if let Some((starts, ends)) = span(&bare[i..]) {
+            if cut_short(&bare[..i], ends.is_none()) {
+                return None;
+            }
             let title = bare[..i].trim_end_matches(|c: char| {
                 c.is_whitespace()
                     || matches!(
@@ -173,6 +237,9 @@ mod tests {
         is("學會主席 2025年9月至今", "學會主席|2025-09|present");
         is("Dean's list 05/2026", "Dean's list|2026-05|");
         is("Mar 2026-May 2026", "|2026-03|2026-05");
+        is("Tutor, Dec to Feb 2026", "Tutor|2025-12|2026-02");
+        is("Tutor - Sep 2025 – Jun 2026", "Tutor|2025-09|2026-06");
+        is("Rank 3 (Jun 2026)", "Rank 3|2026-06|");
         for s in [
             "BEng 2024 - 2028",
             "Dismay 2026",
@@ -180,6 +247,16 @@ mod tests {
             "Tutor",
             "Room 12",
             "Award (Hong Kong), May 2026)",
+            // the start can't be read: the end is never taken for it
+            "BEng Civil Engineering, 2024 – Jun 2026",
+            "Tutor, 1 Sep 2025 – 30 Jun 2026",
+            "Tutor, 1 Sep 2025 – Jun 2026",
+            "Tutor, 1st Sep 2025 – Jun 2026",
+            "Tutor, 01/09/2025 – 30/06/2026",
+            "Tutor, 01-09-2025 – 30-06-2026",
+            "Intern, Summer 2025 – Jun 2026",
+            "BEng, expected Jun 2028",
+            "學士 2024年至2028年6月",
         ] {
             assert_eq!(t(s), None, "{s}");
         }

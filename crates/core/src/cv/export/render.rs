@@ -5,6 +5,7 @@ use std::fmt::Write;
 use serde_json::{Value, json};
 
 use super::Document;
+use crate::cv::months::month_year;
 use crate::cv::{Entry, EntryLink, with_scheme};
 use crate::latex::escape;
 
@@ -14,16 +15,6 @@ Write your letter here.\n\nYours faithfully,\n";
 pub const TYPST_BODY: &str = "Dear Sir or Madam,\n\n\
 // Write your letter here. Bagel created this file once and never writes to it again.\n\
 Write your letter here.\n\nYours faithfully,\n";
-
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-/// `2026-09` → `("Sep", "2026")`.
-fn month_year(s: &str) -> Option<(&'static str, &str)> {
-    let month: usize = s.get(5..7)?.parse().ok()?;
-    Some((MONTHS.get(month.checked_sub(1)?)?, s.get(..4)?))
-}
 
 /// Text after `\item` or `\\`, which would read a leading `[` (or `*` after `\\`) as their own.
 fn guarded(s: &str) -> String {

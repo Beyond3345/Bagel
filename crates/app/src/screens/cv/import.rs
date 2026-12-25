@@ -109,8 +109,13 @@ impl ImportSheet {
                     0 => String::new(),
                     n => format!(" and {}", count(n, "new section")),
                 };
+                // the same record can arrive from another computer while the sheet is open
+                let skipped = match r.skipped {
+                    0 => String::new(),
+                    n => format!(" {} in your CV already.", count(n, "record")),
+                };
                 cx.emit(Nav::Say(
-                    format!("Added {}{into}.", count(r.records, "record")).into(),
+                    format!("Added {}{into}.{skipped}", count(r.records, "record")).into(),
                 ));
                 cx.emit(Closed(true));
             }
@@ -155,13 +160,13 @@ impl Render for ImportSheet {
                     None => month(s),
                 });
                 let lines = (!r.lines.is_empty()).then(|| count(r.lines.len(), "line"));
-                let there = self.there[i][j].then(|| "in your CV already".to_owned());
+                // adding would skip it, so it can't be ticked
+                let have = self.there[i][j];
+                let there = have.then(|| "in your CV already".to_owned());
                 p = p.child(
                     ui::row(&t, j + 1 == n)
                         .id(("imp-rec", i * 10_000 + j))
                         .py(px(6.))
-                        .cursor_pointer()
-                        .hover(|r| r.bg(t.subtle))
                         .child(tick(on))
                         .child(
                             div()
@@ -172,13 +177,18 @@ impl Render for ImportSheet {
                                 .child(r.title.clone()),
                         )
                         .child(ui::muted(joined([dates, lines, there]), &t).flex_none())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.on[i][j] ^= true;
-                            cx.notify();
-                        })),
+                        .when(!have, |r| {
+                            r.cursor_pointer()
+                                .hover(|r| r.bg(t.subtle))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.on[i][j] ^= true;
+                                    cx.notify();
+                                }))
+                        }),
                 );
             }
-            let all = self.on[i].iter().all(|on| *on);
+            let new = self.there[i].iter().filter(|there| !**there).count();
+            let all = new > 0 && self.on[i].iter().filter(|on| **on).count() == new;
             preview = preview
                 .child(
                     div()
@@ -191,7 +201,9 @@ impl Render for ImportSheet {
                         .child(tick(all))
                         .child(ui::label(format!("{} · {n}", s.title), &t))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.on[i].fill(!all);
+                            for (on, there) in this.on[i].iter_mut().zip(&this.there[i]) {
+                                *on = !all && !there;
+                            }
                             cx.notify();
                         })),
                 )

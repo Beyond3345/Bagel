@@ -225,6 +225,41 @@ fn capital_lines_dates_and_encodings() {
 }
 
 #[test]
+fn marks_on_lines_of_their_own() {
+    let records = |text: &str| parse_text(text).swap_remove(0).records;
+    assert_eq!(
+        records("SKILLS\n•\nWelding\n•\nCAD\n•"),
+        [rec("Welding", &[]), rec("CAD", &[])]
+    );
+    assert_eq!(records("# Work\n•\nTutor"), [rec("Tutor", &[])]);
+    let text = "# Work\nTutor\n•\n•did x\n•\ndid y\n•\n# Awards\nPrize";
+    let parsed = parse_text(text);
+    assert_eq!(parsed[0].records, [rec("Tutor", &["did x", "did y"])]);
+    assert_eq!(parsed[1].title, "Awards");
+    let c = db::open_in_memory().unwrap();
+    add_imported(&c, &parsed).unwrap();
+    assert_eq!(already_there(&c, &parsed).unwrap(), [[true], [true]]);
+}
+
+#[test]
+fn dates_in_a_section_of_skills_go_in_the_note() {
+    let c = db::open_in_memory().unwrap();
+    let id = crate::cv::add_section(&c, "Certificates", "skills", false).unwrap();
+    let parsed = parse_text(
+        "# Certificates\nFirst aid, Sep 2025 – Jun 2026\nWelding: level 2, May 2026 - now",
+    );
+    add_imported(&c, &parsed).unwrap();
+    let saved = skills(&c, id).unwrap();
+    assert_eq!(saved[0].name, "First aid");
+    assert_eq!(saved[0].note.as_deref(), Some("Sep 2025 – Jun 2026"));
+    assert_eq!(
+        saved[1].note.as_deref(),
+        Some("level 2, May 2026 – Present")
+    );
+    assert_eq!(already_there(&c, &parsed).unwrap(), [[true, true]]);
+}
+
+#[test]
 fn word_text_boxes_and_chinese_headings() {
     let boxed = r"<w:txbxContent><w:p><w:r><w:t>me@example.com</w:t></w:r></w:p></w:txbxContent>";
     let xml = format!(

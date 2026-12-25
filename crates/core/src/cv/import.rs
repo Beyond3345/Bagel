@@ -6,7 +6,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use super::months::trailing;
+use super::months::{month_year, trailing};
 use super::{
     Entry, EntryInput, Section, add_entry, add_section, add_skill, entries, roles, sections, skills,
 };
@@ -145,6 +145,31 @@ fn bullet(line: &str) -> Option<&str> {
     None
 }
 
+/// Text copied from a PDF often has a bullet's mark on a line of its own: it belongs to the line
+/// after it, or to nothing when that is a heading or has a mark itself.
+fn join_marks(lines: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut mark = false;
+    for (i, line) in lines.iter().copied().enumerate() {
+        if matches!(line, "-" | "*" | "+" | "•" | "·" | "▪") {
+            mark = true;
+            continue;
+        }
+        let own = rule(line)
+            || bullet(line).is_some()
+            || matches!(
+                heading(line, lines.get(i + 1).copied()),
+                Some(Heading::Marked(_))
+            );
+        out.push(if std::mem::take(&mut mark) && !own {
+            format!("• {line}")
+        } else {
+            line.to_owned()
+        });
+    }
+    out
+}
+
 /// The lines read so far, by section.
 #[derive(Default)]
 struct Reading {
@@ -191,6 +216,8 @@ pub fn parse_text(text: &str) -> Vec<Imported> {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
+    let lines = join_marks(&lines);
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut r = Reading::default();
     let mut bullet_records = false;
     for (i, line) in lines.iter().copied().enumerate() {
@@ -254,13 +281,18 @@ fn target(existing: &[Section], title: &str) -> Option<Section> {
 }
 
 /// A line under a skills heading as a name and a note: `English: IELTS 8` or lines under the name.
+/// A skill has no dates of its own, so they go in the note too.
 fn skill(r: &ImportedRecord) -> (String, Option<String>) {
     let (name, note) = match r.title.split_once([':', '：']) {
         Some((n, rest)) if !n.trim().is_empty() => (n.trim(), rest.trim()),
         _ => (r.title.trim(), ""),
     };
+    let month = |s: &String| month_year(s).map_or("Present".into(), |(m, y)| format!("{m} {y}"));
+    let dates: Vec<String> = r.starts.iter().chain(&r.ends).map(month).collect();
+    let dates = dates.join(" – ");
     let notes: Vec<&str> = std::iter::once(note)
         .chain(r.lines.iter().map(|l| l.trim()))
+        .chain([dates.as_str()])
         .filter(|n| !n.is_empty())
         .collect();
     (
