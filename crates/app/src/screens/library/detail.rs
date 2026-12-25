@@ -299,14 +299,13 @@ impl LibraryPage {
                     move |this, _, w, cx| {
                         let conn = db(cx);
                         let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
-                            let mut input = super::form::input_of(&library::item(&conn, id)?);
-                            input.file = Some(dest.clone());
-                            let saved = library::update_item(&conn, id, &input);
-                            if saved.is_err() {
-                                // keep the file where Bagel's record says it is
-                                let _ = std::fs::rename(&dest, &file);
-                            }
-                            saved
+                            let saved = library::item(&conn, id).and_then(|it| {
+                                let mut input = super::form::input_of(&it);
+                                input.file = Some(dest.clone());
+                                library::update_item(&conn, id, &input)
+                            });
+                            // keep the file where Bagel's record says it is
+                            saved.map_err(|e| super::form::undo_place(e, &file, &dest, true))
                         });
                         match r {
                             Ok(()) => this.select(id, w, cx),

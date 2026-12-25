@@ -1,7 +1,7 @@
 //! Adding and editing an item: kind, title, creators, year, link, file, keywords and notes; and
 //! deleting one, where the core refuses while the entry is still in a project's `.bib`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bagel_core::Error;
 use bagel_core::files;
@@ -10,11 +10,11 @@ use bagel_core::links::Owner;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, PathPromptOptions,
+    Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{LibraryPage, Mode, kind_icon, kind_name};
+use super::{LibraryPage, Mode};
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -30,6 +30,24 @@ pub(super) fn input_of(it: &Item) -> ItemInput {
         file: it.file.clone(),
         notes: it.notes.clone(),
         keywords: it.keywords.clone(),
+    }
+}
+
+/// Takes back a file put in a course folder when saving failed: Bagel's record still has the old
+/// place. Says where the file is if that fails too.
+pub(super) fn undo_place(e: Error, src: &Path, dest: &Path, moved: bool) -> Error {
+    let undone = if moved {
+        std::fs::rename(dest, src).or_else(|_| {
+            // another disk
+            std::fs::copy(dest, src)?;
+            std::fs::remove_file(dest)
+        })
+    } else {
+        std::fs::remove_file(dest)
+    };
+    match undone {
+        Ok(()) => e,
+        Err(_) => Error::Rule(format!("{e} The file is now at {}.", dest.display())),
     }
 }
 
@@ -61,6 +79,12 @@ impl LibraryPage {
             .unwrap_or_default();
         self.form_notes
             .update(cx, |s, cx| s.set_value(notes, window, cx));
+        let bibtex = it
+            .as_ref()
+            .and_then(|i| i.bibtex.clone())
+            .unwrap_or_default();
+        self.form_bib
+            .update(cx, |s, cx| s.set_value(bibtex, window, cx));
         self.kind = it
             .as_ref()
             .and_then(|i| KINDS.iter().position(|k| *k == i.kind))
@@ -78,6 +102,9 @@ impl LibraryPage {
         self.file_sub = 0;
         self.mode = mode;
         self.problem = None;
+        self.confirm_delete = false;
+        self.back = false;
+        self.opened = Some(self.draft(cx));
         cx.notify();
     }
 
@@ -133,35 +160,40 @@ impl LibraryPage {
                 notes: Some(self.form_notes.read(cx).value().to_string()),
                 keywords: vec![keywords],
             };
-            let saved = match self.mode {
-                Mode::Edit(id) => library::update_item(&conn, id, &input).map(|()| id),
-                _ => library::add_item(&conn, &input),
-            };
-            let id = match saved {
-                Ok(id) => id,
-                Err(e) => {
-                    if let Some((src, dest, move_it)) = placed {
-                        let _ = if move_it {
-                            std::fs::rename(&dest, &src)
-                        } else {
-                            std::fs::remove_file(&dest)
-                        };
+            let bibtex = self.form_bib.read(cx).value();
+            // the item, its entry and its course are saved together or not at all
+            let saved = (|| {
+                let tx = conn.unchecked_transaction()?;
+                let id = match self.mode {
+                    Mode::Edit(id) => {
+                        library::update_item(&conn, id, &input)?;
+                        library::set_bibtex(&conn, id, &bibtex)?;
+                        id
                     }
-                    return Err(e);
+                    _ => library::add_item(&conn, &input)?,
+                };
+                if prev_course != target_course {
+                    if let Some(old) = prev_course {
+                        library::remove_use(&conn, id, Owner::Course(old))?;
+                    }
+                    let linked = library::uses(&conn, id)?
+                        .iter()
+                        .any(|u| u.assessment_id.is_none() && u.course_id == target_course);
+                    if let Some(cid) = target_course.filter(|_| !linked) {
+                        library::add_use(&conn, id, Owner::Course(cid), None)?;
+                    }
                 }
-            };
-            if prev_course != target_course {
-                if let Some(old) = prev_course {
-                    let _ = library::remove_use(&conn, id, Owner::Course(old));
-                }
-                if let Some(cid) = target_course {
-                    let _ = library::add_use(&conn, id, Owner::Course(cid), None);
-                }
-            }
-            Ok(id)
+                tx.commit()?;
+                Ok(id)
+            })();
+            saved.map_err(|e| match placed {
+                Some((src, dest, moved)) => undo_place(e, &src, &dest, moved),
+                None => e,
+            })
         })();
         match r {
             Ok(id) => {
+                self.mode = Mode::View;
                 self.load(cx);
                 self.select(id, window, cx);
                 cx.emit(Nav::Changed);
@@ -191,6 +223,84 @@ impl LibraryPage {
         cx.notify();
     }
 
+    /// "Delete", then a question that says what goes with it.
+    fn delete_row(&self, id: i64, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(8.));
+        if !self.confirm_delete {
+            return row.child(
+                ui::ghost("delete-item", None, "Delete", t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_delete = true;
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        let file = self.selected.as_ref().and_then(|i| i.file.clone());
+        let organised = files::root(&db(cx)).ok().flatten();
+        let what = match file.filter(|f| f.is_file()) {
+            None => "Delete this item and its notes?".to_owned(),
+            Some(f) => {
+                let name = f.file_name().unwrap_or_default().to_string_lossy();
+                let then = if organised.is_some_and(|r| f.starts_with(r)) {
+                    "goes to the Trash if it is in a course folder and nothing else in Bagel uses it"
+                } else {
+                    "stays where it is"
+                };
+                format!("Delete this item and its notes? The file {name} {then}.")
+            }
+        };
+        let (red, _) = t.hue(crate::theme::Hue::Red);
+        row.child(
+            div()
+                .min_w_0()
+                .text_size(px(12.))
+                .text_color(red)
+                .child(what),
+        )
+        .child(
+            ui::button("delete-yes", None, "Delete", t)
+                .on_click(cx.listener(move |this, _, _, cx| this.delete(id, cx))),
+        )
+        .child(
+            ui::ghost("delete-no", None, "Keep it", t).on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_delete = false;
+                cx.notify();
+            })),
+        )
+    }
+
+    /// The item's BibTeX entry, or why it can't be changed here.
+    fn bib_field(&self, t: &BagelTheme) -> Div {
+        let followed = self
+            .used_in
+            .iter()
+            .filter(|u| u.at.in_bib)
+            .find_map(|u| u.at.bib_file.as_deref());
+        match followed {
+            Some(file) => ui::field(
+                "BibTeX",
+                ui::muted(
+                    format!("The entry follows {file}. Change it there in Spectrum."),
+                    t,
+                ),
+                t,
+            ),
+            None => ui::field(
+                "BibTeX · a change here also sets the title, authors, year and link",
+                div()
+                    .h(px(110.))
+                    .child(Textarea::new(&self.form_bib).h_full()),
+                t,
+            ),
+        }
+    }
+
     /// Asks for one file, then hands it to `then`.
     pub(super) fn pick_file(
         window: &mut Window,
@@ -214,167 +324,6 @@ impl LibraryPage {
                 .ok();
         })
         .detach();
-    }
-
-    fn kinds(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .children(KINDS.iter().enumerate().map(|(i, k)| {
-                let on = i == self.kind;
-                div()
-                    .id(("kind", i))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .px(px(9.))
-                    .py(px(2.))
-                    .rounded(px(99.))
-                    .border_1()
-                    .text_size(px(11.5))
-                    .cursor_pointer()
-                    .when(on, |s| {
-                        s.bg(t.subtle)
-                            .border_color(t.line_strong)
-                            .text_color(t.text)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!on, |s| {
-                        s.border_color(t.line)
-                            .text_color(t.mute)
-                            .hover(|s| s.bg(t.subtle))
-                    })
-                    .child(ui::icon(
-                        kind_icon(k),
-                        12.,
-                        if on { t.text } else { t.mute },
-                    ))
-                    .child(kind_name(k))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.kind = i;
-                        cx.notify();
-                    }))
-            }))
-    }
-
-    fn course_picker(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let mut row = div().flex().flex_wrap().gap(px(6.));
-        let none_on = self.form_course.is_none();
-        row = row.child(
-            div()
-                .id("course-none")
-                .px(px(9.))
-                .py(px(2.))
-                .rounded(px(99.))
-                .border_1()
-                .text_size(px(11.5))
-                .cursor_pointer()
-                .when(none_on, |s| {
-                    s.bg(t.subtle)
-                        .border_color(t.line_strong)
-                        .text_color(t.text)
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!none_on, |s| {
-                    s.border_color(t.line)
-                        .text_color(t.mute)
-                        .hover(|s| s.bg(t.subtle))
-                })
-                .child("No course")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.form_course = None;
-                    this.file_action = 0;
-                    cx.notify();
-                })),
-        );
-        for c in &self.all_courses {
-            let cid = c.id;
-            let on = self.form_course == Some(cid);
-            let (k, fill) = t.hue(ui::hue_of(c.hue.as_deref()));
-            row = row.child(
-                div()
-                    .id(("course-pick", u64::try_from(cid).unwrap_or_default()))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .px(px(9.))
-                    .py(px(2.))
-                    .rounded(px(99.))
-                    .border_1()
-                    .text_size(px(11.5))
-                    .cursor_pointer()
-                    .when(on, |s| {
-                        s.bg(fill)
-                            .border_color(k)
-                            .text_color(k)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!on, |s| {
-                        s.border_color(t.line)
-                            .text_color(t.mute)
-                            .hover(|s| s.bg(t.subtle))
-                    })
-                    .child(ui::icon(
-                        crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-                        12.,
-                        if on { k } else { t.mute },
-                    ))
-                    .child(c.code.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.form_course = Some(cid);
-                        cx.notify();
-                    })),
-            );
-        }
-        row
-    }
-
-    fn file_placement(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
-        let cid = self.form_course?;
-        let file = self.file.as_ref()?;
-        let conn = db(cx);
-        let dir = files::course_dir(&conn, cid).ok()??;
-        if file.starts_with(&dir) {
-            return None;
-        }
-        let subs = files::subfolders(&conn).unwrap_or_default();
-        let me_act = cx.entity();
-        let me_sub = cx.entity();
-        let mut box_row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(ui::seg(
-                "lib-file-act",
-                &["Link without moving", "Copy to folder", "Move to folder"],
-                self.file_action,
-                t,
-                move |i, _, cx| {
-                    me_act.update(cx, |this, cx| {
-                        this.file_action = i;
-                        cx.notify();
-                    });
-                },
-            ));
-        if self.file_action > 0 && !subs.is_empty() {
-            let names: Vec<&str> = subs.iter().map(String::as_str).collect();
-            let chosen = self.file_sub.min(subs.len().saturating_sub(1));
-            box_row = box_row.child(ui::muted("into", t)).child(ui::seg(
-                "lib-file-sub",
-                &names,
-                chosen,
-                t,
-                move |i, _, cx| {
-                    me_sub.update(cx, |this, cx| {
-                        this.file_sub = i;
-                        cx.notify();
-                    });
-                },
-            ));
-        }
-        Some(box_row)
     }
 
     pub(super) fn form(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
@@ -425,6 +374,12 @@ impl LibraryPage {
                         "Add to the Library"
                     }),
             )
+            .when(self.back, |f| {
+                f.child(ui::muted(
+                    "These changes weren't saved when you left. Save them, or choose Cancel to drop them.",
+                    t,
+                ))
+            })
             .child(ui::field("Kind", self.kinds(t, cx), t))
             .when(!self.all_courses.is_empty(), |f| {
                 f.child(ui::field("Course", self.course_picker(t, cx), t))
@@ -458,6 +413,7 @@ impl LibraryPage {
                     .child(Textarea::new(&self.form_notes).h_full()),
                 t,
             ))
+            .when(editing.is_some(), |f| f.child(self.bib_field(t)))
             .child(
                 div()
                     .flex()
@@ -475,12 +431,8 @@ impl LibraryPage {
                             },
                         )),
                     )
-                    .child(div().flex_grow(1.))
                     .when_some(editing, |r, id| {
-                        r.child(
-                            ui::ghost("delete-item", None, "Delete", t)
-                                .on_click(cx.listener(move |this, _, _, cx| this.delete(id, cx))),
-                        )
+                        r.child(self.delete_row(id, t, cx).flex_1().min_w_0())
                     }),
             )
     }
