@@ -34,8 +34,8 @@ use gpui_kit::{
 pub use attach::{clear_opened, files_panel, keep_opened_private};
 pub use confirm::{ask_first, second_click};
 use import::ImportSheet;
+pub use leave::{Left, guard, may_leave};
 use leave::{Part, Values};
-pub use leave::{guard, may_leave};
 use letter::LetterSheet;
 pub use show::{count, joined, size, span};
 pub use tabs::{day, letter_tag, status_tag};
@@ -210,7 +210,7 @@ impl CvPage {
                 async {}
             }),
         ];
-        guard(cx, Self::leave);
+        guard(cx, Self::leaving);
         let mut me = Self {
             at,
             new: None,

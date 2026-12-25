@@ -200,7 +200,8 @@ impl Shell {
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         // the CV's forms save themselves first, or stay to say why they can't
-        if !crate::screens::cv::may_leave(window, cx) {
+        let left = crate::screens::cv::may_leave(window, cx);
+        if left == crate::screens::cv::Left::Stay {
             return cx.notify();
         }
         if self.route.is_none() {
@@ -208,7 +209,7 @@ impl Shell {
         }
         self.route = Some(route);
         self.term_menu = false;
-        self.status = SharedString::default();
+        self.status = left.note();
         let term = self.term;
         match route {
             Route::Today => {

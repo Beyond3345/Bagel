@@ -69,7 +69,7 @@ impl ApplicationPage {
             "The cover letter's address block, one line each",
         ]
         .map(|ph| cx.new(|cx| TextareaState::new(window, cx).placeholder(ph)));
-        guard(cx, Self::leave);
+        guard(cx, Self::leaving);
         let mut me = Self {
             id,
             app: None,

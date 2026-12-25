@@ -1,13 +1,14 @@
-//! What was typed is never dropped without a word. Leaving a form (for another record, tab or
-//! screen, or by quitting) saves it; if it can't be saved, Bagel stays and says why, with
-//! "Discard changes" beside Save. Side actions (a file, a contact line, a skill) read the lists
-//! again and leave the fields alone.
+//! Leaving a form for another record, tab or screen saves it; if it can't be saved, Bagel stays
+//! and says why, with "Discard changes" beside Save. Quit can wait for the same answer by asking
+//! `may_leave` first. Once Bagel is quitting it is too late: a form that can't be saved is lost.
+//! Side actions (a file, a contact line, a skill) read the lists again and leave the fields alone.
 
 use std::rc::Rc;
 
 use bagel_core::Result;
 use gpui_kit::{
-    App, Context, Div, Global, ParentElement as _, StatefulInteractiveElement as _, Window, div,
+    App, Context, Div, EventEmitter, Global, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Window, div,
 };
 
 use super::{CvPage, New, text};
@@ -15,29 +16,62 @@ use crate::shell::{CvAt, Nav};
 use crate::theme::BagelTheme;
 use crate::ui;
 
-type Leave = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+/// How a page answers "may you be replaced?".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// No: something typed there couldn't be saved, and the page now says so.
+    Stay,
+    /// Yes, nothing was waiting to be saved.
+    Unchanged,
+    /// Yes, and what was typed is saved.
+    Saved,
+}
+
+impl Left {
+    /// For the status bar; empty when nothing was saved.
+    pub fn note(self) -> SharedString {
+        match self {
+            Self::Saved => "Saved what you typed.".into(),
+            _ => SharedString::default(),
+        }
+    }
+
+    /// For a page that goes on showing: says it was saved. `false` means stay.
+    pub fn say<V: EventEmitter<Nav>>(self, cx: &mut Context<V>) -> bool {
+        if self == Self::Saved {
+            cx.emit(Nav::Say(self.note()));
+        }
+        self != Self::Stay
+    }
+}
+
+type Leave = Rc<dyn Fn(&mut Window, &mut App) -> Left>;
 
 /// The open page's answer to "may the shell replace you?".
 struct Guard(Leave);
 impl Global for Guard {}
 
-/// The shell asks this before it replaces the page. `false`: something typed there couldn't be
-/// saved, and the page now says so.
-pub fn may_leave(window: &mut Window, cx: &mut App) -> bool {
+/// The shell asks this before it replaces the page. The page's own events are dropped with it, so
+/// the shell shows `Left::note`, and sync hears of the change here.
+pub fn may_leave(window: &mut Window, cx: &mut App) -> Left {
     let guard = cx.try_global::<Guard>().map(|g| g.0.clone());
-    guard.is_none_or(|leave| leave(window, cx))
+    let left = guard.map_or(Left::Unchanged, |leave| leave(window, cx));
+    if left == Left::Saved {
+        crate::sync::soon(cx);
+    }
+    left
 }
 
 /// Registers a page's `leave`; the next page's takes its place.
 pub fn guard<V: 'static>(
     cx: &mut Context<V>,
-    leave: fn(&mut V, &mut Window, &mut Context<V>) -> bool,
+    leave: fn(&mut V, &mut Window, &mut Context<V>) -> Left,
 ) {
     let me = cx.weak_entity();
     cx.set_global(Guard(Rc::new(move |window, cx| {
         // a page that is gone has nothing left to save
         me.update(cx, |page, cx| leave(page, window, cx))
-            .unwrap_or(true)
+            .unwrap_or(Left::Unchanged)
     })));
 }
 
@@ -156,28 +190,27 @@ impl CvPage {
         }
     }
 
-    /// Before anything replaces the form: saves it. `false` means it couldn't be, and the page
-    /// shows why.
-    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if let Some((sheet, _)) = &self.letter_sheet
-            && !sheet.clone().update(cx, |s, cx| s.leave(window, cx))
-        {
-            return false;
-        }
-        if !self.changed(Part::Main, cx) && !self.changed(Part::Row, cx) {
-            return true;
+    /// Before anything replaces the page: saves its form.
+    pub(super) fn leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Left {
+        let sheet = self.letter_sheet.as_ref().map(|(s, _)| s.clone());
+        let left = sheet.map_or(Left::Unchanged, |s| {
+            s.update(cx, |s, cx| s.leaving(window, cx))
+        });
+        if left == Left::Stay || !self.changed(Part::Main, cx) && !self.changed(Part::Row, cx) {
+            return left;
         }
         let r = self.write_changes(cx);
-        let saved = r.is_ok();
+        let left = if r.is_ok() { Left::Saved } else { Left::Stay };
         self.keep(r, cx);
-        if saved {
-            crate::sync::soon(cx);
-            cx.emit(Nav::Say("Saved what you typed.".into()));
-        }
-        saved
+        left
     }
 
-    /// Quitting can't stop to ask: what can be saved is.
+    /// Before another form replaces this one on the same page. `false` means stay.
+    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leaving(window, cx).say(cx)
+    }
+
+    /// The last chance, when Bagel is already quitting: what can be saved is.
     pub(super) fn save_on_quit(&mut self, cx: &mut Context<Self>) {
         if let Some((sheet, _)) = &self.letter_sheet {
             sheet.clone().update(cx, super::LetterSheet::save_on_quit);

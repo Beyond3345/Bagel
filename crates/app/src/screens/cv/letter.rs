@@ -13,7 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, hsla, px,
 };
 
-use super::{Closed, ask_first, count, files_panel, text};
+use super::{Closed, Left, ask_first, count, files_panel, text};
 use crate::assets;
 use crate::shell::db;
 use crate::theme::Hue;
@@ -31,7 +31,8 @@ pub struct LetterSheet {
     choosing: bool,
     /// Asked on, received on, purpose.
     fields: [Entity<InputState>; 3],
-    /// A new person: name, role, email.
+    /// A new person: name, role, email. Empty unless `choosing`: what is typed here becomes the
+    /// referee when the letter is saved.
     person: [Entity<InputState>; 3],
     /// The letter as it was last filled or saved.
     clean: LetterInput,
@@ -129,13 +130,17 @@ impl LetterSheet {
         self.typed(cx) != self.clean || self.person.iter().any(|f| !text(f, cx).is_empty())
     }
 
-    /// Before the page goes away: saves the letter. `false` means it couldn't be, and the sheet
-    /// says why.
-    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.unsaved(cx) {
-            self.save(false, window, cx);
+    /// Before the page goes away: saves the letter.
+    pub(super) fn leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Left {
+        if !self.unsaved(cx) {
+            return Left::Unchanged;
         }
-        self.problem.is_none() || !self.unsaved(cx)
+        self.save(false, window, cx);
+        if self.unsaved(cx) {
+            Left::Stay
+        } else {
+            Left::Saved
+        }
     }
 
     pub(super) fn save_on_quit(&mut self, cx: &mut Context<Self>) {

@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::ApplicationPage;
-use crate::screens::cv::{ask_first, count};
+use crate::screens::cv::{Left, ask_first, count};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -79,21 +79,24 @@ impl ApplicationPage {
         self.editing && self.typed(cx) != self.clean
     }
 
-    /// Before the page goes away: saves the form. `false` means it couldn't be, and the page
-    /// shows why.
-    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Before anything replaces the page: saves its form.
+    pub(super) fn leaving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Left {
         if !self.unsaved(cx) {
-            return true;
+            return Left::Unchanged;
         }
         let r = self.write(cx);
         let saved = r.is_ok();
         self.done(r, window, cx);
-        if saved {
-            self.clean = self.typed(cx);
-            crate::sync::soon(cx);
-            cx.emit(Nav::Say("Saved what you typed.".into()));
+        if !saved {
+            return Left::Stay;
         }
-        saved
+        self.clean = self.typed(cx);
+        Left::Saved
+    }
+
+    /// Before something else on this page needs the form saved. `false` means stay.
+    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leaving(window, cx).say(cx)
     }
 
     pub(super) fn save_on_quit(&mut self, cx: &mut Context<Self>) {
