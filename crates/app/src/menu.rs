@@ -67,7 +67,7 @@ pub fn init(cx: &mut App) {
         root.with_shell(cx, |shell, cx| shell.open_palette(window, cx));
     });
     on(cx, |_: &OpenSettings, root, window, cx| {
-        root.with_shell(cx, |shell, cx| shell.go(Route::Settings, window, cx));
+        root.with_shell(cx, |shell, cx| shell.jump(Route::Settings, window, cx));
     });
     on(cx, |_: &About, root, window, cx| {
         root.with_shell(cx, |shell, cx| shell.open_settings("About", window, cx));
@@ -104,7 +104,7 @@ fn on<A: Action>(
 
 fn go<A: Action>(cx: &mut App, route: Route) {
     on(cx, move |_: &A, root, window, cx| {
-        root.with_shell(cx, |shell, cx| shell.go(route, window, cx));
+        root.with_shell(cx, |shell, cx| shell.jump(route, window, cx));
     });
 }
 

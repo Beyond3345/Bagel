@@ -246,6 +246,14 @@ impl Shell {
         self.go_and(route, None, window, cx);
     }
 
+    /// `go` from the menu bar or a shortcut: nothing until the first-run questions are answered,
+    /// which have no way back.
+    pub fn jump(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if self.route.is_some() {
+            self.go(route, window, cx);
+        }
+    }
+
     fn go_and(
         &mut self,
         route: Route,
@@ -269,7 +277,7 @@ impl Shell {
     /// Settings, at the section with this name.
     pub fn open_settings(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
         remember_pane(crate::screens::settings::pane(pane), cx);
-        self.go(Route::Settings, window, cx);
+        self.jump(Route::Settings, window, cx);
     }
 
     /// Gives the keyboard to the shell, or to the palette while it is open.
