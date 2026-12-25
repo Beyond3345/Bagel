@@ -5,6 +5,7 @@
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Action, App, Context, KeyBinding, Menu, MenuItem, OsAction, Window};
 
+use crate::hand_browser;
 use crate::root::Root;
 use crate::shell::{CvAt, Route};
 use crate::window::with_main;
@@ -61,8 +62,17 @@ pub fn init(cx: &mut App) {
     on(cx, |_: &LockNow, root, window, cx| {
         root.lock_now(window, cx);
     });
-    on(cx, |_: &Minimise, _, window, _| window.minimize_window());
-    on(cx, |_: &Zoom, _, window, _| window.zoom_window());
+    // these two are for the window in front, which can be the hand-in window
+    on(cx, |_: &Minimise, _, window, _| {
+        if !hand_browser::minimise() {
+            window.minimize_window();
+        }
+    });
+    on(cx, |_: &Zoom, _, window, _| {
+        if !hand_browser::zoom() {
+            window.zoom_window();
+        }
+    });
     on(cx, |_: &OpenPalette, root, window, cx| {
         root.with_shell(cx, |shell, cx| shell.open_palette(window, cx));
     });

@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{close, is_open, open};
+pub use mac::{close, is_open, minimise, open, zoom};
 
 /// Only macOS has the window. `false` tells the caller to use the system browser.
 #[cfg(not(target_os = "macos"))]
@@ -16,5 +16,15 @@ pub fn close() {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn is_open() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn minimise() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn zoom() -> bool {
     false
 }
