@@ -23,14 +23,18 @@ impl LetterSheet {
                 self.people = cv::people(&db(cx)).unwrap_or_default();
                 self.choosing = false;
                 self.problem = None;
-                for f in &self.person {
-                    f.update(cx, |s, cx| s.set_value("", window, cx));
-                }
+                self.clear_person(window, cx);
             }
             Err(e) => self.problem = Some(e.into()),
         }
         cx.notify();
         self.problem.is_none()
+    }
+
+    fn clear_person(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for f in &self.person {
+            f.update(cx, |s, cx| s.set_value("", window, cx));
+        }
     }
 
     pub(super) fn write_person(&self, cx: &App) -> bagel_core::Result<Person> {
@@ -55,9 +59,12 @@ impl LetterSheet {
             let person = p.clone();
             pick = pick.child(
                 ui::button(("referee", uid(p.id)), Some("user"), &p.name, t).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                    move |this, _, w, cx| {
                         this.referee = Some(person.clone());
                         this.choosing = false;
+                        this.problem = None; // it may be about the new person's name
+                        // else Done would add who was half typed, and make them the referee
+                        this.clear_person(w, cx);
                         cx.notify();
                     },
                 )),
