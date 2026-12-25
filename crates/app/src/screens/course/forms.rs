@@ -307,7 +307,16 @@ impl CoursePage {
         } else {
             Route::Courses
         };
-        match bagel_core::files::remove_course(&db(cx), self.id(), true) {
+        let (id, what) = (
+            self.id(),
+            if self.is_project() {
+                "Project removed"
+            } else {
+                "Course removed"
+            },
+        );
+        let gone = |c: &_| bagel_core::files::remove_course(c, id, true);
+        match crate::undo::record(what, cx, gone) {
             Ok(note) => {
                 cx.emit(Nav::Changed);
                 cx.emit(note.map_or(Nav::Go(back), |n| Nav::GoSay(back, n.into())));

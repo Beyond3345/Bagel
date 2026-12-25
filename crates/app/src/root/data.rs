@@ -329,6 +329,7 @@ impl Root {
             }
         }
         cx.set_global(Locked(true));
+        crate::undo::forget(cx);
         crate::screens::assessment::handin::close_window(cx);
         // readable copies of files opened from the CV
         crate::screens::cv::clear_opened(cx);

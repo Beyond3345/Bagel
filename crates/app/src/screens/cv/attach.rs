@@ -60,7 +60,7 @@ pub fn files_panel<V: 'static>(
     for f in files {
         let id = f.id;
         let remove = cx.listener(move |this, _: &gpui_kit::ClickEvent, w, cx| {
-            let r = cv::remove_attachment(&db(cx), id);
+            let r = crate::undo::record("File removed", cx, |c| cv::remove_attachment(c, id));
             done(this, r, w, cx);
         });
         p = p.child(
@@ -88,7 +88,7 @@ pub fn files_panel<V: 'static>(
                     format!("f-del-{id}"),
                     "Remove",
                     String::new(),
-                    "Remove for good",
+                    "Remove",
                     t,
                     window,
                     cx,

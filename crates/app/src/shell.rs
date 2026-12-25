@@ -118,7 +118,7 @@ pub struct Shell {
     term_menu: bool,
     sidebar: bool,
     status: SharedString,
-    /// Another device changed the data while the page was busy; it still shows the old data.
+    /// The data changed under the page while it was busy; it still shows the old data.
     stale: bool,
     records: i64,
     library: usize,

@@ -126,7 +126,8 @@ impl ApplicationPage {
         let (me, me2) = (cx.entity(), cx.entity());
         let id = self.id;
         let yes = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            match cv::remove_application(&db(cx), id) {
+            match crate::undo::record("Application deleted", cx, |c| cv::remove_application(c, id))
+            {
                 Ok(()) => {
                     this.editing = false; // nothing left to save on the way out
                     cx.emit(Nav::Changed);

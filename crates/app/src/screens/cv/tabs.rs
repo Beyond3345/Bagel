@@ -333,7 +333,8 @@ impl CvPage {
             let [name, role, org, email, ..] = &self.fields;
             let remove = id.map(|id| {
                 let yes = cx.listener(move |this, _: &ClickEvent, w, cx| {
-                    let r = cv::remove_person(&db(cx), id).map(|()| CvAt::People(None));
+                    let r = crate::undo::record("Person deleted", cx, |c| cv::remove_person(c, id))
+                        .map(|()| CvAt::People(None));
                     this.done(r, w, cx);
                 });
                 ask_first(

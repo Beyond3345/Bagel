@@ -155,7 +155,7 @@ impl CvPage {
     }
 
     fn remove_contact(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let r = cv::remove_contact(&db(cx), id);
+        let r = crate::undo::record("Contact removed", cx, |c| cv::remove_contact(c, id));
         if r.is_ok() && self.editing == Some(id) {
             self.fill_contact(None, window, cx);
         }

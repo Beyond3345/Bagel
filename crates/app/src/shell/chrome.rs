@@ -44,7 +44,20 @@ impl Shell {
         cx.notify();
     }
 
-    /// Another device changed data: reload, and rebuild the open screen from the new data, unless
+    /// Undoes the last removal or status change and shows the page as it is again.
+    pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::undo::run(cx) {
+            Some(Ok(note)) => {
+                self.say(note.unwrap_or_else(|| "Undone.".into()), cx);
+                crate::sync::soon(cx);
+                self.refresh(window, cx);
+            }
+            Some(Err(e)) => self.say(e.to_string(), cx),
+            None => {}
+        }
+    }
+
+    /// Data changed outside the page (another device, or Undo): reload, and rebuild the open screen from the new data, unless
     /// something open there would be lost. The status bar then offers "Reload". Settings stays: it
     /// reads the data on every frame, and would lose the sync code just shown and any question.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,13 +251,19 @@ impl Shell {
             })
             .when_some(self.route.filter(|_| self.stale), |s, route| {
                 s.child(
-                    link(
-                        "reload",
-                        "sync",
-                        "Updated on another device · Reload".into(),
-                        t,
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| this.go(route, w, cx))),
+                    link("reload", "sync", "This page has changed · Reload".into(), t)
+                        .on_click(cx.listener(move |this, _, w, cx| this.go(route, w, cx))),
+                )
+            })
+            .when_some(crate::undo::offered(cx), |s, (what, n)| {
+                let text = SharedString::from(format!("{what} · Undo"));
+                let icon = ui::ui_icon("undo", 13., t.mute);
+                s.child(
+                    item_link("undo", text.clone(), t)
+                        .text_color(t.mute)
+                        .child(crate::motion::pop(icon, ("undo-pop", n)))
+                        .child(text)
+                        .on_click(cx.listener(|this, _, w, cx| this.undo_last(w, cx))),
                 )
             })
             .when(!self.status.is_empty(), |s| {
@@ -289,7 +308,18 @@ fn link(
     text: SharedString,
     t: &BagelTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    ui::press(div().id(id), text.clone(), t)
+    item_link(id, text.clone(), t)
+        .child(ui::ui_icon(glyph, 13., t.faint))
+        .child(text)
+}
+
+/// `link` before its icon and words.
+fn item_link(
+    id: &'static str,
+    name: SharedString,
+    t: &BagelTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    ui::press(div().id(id), name, t)
         .h_full()
         .flex()
         .flex_none()
@@ -297,8 +327,6 @@ fn link(
         .gap(px(5.))
         .cursor_pointer()
         .hover(|s| s.text_color(t.text))
-        .child(ui::ui_icon(glyph, 13., t.faint))
-        .child(text)
 }
 
 /// `BAGEL_OPEN=course:3` (or `assessment:7`, `courses`, `library`, `library:2`, `references`,

@@ -43,11 +43,13 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("cmd-h", Hide, None),
             KeyBinding::new("cmd-alt-h", HideOthers, None),
             KeyBinding::new("cmd-m", Minimise, None),
+            KeyBinding::new("cmd-z", Undo, None),
         ]);
     } else {
         cx.bind_keys([
             KeyBinding::new("ctrl-k", OpenPalette, None),
             KeyBinding::new("ctrl-,", OpenSettings, None),
+            KeyBinding::new("ctrl-z", Undo, None),
         ]);
         // Windows has Alt+F4, which the system turns into closing the window
         if cfg!(target_os = "linux") {
@@ -71,6 +73,13 @@ pub fn init(cx: &mut App) {
     on(cx, |_: &Zoom, _, window, _| {
         if !hand_browser::zoom() {
             window.zoom_window();
+        }
+    });
+    // a text field undoes its own typing first, and passes this on when there is nothing left
+    on(cx, |_: &Undo, root, window, cx| {
+        let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+        if !typing {
+            root.with_shell(cx, |shell, cx| shell.undo_last(window, cx));
         }
     });
     on(cx, |_: &OpenPalette, root, window, cx| {
@@ -133,7 +142,8 @@ fn menus() -> [Menu; 4] {
             item(),
             MenuItem::action("Quit Bagel", Quit),
         ]),
-        // the text fields' own actions: grey while no field is being typed in
+        // the text fields' own actions, grey while no field is being typed in; Undo also brings back
+        // what was just removed
         Menu::new("Edit").items([
             MenuItem::os_action("Undo", Undo, OsAction::Undo),
             MenuItem::os_action("Redo", Redo, OsAction::Redo),
