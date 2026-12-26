@@ -172,7 +172,7 @@ pub fn unlock_backup(backup_file: &Path, dir: &Path, secret: &str) -> Result<Key
 
 /// Opens the data in `dir`. Whether it needs `key` is read from the file itself: a crash between
 /// swapping the file and writing the lock file leaves the lock's flag wrong, so the flag is only
-/// corrected here, never trusted.
+/// corrected here, never trusted. Data from an older Bagel is copied before it is updated.
 pub fn open_data(dir: &Path, key: Option<&Key>) -> Result<Connection> {
     let db_path = dir.join(db::FILE);
     let path = lock_path(dir);
@@ -182,7 +182,9 @@ pub fn open_data(dir: &Path, key: Option<&Key>) -> Result<Connection> {
     } else {
         flagged == Some(true)
     };
-    let conn = db::open(&db_path, key.filter(|_| encrypted))?;
+    let key = key.filter(|_| encrypted);
+    crate::backup::before_update(dir, key)?;
+    let conn = db::open(&db_path, key)?;
     if flagged.is_some_and(|f| f != encrypted) {
         // only what Settings shows; it is tried again at the next open
         let _ = mark_encrypted(&path, encrypted);

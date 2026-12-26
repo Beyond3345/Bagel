@@ -16,7 +16,9 @@ use crate::db::{self, Key};
 use crate::{Error, Result, lock, settings, sync};
 
 pub mod auto;
+mod before_update;
 mod find;
+pub(crate) use before_update::before_update;
 pub use find::{folders, readable_copies, recent};
 
 const STAMP: &str = "%Y-%m-%d-%H%M";
@@ -392,19 +394,25 @@ pub fn recover(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `<prefix><time>.db` in `dir`, numbered when there is one from this minute.
+fn free_name(dir: &Path, prefix: &str) -> PathBuf {
+    let name = format!("{prefix}{}", chrono::Local::now().format(STAMP));
+    let mut path = dir.join(format!("{name}.db"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{name}-{n}.db"));
+        n += 1;
+    }
+    path
+}
+
 /// Copies the data (its lock file and any journal with it) to a name of its own beside it.
 fn keep_current(db_path: &Path) -> Result<Option<PathBuf>> {
     if !db_path.exists() {
         return Ok(None);
     }
     let dir = db_path.parent().unwrap_or(Path::new("."));
-    let name = format!("{KEPT}{}", chrono::Local::now().format(STAMP));
-    let mut kept = dir.join(format!("{name}.db"));
-    let mut n = 2;
-    while kept.exists() {
-        kept = dir.join(format!("{name}-{n}.db"));
-        n += 1;
-    }
+    let kept = free_name(dir, KEPT);
     let lock_file = lock::lock_path(dir);
     let lock_file = lock_file.exists().then(|| fs::read(&lock_file));
     write_copy(db_path, lock_file.transpose()?.as_deref(), &kept)?;
