@@ -164,6 +164,9 @@ fn an_entry_that_cannot_be_read_holds_the_log() {
     let file = std::fs::File::options().write(true).open(&entry).unwrap();
     file.set_modified(old).unwrap();
     assert!(run(&a).unwrap().unreadable, "said after a day");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_hours(31 * 24);
+    file.set_modified(old).unwrap();
+    assert!(!run(&a).unwrap().unreadable, "and no more after a month");
     run(&b).unwrap();
     assert_eq!(courses::course(&b, course).unwrap().target, Some(70));
     assert_eq!(run(&a).unwrap().pruned, 1);

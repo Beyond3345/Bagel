@@ -151,6 +151,23 @@ fn edit(c: &Connection, what: usize, mut pick: impl FnMut(u64) -> usize) {
         15 => {
             let _ = c.execute("DELETE FROM people WHERE id = ?1", [one("people")]);
         }
+        16 => {
+            if let (Some(id), Some(t)) = (one("courses"), one("terms")) {
+                let _ = crate::files::move_course(c, id, t);
+            }
+        }
+        17 => {
+            if let (Some(id), Some(s)) = (one("cv_entries"), one("cv_sections")) {
+                let _ = crate::cv::move_entry(c, id, s);
+            }
+        }
+        18 => {
+            let _ = one("cv_sections").map(|id| crate::cv::remove_section(c, id));
+        }
+        19 => {
+            let sql = "INSERT INTO cv_entries (id, section_id, title) VALUES (?1, ?2, 'Role')";
+            let _ = one("cv_sections").map(|s| c.execute(sql, [db::new_id(), s]));
+        }
         _ => {}
     }
 }
@@ -210,9 +227,9 @@ fn any_order(seed: u64, leaves: bool) {
             remove_device(&desks.all[1], &id).unwrap();
         }
         let c = &desks.all[pick(n)];
-        match pick(20) {
-            what @ 0..16 => edit(c, what, &mut pick),
-            16 | 17 => desks.deliver(|| pick(3) > 0),
+        match pick(24) {
+            what @ 0..20 => edit(c, what, &mut pick),
+            20 | 21 => desks.deliver(|| pick(3) > 0),
             _ => {
                 let r = run(c);
                 assert!(r.is_ok() || stopped(c).unwrap().is_some(), "{r:?}");

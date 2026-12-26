@@ -12,7 +12,7 @@ use super::{Conflict, GONE, Me, OLDER, REMOVED, SEQ, STOPPED, apply, flush, now_
 use crate::{Error, Result};
 
 const DAY: Duration = Duration::from_hours(24);
-/// A device entry unreadable for this long no longer keeps this device's log from being deleted:
+/// A device entry unreadable for this long is no longer reported or waited for:
 /// a device in use writes its entry every minute.
 const GIVE_UP: Duration = Duration::from_hours(30 * 24);
 /// A gap this long between two rounds means Bagel was closed or the computer asleep.
@@ -38,7 +38,8 @@ pub struct Report {
     pub lost: Vec<String>,
     /// Devices whose next changes have been missing or unreadable for more than a day.
     pub late: Vec<String>,
-    /// A device's entry in the sync folder hasn't been readable for more than a day.
+    /// A device's entry in the sync folder hasn't been readable for more than a day, and may
+    /// still be: after `GIVE_UP` it is left out, as nothing waits for it any more.
     pub unreadable: bool,
     /// A device whose clock is ahead of this one's, and by how many milliseconds.
     pub clock: Option<(String, u64)>,
@@ -107,7 +108,8 @@ pub fn run(conn: &Connection) -> Result<Report> {
     report.pruned = vault::prune(&m.root, &m.id, upto)?;
     vault::prune_snapshots(&m.root, &m.id)?;
 
-    report.unreadable = roster.unreadable.iter().any(|age| *age > DAY);
+    let mut ages = roster.unreadable.iter();
+    report.unreadable = ages.any(|age| (DAY..GIVE_UP).contains(age));
     report.clock = others
         .iter()
         .map(|d| (d.name.clone(), d.seen.saturating_sub(now)))
@@ -196,8 +198,9 @@ fn cut_off(conn: &Connection, m: &Me) -> Result<Option<&'static str>> {
     Ok((next <= sent).then_some(OLDER))
 }
 
-/// Applies the peers' batches, each peer's in order, stopping at one that is missing or isn't
-/// whole yet. Returns how far this device has read each peer.
+/// Applies the peers' batches, each peer's up to one that is missing or isn't whole yet. All at
+/// once, so they go in by stamp: a term one peer emptied and another then removed would, read
+/// first, take the course that was moved out of it. Returns how far this device has read each peer.
 fn receive(
     conn: &Connection,
     m: &Me,
@@ -210,18 +213,17 @@ fn receive(
     let mut read = peers(conn)?;
     let mut ids: BTreeSet<String> = vault::log_devices(&m.root, &m.id).into_iter().collect();
     ids.extend(others.iter().map(|d| d.id.clone()));
+    let tx = conn.unchecked_transaction()?;
+    let (mut all, mut newer_from) = (Vec::new(), BTreeSet::new());
     for peer in ids {
         let mut at = read.get(&peer).copied().unwrap_or(0);
-        let mut newer = false;
         while let Some((h, ops)) = vault::read(&m.root, &vault::log_name(&peer, at + 1), &m.key)
             .and_then(|b| vault::decode(&b))
         {
             if h.schema > mine {
-                newer = true;
+                newer_from.insert(peer.clone());
                 break;
             }
-            let tx = conn.unchecked_transaction()?;
-            let conflicts = apply(&tx, &ops, &m.id)?;
             tx.execute(
                 "INSERT INTO sync_peers (device, seq, got) VALUES (?1, ?2, ?3)
                  ON CONFLICT (device) DO UPDATE SET seq = ?2, got = ?3, stuck = NULL",
@@ -231,21 +233,25 @@ fn receive(
                     i64::try_from(now_ms()).unwrap_or(0)
                 ],
             )?;
-            tx.commit()?;
-            report.conflicts.extend(conflicts);
-            report.received += ops.len();
+            all.extend(ops);
             at += 1;
         }
-        report.update_needed |= newer;
-        // a removed device has no entry: what is missing from it is no longer waited for
-        if let Some(d) = others.iter().find(|d| d.id == peer).filter(|_| !newer) {
-            if d.gone > at {
-                report.lost.push(d.name.clone());
-            } else if late(conn, m, d, at, away)? {
-                report.late.push(d.name.clone());
-            }
-        }
         read.insert(peer, at);
+    }
+    if !all.is_empty() {
+        report.received = all.len();
+        report.conflicts = apply(&tx, &all, &m.id)?;
+    }
+    tx.commit()?;
+    report.update_needed = !newer_from.is_empty();
+    // a removed device has no entry: what is missing from it is no longer waited for
+    for d in others.iter().filter(|d| !newer_from.contains(&d.id)) {
+        let at = read.get(&d.id).copied().unwrap_or(0);
+        if d.gone > at {
+            report.lost.push(d.name.clone());
+        } else if late(conn, m, d, at, away)? {
+            report.late.push(d.name.clone());
+        }
     }
     Ok(read)
 }

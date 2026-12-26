@@ -164,7 +164,7 @@ pub fn problems(r: &Report) -> Vec<String> {
         out.push("Another computer has a newer Bagel. Update Bagel here to receive its changes. Yours still go out.".into());
     }
     if r.unreadable {
-        out.push("One computer's file in the sync folder can't be read. Open Bagel on your other computers so each writes its file again. Until then no sync files are deleted.".into());
+        out.push("One computer's file in the sync folder can't be read. Open Bagel on your other computers so each writes its file again. If one still uses an older sync folder, turn sync off there. Until then no sync files are deleted, for up to 30 days.".into());
     }
     if let Some((name, ahead)) = &r.clock {
         out.push(format!(

@@ -435,3 +435,23 @@ fn typed_links_open_in_a_browser() {
     );
     assert_eq!(with_scheme("  "), None);
 }
+
+/// The project's folder has arrived on this computer, its `.bib` not yet.
+#[test]
+fn a_bib_never_read_here_and_missing_marks_nothing() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let bib = temp("awaited").join("references.bib");
+    let text = "@article{ref1, title={Alpha beams}, author={Aa, B}, year={2001}}";
+    put(&c, truss, &bib, text);
+    // as on another computer: the uses synced, the read stamps did not
+    c.execute("DELETE FROM settings WHERE key LIKE 'bib_read.%'", [])
+        .unwrap();
+    std::fs::remove_file(&bib).unwrap();
+    assert!(!sync_project_bib(&c, truss, &bib).unwrap().changed);
+    assert!(card(&c, truss)[0].2, "still in the file");
+    // once it has been read here, a file that goes missing is empty
+    put(&c, truss, &bib, text);
+    std::fs::remove_file(&bib).unwrap();
+    assert_eq!(sync_project_bib(&c, truss, &bib).unwrap().removed, 1);
+}

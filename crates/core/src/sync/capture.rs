@@ -294,8 +294,16 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
             .collect::<rusqlite::Result<_>>()?
     };
     // a row brought back goes out before the rows that name it: an older Bagel empties a column
-    // whose row it still has as deleted
-    dirty.sort_by_key(|(t, ..)| TABLES.iter().position(|(x, _)| x == t));
+    // whose row it still has as deleted. Rows that are gone go last: what was moved out of one
+    // first would otherwise be deleted with it on the other side
+    dirty.sort_by_cached_key(|(t, id, _)| {
+        let at = TABLES.iter().position(|(x, _)| x == t);
+        let gone = at.is_some_and(|i| {
+            let pk = TABLES[i].1;
+            read_row(conn, t, pk, id, &[pk.to_owned()]).is_ok_and(|r| r.is_none())
+        });
+        (gone, at)
+    });
     let mut ops = Vec::new();
     if dirty.is_empty() {
         return Ok(ops);
