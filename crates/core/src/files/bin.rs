@@ -37,8 +37,9 @@ impl Trashed {
         if self.from.exists() {
             return Err("something else is there now".into());
         }
-        if let Some(dir) = self.from.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        // renamed or moved since: made again, it would be a second folder beside the real one
+        if !self.from.parent().is_some_and(Path::is_dir) {
+            return Err("its folder has been renamed or moved since".into());
         }
         self.take_out()
     }
@@ -55,9 +56,15 @@ impl Trashed {
         let item = list()
             .map_err(|e| e.to_string())?
             .into_iter()
-            .filter(|i| i.original_path() == self.from)
+            .filter(|i| Some(i.name.as_os_str()) == self.from.file_name())
+            // the Trash knows the folder by its real path, without symbolic links
+            .filter(|i| {
+                let real = |p: Option<&Path>| p.and_then(|p| p.canonicalize().ok());
+                let dir = real(self.from.parent());
+                dir.is_some() && real(Some(&i.original_parent)) == dir
+            })
             .max_by_key(|i| i.time_deleted)
-            .ok_or("it is no longer in the Trash")?;
+            .ok_or("it wasn't found there")?;
         restore_all([item]).map_err(|e| e.to_string())
     }
 }

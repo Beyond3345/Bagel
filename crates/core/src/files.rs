@@ -136,6 +136,12 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
 /// folders of every term and course there. Returns what `links::set_base` left behind.
 pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<usize> {
+    if !folder.is_dir() {
+        return Err(Error::Rule(format!(
+            "The folder {} can't be reached. Connect its drive, or choose another folder.",
+            folder.display()
+        )));
+    }
     let left = use_folder(conn, folder)?;
     set_subfolders(conn, subfolders)?;
     fill_all(conn)?;
@@ -287,6 +293,7 @@ pub fn ensure_course(conn: &Connection, course_id: i64) -> Result<Option<PathBuf
     let Some(dir) = course_dir(conn, course_id)? else {
         return Ok(None);
     };
+    relocate::reachable(conn)?;
     check_path(&dir)?;
     if !dir.is_dir() {
         make_subfolders(&dir, &subfolders(conn)?)?;
@@ -307,6 +314,7 @@ pub fn ensure_all(conn: &Connection) -> Result<usize> {
     let Some(root) = root(conn)? else {
         return Ok(0);
     };
+    relocate::reachable(conn)?;
     for id in ids(conn, "SELECT id FROM terms")? {
         std::fs::create_dir_all(root.join(term_folder(conn, id)?))?;
     }
@@ -405,63 +413,14 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
     Ok(new)
 }
 
-/// Copies (or, when `move_it`, moves) a file into one of a course's subfolders, keeping its name
-/// (`name (2).pdf` when taken). Returns where it now is.
-pub fn place(
-    conn: &Connection,
-    file: &Path,
-    course_id: i64,
-    sub: &str,
-    move_it: bool,
-) -> Result<PathBuf> {
-    let Some(dir) = ensure_course(conn, course_id)? else {
-        return Err(Error::Rule(
-            "Bagel isn't organising a University folder. Turn it on in Settings › Files.".into(),
-        ));
-    };
-    let dir = dir.join(folder_name(sub));
-    std::fs::create_dir_all(&dir)?;
-    if file.parent() == Some(dir.as_path()) {
-        return Ok(file.to_path_buf());
-    }
-    let name = file
-        .file_name()
-        .ok_or_else(|| Error::Rule("Choose a file, not a folder.".into()))?
-        .to_string_lossy()
-        .into_owned();
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name.as_str(), ""),
-    };
-    let dest = (1..10_000)
-        .map(|i| {
-            dir.join(if i == 1 {
-                name.clone()
-            } else {
-                format!("{stem} ({i}){ext}")
-            })
-        })
-        .find(|p| !p.exists())
-        .unwrap_or_default();
-    check_path(&dest)?;
-    if move_it {
-        if std::fs::rename(file, &dest).is_err() {
-            // another drive: copy, then remove the original only once the copy is whole
-            std::fs::copy(file, &dest)?;
-            std::fs::remove_file(file)?;
-        }
-    } else {
-        std::fs::copy(file, &dest)?;
-    }
-    Ok(dest)
-}
-
 pub mod adopt;
 mod bin;
 mod clean;
+mod place;
 mod relocate;
 pub(crate) use bin::Trashed;
 pub use clean::*;
+pub use place::{place, undo_place};
 pub use relocate::move_course;
 use relocate::relocate;
 

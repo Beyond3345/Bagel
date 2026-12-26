@@ -157,6 +157,13 @@ fn a_file_that_cannot_come_back_is_named() {
     assert!(note.contains("lab.pdf is still in the Trash"), "{note}");
     assert_eq!(std::fs::read(&file).unwrap(), b"new");
     assert!(links::link(&c, link).is_ok());
+
+    // its folder has another name by now: the old one is not made again beside it
+    let ((), undo) = record(&c, || files::remove_link(&c, link, true)).unwrap();
+    files::rename_folder(&c, files::Folder::Course(id), "NEW1080").unwrap();
+    let note = undo.run(&c).unwrap().unwrap();
+    assert!(note.contains("renamed or moved since"), "{note}");
+    assert!(!dir.join("uni/Y1T1/COMP1080").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

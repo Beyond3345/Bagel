@@ -116,24 +116,14 @@ impl CoursePage {
         let r = files::subfolders(&conn).and_then(|subs| {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
             let dest = files::place(&conn, &file, id, &sub, move_it)?;
-            let linked = links::add_link(&conn, Owner::Course(id), "file", &dest, None);
-            if let Err(e) = &linked
-                && dest != file
-            {
-                // undo: the file goes back, or the copy goes away
-                let undone = if move_it {
-                    std::fs::rename(&dest, &file)
-                } else {
-                    std::fs::remove_file(&dest)
-                };
-                if undone.is_err() {
-                    return Err(bagel_core::Error::Rule(format!(
-                        "{e} The file is now {}.",
-                        dest.display()
-                    )));
-                }
+            // the course may have had it linked where it was: that link followed the file
+            let mine = links::links(&conn, Owner::Course(id))?;
+            if dest != file && mine.iter().any(|l| l.path == dest) {
+                return Ok(());
             }
-            linked.map(|_| ())
+            links::add_link(&conn, Owner::Course(id), "file", &dest, None)
+                .map(|_| ())
+                .map_err(|e| files::undo_place(&conn, e, &file, &dest, move_it))
         });
         self.done(r, cx);
     }

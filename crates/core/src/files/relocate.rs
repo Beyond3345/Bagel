@@ -46,7 +46,9 @@ pub(super) fn relocate(
     Ok(())
 }
 
-fn reachable(conn: &Connection) -> Result<()> {
+/// Refuses while the University folder is away. Made again, an empty one would pass for the real
+/// folder, and links would be kept pointing into it.
+pub(super) fn reachable(conn: &Connection) -> Result<()> {
     if let Some(root) = root(conn)?.filter(|r| !r.is_dir()) {
         return Err(Error::Rule(format!(
             "The University folder {} can't be reached. Connect its drive, or choose it again in Settings › Files.",

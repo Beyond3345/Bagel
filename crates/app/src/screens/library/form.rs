@@ -1,7 +1,7 @@
 //! Adding and editing an item: kind, title, creators, year, link, file, keywords and notes; and
 //! deleting one, where the core refuses while the entry is still in a project's `.bib`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bagel_core::Error;
 use bagel_core::files;
@@ -30,24 +30,6 @@ pub(super) fn input_of(it: &Item) -> ItemInput {
         file: it.file.clone(),
         notes: it.notes.clone(),
         keywords: it.keywords.clone(),
-    }
-}
-
-/// Takes back a file put in a course folder when saving failed: Bagel's record still has the old
-/// place. Says where the file is if that fails too.
-pub(super) fn undo_place(e: Error, src: &Path, dest: &Path, moved: bool) -> Error {
-    let undone = if moved {
-        std::fs::rename(dest, src).or_else(|_| {
-            // another disk
-            std::fs::copy(dest, src)?;
-            std::fs::remove_file(dest)
-        })
-    } else {
-        std::fs::remove_file(dest)
-    };
-    match undone {
-        Ok(()) => e,
-        Err(_) => Error::Rule(format!("{e} The file is now at {}.", dest.display())),
     }
 }
 
@@ -164,7 +146,7 @@ impl LibraryPage {
                 Ok((id, followed))
             })();
             saved.map_err(|e| match placed {
-                Some((src, dest, moved)) => undo_place(e, &src, &dest, moved),
+                Some((src, dest, moved)) => files::undo_place(&conn, e, &src, &dest, moved),
                 None => e,
             })
         })();
