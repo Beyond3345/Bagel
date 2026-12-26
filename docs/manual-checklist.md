@@ -1,121 +1,170 @@
 # Manual checks for the owner
 
-Checks that need a person, a second computer or another operating system. Tick each one and note what you saw.
+Checks that need a person, a second computer, a real website or another operating system. They are
+in order of what a mistake would cost: stop and report if anything in parts 1 to 4 goes wrong.
+Tick each one and note what you saw.
 
-## Build (Windows, x86_64-pc-windows-msvc)
+Since beta 3 the code has changed a lot (`docs/build-log.md`, "Audit fixes and improvements"), and
+**none of it has been run in the app yet**. Automatic tests cover the rules behind most of it, on
+macOS only.
 
-- [ ] `cargo build` in this repo succeeds. SQLCipher's vendored OpenSSL needs Perl on Windows (Strawberry Perl), plus the MSVC build tools.
-- [ ] `cargo test -p bagel-core` passes. This includes the plain → encrypted → plain test.
-- [ ] Note the time for a clean build. robius-authentication pulls in a third copy of the `windows` crate (0.56, alongside 0.58 and 0.62).
-
-## Window and title bar (Windows)
-
-- [ ] `cargo run` opens one window with the title bar: Home, "Today", the palette field and the sidebar toggle.
-- [ ] Dragging the empty part of the title bar moves the window.
-- [ ] Clicking Home, the palette field and the sidebar toggle does **not** move the window, and the status line shows the click.
-- [ ] Double-clicking the empty bar maximises the window. The window buttons work.
-
-## Traditional Chinese input
-
-- [ ] Windows, Microsoft Cangjie or Quick, or Cantonese IME: type 功課 and 期末考試 into the field. The candidates appear beside the caret.
-- [ ] Windows: start a composition, then click Home before committing it. The composition must be cancelled, not left half-typed (the known kit bug).
-- [ ] macOS: the same two checks with a real input method. Only text pasted in through accessibility was checked here, which does not exercise composition.
-
-## Spectrum link
-
-- [ ] macOS, Spectrum **running**: click "Open a project in Spectrum". The running copy brings that project forward and no second Spectrum starts. This is the `instance.sock` handover, which was not clicked here.
-- [ ] Windows, Spectrum not running and then running: the same button. It uses the `spectrum` command and then the named pipe.
-
-## Fingerprint prompt
-
-- [ ] macOS: run `target/debug/Bagel.app` (see below) and click "Test Touch ID". The system prompt appears. Accept it, then cancel it on a second try, and check the status line both times.
-- [ ] Windows: "Test Windows Hello" shows the Hello prompt, with the same two outcomes.
-
-To make the test bundle on macOS after `cargo build`, run this one-liner:
+**Try it without risk.** Use made-up data in a folder of its own, at the smallest size and a large one:
 
 ```bash
-mkdir -p target/debug/Bagel.app/Contents/MacOS && cp crates/app/macos/Info.plist target/debug/Bagel.app/Contents/ && cp target/debug/bagel target/debug/Bagel.app/Contents/MacOS/bagel && codesign -s - --force target/debug/Bagel.app && open target/debug/Bagel.app
+BAGEL_DATA_DIR=~/bagel-test BAGEL_SIZE=860x520 cargo run -p bagel
+BAGEL_DATA_DIR=~/bagel-test BAGEL_SIZE=1600x1000 cargo run -p bagel
 ```
 
-## Phase 2
-- [ ] Link sheet: Choose file with several files selected links each under its own name; choosing one asks for a nickname and tags, Return saves.
-- [ ] Rename a link (pen icon), then search its new nickname in the palette (Cmd-K) and open it from there.
-- [ ] "Open in Spectrum" on a linked project opens it in Spectrum; Open on a Word/Excel file opens its app; the folder icon reveals it in Finder.
-- [ ] With a Spectrum project linked to an assessment, add a reference from the Library: the entry appears at the end of the project's .bib and nothing else in the file changes. Delete it in Spectrum, Sync now: the row turns amber.
+## 1. Before you use it with your real data
 
-## Phase 3 (CV)
+- [ ] Quit Bagel and copy its whole data folder somewhere safe by hand.
+- [ ] Open a **copy** of your beta 3 data with the new Bagel: courses, grades, links, Library and CV are all there. A `Bagel-before-update-….db` is in the backup folder and is offered under Restore.
+- [ ] Settings › Backup › Back up now, then restore that backup. The sheet shows its date, version, terms and courses; the data is back without a restart; the message names the copy it kept.
+- [ ] Restore an encrypted backup: with the lock off, with the same lock, and with another lock. A wrong password gives a clear message. Afterwards, lock Bagel and unlock with the password the sheet named.
+- [ ] Choose a damaged file, and a file that isn't a backup: a plain message, and nothing changes.
+- [ ] Turn the lock on: the recovery key appears over the window, Escape doesn't close it, and Save to file says where it went. Quitting before it is saved asks first.
+- [ ] Unlock with the recovery key, then set a new password by typing the key as the current one.
+- [ ] Turn encryption on, then off, without a restart. After turning it on, the copies that are still readable are listed. `sqlite3` can't read the encrypted `bagel.db`.
+- [ ] In a test folder, damage `bagel.db`, then `bagel-lock.json`: the error screen gives the reason, not the lock screen. Try again, Restore a backup and Show data folder work.
+- [ ] With no recent backup, open Bagel and wait a few seconds: a `Bagel-auto-….db` appears. With the backup folder on an ejected drive, the status bar and Settings › Backup say why it failed.
 
-- [ ] Enter your real CV, export it to a Spectrum folder with your own style, and compile: the page matches today's cv.tex.
-- [ ] One real application start to finish: advert pasted, records ticked, letters attached, exported, compiled in Spectrum.
-- [ ] Import a .docx CV and check the preview before adding it.
-- [ ] Click through records, letters, people and an application (adding, editing and removing). The test driver can't type into fields.
+## 2. Nothing you type is lost
 
-## Phase 4 (safety core)
-- [ ] Turn on "Unlock with Touch ID": macOS may ask to allow Bagel into the login keychain; the fingerprint prompt appears at the next launch and unlocks.
-- [ ] Time the unlock with the full Argon2id cost (64 MiB, 3 passes) in a release build; note it here.
-- [ ] Back up to a folder, then restore that backup on a second Mac: once with encryption off, once with it on (the password then is the one in use when the backup was made).
-- [ ] Turn encryption on, quit, copy bagel.db elsewhere and open it with sqlite3: it must not read.
-- [ ] Lock screen: with the lock on, Bagel opens on "Bagel is locked" with nothing behind it; the right password opens Today, a wrong one says "That password didn't work…"; "Forgot it? Use the recovery key" unlocks with the recovery key. (Computer use cannot type into password fields.)
-- [ ] With an idle time set, leave Bagel untouched that long: it locks; unlocking returns to the same screen.
-- [ ] With the idle lock at 5 min, put the Mac to sleep for over 6 min and wake it: Bagel is locked at once. Asleep for 1 min: it isn't. Repeat the long sleep with the hand-in window open: Bagel is locked and that window is closed.
+- [ ] Library notes: type a line and at once click Home, press ⌘, , lock, quit with ⌘Q, and quit from the Dock (one at a time). The line is there each time, also with Chinese input.
+- [ ] Course, project, term, assessment and Library forms, and Paste a table: the first field has the keyboard, Enter saves, Escape closes. After a change, Escape, another page and ⌘Q each ask first, and Cancel keeps the text.
+- [ ] The same question for a typed score, a new step, an open sheet (pasted BibTeX, a link's name), Run setup again and Import a folder.
+- [ ] CV forms save by themselves: change a title and click Today ("Saved what you typed."), attach a file halfway, or quit. With a wrong date Bagel stays and says why, also on ⌘Q and the close button.
+- [ ] Leave a Library form half filled, visit other pages and come back: the text is still there. ⌘Q asks about it.
+- [ ] **Undo.** Remove an assessment, course, project, CV record, link, Library item and step, and use Mark submitted and Mark done. Each offers Undo for about ten seconds, also with ⌘Z outside a text field. Undo brings back everything that went with it, and files from the Trash.
+- [ ] Known gap, to see what it looks like: with a course form changed, quit from the Dock. The change is lost without a question. The same goes for logging out, and for quitting while locked.
 
-## Phase 5 (ship)
-- [x] Final logo in (`assets/logo/bagel.svg`, mark in `bagel-mark.svg`); after changing it, `sh assets/logo/make-icons.sh` and commit the icon files.
-- [ ] Developer ID: `security find-identity -v -p codesigning`, then `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
-- [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …` (app-specific password), then run package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes; the DMG opens on a second Mac without a Gatekeeper warning.
-- [ ] Windows: install Rust and Inno Setup 6, `cargo xtask package-win`; install `dist\Bagel-<v>-setup.exe` without admin rights, open Bagel from Start, uninstall from Settings > Apps.
-- [ ] Windows signing: with a code-signing certificate in the store, `set BAGEL_WIN_SIGN_SHA1=<thumbprint>` before package-win; `signtool verify /pa dist\Bagel-<v>-setup.exe` passes.
-- [ ] Linux (x86_64, Debian or Ubuntu with `dpkg-deb`): `cargo xtask package-linux`; `sudo apt install ./dist/bagel_<v>_amd64.deb` installs, Bagel opens from the app menu with its icon; `ldd /usr/bin/bagel` shows nothing missing (else add it to Depends). The .tar.gz runs on a second distro.
-- [ ] Release key (once, your decision): `cargo xtask update-key new` prints the seed once and writes `assets/update-key.pub`. Put the seed in the Keychain and in the `BAGEL_UPDATE_KEY` Actions secret (`gh secret set BAGEL_UPDATE_KEY -R Beyond3345/Bagel`), commit the .pub, never the seed.
-- [ ] Release: `cargo xtask make-manifest --version <v> --out dist/latest.json --mac … --win … --linux …`, then `BAGEL_UPDATE_KEY=… cargo xtask sign-manifest dist/latest.json`; upload the assets, latest.json and latest.json.sig to the `v<v>` release.
-- [ ] Updater end to end: build 0.1.0 with the key, publish a signed 0.1.1 release, open 0.1.0: the status bar says "Bagel 0.1.1 is available"; Download fills in, the installer opens, and Settings › About agrees. Then a corrupted asset on a test release is refused.
-## Terms and timetable
-- [ ] Import your university's real .ics timetable (Courses › Import timetable): classes land on the right days and times and are linked to the right courses; anything left out is counted.
-- [ ] If your timetable is in another time zone from your computer, check the class times (the reader takes the file's times as local).
+## 3. Two computers
 
-- [ ] Hand Bagel to a few classmates and watch one install it without help (the plan's "done when").
+Use test data first, in a folder your real sync drive carries. Update every computer before syncing.
 
-## Organised University folder
-- [ ] First run › Your files › Organised › Choose folder: pick a folder inside OneDrive whose path has Chinese characters (e.g. `OneDrive - 個人/大學`); Start makes `Y1T1/<course>/Lectures…`.
-- [ ] Course › Notes and folders › Add file: pick a PDF, choose a subfolder, Copy in (original stays) and Move in (original gone); the file is linked and opens.
-- [ ] Change a course code, then "Rename folder to …" moves the folder with its files.
-- [ ] On Windows: the same University folder synced by OneDrive opens with every folder name intact (AUX101 fine; a course called AUX gets AUX_).
-- [ ] Remove a course whose folder has files: the folder is in the Trash (macOS) / Recycle Bin (Windows) and can be put back; a file linked from outside the University folder is untouched.
-- [ ] On a OneDrive folder set to "online only", Move to Trash still works (OneDrive may ask to delete the cloud copy too).
+- [ ] Turn sync on, Add a device, keep editing on the first for a few minutes, then join on the second. All edits arrive, and the second's old data is in its Backups folder.
+- [ ] Edit the same field on both while one is offline: the later edit is on both, and the other is under Conflicts. The conflict count in the status bar opens Settings › Sync.
+- [ ] Move a course to another term on one computer and remove the emptied term. On the other, the course is in its new term and the old term is gone.
+- [ ] Delete a course on one; on the other, restore it and then its assessments from "Changed by sync". Both show them, and search finds the course.
+- [ ] Rename or unmount the sync folder and make a change: the status bar says sync failed and that changes are kept. Put it back: the change arrives.
+- [ ] Quit right after an edit, with ⌘Q and from the Dock: the change reaches the other computer.
+- [ ] With a form half filled, let a change arrive: the text stays and the status bar offers Reload. In Settings › Sync, the sync code and any open question stay too.
+- [ ] Remove the second computer: it says sync stopped and offers Join again, which works after Add a device on the first.
+- [ ] Restore a backup with sync on: sync is off afterwards and the message says how to join again. Follow it, also for keeping the restored data as the shared copy.
+- [ ] Turn sync on where a `.bagelSync` already is: Bagel asks "Start a new sync folder?" and the old folder is renamed, not deleted.
+- [ ] One computer still on beta 3: it shows "Update Bagel to keep syncing", and receives everything once it is updated.
+- [ ] Change the grading system, and one band, on one computer: the other gets exactly the same bands.
+- [ ] Relink a file outside the University folder on one computer: the other computer's link still opens its own file.
+- [ ] If you have three computers: the move and removal above, with the third offline until the end. If the course is gone, Restore on the third brings it back (a known gap, see the build log).
+- [ ] On the drive itself: a Chinese path, OneDrive's Files On-Demand with online-only files, and a Windows computer joining a Mac's folder.
+- [ ] One clock 20 minutes ahead: the other computer says the clocks differ and names it.
 
-## Sync
-- [ ] Two computers, one OneDrive folder with a Chinese path: Turn on on the first, Add a device, Join on the second with the code. The second's old data is in its Backups folder.
-- [ ] Edit the same course's target on both while one is offline; after both sync, the later edit is on both and the other is under Conflicts.
-- [ ] Delete an assessment on one computer; on the other it shows under "Changed by sync" and Restore brings it back on both.
-- [ ] Quit right after an edit: the change reaches the other computer (sync on quit).
-- [ ] With "Files On-Demand" on, the `.bagelSync` folder keeps working when files are online-only.
-- [ ] A Windows computer joins the Mac's folder.
-- [ ] Remove device on a computer that is no longer used; its old batches are then deleted.
+## 4. Files and the Trash
 
-## 1.0.0-beta.1 on Windows
-- [ ] The setup runs without admin rights and without a console window; Bagel's icon shows in Start, the taskbar and the window corner.
-- [ ] Run the setup again while Bagel is open: it asks to close Bagel, then replaces it. Opening the installer twice shows only one setup.
-- [ ] Bagel opens on a PC without the Visual C++ redistributable installed (a fresh Windows Sandbox).
+Use a copy of your University folder.
 
-## Projects and folder import
-- [ ] Import your real University folder on a copy of your data (Settings › Backup first): every course folder is adopted, nothing is renamed, and Lectures/Tutorials list the right files.
-- [ ] Sync two computers after adding a project: it appears on the other with its deadlines (both need this Bagel; an older one waits with "Update Bagel").
+- [ ] Import the folder: every course folder is adopted, nothing is renamed, and Lectures and Tutorials list the right files. Going back a step and choosing another folder starts the questions again.
+- [ ] Change a course code, then "Rename folder to …": its files still open. Move a course to another term: its folder and links go along.
+- [ ] Remove a linked file in a course folder: Bagel offers Cancel, Unlink only and Move to Trash. A file that is linked twice, or that the Library uses, only offers Unlink.
+- [ ] Remove a course with files: its folder is in the Trash, and a linked file elsewhere is untouched. If a project links into the folder, it stays and Bagel says so.
+- [ ] Add file on a course: Copy in keeps the original, Move in doesn't, and both open.
+- [ ] Rename the University folder in Finder, then add a course: Bagel says the folder is missing and doesn't make a new one.
+- [ ] Settings › Files › Choose folder: "It moved" and "It's a different folder" both leave the links working.
+- [ ] A `bagel-course.txt` with a new row: Read bagel-course.txt lists it, Cancel adds nothing, and Add these adds it once. A file that can't be read is listed.
+- [ ] A course with a large or online-only linked folder opens at once, and typing stays smooth.
+- [ ] On a OneDrive folder set to online only, Move to Trash works.
 
-## Release key
-- [x] The Keychain entry "Bagel update signing key" holds the real seed (fixed 10 December 2026; a local `sign-manifest` matched `assets/update-key.pub`). Local builds can sign `latest.json`.
+## 5. Handing in for real
 
-## Design principles
-- [ ] At 860×520 the deadline calendar opens above its button when there is no room below, and clicking the button again closes it.
-- [ ] The course and assessment Edit panels open full width with a short reveal.
-- [ ] Mark done on a deadline pops its icon once; with System Settings › Accessibility › Display › Reduce motion on, nothing moves.
-- [ ] ⌘, opens Settings.
+- [ ] On a real Moodle, Canvas and Blackboard: sign in inside the hand-in window (also through Microsoft and Google, with two-step sign-in), press the page's file button, and see only the chosen file attached. If the sign-in refuses, Use my own browser works.
+- [ ] After a real upload, the page's receipt names the right file and downloading it gives the same file. Then Mark submitted, and Show the copy opens that file.
+- [ ] Drag another file onto the page and paste one copied in Finder: both are refused, and the window says why.
+- [ ] Choose the file, then press ⌘W before the page changes: Bagel asks. After the next page has loaded it closes without asking. ⌘Q asks while the window is open.
+- [ ] Hand in again on a submitted assessment: the kept copy is replaced when you mark it submitted. Undo brings the earlier one back.
+- [ ] Lock Bagel with the window open: it closes, and unlocking leads back to the same panel. With the idle lock at 5 min, an open window keeps Bagel unlocked.
+- [ ] A page's own question box takes ⌘V, Return and Escape. Settings › Security › Forget sign-ins makes the next page ask you to sign in.
+- [ ] A Pages, Keynote or Numbers file: the message says how to export a PDF.
 
-## Hand in
-- [ ] On a real Moodle, Canvas and Blackboard: sign in inside the hand-in window, press the page's file button, and see only the chosen file attached.
-- [ ] A university sign-in through Microsoft and through Google, including two-step sign-in. If it refuses, Use my own browser works.
-- [ ] A real upload: the page's own receipt names the right file, and downloading it back gives the same file. Then Mark submitted, and Show the copy opens that file.
-- [ ] Drag another file onto the page and paste one copied in Finder: both are refused and the window says why.
-- [ ] Use my own browser: the browser opens the page and the folder shown holds only the one file.
-- [ ] Lock Bagel while the hand-in window is open: it closes, and Bagel unlocks to the same panel.
-- [ ] With the idle lock at 5 min, leave the hand-in window open for over 6 min: Bagel doesn't lock. Close it and leave Bagel alone: it locks about 5 min later.
-- [ ] On Windows and Linux: Open hand-in page uses the system browser and shows the folder.
+## 6. Grades, dates and timetable
+
+- [ ] Weights and credits of 12.5 and 7,5 show and add up right on Courses, on the course page and in the forms.
+- [ ] Final grade Pass, Fail and Withdrawn, on a GPA scale and on WAM: the tile, the header and the average say what you expect.
+- [ ] Choose another grading system with final grades entered: the affected courses are listed before it changes, and the averages name what they leave out.
+- [ ] Set a final grade and clear it: work you had submitted stays submitted, and the rest is pending again.
+- [ ] Try scores on several unmarked rows (17, 8/10, 85%, one too high): the tiles and the "for each grade" panel change, clicking the box doesn't open the assessment, and nothing is saved.
+- [ ] Add an assessment with "11 Dec" and 17:00: both are kept. In a past term, "5 Oct" means that term's October, and the year shows.
+- [ ] Paste a real outline: the wrong rows are all listed and nothing is added until they are right. Then every cell that wasn't used is named.
+- [ ] Import your real `.ics` timetable: classes, moved classes and holidays are on the right days and linked to the right courses. Times in another time zone are read as local, so check them.
+- [ ] Archive a project and bring it back; remove an empty term; change an assessment's kind.
+- [ ] Leave Today open past midnight, and once through sleep: the date and the lists move on.
+
+## 7. Library and references
+
+- [ ] With a Spectrum project linked, add a reference from the Library: it is added at the end of the `.bib`, and nothing else in the file changes. Delete it in Spectrum and Sync now: the row turns amber.
+- [ ] Rename the `.bib`, or switch the project to another one: each reference is listed once and keeps its notes.
+- [ ] Reuse a citation key for another work: both references are kept.
+- [ ] Make the `.bib` unreadable: the page says so and still lists the saved references. Make it readable and Sync now: the message goes.
+- [ ] Relink an item whose file is missing, and delete an item: the question about its file is right.
+- [ ] Rename and move steps; long ones wrap.
+
+## 8. CV
+
+- [ ] Enter your real CV, export it to a Spectrum folder with your own style and compile, in LaTeX and in Typst: the page matches today's. Check brackets, skill notes, links and the photo.
+- [ ] One real application from start to finish: advert pasted (a Chinese one too), records ticked, letters attached, exported, compiled. An application with the same title gets its own folder.
+- [ ] Export one application with another's folder as the style: the letter is blank and the photo is yours.
+- [ ] Import a real Word CV and one with Chinese headings: check the preview. Importing it again, the records you have can't be ticked.
+- [ ] Open an attached file: it is read-only, and the `opened` folder in Bagel's data folder is empty after Lock now and after quitting.
+- [ ] Remove a record with an earlier role and a file: the question names both. Afterwards no other record is selected.
+- [ ] Add and change a letter's referee; move a record to another section; duplicate an application.
+
+## 9. Window, keyboard and small windows
+
+- [ ] At 860×520 and 1600×1000, look at every page and open every form and sheet: nothing is cut off, and long names and questions wrap. Look hardest at the reference sheet with six items, the restore sheet, the import's Courses step, the Due column with a year, the CV with a long list, and Settings.
+- [ ] The status bar at 860×520 with Reload, a sync warning, Undo and an update at once. By estimate this may be too wide.
+- [ ] Many courses and projects at 860×520: the sidebar scrolls, and Settings and Lock now stay in sight.
+- [ ] Tab through Today, a course, an assessment, the CV and Settings: a ring shows on each control, Return and Space press it, and Tab stays inside an open sheet. A mouse click shows no ring.
+- [ ] VoiceOver reads the names of buttons, rows and icon-only buttons.
+- [ ] Menu bar: Edit works in a text field; ⌘M, ⌘H, ⌘W and ⌘, do what they say. The red button quits.
+- [ ] Palette: "quiz comp" finds a quiz by course code; Add assessment, Back up now, Sync now and Lock now work; ⌘K works right after unlocking.
+- [ ] Lock: a wrong password says so and you can type again at once. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
+- [ ] Idle lock at 5 min: typing Chinese or scrolling keeps Bagel open; leaving it, or 6 minutes of sleep, locks it. Unlocking returns to the same page.
+- [ ] Choose Dark with a light system and the lock on: the lock screen is dark. Small grey text is easy to read in both themes.
+- [ ] Move the window and reopen Bagel: same place. Unplug that display: it opens in the middle.
+- [ ] Input methods: type 功課 and 期末考試. The candidates show beside the caret, and leaving the page mid-word doesn't leave half a word.
+- [ ] Mark done and Undo pop their icon once and panels open with a short reveal. With Reduce motion on, nothing moves.
+- [ ] Spectrum running: "Open in Spectrum" brings that project forward, and no second Spectrum starts.
+
+## 10. First run and setup
+
+- [ ] First run on an empty data folder: type a term name, then switch Semesters, Trimesters and My own. What you typed stays.
+- [ ] "I already use Bagel": both choices lead to the right place, and "Back to setup" returns.
+- [ ] Run setup again: swap two term names and add a term. Each keeps its courses, and no term is doubled.
+- [ ] Hand Bagel to a few classmates and watch one install it without help.
+
+## 11. Windows and Linux
+
+Nothing since beta 1 has been compiled or run there.
+
+- [ ] Windows: `cargo build` and `cargo test --workspace` pass (needs the MSVC build tools and Strawberry Perl). Linux: the same.
+- [ ] Restore a backup and turn encryption on, once on each.
+- [ ] Remove a course folder and Undo: it comes back from the Recycle Bin or the Trash.
+- [ ] Type in a form and close the window: Bagel asks. On Linux do this with the title bar's X on GNOME with Wayland, and try Ctrl+Q.
+- [ ] Windows: dragging the title bar moves the window, its buttons and fields don't, and Cangjie or Quick input works.
+- [ ] Windows: a University folder synced by OneDrive has every name intact (a course called AUX gets AUX_).
+- [ ] Open a folder in Spectrum, running and not running: Bagel doesn't wait. Without Spectrum it says so.
+- [ ] Open hand-in page uses the system browser and shows the folder.
+- [ ] Lock now with a CV file open in its app: the copy goes once it is closed and Bagel is opened again.
+- [ ] Windows: the setup runs without admin rights or a console window, asks to close an open Bagel, and works on a PC without the Visual C++ redistributable (Windows Sandbox).
+- [ ] Linux: the .deb installs, Bagel is in the app menu with its icon, `ldd /usr/bin/bagel` shows nothing missing, and the .tar.gz runs on a second distribution.
+
+## 12. Release
+
+- [ ] Next version tag (it uses GitHub Actions minutes): all three jobs pass, and the draft has the installers, `latest.json` and `latest.json.sig`.
+- [ ] Updater, from an older version to a newer signed test release: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
+- [ ] Cut the network during a download: after about 30 seconds the status bar says so, with Try again. Starting offline shows nothing in the status bar.
+- [ ] Developer ID: `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
+- [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …`, then package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes, and the DMG opens on a second Mac without a warning.
+- [ ] Windows signing: `set BAGEL_WIN_SIGN_SHA1=<thumbprint>` before package-win; `signtool verify /pa dist\Bagel-<v>-setup.exe` passes.
+- [ ] By hand instead of the workflow: `cargo xtask make-manifest --version <v> --out dist/latest.json --mac … --win … --linux …`, then `BAGEL_UPDATE_KEY=… cargo xtask sign-manifest dist/latest.json`, and upload both with the installers.
+- [x] The final logo is in. After changing it: `sh assets/logo/make-icons.sh`, and commit the icon files.
+- [x] The Keychain entry "Bagel update signing key" holds the real seed (10 December 2026).
