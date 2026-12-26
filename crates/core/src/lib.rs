@@ -50,6 +50,12 @@ pub fn app_dir(id: &str) -> Option<PathBuf> {
     }
 }
 
+/// For saving a form over a row that may have changed while the form was open: `now` when the form
+/// changed it, else what is saved.
+pub fn pick<T: Clone + PartialEq>(saved: T, was: &T, now: &T) -> T {
+    if was == now { saved } else { now.clone() }
+}
+
 /// Every failure `core` reports. `Display` is the plain-language text; `original` keeps the
 /// underlying message for the "Original" error toggle.
 #[derive(Debug, thiserror::Error)]

@@ -362,16 +362,20 @@ fn a_form_left_open_never_puts_an_old_entry_back() {
         notes: Some("typed".into()),
         ..ItemInput::default()
     };
+    let opened = ItemInput {
+        notes: None,
+        ..input("Alpha")
+    };
     // the .bib was read meanwhile
     put(&c, truss, &bib, "@misc{r, title={Alpha}, year=2002}");
     let followed = Some("references.bib".to_owned());
     let mine = "@misc{r, title={Mine}}";
     assert_eq!(
-        save_item(&c, Some(id), &input("Alpha"), &was, &was).unwrap(),
+        save_item(&c, Some((id, &opened)), &input("Alpha"), &was, &was).unwrap(),
         (id, None)
     );
     assert_eq!(
-        save_item(&c, Some(id), &input("Alpha"), &was, mine).unwrap(),
+        save_item(&c, Some((id, &opened)), &input("Alpha"), &was, mine).unwrap(),
         (id, followed)
     );
     let it = item(&c, id).unwrap();
@@ -380,9 +384,9 @@ fn a_form_left_open_never_puts_an_old_entry_back() {
 
     // no .bib has it any more, and it changed: only a change made in the form is written
     put(&c, truss, &bib, "");
-    save_item(&c, Some(id), &input("Alpha"), &was, &was).unwrap();
+    save_item(&c, Some((id, &opened)), &input("Alpha"), &was, &was).unwrap();
     assert!(item(&c, id).unwrap().bibtex.unwrap().contains("2002"));
-    save_item(&c, Some(id), &input("Alpha"), &was, mine).unwrap();
+    save_item(&c, Some((id, &opened)), &input("Alpha"), &was, mine).unwrap();
     assert_eq!(item(&c, id).unwrap().title, "Mine");
 
     // deleted meanwhile: added again with its entry, and the typed title wins over an unchanged one

@@ -1,7 +1,6 @@
 //! The title bar (36 px, like Spectrum's) and the status bar (28 px).
 
 use bagel_core::{courses, cv, study};
-use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -192,7 +191,7 @@ impl Shell {
                 )
             })
             .child(div().w(px(4.)));
-        TitleBar::new()
+        crate::menu::title_bar()
             .h(px(TITLE_BAR_HEIGHT))
             .bg(t.bg)
             .border_color(t.line)

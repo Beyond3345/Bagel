@@ -10,10 +10,12 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use super::refs::RefSheet;
 use super::{AssessmentPage, trim};
 use crate::calendar::{self, CalendarState};
 use crate::form::{self, Unsaved};
 use crate::screens::cv::Left;
+use crate::screens::files::HasFiles as _;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -115,11 +117,36 @@ impl AssessmentPage {
 
     /// Before another page replaces this one.
     pub(super) fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
-        if self.close_edit(cx) {
+        // removed: there is nothing left to save into
+        if self.a.is_none() {
+            return Left::Unchanged;
+        }
+        let refs = self.ref_sheet.as_ref().map(|(s, _)| s.clone());
+        if refs.is_some_and(|s| s.update(cx, RefSheet::asks))
+            || self.sheet_asks(cx)
+            || !self.close_edit(cx)
+        {
+            return Left::Stay;
+        }
+        let unchanged = !self.loose_unsaved(cx);
+        cx.notify();
+        if self.loose.may_close_if(unchanged) {
             Left::Unchanged
         } else {
             Left::Stay
         }
+    }
+
+    /// A score or a new step typed but not saved.
+    pub(super) fn loose_unsaved(&self, cx: &Context<Self>) -> bool {
+        self.score_unsaved(cx) || !self.new_step.read(cx).value().trim().is_empty()
+    }
+
+    pub(super) fn discard_loose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for input in [&self.score, &self.new_step] {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.loose.keep();
     }
 
     fn save_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {

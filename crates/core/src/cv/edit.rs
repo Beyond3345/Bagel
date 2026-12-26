@@ -11,12 +11,7 @@ use super::{
     skills::skill, update_application, update_contact, update_entry, update_letter, update_person,
     update_section, update_skill,
 };
-use crate::{Error, Result};
-
-/// `now` when the form changed it, else what is saved.
-fn pick<T: Clone + PartialEq>(saved: T, was: &T, now: &T) -> T {
-    if was == now { saved } else { now.clone() }
-}
+use crate::{Error, Result, pick};
 
 pub fn edit_profile(conn: &Connection, was: &Profile, now: &Profile) -> Result<()> {
     let p = profile(conn)?.unwrap_or_default();

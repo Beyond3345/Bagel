@@ -3,7 +3,7 @@
 
 mod detail;
 mod form;
-mod keep;
+pub mod keep;
 mod pickers;
 
 use std::collections::{HashMap, HashSet};

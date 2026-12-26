@@ -289,13 +289,17 @@ impl RefSheet {
         }
     }
 
-    /// Closes the sheet, or asks when something is pasted in it.
-    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether something is pasted in it; then it asks about it.
+    pub fn asks(&mut self, cx: &mut Context<Self>) -> bool {
         let empty = self.paste.read(cx).value().trim().is_empty();
-        if self.unsaved.may_close_if(empty) {
+        cx.notify();
+        !self.unsaved.may_close_if(empty)
+    }
+
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.asks(cx) {
             self.close(window, cx);
         }
-        cx.notify();
     }
 
     fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {

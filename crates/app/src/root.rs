@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 
 use crate::lock_screen::{LockScreen, Unlocked};
-use crate::screens::cv;
-use crate::shell::Shell;
+use crate::screens::{cv, library::keep};
+use crate::shell::{Route, Shell};
 use crate::ui::OpenSheet;
 
 mod data;
@@ -156,14 +156,61 @@ impl Root {
         }
     }
 
-    /// Quits, after a question while the hand-in window is open: an upload would stop. What is
-    /// being typed is saved on the way out (`window::set_main`).
+    /// Quits, after a question when that would lose something. What is being typed is saved on the
+    /// way out (`window::set_main`).
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // a CV form that can't be saved stays and says why; while locked it couldn't, and the lock
-        // must not keep Bagel open
-        if self.lock.is_none() && cv::may_leave(window, cx) == cv::Left::Stay {
+        // the lock must not keep Bagel open, and behind it nothing can be saved
+        if self.lock.is_some() {
+            return self.quit_hand_in(window, cx);
+        }
+        // a CV form that can't be saved stays and says why
+        if cv::may_leave(window, cx) == cv::Left::Stay {
             return;
         }
+        if self.told_key(cx) {
+            return self.ask(
+                "Quit",
+                "Your recovery key is still showing",
+                "It can't be shown again. Save it to a file or write it down first.",
+                window,
+                cx,
+                |this, quit, window, cx| {
+                    if quit {
+                        this.quit_form(window, cx);
+                    }
+                },
+            );
+        }
+        self.quit_form(window, cx);
+    }
+
+    fn told_key(&self, cx: &App) -> bool {
+        (self.data.told.as_ref()).is_some_and(|(told, _)| told.read(cx).holds_key())
+    }
+
+    /// The Library keeps a form for its next visit, but not past quitting.
+    fn quit_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = keep::form_open(cx);
+        if !open && !keep::form_waiting(cx) {
+            return self.quit_hand_in(window, cx);
+        }
+        self.ask(
+            "Quit",
+            "A form in the Library isn't saved",
+            "Quitting loses what you typed in it. Choose Cancel to see the form.",
+            window,
+            cx,
+            move |this, quit, window, cx| {
+                if quit {
+                    this.quit_hand_in(window, cx);
+                } else if !open {
+                    this.with_shell(cx, |s, cx| s.jump(Route::Library(None), window, cx));
+                }
+            },
+        );
+    }
+
+    fn quit_hand_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::hand_browser::is_open() {
             return cx.quit();
         }
@@ -188,26 +235,45 @@ impl Root {
         verb: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut App) + 'static,
+        then: fn(&mut App),
+    ) {
+        self.ask(
+            verb,
+            "The hand-in window is still open",
+            "If a file is still uploading, it stops. Wait for the page's receipt first.",
+            window,
+            cx,
+            move |_, yes, _, cx| {
+                if yes {
+                    then(cx);
+                }
+            },
+        );
+    }
+
+    /// Asks `verb` or Cancel; `then` hears whether it was `verb`.
+    fn ask(
+        &mut self,
+        verb: &'static str,
+        title: &'static str,
+        detail: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
     ) {
         // one question at a time: the shortcut can be pressed again while it shows
         if std::mem::replace(&mut self.asking, true) {
             return;
         }
         window.activate_window();
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "The hand-in window is still open",
-            Some("If a file is still uploading, it stops. Wait for the page's receipt first."),
-            &[verb, "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
+        let level = PromptLevel::Warning;
+        let answer = window.prompt(level, title, Some(detail), &[verb, "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update(cx, |this, _| this.asking = false);
-            if answer == Ok(0) {
-                cx.update(then);
-            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.asking = false;
+                then(this, answer == Ok(0), window, cx);
+            });
         })
         .detach();
     }

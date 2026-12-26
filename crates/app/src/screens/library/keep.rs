@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bagel_core::library::{self, Item, KINDS};
+use bagel_core::library::{self, Item, ItemInput, KINDS};
+use bagel_core::{Error, pick};
 use gpui_kit::{App, Context, Global, WeakEntity, Window};
 
 use super::{LibraryPage, Mode};
@@ -25,19 +26,87 @@ pub(super) struct Draft {
     file_sub: usize,
     fields: [String; 5],
     notes: String,
-    bibtex: String,
+    pub(super) bibtex: String,
     /// The entry the form was first opened with: only a change to it is saved.
-    bib_was: String,
+    pub(super) bib_was: String,
 }
 
-/// The page showing, and the forms and notes pages before it were left with, the last one at the end,
-/// each with the problem that kept it from being saved. Opening that form takes it.
+impl Draft {
+    /// What this draft, opened as `was`, changed; the rest as the form shows it `now`.
+    fn over(self, was: &Self, now: Self) -> Self {
+        let bib = self.bibtex != self.bib_was;
+        Self {
+            mode: self.mode,
+            kind: pick(now.kind, &was.kind, &self.kind),
+            file: pick(now.file, &was.file, &self.file),
+            form_course: pick(now.form_course, &was.form_course, &self.form_course),
+            file_action: self.file_action,
+            file_sub: self.file_sub,
+            fields: std::array::from_fn(|i| {
+                pick(now.fields[i].clone(), &was.fields[i], &self.fields[i])
+            }),
+            notes: pick(now.notes, &was.notes, &self.notes),
+            bibtex: if bib { self.bibtex } else { now.bibtex },
+            bib_was: if bib { self.bib_was } else { now.bib_was },
+        }
+    }
+
+    /// The item these fields make.
+    pub(super) fn input(&self) -> bagel_core::Result<ItemInput> {
+        let [title, creators, year, url, keywords] =
+            self.fields.each_ref().map(|f| f.trim().to_owned());
+        let year = if year.is_empty() {
+            None
+        } else {
+            Some(year.parse().map_err(|_| {
+                Error::Rule(
+                    "Enter the year as four digits, for example 2017, or leave it empty.".into(),
+                )
+            })?)
+        };
+        Ok(ItemInput {
+            kind: KINDS[self.kind].into(),
+            title,
+            creators: Some(creators),
+            year,
+            url: Some(url),
+            file: self.file.clone(),
+            notes: Some(self.notes.clone()),
+            keywords: vec![keywords],
+        })
+    }
+}
+
+/// A form a page was left with.
+struct Waiting {
+    draft: Draft,
+    /// As it was opened.
+    was: Draft,
+    /// What kept it from being saved.
+    why: Option<Problem>,
+}
+
+/// The page showing, and the forms and notes pages before it were left with, the last one at the
+/// end. Opening that form takes it.
 #[derive(Default)]
 struct Kept {
     page: Option<WeakEntity<LibraryPage>>,
-    waiting: Vec<(Draft, Option<Problem>)>,
+    waiting: Vec<Waiting>,
 }
 impl Global for Kept {}
+
+/// Whether the Library showing has a form with something unsaved in it.
+pub fn form_open(cx: &App) -> bool {
+    cx.try_global::<Kept>()
+        .and_then(|k| k.page.as_ref()?.upgrade())
+        .is_some_and(|p| p.read(cx).unsaved(cx))
+}
+
+/// Whether a form left before waits for the Library to be opened. Quitting would lose it.
+pub fn form_waiting(cx: &App) -> bool {
+    cx.try_global::<Kept>()
+        .is_some_and(|k| !k.waiting.is_empty())
+}
 
 impl LibraryPage {
     /// Has the page before this one save first: the shell makes the new page before it drops the old.
@@ -59,7 +128,12 @@ impl LibraryPage {
         self.put_notes_aside(cx);
         if self.unsaved(cx) {
             let draft = self.draft(cx);
-            cx.default_global::<Kept>().waiting.push((draft, None));
+            if let Some(was) = self.opened.take() {
+                let why = None;
+                cx.default_global::<Kept>()
+                    .waiting
+                    .push(Waiting { draft, was, why });
+            }
             self.mode = Mode::View;
         }
     }
@@ -73,11 +147,14 @@ impl LibraryPage {
         tracing::error!(%e, "can't save the Library notes");
         let problem = Problem::from(e);
         let it = self.selected.take()?;
-        let mut draft = self.draft_of(Mode::Edit(it.id), Some(&it));
+        let was = self.draft_of(Mode::Edit(it.id), Some(&it));
+        let mut draft = was.clone();
         draft.notes = self.notes.read(cx).value().to_string();
-        cx.default_global::<Kept>()
-            .waiting
-            .push((draft, Some(problem.clone())));
+        cx.default_global::<Kept>().waiting.push(Waiting {
+            draft,
+            was,
+            why: Some(problem.clone()),
+        });
         Some(problem)
     }
 
@@ -90,22 +167,22 @@ impl LibraryPage {
     ) {
         let waiting = &cx.default_global::<Kept>().waiting;
         let found = match item {
-            Some(id) => waiting.iter().rposition(|(d, _)| d.mode == Mode::Edit(id)),
+            Some(id) => waiting.iter().rposition(|w| w.draft.mode == Mode::Edit(id)),
             None => waiting.len().checked_sub(1),
         };
         let Some(at) = found else {
             return;
         };
-        let mut mode = waiting[at].0.mode;
+        let mut mode = waiting[at].draft.mode;
         if let Mode::Edit(id) = mode {
             self.select(id, window, cx);
             if self.selected.is_none() {
                 // deleted meanwhile: what was typed can still be added
                 mode = Mode::Add;
                 let waiting = &mut cx.default_global::<Kept>().waiting;
-                let (mut draft, why) = waiting.remove(at);
-                draft.mode = mode;
-                waiting.push((draft, why));
+                let mut form = waiting.remove(at);
+                form.draft.mode = mode;
+                waiting.push(form);
             }
         }
         self.open_form(mode, window, cx);
@@ -115,14 +192,17 @@ impl LibraryPage {
     pub(super) fn fill_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.mode;
         let waiting = &mut cx.default_global::<Kept>().waiting;
-        let Some(at) = waiting.iter().rposition(|(d, _)| d.mode == mode) else {
+        let Some(at) = waiting.iter().rposition(|w| w.draft.mode == mode) else {
             return;
         };
-        let (mut draft, why) = waiting.remove(at);
-        if mode != Mode::Add && draft.bibtex == draft.bib_was {
-            // not changed in the form: show the entry as it is by now
-            draft.bibtex = self.form_bib.read(cx).value().to_string();
-            draft.bib_was.clone_from(&draft.bibtex);
+        let Waiting {
+            mut draft,
+            was,
+            why,
+        } = waiting.remove(at);
+        if mode != Mode::Add {
+            // what wasn't changed in the form is shown as it is by now
+            draft = draft.over(&was, self.draft(cx));
         }
         self.fill(draft, window, cx);
         self.back = true;
@@ -260,5 +340,38 @@ impl LibraryPage {
             cx.background_executor().timer(PAUSE).await;
             this.update(cx, Self::save_notes).ok();
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_brought_back_keeps_only_what_was_typed() {
+        let was = Draft {
+            mode: Mode::Edit(1),
+            kind: 0,
+            file: None,
+            form_course: None,
+            file_action: 0,
+            file_sub: 0,
+            fields: ["Soil", "Ann", "2017", "", "clay"].map(String::from),
+            notes: "Old".into(),
+            bibtex: "@book{a}".into(),
+            bib_was: "@book{a}".into(),
+        };
+        let mut typed = was.clone();
+        typed.fields[0] = "Soil mechanics".into();
+        // the other computer's change arrived while the form waited
+        let mut now = was.clone();
+        now.notes = "Long new notes".into();
+        now.bibtex = "@book{b}".into();
+        now.bib_was = "@book{b}".into();
+        let back = typed.over(&was, now.clone());
+        assert_eq!(back.fields[0], "Soil mechanics");
+        assert!(back.notes == now.notes && back.bibtex == now.bibtex);
+        assert_eq!(back.bib_was, now.bib_was);
+        assert_eq!(back.input().unwrap().year, Some(2017));
     }
 }

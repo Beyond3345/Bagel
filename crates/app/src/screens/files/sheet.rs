@@ -200,14 +200,18 @@ impl LinkSheet {
         cx.notify();
     }
 
-    /// Closes the sheet, or asks when the naming step has something typed.
-    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the naming step has something typed; then it asks about it.
+    pub fn asks(&mut self, cx: &mut Context<Self>) -> bool {
         let now = (self.naming.as_ref())
             .map_or_default(|n| form::values(&[n.name.clone(), n.tags.clone()], cx));
-        if self.naming.is_none() || self.unsaved.may_close(&now) {
+        cx.notify();
+        self.naming.is_some() && !self.unsaved.may_close(&now)
+    }
+
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.asks(cx) {
             self.close(window, cx);
         }
-        cx.notify();
     }
 
     #[allow(clippy::unused_self)] // an action of the form

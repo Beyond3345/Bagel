@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use bagel_core::Error;
-use gpui_kit::component::TitleBar;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
@@ -111,7 +110,7 @@ impl Render for OpenError {
             .font(BagelTheme::ui_font())
             .flex()
             .flex_col()
-            .child(TitleBar::new().h(px(36.)).bg(t.bg))
+            .child(crate::menu::title_bar().h(px(36.)).bg(t.bg))
             .child(
                 div()
                     .flex_grow(1.)

@@ -281,3 +281,25 @@ fn library_screens_group_filter_and_search() {
     .unwrap();
     assert_eq!(ids(Filter::All, "retaining"), [book]);
 }
+
+#[test]
+fn a_form_saves_only_what_was_changed_in_it() {
+    let c = db::open_in_memory().unwrap();
+    let slides = ItemInput {
+        kind: "slides".into(),
+        title: "Week 7".into(),
+        ..ItemInput::default()
+    };
+    let id = add_item(&c, &slides).unwrap();
+    let opened = input_of(&item(&c, id).unwrap());
+    // another computer's notes arrive while the form is open
+    set_notes(&c, id, "Long new notes").unwrap();
+    let typed = ItemInput {
+        title: "Week 7: joints".into(),
+        ..opened.clone()
+    };
+    save_item(&c, Some((id, &opened)), &typed, "", "").unwrap();
+    let it = item(&c, id).unwrap();
+    assert_eq!(it.title, "Week 7: joints");
+    assert_eq!(it.notes.as_deref(), Some("Long new notes"));
+}

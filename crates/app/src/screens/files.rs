@@ -364,6 +364,11 @@ pub trait HasFiles: EventEmitter<Nav> + Sized + 'static {
     fn sheet(&mut self) -> &mut Option<(Entity<LinkSheet>, Subscription)>;
     /// Reload after a link changed.
     fn reload(&mut self, cx: &mut Context<Self>);
+    /// Whether the open sheet holds something unsaved; then it asks about it.
+    fn sheet_asks(&mut self, cx: &mut Context<Self>) -> bool {
+        let sheet = self.sheet().as_ref().map(|(s, _)| s.clone());
+        sheet.is_some_and(|s| s.update(cx, LinkSheet::asks))
+    }
 }
 
 /// Opens the link sheet over the screen: a new link, or the naming step for `editing`.

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use bagel_core::db::Key;
 use bagel_core::lock::{self, LockState};
-use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -220,7 +219,7 @@ impl Render for LockScreen {
             .text_color(t.text)
             .flex()
             .flex_col()
-            .child(TitleBar::new().h(px(36.)).bg(t.bg))
+            .child(crate::menu::title_bar().h(px(36.)).bg(t.bg))
             .child(
                 div()
                     .flex_grow(1.)

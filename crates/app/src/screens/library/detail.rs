@@ -33,7 +33,7 @@ fn id_of(n: i64) -> u64 {
 
 /// Links an item to a file, and leaves the rest as it is saved by now.
 fn set_file(conn: &Connection, id: i64, file: &Path) -> bagel_core::Result<()> {
-    let mut input = super::form::input_of(&library::item(conn, id)?);
+    let mut input = library::input_of(&library::item(conn, id)?);
     input.file = Some(file.to_path_buf());
     library::update_item(conn, id, &input)
 }

@@ -20,7 +20,9 @@ use gpui_kit::{
 mod read;
 mod steps;
 
+use super::cv::{self, Left};
 use super::main_column;
+use crate::form::Unsaved;
 use crate::shell::{Nav, Route, db};
 use crate::ui::{self, Problem};
 use steps::question;
@@ -80,6 +82,7 @@ pub struct ImportFolder {
     done: Option<adopt::Added>,
     problem: Option<Problem>,
     original: bool,
+    unsaved: Unsaved,
 }
 
 impl EventEmitter<Nav> for ImportFolder {}
@@ -93,7 +96,8 @@ impl ImportFolder {
                 .flatten()
                 .map(PathBuf::from)
         });
-        Self {
+        cv::guard(cx, Self::leaving);
+        let mut me = Self {
             root,
             step: 0,
             terms: Vec::new(),
@@ -105,7 +109,48 @@ impl ImportFolder {
             done: None,
             problem: None,
             original: false,
+            unsaved: Unsaved::default(),
+        };
+        me.settle(cx);
+        me
+    }
+
+    fn answers(&self, cx: &App) -> Vec<String> {
+        let terms = self.terms.iter().flat_map(|t| [&t.year, &t.name]);
+        let courses = (self.courses.iter()).flat_map(|c| [&c.code, &c.name, &c.credits]);
+        let mut v: Vec<String> = (terms.chain(courses))
+            .map(|i| i.read(cx).value().to_string())
+            .collect();
+        v.extend(self.courses.iter().map(|c| c.add.to_string()));
+        v.extend(self.others.iter().map(|o| o.answer.to_string()));
+        v.push(format!("{} {}", self.organise, self.subs));
+        v
+    }
+
+    /// The answers now are saved, let go, or Bagel's own: leaving asks only about later changes.
+    fn settle(&mut self, cx: &App) {
+        self.unsaved = Unsaved::opened(self.answers(cx));
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.settle(cx);
+        cx.emit(Nav::Go(Route::Settings));
+    }
+
+    /// Before another page replaces this one.
+    fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        let now = self.answers(cx);
+        cx.notify();
+        if self.unsaved.may_close(&now) {
+            Left::Unchanged
+        } else {
+            Left::Stay
         }
+    }
+
+    /// Back to the first question.
+    fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        *self = Self::new(window, cx);
     }
 
     pub(super) fn choose(window: &mut Window, cx: &mut Context<Self>) {
@@ -123,6 +168,7 @@ impl ImportFolder {
                 this.forget();
                 this.step = 0;
                 this.problem = None;
+                this.settle(cx);
                 cx.notify();
             })
             .ok();
@@ -221,7 +267,7 @@ impl ImportFolder {
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
         let r = match self.step {
-            0 if self.terms.is_empty() => self.read(window, cx),
+            0 if self.terms.is_empty() => self.read(window, cx).map(|()| self.settle(cx)),
             1 => self.terms.iter().try_for_each(|t| {
                 let (y, n) = (t.year.read(cx).value(), t.name.read(cx).value());
                 if y.trim().is_empty() || n.trim().is_empty() {
@@ -248,6 +294,7 @@ impl ImportFolder {
         let plan = self.plan(cx)?;
         let added = adopt::import(&db(cx), &plan)?;
         self.done = Some(added);
+        self.settle(cx);
         cx.emit(Nav::Changed);
         Ok(())
     }
@@ -344,7 +391,7 @@ impl Render for ImportFolder {
                     .child(div().flex_grow(1.))
                     .child(
                         ui::ghost("cancel", None, "Cancel", &t)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Settings)))),
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     )
                     .when(self.step > 0, |r| {
                         r.child(ui::ghost("back", None, "Back", &t).on_click(cx.listener(
@@ -365,11 +412,13 @@ impl Render for ImportFolder {
                         .on_click(cx.listener(|this, _, w, cx| this.next(w, cx))),
                     ),
             );
-        main_column()
+        let page = main_column()
             .id("import-folder")
             .overflow_y_scrollbar()
             .child(super::heading("Import a folder", "", &t))
-            .child(card)
+            .child(card);
+        self.unsaved
+            .above(page, &t, Self::discard, |s, _, _| s.unsaved.keep(), cx)
             .into_any_element()
     }
 }

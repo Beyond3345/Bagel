@@ -79,6 +79,11 @@ impl Told {
         Self::new("Readable copies", lines).with_copies(copies)
     }
 
+    /// Whether it shows a recovery key that isn't in a file yet.
+    pub fn holds_key(&self) -> bool {
+        self.key.is_some() && !matches!(self.saved, Some(Ok(_)))
+    }
+
     #[cfg(test)]
     pub fn lines(&self) -> &[String] {
         &self.lines

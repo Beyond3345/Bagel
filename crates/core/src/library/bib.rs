@@ -5,7 +5,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ItemInput, add_item, in_a_bib, item, join_keywords, merge_keywords, opt, reindex, update_item,
+    ItemInput, add_item, edit_item, in_a_bib, item, join_keywords, merge_keywords, opt, reindex,
+    update_item,
 };
 use crate::bibtex::{self, Entry, Identity};
 use crate::{Error, Result};
@@ -220,18 +221,18 @@ pub fn set_bibtex(conn: &Connection, id: i64, text: &str) -> Result<()> {
     reindex(conn, id)
 }
 
-/// Saves the Library's form: the item, new when `id` is `None`, and its entry. `was` is the entry the
-/// form was opened with: only one changed since is written, so a form left open never puts an old entry
-/// back. Returns the item, and the `.bib` that has the entry by now when a change to it was left out.
+/// Saves the Library's form: a new item, or `editing` the one with this id, whose form was opened with
+/// these fields. `was` is the entry the form was opened with. Only what changed since is written, so a
+/// form left open never puts old values back. Returns the item, and the `.bib` that has the entry by now when a change to it was left out.
 pub fn save_item(
     conn: &Connection,
-    id: Option<i64>,
+    editing: Option<(i64, &ItemInput)>,
     input: &ItemInput,
     was: &str,
     entry: &str,
 ) -> Result<(i64, Option<String>)> {
     let changed = entry.trim() != was.trim();
-    let Some(id) = id else {
+    let Some((id, opened)) = editing else {
         let id = add_item(conn, input)?;
         if !entry.trim().is_empty() {
             set_bibtex(conn, id, entry)?;
@@ -242,7 +243,7 @@ pub fn save_item(
         }
         return Ok((id, None));
     };
-    update_item(conn, id, input)?;
+    edit_item(conn, id, opened, input)?;
     if !changed {
         return Ok((id, None));
     }

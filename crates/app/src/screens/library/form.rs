@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bagel_core::Error;
 use bagel_core::files;
-use bagel_core::library::{self, Item, ItemInput, KINDS};
+use bagel_core::library;
 use bagel_core::links::Owner;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,24 +14,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{LibraryPage, Mode};
+use super::{LibraryPage, Mode, keep};
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
-
-/// What the form would save for an item as it is now.
-pub(super) fn input_of(it: &Item) -> ItemInput {
-    ItemInput {
-        kind: it.kind.clone(),
-        title: it.title.clone(),
-        creators: it.creators.clone(),
-        year: it.year,
-        url: it.url.clone(),
-        file: it.file.clone(),
-        notes: it.notes.clone(),
-        keywords: it.keywords.clone(),
-    }
-}
 
 /// Takes back a file put in a course folder when saving failed: Bagel's record still has the old
 /// place. Says where the file is if that fails too.
@@ -88,10 +74,7 @@ impl LibraryPage {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let [title, creators, year, url, keywords] = self
-            .fields
-            .clone()
-            .map(|i| i.read(cx).value().trim().to_owned());
+        let draft = self.draft(cx);
         let conn = db(cx);
         let target_course = self.form_course;
         let file_action = self.file_action;
@@ -105,18 +88,9 @@ impl LibraryPage {
             _ => None,
         };
         let r = (|| -> bagel_core::Result<(i64, Option<String>)> {
-            let year = if year.is_empty() {
-                None
-            } else {
-                Some(year.parse::<i32>().map_err(|_| {
-                    Error::Rule(
-                        "Enter the year as four digits, for example 2017, or leave it empty."
-                            .into(),
-                    )
-                })?)
-            };
+            let mut input = draft.input()?;
             let mut placed: Option<(PathBuf, PathBuf, bool)> = None;
-            let final_file = match (&self.file, target_course) {
+            input.file = match (&self.file, target_course) {
                 (Some(src), Some(cid)) if file_action > 0 && src.is_file() => {
                     let move_it = file_action == 2;
                     let subs = files::subfolders(&conn)?;
@@ -129,26 +103,16 @@ impl LibraryPage {
                 }
                 (f, _) => f.clone(),
             };
-            let input = ItemInput {
-                kind: KINDS[self.kind].into(),
-                title,
-                creators: Some(creators),
-                year,
-                url: Some(url),
-                file: final_file,
-                notes: Some(self.form_notes.read(cx).value().to_string()),
-                keywords: vec![keywords],
-            };
-            let bibtex = self.form_bib.read(cx).value();
+            let opened = self.opened.as_ref().map(keep::Draft::input).transpose()?;
             // the item, its entry and its course are saved together or not at all
             let saved = (|| {
                 let tx = conn.unchecked_transaction()?;
                 let editing = match self.mode {
-                    Mode::Edit(id) => Some(id),
+                    Mode::Edit(id) => opened.as_ref().map(|was| (id, was)),
                     _ => None,
                 };
                 let (id, followed) =
-                    library::save_item(&conn, editing, &input, &self.bib_was, &bibtex)?;
+                    library::save_item(&conn, editing, &input, &draft.bib_was, &draft.bibtex)?;
                 if prev_course != target_course {
                     if let Some(old) = prev_course {
                         library::remove_use(&conn, id, Owner::Course(old))?;

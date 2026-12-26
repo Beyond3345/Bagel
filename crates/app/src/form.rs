@@ -70,6 +70,24 @@ impl Unsaved {
         self.asking = false;
     }
 
+    /// `page` with the question above it, outside what scrolls, so it is seen from anywhere in it.
+    pub fn above<V: 'static>(
+        &self,
+        page: impl gpui_kit::IntoElement,
+        t: &BagelTheme,
+        discard: Act<V>,
+        keep: Act<V>,
+        cx: &Context<V>,
+    ) -> Div {
+        let asked = self.question(t, discard, keep, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(asked.map(|q| div().flex_none().px(px(20.)).pt(px(12.)).child(q)))
+            .child(div().relative().flex_1().min_h_0().child(page))
+    }
+
     /// The question, while it is asked. `discard` closes the form.
     pub fn question<V: 'static>(
         &self,

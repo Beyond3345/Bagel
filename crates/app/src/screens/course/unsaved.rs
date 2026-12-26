@@ -5,6 +5,7 @@ use gpui_kit::{Context, Div, IntoElement, ParentElement as _, Styled as _, Windo
 use super::{CoursePage, Panel, forms::DUE_TIME};
 use crate::form::{self, Unsaved};
 use crate::screens::cv::Left;
+use crate::screens::files::HasFiles as _;
 use crate::theme::BagelTheme;
 
 impl CoursePage {
@@ -97,7 +98,7 @@ impl CoursePage {
         if self.course.is_none() {
             return Left::Unchanged;
         }
-        if !self.close(cx) {
+        if self.sheet_asks(cx) || !self.close(cx) {
             return Left::Stay;
         }
         let row = form::values(&self.add, cx);

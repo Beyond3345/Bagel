@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::bibtex;
 use crate::links::{self, Owner, with_scheme};
-use crate::{Error, Result, search};
+use crate::{Error, Result, pick, search};
 
 mod bib;
 mod follow;
@@ -239,6 +239,37 @@ pub fn update_item(conn: &Connection, id: i64, i: &ItemInput) -> Result<()> {
         return Err(Error::Rule("That Library item no longer exists.".into()));
     }
     reindex(conn, id)
+}
+
+/// An item as it is saved, to change part of it.
+pub fn input_of(it: &Item) -> ItemInput {
+    ItemInput {
+        kind: it.kind.clone(),
+        title: it.title.clone(),
+        creators: it.creators.clone(),
+        year: it.year,
+        url: it.url.clone(),
+        file: it.file.clone(),
+        notes: it.notes.clone(),
+        keywords: it.keywords.clone(),
+    }
+}
+
+/// Saves a form: only what differs between `was`, as it was opened, and `now`. The rest keeps what
+/// is saved by now, which another computer may have changed meanwhile.
+fn edit_item(conn: &Connection, id: i64, was: &ItemInput, now: &ItemInput) -> Result<()> {
+    let it = input_of(&item(conn, id)?);
+    let it = ItemInput {
+        kind: pick(it.kind, &was.kind, &now.kind),
+        title: pick(it.title, &was.title, &now.title),
+        creators: pick(it.creators, &was.creators, &now.creators),
+        year: pick(it.year, &was.year, &now.year),
+        url: pick(it.url, &was.url, &now.url),
+        file: pick(it.file, &was.file, &now.file),
+        notes: pick(it.notes, &was.notes, &now.notes),
+        keywords: pick(it.keywords, &was.keywords, &now.keywords),
+    };
+    update_item(conn, id, &it)
 }
 
 /// "Your notes": saves the notes alone, so an item whose linked file has gone can still be annotated.

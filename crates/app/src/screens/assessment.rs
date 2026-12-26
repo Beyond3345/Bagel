@@ -54,6 +54,8 @@ pub struct AssessmentPage {
     scroll: ScrollHandle,
     original: bool,
     unsaved: crate::form::Unsaved,
+    /// The same for a typed score or new step.
+    loose: crate::form::Unsaved,
     _subs: Vec<gpui_kit::Subscription>,
 }
 
@@ -130,6 +132,7 @@ impl AssessmentPage {
             scroll: ScrollHandle::new(),
             original: false,
             unsaved: crate::form::Unsaved::default(),
+            loose: crate::form::Unsaved::default(),
             _subs: subs,
         };
         me.load(id, cx);
@@ -204,7 +207,7 @@ impl AssessmentPage {
         }) {
             Ok(()) => {
                 handin::forget(a.id, cx);
-                self.edit = None;
+                self.a = None;
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Course(a.course_id)));
             }
@@ -230,9 +233,8 @@ impl Render for AssessmentPage {
             || self.ref_sheet.is_some()
             || self.edit.is_some()
             || self.handin.panel.is_some()
-            || !self.new_step.read(cx).value().trim().is_empty()
             || self.step_edit.is_some()
-            || self.score_unsaved(cx)
+            || self.loose_unsaved(cx)
         {
             crate::shell::busy(cx);
         }
@@ -439,11 +441,17 @@ impl Render for AssessmentPage {
             .relative()
             .size_full()
             .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .child(ScrollBounce::new("assessment-bounce", &self.scroll, page))
-                    .vertical_scrollbar(&self.scroll),
+                self.loose.above(
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(ScrollBounce::new("assessment-bounce", &self.scroll, page))
+                        .vertical_scrollbar(&self.scroll),
+                    &t,
+                    Self::discard_loose,
+                    |this, _, _| this.loose.keep(),
+                    cx,
+                ),
             )
             .when_some(sheet, gpui_kit::ParentElement::child)
             .when_some(

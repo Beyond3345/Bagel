@@ -2,6 +2,7 @@
 //! actions, not a screen's, so they work wherever the focus is, and also while the hand-in window
 //! is in front.
 
+use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Action, App, Context, KeyBinding, Menu, MenuItem, OsAction, Window};
 
@@ -107,6 +108,13 @@ pub fn init(cx: &mut App) {
 }
 
 /// Runs an action on Bagel's window, whichever window it was sent from.
+/// The window's title bar. On Linux it draws its own X, which would close the window at once: it
+/// asks and saves as the menu's Close does.
+pub fn title_bar() -> TitleBar {
+    TitleBar::new()
+        .on_close_window(|_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx))
+}
+
 fn on<A: Action>(
     cx: &mut App,
     f: impl Fn(&A, &mut Root, &mut Window, &mut Context<Root>) + Clone + 'static,

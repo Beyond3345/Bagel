@@ -14,6 +14,8 @@ use gpui_kit::{
     div, px,
 };
 
+use crate::form::{self, Unsaved};
+use crate::screens::cv::{self, Left};
 use crate::screens::{settings, term_input};
 use crate::shell::{Nav, Route, db, remember_pane};
 use crate::theme::BagelTheme;
@@ -45,6 +47,7 @@ pub struct Setup {
     original: bool,
     /// Run again from Settings: the answers start from what Bagel has, and nothing is deleted.
     again: bool,
+    unsaved: Unsaved,
 }
 
 impl EventEmitter<Nav> for Setup {}
@@ -72,8 +75,11 @@ impl Setup {
             problem: None,
             original: false,
             again: false,
+            unsaved: Unsaved::default(),
         };
         s.fill(false, window, cx);
+        s.settle(cx);
+        cv::guard(cx, Self::leaving);
         s
     }
 
@@ -119,7 +125,43 @@ impl Setup {
         }
         // the rows after them, for a term more
         s.fill(false, window, cx);
+        s.settle(cx);
         s
+    }
+
+    fn answers(&self, cx: &App) -> Vec<String> {
+        let mut v = form::values(self.rows[..self.terms()].as_flattened(), cx);
+        v.push(self.year.read(cx).value().to_string());
+        v.push(format!(
+            "{} {} {:?}",
+            self.scale, self.organise, self.folder
+        ));
+        v
+    }
+
+    /// The answers now are saved, or let go: leaving asks only about later changes.
+    fn settle(&mut self, cx: &App) {
+        self.unsaved = Unsaved::opened(self.answers(cx));
+    }
+
+    /// Before another page replaces this one.
+    fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        let now = self.answers(cx);
+        cx.notify();
+        if self.unsaved.may_close(&now) {
+            Left::Unchanged
+        } else {
+            Left::Stay
+        }
+    }
+
+    /// Back to the answers it opened with.
+    fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        *self = if self.again {
+            Self::again(window, cx)
+        } else {
+            Self::new(window, cx)
+        };
     }
 
     /// How many terms the year has: two semesters, three trimesters, or the user's count.
@@ -190,6 +232,9 @@ impl Setup {
         let go = |route, note: Option<String>| {
             note.map_or(Nav::Go(route), |n| Nav::GoSay(route, n.into()))
         };
+        if result.is_ok() {
+            self.settle(cx);
+        }
         match result {
             // a folder that already has Y1T1-style terms: offer to read it next
             Ok((Some(f), note)) if !files::adopt::scan(&f).terms.is_empty() => {
@@ -410,13 +455,16 @@ impl Render for Setup {
                     .justify_end()
                     .gap(px(8.))
                     .when(self.again, |r| {
-                        r.child(ui::ghost("cancel-setup", None, "Cancel", &t).on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Settings)))))
+                        r.child(ui::ghost("cancel-setup", None, "Cancel", &t).on_click(cx.listener(|this, _, _, cx| {
+                            this.settle(cx);
+                            cx.emit(Nav::Go(Route::Settings));
+                        })))
                     })
                     .child(
                         ui::button("start", Some("check"), if self.again { "Save" } else { "Start" }, &t).on_click(cx.listener(|this, _, _, cx| this.start(cx))),
                     ),
             );
-        div().id("setup").size_full().overflow_y_scroll().child(
+        let page = div().id("setup").size_full().overflow_y_scroll().child(
             div()
                 .min_h_full()
                 .flex()
@@ -424,6 +472,8 @@ impl Render for Setup {
                 .justify_center()
                 .p(px(24.))
                 .child(card),
-        )
+        );
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
+        self.unsaved.above(page, &t, Self::discard, keep, cx)
     }
 }
