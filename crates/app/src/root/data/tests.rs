@@ -44,6 +44,24 @@ fn a_restore_keeps_how_this_computer_backs_up() {
 }
 
 #[test]
+fn a_backup_with_automatic_backups_off_does_not_turn_them_off() {
+    let dir = std::env::temp_dir().join(format!("bagel-own-unset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = lock::open_data(&dir, None).unwrap();
+    settings::set(&conn, settings::AUTO_BACKUP, Some("off")).unwrap();
+    let file = backup::backup(&conn, &dir.join(db::FILE), &dir.join("b")).unwrap();
+    settings::set(&conn, settings::AUTO_BACKUP, None).unwrap();
+    let own = own_backups(&conn);
+    drop(conn);
+    make(&dir, Change::Restore { file, key: None }, None, &own).unwrap();
+    let conn = lock::open_data(&dir, None).unwrap();
+    assert_eq!(settings::get(&conn, settings::AUTO_BACKUP).unwrap(), None);
+    drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_restore_takes_this_computer_out_of_the_sync_folder() {
     let dir = std::env::temp_dir().join(format!("bagel-sync-entry-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

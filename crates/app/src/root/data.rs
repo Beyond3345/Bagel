@@ -382,16 +382,16 @@ impl Root {
 }
 
 /// How this computer backs up, to keep it over a restore: where to, how often, and the tag that
-/// makes its earlier automatic backups count towards the ones kept.
-fn own_backups(conn: &Connection) -> Vec<(&'static str, String)> {
-    let get = |k| Some((k, settings::get(conn, k).ok().flatten()?));
+/// makes its earlier automatic backups count towards the ones kept. One that isn't set is kept so:
+/// the backup's own may turn automatic backups off.
+fn own_backups(conn: &Connection) -> Vec<(&'static str, Option<String>)> {
     [
         settings::BACKUP_FOLDER,
         settings::AUTO_BACKUP,
         settings::AUTO_BACKUP_TAG,
     ]
     .into_iter()
-    .filter_map(get)
+    .filter_map(|k| Some((k, settings::get(conn, k).ok()?)))
     .collect()
 }
 
@@ -401,7 +401,7 @@ fn make(
     dir: &Path,
     change: Change,
     entry: Option<SyncEntry>,
-    own: &[(&str, String)],
+    own: &[(&str, Option<String>)],
 ) -> bagel_core::Result<(Option<Key>, Told)> {
     let db_path = dir.join(db::FILE);
     match change {
@@ -423,7 +423,7 @@ fn make(
                 && let Ok(conn) = lock::open_data(dir, key.as_ref())
             {
                 for (name, value) in own {
-                    let _ = settings::set(&conn, name, Some(value));
+                    let _ = settings::set(&conn, name, value.as_deref());
                 }
             }
             // the identity this computer had; the one in the backup is not looked at
