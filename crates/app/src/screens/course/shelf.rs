@@ -191,7 +191,8 @@ impl CoursePage {
                 .collect();
             div()
                 .flex_1()
-                .min_w(px(240.))
+                // room for a name beside its buttons; two that don't fit are stacked
+                .min_w(px(340.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -236,14 +237,8 @@ pub fn load(conn: &Connection, id: i64, linked: &[Link]) -> (Vec<Shelf>, Vec<She
 
 /// The course's links, for the Notes tab: everything without a place of its own.
 pub fn loose(list: &[Link]) -> Vec<Link> {
-    let placed = [
-        links::GUIDE,
-        links::NOTES,
-        links::LECTURES,
-        links::TUTORIALS,
-    ];
     list.iter()
-        .filter(|l| !l.tags.iter().any(|t| placed.contains(&t.as_str())))
+        .filter(|l| !l.tags.iter().any(|t| links::PLACES.contains(&t.as_str())))
         .cloned()
         .collect()
 }

@@ -13,8 +13,8 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 mod read;
@@ -24,6 +24,7 @@ use super::cv::{self, Left};
 use super::main_column;
 use crate::form::Unsaved;
 use crate::shell::{Nav, Route, db};
+use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
 use steps::question;
 
@@ -37,6 +38,21 @@ struct TermQ {
     name: Entity<InputState>,
     /// "Year 1 · Semester 1", when Bagel already has the term this folder belongs to.
     known: Option<String>,
+    /// From bagel-setup.txt.
+    dates: adopt::TermDates,
+    /// The dates the term will have, and which are kept or refused.
+    dates_text: Vec<String>,
+}
+
+/// The folder's grading system isn't the one Bagel has.
+struct GradingQ {
+    file: adopt::Grading,
+    now: Option<String>,
+    /// Courses with a final grade, which can count for something else.
+    graded: usize,
+    /// The same system: how its bands differ from the ones in Bagel.
+    bands: Vec<String>,
+    take: bool,
 }
 
 struct CourseQ {
@@ -46,7 +62,16 @@ struct CourseQ {
     code: Entity<InputState>,
     name: Entity<InputState>,
     credits: Entity<InputState>,
-    /// What its bagel-course.txt adds, and the lines that couldn't be read.
+    source: Source,
+}
+
+/// A folder's bagel-course.txt and the course it is for.
+struct Source {
+    /// The course in Bagel already, if any.
+    course: Option<i64>,
+    dir: PathBuf,
+    file: Option<adopt::CourseFile>,
+    /// What the file adds, and the lines that couldn't be read; depends on the grading system.
     notes: Vec<String>,
 }
 
@@ -55,9 +80,8 @@ struct Place {
     term: Option<usize>,
     /// Relative to the root.
     path: String,
-    file: Option<adopt::CourseFile>,
-    /// As `CourseQ::notes`, for the answer "Course".
-    notes: Vec<String>,
+    /// For the answer "Course"; `None` at the top level.
+    source: Option<Source>,
 }
 
 /// A folder name that isn't a course code, with every place it appears (`Kickstart` in two terms).
@@ -76,6 +100,9 @@ pub struct ImportFolder {
     others: Vec<OtherQ>,
     /// Course files that are there but can't be read, with the reason.
     unread: Vec<String>,
+    grading: Option<GradingQ>,
+    /// Lines of bagel-setup.txt that can't be read.
+    setup_problems: Vec<String>,
     organise: bool,
     /// 0 the subfolders set in Settings, 1 Lectures and Tutorials only, 2 none.
     subs: usize,
@@ -104,6 +131,8 @@ impl ImportFolder {
             courses: Vec::new(),
             others: Vec::new(),
             unread: Vec::new(),
+            grading: None,
+            setup_problems: Vec::new(),
             organise: files::organising(&conn).unwrap_or(false),
             subs: 0,
             done: None,
@@ -124,6 +153,7 @@ impl ImportFolder {
         v.extend(self.courses.iter().map(|c| c.add.to_string()));
         v.extend(self.others.iter().map(|o| o.answer.to_string()));
         v.push(format!("{} {}", self.organise, self.subs));
+        v.extend(self.grading.iter().map(|g| g.take.to_string()));
         v
     }
 
@@ -181,6 +211,8 @@ impl ImportFolder {
         self.courses.clear();
         self.others.clear();
         self.unread.clear();
+        self.grading = None;
+        self.setup_problems.clear();
     }
 
     fn plan(&self, cx: &App) -> bagel_core::Result<adopt::Plan> {
@@ -196,6 +228,7 @@ impl ImportFolder {
                 folder: t.found.folder.clone(),
                 year: value(&t.year),
                 name: value(&t.name),
+                dates: t.dates,
                 courses: Vec::new(),
             })
             .collect();
@@ -228,7 +261,7 @@ impl ImportFolder {
                                 o.name
                             )));
                         };
-                        let file = p.file.as_ref();
+                        let file = p.source.as_ref().and_then(|s| s.file.as_ref());
                         terms[term].courses.push(adopt::PlanCourse {
                             folder: p.path.rsplit('/').next().unwrap_or(&p.path).to_owned(),
                             code: o.name.clone(),
@@ -246,7 +279,9 @@ impl ImportFolder {
                 }),
             }
         }
-        terms.retain(|t| !t.courses.is_empty() || self.organise);
+        terms.retain(|t| {
+            !t.courses.is_empty() || self.organise || t.dates != adopt::TermDates::default()
+        });
         let subfolders = match self.subs {
             0 => files::subfolders(&db(cx))?,
             1 => files::ENGLISH[..2]
@@ -259,8 +294,25 @@ impl ImportFolder {
             root,
             organise: self.organise,
             subfolders,
+            grading: (self.grading.as_ref())
+                .filter(|g| g.take)
+                .map(|g| g.file.clone()),
             terms,
             projects,
+        })
+    }
+
+    fn terms_named(&self, cx: &App) -> bagel_core::Result<()> {
+        self.terms.iter().try_for_each(|t| {
+            let (y, n) = (t.year.read(cx).value(), t.name.read(cx).value());
+            if y.trim().is_empty() || n.trim().is_empty() {
+                Err(Error::Rule(format!(
+                    "Name the year and term for {}.",
+                    t.found.folder
+                )))
+            } else {
+                Ok(())
+            }
         })
     }
 
@@ -268,17 +320,7 @@ impl ImportFolder {
         self.problem = None;
         let r = match self.step {
             0 if self.terms.is_empty() => self.read(window, cx).map(|()| self.settle(cx)),
-            1 => self.terms.iter().try_for_each(|t| {
-                let (y, n) = (t.year.read(cx).value(), t.name.read(cx).value());
-                if y.trim().is_empty() || n.trim().is_empty() {
-                    Err(Error::Rule(format!(
-                        "Name the year and term for {}.",
-                        t.found.folder
-                    )))
-                } else {
-                    Ok(())
-                }
-            }),
+            1 => self.terms_named(cx).and_then(|()| self.read_notes(cx)),
             4 => self.import(cx),
             _ => Ok(()),
         };
@@ -300,6 +342,74 @@ impl ImportFolder {
     }
 }
 
+impl ImportFolder {
+    /// What the import added and skipped.
+    fn done_view(a: &adopt::Added, t: &BagelTheme, cx: &mut Context<Self>) -> AnyElement {
+        let line = format!(
+            "Added {} term{}, {} course{} and {} project{}{}.",
+            a.terms,
+            if a.terms == 1 { "" } else { "s" },
+            a.courses,
+            if a.courses == 1 { "" } else { "s" },
+            a.projects,
+            if a.projects == 1 { "" } else { "s" },
+            if a.matched > 0 {
+                format!("; {} already in Bagel got their folders", a.matched)
+            } else {
+                String::new()
+            }
+        );
+        let from_files = Some(a.from_files())
+            .filter(|l| !l.is_empty())
+            .map(|l| format!("From {} files: {l}.", adopt::COURSE_FILE));
+        let setup: Vec<String> = [
+            a.grading.then(|| "the grading system".to_owned()),
+            (a.dated > 0).then(|| {
+                format!(
+                    "dates for {} term{}",
+                    a.dated,
+                    if a.dated == 1 { "" } else { "s" }
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let setup = (!setup.is_empty())
+            .then(|| format!("From {}: {}.", adopt::SETUP_FILE, setup.join(" and ")));
+        let skipped =
+            (!a.problems.is_empty()).then(|| format!("Skipped: {}", a.problems.join(" · ")));
+        main_column()
+                .child(super::heading("Import a folder", "", t))
+                .child(
+                    ui::panel(t)
+                        .p(px(16.))
+                        .gap(px(10.))
+                        .child(question("Done", t))
+                        .child(ui::muted(line, t))
+                        .when_some(setup, |c, l| c.child(ui::muted(l, t)))
+                        .when_some(from_files, |c, l| c.child(ui::muted(l, t)))
+                        .when_some(skipped, |c, l| c.child(ui::muted(l, t)))
+                        .child(ui::muted(
+                            "Check each term's dates on the Courses page, and add what is missing from each course outline.",
+                            t,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(ui::button("to-courses", None, "Go to Courses", t).on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses))),
+                                ))
+                                .child(ui::ghost("to-projects", None, "Go to Projects", t).on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Projects))),
+                                )),
+                        ),
+                )
+                .into_any_element()
+    }
+}
+
 impl Render for ImportFolder {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.step > 0 || self.done.is_some() {
@@ -316,52 +426,7 @@ impl Render for ImportFolder {
             }
         };
         if let Some(a) = &self.done {
-            let line = format!(
-                "Added {} term{}, {} course{} and {} project{}{}.",
-                a.terms,
-                if a.terms == 1 { "" } else { "s" },
-                a.courses,
-                if a.courses == 1 { "" } else { "s" },
-                a.projects,
-                if a.projects == 1 { "" } else { "s" },
-                if a.matched > 0 {
-                    format!("; {} already in Bagel got their folders", a.matched)
-                } else {
-                    String::new()
-                }
-            );
-            let from_files = Some(a.from_files())
-                .filter(|l| !l.is_empty())
-                .map(|l| format!("From {} files: {l}.", adopt::COURSE_FILE));
-            let skipped =
-                (!a.problems.is_empty()).then(|| format!("Skipped: {}", a.problems.join(" · ")));
-            return main_column()
-                .child(super::heading("Import a folder", "", &t))
-                .child(
-                    ui::panel(&t)
-                        .p(px(16.))
-                        .gap(px(10.))
-                        .child(question("Done", &t))
-                        .child(ui::muted(line, &t))
-                        .when_some(from_files, |c, l| c.child(ui::muted(l, &t)))
-                        .when_some(skipped, |c, l| c.child(ui::muted(l, &t)))
-                        .child(ui::muted(
-                            "Give terms their dates on the Courses page, and add assessments from each course outline.",
-                            &t,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(ui::button("to-courses", None, "Go to Courses", &t).on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses))),
-                                ))
-                                .child(ui::ghost("to-projects", None, "Go to Projects", &t).on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Projects))),
-                                )),
-                        ),
-                )
-                .into_any_element();
+            return Self::done_view(a, &t, cx);
         }
         let steps = div()
             .flex()

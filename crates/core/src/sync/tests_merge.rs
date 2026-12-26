@@ -126,6 +126,35 @@ fn two_new_grading_scales_leave_one_set_of_bands() {
     }
 }
 
+/// A folder's own bands for the system in use, while another computer changes the system: one of the
+/// two wins whole, never a mix of their bands.
+#[test]
+fn imported_bands_go_with_their_scale() {
+    use crate::grades::Scale::{FourThree, Seven};
+    let mut own = FourThree.preset_bands();
+    (own[0].from, own[0].points) = (92.0, 4.2);
+    for (at_a, at_b) in [(3_000, 2_000), (2_000, 3_000)] {
+        let (a, b) = (device(), device());
+        study::use_grading(&a, FourThree, &FourThree.preset_bands()).unwrap();
+        apply(&b, &flush(&a, "aaaa", 1_000).unwrap(), "bbbb").unwrap();
+        study::use_grading(&a, FourThree, &own).unwrap();
+        study::set_scale(&b, Seven).unwrap();
+        let oa = flush(&a, "aaaa", at_a).unwrap();
+        let ob = flush(&b, "bbbb", at_b).unwrap();
+        apply(&a, &ob, "aaaa").unwrap();
+        apply(&b, &oa, "bbbb").unwrap();
+        let (scale, bands) = if at_a > at_b {
+            (FourThree, own.clone())
+        } else {
+            (Seven, Seven.preset_bands())
+        };
+        for x in [&a, &b] {
+            assert_eq!(study::scale(x).unwrap(), Some(scale));
+            assert_eq!(bands_of(x), format!("{bands:?}"));
+        }
+    }
+}
+
 const IDS: [&str; 3] = ["aaaa", "bbbb", "cccc"];
 
 /// Everyone sends what changed and hears of the others, until nothing is left to say.

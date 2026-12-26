@@ -22,7 +22,7 @@ impl CoursePage {
     fn ask_reread(&mut self, cx: &mut Context<Self>) {
         let conn = db(cx);
         let rows = adopt::file_of(&conn, self.id())
-            .and_then(|(dir, f)| adopt::look(&conn, self.id(), &dir, &f))
+            .and_then(|(dir, f)| adopt::look(&conn, self.id(), &dir, &f, None))
             .map(|a| a.news);
         match rows {
             Ok(rows) if rows.is_empty() => self.reread(cx),

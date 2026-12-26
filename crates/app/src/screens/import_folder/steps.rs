@@ -1,6 +1,6 @@
 //! The import's five questions, one view each.
 
-use bagel_core::files;
+use bagel_core::files::{self, adopt};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,7 +17,7 @@ impl ImportFolder {
     pub(super) fn step_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         match self.step {
             0 => self.folder_step(t, cx),
-            1 => self.terms_step(t),
+            1 => self.terms_step(t, cx),
             2 => self.courses_step(t, cx),
             3 => self.others_step(t, cx),
             _ => self.organise_step(t, cx),
@@ -53,16 +53,17 @@ impl ImportFolder {
             )
     }
 
-    fn terms_step(&self, t: &BagelTheme) -> Div {
+    fn terms_step(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut col = div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(question("What is each term called?", t))
             .child(ui::muted(
-                "Bagel suggests names from the folder names. A term already in Bagel with the same year and name is used, not added twice. Dates can be set later on the Courses page.",
+                "Bagel suggests names from the folder names. A term already in Bagel with the same year and name is used, not added twice. Dates come from bagel-setup.txt when the folder has one, or can be set later on the Courses page.",
                 t,
-            ));
+            ))
+            .children(self.setup_notes(t, cx));
         for (i, q) in self.terms.iter().enumerate() {
             let n = self.courses.iter().filter(|c| c.term == i).count();
             col = col.child(
@@ -86,8 +87,77 @@ impl ImportFolder {
                         t,
                     )),
             );
+            for d in &q.dates_text {
+                col = col.child(div().pl(px(78.)).child(ui::muted(d.clone(), t)));
+            }
         }
         col
+    }
+
+    /// What bagel-setup.txt says about the whole folder: lines that can't be read, and the choice
+    /// of its grading system when Bagel has another.
+    fn setup_notes(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut out = Vec::new();
+        if !self.setup_problems.is_empty() {
+            out.push(ui::error_box(
+                "setup-problems",
+                &bagel_core::Error::Rule(format!(
+                    "These lines of {} can't be used. Fix them and choose the folder again, or go on without them. {}",
+                    adopt::SETUP_FILE,
+                    self.setup_problems.join(" \u{b7} ")
+                ))
+                .into(),
+                false,
+                t,
+                |_, _| {},
+            ));
+        }
+        if let Some(g) = &self.grading {
+            let me = cx.entity();
+            let theirs = format!("{} from the folder", g.file.scale.name());
+            let ours = (g.now.as_ref()).map_or("Not now".to_owned(), |n| format!("Keep {n}"));
+            let mut why = if g.file.bands.is_empty() {
+                "WAM averages the marks and has no grade bands: any you have are removed, and letters in the folder's files can't be read.".to_owned()
+            } else if !g.bands.is_empty() {
+                format!("The folder has other bands: {}.", g.bands.join(", "))
+            } else if g.now.is_none() {
+                "Letters in the folder's files are read with it.".to_owned()
+            } else {
+                "Its grade bands replace yours, and letters in the folder's files are read with it."
+                    .to_owned()
+            };
+            if g.graded > 0 {
+                why = format!(
+                    "{why} {} course{} already in Bagel with a final grade can count differently.",
+                    g.graded,
+                    if g.graded == 1 { "" } else { "s" }
+                );
+            }
+            out.push(ui::field(
+                "Grading system",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().flex().child(ui::seg(
+                        "grading",
+                        &[theirs.as_str(), ours.as_str()],
+                        usize::from(!g.take),
+                        t,
+                        move |i, _, cx| {
+                            me.update(cx, |this, cx| {
+                                if let Some(g) = &mut this.grading {
+                                    g.take = i == 0;
+                                }
+                                cx.notify();
+                            });
+                        },
+                    )))
+                    .child(ui::muted(why, t)),
+                t,
+            ));
+        }
+        out
     }
 
     fn courses_step(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
@@ -97,7 +167,7 @@ impl ImportFolder {
             .gap(px(10.))
             .child(question("Which of these are courses?", t))
             .child(ui::muted(
-                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. Each also gets what is new in its bagel-course.txt: target, grade, assessments, marks and files. A final grade marks unfinished assessments as handed in; nothing else you have is changed.",
+                "These folder names look like course codes. Add a name if you like; an empty name uses the code. Each course keeps the folder it has. Each also gets what is new in its bagel-course.txt: icon, colour, target, grade, assessments, marks and files. A final grade marks unfinished assessments as handed in; nothing else you have is changed.",
                 t,
             ));
         if !self.unread.is_empty() {
@@ -163,7 +233,7 @@ impl ImportFolder {
                                 .child(div().w(px(60.)).child(Input::new(&c.credits)))
                         }),
                 );
-                for n in c.notes.iter().filter(|_| c.add) {
+                for n in c.source.notes.iter().filter(|_| c.add) {
                     col = col.child(div().pl(px(120.)).child(ui::muted(n.clone(), t)));
                 }
             }
@@ -228,7 +298,7 @@ impl ImportFolder {
             );
             // answered "Course": what each place's bagel-course.txt adds
             for (p, term) in o.places.iter().zip(&terms).filter(|_| o.answer == 1) {
-                for n in &p.notes {
+                for n in p.source.iter().flat_map(|s| &s.notes) {
                     let n = if terms.len() > 1 {
                         format!("{term}: {n}")
                     } else {
@@ -316,6 +386,20 @@ impl ImportFolder {
                 t,
             ))
     }
+}
+
+/// "Mon 1 Sep to Sat 20 Dec 2025, exams from Tue 9 Dec to Sat 20 Dec 2025".
+pub(super) fn dates_line(d: &adopt::TermDates) -> Option<String> {
+    let day = crate::screens::short_date;
+    let term = match (d.starts, d.ends) {
+        (Some(s), Some(e)) => Some(format!("{} to {}", day(s), day(e))),
+        (Some(s), None) => Some(format!("Starts {}", day(s))),
+        (None, Some(e)) => Some(format!("Ends {}", day(e))),
+        (None, None) => None,
+    };
+    let exams = (d.exams).map(|(s, e)| format!("exams {} to {}", day(s), day(e)));
+    let parts: Vec<String> = term.into_iter().chain(exams).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 pub(super) fn question(text: &str, t: &BagelTheme) -> Div {

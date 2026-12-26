@@ -23,11 +23,28 @@ pub struct CourseFile {
     pub target: Option<String>,
     /// The final grade, when the course is over.
     pub grade: Option<String>,
+    /// An icon's id and a colour's name.
+    pub icon: Option<String>,
+    pub hue: Option<String>,
+    /// Files and folders for a place on the course page, by its tag (`course guide`, `lectures`),
+    /// relative to the course folder.
+    pub places: Vec<(&'static str, String)>,
     pub rows: Vec<FileRow>,
     /// Lines that couldn't be read, shown before importing.
     pub problems: Vec<String>,
     /// The file is there but nothing in it could be read, and why.
     pub unreadable: Option<String>,
+}
+
+/// "Digital systems icon, emerald"; empty without either.
+pub fn look_words(icon: Option<&str>, hue: Option<&str>) -> String {
+    let icon = icon.and_then(crate::icons::named);
+    let icon = icon.map(|i| format!("{} icon", i.label));
+    let words: Vec<String> = icon
+        .into_iter()
+        .chain(hue.map(|h| format!("{h} colour")))
+        .collect();
+    words.join(", ")
 }
 
 /// One assessment line of a course file.
@@ -59,6 +76,12 @@ fn score_cell(cell: &str) -> Option<(f64, f64)> {
     (m > 0.0 && (0.0..=m).contains(&s)).then_some((s, m))
 }
 
+/// `Course Outline.pdf; Extra.pdf`, each for the same place.
+fn places(tag: &'static str, value: &str) -> Vec<(&'static str, String)> {
+    let paths = value.split(';').map(str::trim).filter(|p| !p.is_empty());
+    paths.map(|p| (tag, p.to_owned())).collect()
+}
+
 /// Reads a course file's text. Lines starting with `#` are comments. `year` is for dates without one.
 pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
     let mut f = CourseFile::default();
@@ -83,6 +106,28 @@ pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
                 },
                 "target" => f.target = Some(value).filter(|v| !v.is_empty()),
                 "grade" => f.grade = Some(value).filter(|v| !v.is_empty()),
+                "icon" | "colour" | "color" if value.is_empty() => {}
+                "icon" => match crate::icons::named(&value) {
+                    Some(i) => f.icon = Some(i.id),
+                    None => f
+                        .problems
+                        .push(format!("icon: Bagel has no icon called {value}")),
+                },
+                "colour" | "color" => {
+                    let hue = value.to_lowercase().replace("gray", "grey");
+                    if crate::icons::HUES.contains(&hue.as_str()) {
+                        f.hue = Some(hue);
+                    } else {
+                        f.problems.push(format!(
+                            "colour: {value} is not one of {}",
+                            crate::icons::HUES.join(", ")
+                        ));
+                    }
+                }
+                "guide" => f.places.extend(places(links::GUIDE, &value)),
+                "notes" => f.places.extend(places(links::NOTES, &value)),
+                "lectures" => f.places.extend(places(links::LECTURES, &value)),
+                "tutorials" => f.places.extend(places(links::TUTORIALS, &value)),
                 _ => f.problems.push(format!("unknown line: {line}")),
             }
             continue;
@@ -129,19 +174,119 @@ pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
 /// The folder's `bagel-course.txt`, or `None` when it has none. One that is there but can't be
 /// read says why: skipping it silently would lose the course's marks.
 pub fn read_course_file(dir: &Path, year: Year) -> Option<CourseFile> {
-    let why = match std::fs::read(dir.join(COURSE_FILE)) {
-        Ok(bytes) => match decode(&bytes) {
-            Some(text) => return Some(parse_course_file(&text, year)),
-            None => "it isn't UTF-8 text. Save it again as UTF-8".to_owned(),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => format!("it couldn't be opened ({e})"),
+    let why = match read_text(&dir.join(COURSE_FILE))? {
+        Ok(text) => return Some(parse_course_file(&text, year)),
+        Err(why) => why,
     };
     Some(CourseFile {
         problems: vec![format!("{COURSE_FILE}: {why}")],
         unreadable: Some(why),
         ..CourseFile::default()
     })
+}
+
+/// A text file someone wrote for Bagel: `None` when it isn't there, or why it can't be read.
+pub(super) fn read_text(file: &Path) -> Option<std::result::Result<String, String>> {
+    match std::fs::read(file) {
+        Ok(bytes) => Some(
+            decode(&bytes).ok_or_else(|| "it isn't UTF-8 text. Save it again as UTF-8".to_owned()),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(Err(format!("it couldn't be opened ({e})"))),
+    }
+}
+
+/// A path the file lists, inside the course folder: `..` or a full path could name any file on
+/// the computer, which Remove would then offer to move to the Trash.
+pub fn listed(dir: &Path, f: &str) -> std::result::Result<PathBuf, String> {
+    use std::path::Component;
+    let inside = !links::is_absolute_anywhere(f)
+        && (Path::new(f).components())
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        && !f.split(['/', '\\']).any(|p| p == "..");
+    if !inside {
+        return Err(format!("{f} is not inside the course folder"));
+    }
+    // each name as it is on the disk, so one folder has one path on every computer
+    let mut path = dir.to_path_buf();
+    for part in Path::new(f).components() {
+        let Component::Normal(part) = part else {
+            continue;
+        };
+        let names: Vec<_> = std::fs::read_dir(&path)
+            .map_or_default(|e| e.flatten().map(|e| e.file_name()).collect());
+        let alike = |n: &&std::ffi::OsString| {
+            super::same_name(&n.to_string_lossy(), &part.to_string_lossy())
+        };
+        let Some(name) = names
+            .iter()
+            .find(|n| *n == part)
+            .or_else(|| names.iter().find(alike))
+        else {
+            return Err(format!("{f} not found"));
+        };
+        path.push(name);
+    }
+    Ok(path)
+}
+
+/// Links the file's `guide:`, `notes:`, `lectures:` and `tutorials:` to their places on the course
+/// page. A link the course has already only gets the tag when it has no place yet: where the user put
+/// it stays.
+fn add_places(
+    conn: &Connection,
+    id: i64,
+    dir: &Path,
+    file: &CourseFile,
+    added: &mut Added,
+) -> Result<Vec<String>> {
+    let mut problems = Vec::new();
+    let mut new = Vec::new();
+    for (tag, f) in &file.places {
+        let path = match listed(dir, f) {
+            Ok(p) => p,
+            Err(e) => {
+                problems.push(format!("{tag}: {e}"));
+                continue;
+            }
+        };
+        let had = links::links(conn, Owner::Course(id))?
+            .into_iter()
+            .find(|l| links::strip_base(&l.path, &path).is_some_and(|rest| rest.is_empty()));
+        let (link, label, mut tags) = match had {
+            Some(l)
+                if l.tags.iter().any(|t| t == tag)
+                    || (!new.contains(&l.id)
+                        && l.tags.iter().any(|t| links::PLACES.contains(&t.as_str()))) =>
+            {
+                continue;
+            }
+            Some(l) => (l.id, l.label, l.tags),
+            None => {
+                let kind = if path.is_dir() { "folder" } else { "file" };
+                match links::add_link(conn, Owner::Course(id), kind, &path, None) {
+                    Ok(link) => {
+                        new.push(link);
+                        // `notes: Lecture Notes` still fills the Lectures tab, as without the line
+                        let own = (path.is_dir() && path.parent() == Some(dir))
+                            .then(|| super::tag_for(&path.file_name()?.to_string_lossy()))
+                            .flatten()
+                            .filter(|own| own != tag);
+                        (link, None, own.map(str::to_owned).into_iter().collect())
+                    }
+                    Err(e) => {
+                        problems.push(format!("{tag}: {f}: {e}"));
+                        continue;
+                    }
+                }
+            }
+        };
+        tags.push((*tag).to_owned());
+        links::set_label(conn, link, label.as_deref(), &tags)?;
+        added.files += 1;
+        added.news.push(format!("{f} as {tag}"));
+    }
+    Ok(problems)
 }
 
 /// UTF-8, or UTF-16 with its mark, as Notepad saves "Unicode" text.
@@ -210,6 +355,24 @@ pub(super) fn add_from_file(
             Err(e) => problem(format!("target {t}: {e}")),
         }
     }
+    // a colour of its own comes with an icon, as when a course is added by hand
+    let icon = file.icon.as_ref().filter(|_| course.icon.is_none());
+    let hue = (file.hue.clone())
+        .or_else(|| icon.and_then(|i| crate::icons::hue_of(i)))
+        .filter(|_| course.hue.is_none());
+    if icon.is_some() || hue.is_some() {
+        conn.execute(
+            "UPDATE courses SET icon = coalesce(icon, ?2), hue = coalesce(hue, ?3) WHERE id = ?1",
+            rusqlite::params![id, icon, hue],
+        )?;
+        added.looks += 1;
+        added
+            .news
+            .push(look_words(icon.map(String::as_str), hue.as_deref()));
+    }
+    for p in add_places(conn, id, dir, file, added)? {
+        problem(p);
+    }
     let known = matched_rows(conn, id, file)?;
     for (row, known) in file.rows.iter().zip(known) {
         let title = &row.assessment.title;
@@ -247,12 +410,14 @@ pub(super) fn add_from_file(
             }
         }
         for f in &row.files {
-            let path = dir.join(f);
+            let path = match listed(dir, f) {
+                Ok(p) => p,
+                Err(e) => {
+                    problem(format!("{title}: {e}"));
+                    continue;
+                }
+            };
             let kind = if path.is_dir() { "folder" } else { "file" };
-            if !path.exists() {
-                problem(format!("{title}: {f} not found"));
-                continue;
-            }
             match links::add_link(conn, Owner::Assessment(aid), kind, &path, None) {
                 Ok(_) => {
                     added.files += 1;
@@ -303,13 +468,30 @@ pub fn file_of(conn: &Connection, course_id: i64) -> Result<(PathBuf, CourseFile
 }
 
 /// What `file` would add to a course: added for real, then taken back, so it can't differ from
-/// what `import` and `reread` do.
-pub fn look(conn: &Connection, course_id: i64, dir: &Path, file: &CourseFile) -> Result<Added> {
+/// what `import` and `reread` do. `grading`: the system the import would switch to first.
+pub fn look(
+    conn: &Connection,
+    course_id: i64,
+    dir: &Path,
+    file: &CourseFile,
+    grading: Option<&super::Grading>,
+) -> Result<Added> {
     let mut added = Added::default();
+    undone(conn, || {
+        if let Some(g) = grading {
+            crate::study::use_grading(conn, g.scale, &g.bands)?;
+        }
+        add_from_file(conn, course_id, dir, file, &mut added)
+    })?;
+    Ok(added)
+}
+
+/// Does `f` for real, then takes it back.
+pub(super) fn undone<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     conn.execute_batch("SAVEPOINT bagel_look")?;
-    let r = add_from_file(conn, course_id, dir, file, &mut added);
+    let r = f();
     conn.execute_batch("ROLLBACK TO bagel_look; RELEASE bagel_look")?;
-    r.map(|()| added)
+    r
 }
 
 /// Reads an organised course's `bagel-course.txt` again and adds what is new in it. Assessments

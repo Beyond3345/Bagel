@@ -14,6 +14,8 @@ use crate::{Result, settings};
 
 mod course_file;
 pub use course_file::*;
+mod setup_file;
+pub use setup_file::*;
 
 /// What Bagel found in one folder.
 #[derive(Clone, Debug)]
@@ -39,6 +41,8 @@ pub struct Scan {
     pub terms: Vec<FoundTerm>,
     /// Top-level folders that are not terms: societies, projects, or nothing to Bagel.
     pub others: Vec<String>,
+    /// The folder's `bagel-setup.txt`, when it has one.
+    pub setup: Option<SetupFile>,
 }
 
 /// `Y2T1` → (2, 1); case and a space or dash between the parts are allowed.
@@ -83,9 +87,12 @@ fn dirs(path: &Path) -> Vec<String> {
     out
 }
 
-/// Reads the folder's first two levels. Files are ignored.
+/// Reads the folder's first two levels. Files are ignored, except Bagel's own two.
 pub fn scan(root: &Path) -> Scan {
-    let mut scan = Scan::default();
+    let mut scan = Scan {
+        setup: read_setup_file(root),
+        ..Scan::default()
+    };
     for name in dirs(root) {
         match term_name(&name) {
             Some((year, term)) => {
@@ -120,6 +127,8 @@ pub struct Plan {
     /// The subfolders the planned courses get when organising; empty adds none. The list in
     /// Settings, for courses added later, stays as it is.
     pub subfolders: Vec<String>,
+    /// Use this grading system and its bands, before any grade or target is read.
+    pub grading: Option<Grading>,
     pub terms: Vec<PlanTerm>,
     pub projects: Vec<PlanProject>,
 }
@@ -129,6 +138,8 @@ pub struct PlanTerm {
     pub folder: String,
     pub year: String,
     pub name: String,
+    /// Its dates from `bagel-setup.txt`; ones Bagel has already stay.
+    pub dates: TermDates,
     pub courses: Vec<PlanCourse>,
 }
 
@@ -165,6 +176,11 @@ pub struct Added {
     pub files: usize,
     pub targets: usize,
     pub grades: usize,
+    /// Courses that got their icon or colour.
+    pub looks: usize,
+    /// Terms that got dates, and whether the grading system was changed, from `bagel-setup.txt`.
+    pub dated: usize,
+    pub grading: bool,
     /// All of these in words, one by one, for asking first (`look`).
     pub news: Vec<String>,
     /// Rows or lines that were skipped, with the course they belong to, and files left behind.
@@ -178,7 +194,10 @@ impl Added {
         let count = |n: usize, what: &str| match n {
             0 => None,
             1 => Some(format!("1 {what}")),
-            n => Some(format!("{n} {what}s")),
+            n => Some(format!(
+                "{n} {}",
+                what.replace("icon or colour", "icons or colour") + "s"
+            )),
         };
         let mut parts: Vec<String> = [
             count(self.assessments, "assessment"),
@@ -186,6 +205,7 @@ impl Added {
             count(self.files, "linked file"),
             count(self.targets, "target"),
             count(self.grades, "final grade"),
+            count(self.looks, "icon or colour"),
         ]
         .into_iter()
         .flatten()
@@ -276,7 +296,10 @@ fn term_for(conn: &Connection, t: &PlanTerm, added: &mut Added) -> Result<i64> {
         return Ok(e.id);
     }
     added.terms += 1;
-    courses::add_term(conn, &t.year, &t.name, None, None)
+    courses::add_term(conn, &t.year, &t.name, None, None).map_err(|e| match e {
+        crate::Error::Rule(why) => crate::Error::Rule(format!("{}: {why}", t.folder)),
+        e => e,
+    })
 }
 
 /// Adds one planned term with its courses; returns each course with the folder it was found in.
@@ -290,6 +313,8 @@ fn add_term(
     added: &mut Added,
 ) -> Result<Vec<(i64, PathBuf)>> {
     let term = term_for(conn, t, added)?;
+    // before its courses: their dates without a year follow it
+    add_dates(conn, term, &t.folder, t.dates, added)?;
     let mut moves = Vec::new();
     moves.extend(adopt_folder(
         conn, "terms", term, &plan.root, &t.folder, ours,
@@ -367,6 +392,12 @@ pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
         links::set_base(&tx, &plan.root, true)?;
     }
     let ours = plan.organise || same;
+    if let Some(g) = &plan.grading
+        && grading_differs(&tx, g)?
+    {
+        crate::study::use_grading(&tx, g.scale, &g.bands)?;
+        added.grading = true;
+    }
     let mut found = Vec::new();
     for t in &plan.terms {
         found.extend(add_term(&tx, plan, t, (ours, follow), &mut added)?);

@@ -3,6 +3,12 @@
 
 use serde::Deserialize;
 
+/// The twelve colours, as a course stores them.
+pub const HUES: [&str; 12] = [
+    "red", "orange", "amber", "olive", "green", "emerald", "teal", "cyan", "blue", "purple",
+    "magenta", "grey",
+];
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Icon {
     pub id: String,
@@ -243,6 +249,14 @@ pub fn suggest(name: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// An icon by the name the picker shows (`Structural analysis`) or its id, whatever the case.
+pub fn named(name: &str) -> Option<Icon> {
+    let name = name.trim();
+    index()
+        .into_iter()
+        .find(|i| i.label.eq_ignore_ascii_case(name) || i.id.eq_ignore_ascii_case(name))
 }
 
 pub fn hue_of(id: &str) -> Option<String> {

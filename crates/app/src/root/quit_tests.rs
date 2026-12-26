@@ -177,3 +177,71 @@ fn small_window_layouts(cx: &mut TestAppContext) {
     let button = window.debug_bounds("Add course").unwrap();
     assert!(button.right() < px(860.), "{button:?}");
 }
+
+/// The import, from the folder to the Done page: what `bagel-setup.txt` says is asked and used, and
+/// the user's own dates and marks stay.
+#[gpui_kit::test]
+fn importing_a_folder_with_a_setup_file(cx: &mut TestAppContext) {
+    for keep in [false, true] {
+        let name = if keep { "importkeep" } else { "import" };
+        let (root, mut window, _) = bagel(cx, name);
+        let window = &mut window;
+        let uni = std::env::temp_dir().join(format!("bagel-uni-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&uni);
+        let soil = uni.join("Y1T1/SOIL1001");
+        std::fs::create_dir_all(soil.join("Lecture Notes")).unwrap();
+        std::fs::create_dir_all(uni.join("Y1T2/MATH2002")).unwrap();
+        std::fs::write(
+            uni.join("bagel-setup.txt"),
+            "grading: 4.3\nband: A+ 92 4.3\n\
+             | Y1T1 | Year 1 | Semester 1 | 2026-09-07 | 2026-12-22 | | |\n\
+             | Y1T2 | Year 1 | Spring | 2027-01-11 | 2027-05-16 | 2027-05-03 | 2027-05-16 |\n",
+        )
+        .unwrap();
+        std::fs::write(
+            soil.join("bagel-course.txt"),
+            "target: A+\nicon: Geotechnics\nnotes: Lecture Notes\n| Quiz | 10% | 2026-10-01 | 8/10 |\n",
+        )
+        .unwrap();
+        window.update(|_, cx| {
+            let at = uni.to_str();
+            bagel_core::settings::set(&db(cx), bagel_core::settings::BASE_FOLDER, at).unwrap();
+        });
+        window.simulate_resize(size(px(1100.), px(1600.)));
+        go(&root, Route::ImportFolder, window);
+        click("Next", window);
+        window.run_until_parked();
+        if keep {
+            click("Keep 4.0", window);
+        }
+        for step in ["Next", "Next", "Next", "Import"] {
+            window.run_until_parked();
+            click(step, window);
+        }
+        window.run_until_parked();
+        window.debug_bounds("Go to Courses").expect("the Done page");
+        window.update(|_, cx| {
+            let conn = db(cx);
+            let (scale, top) = (
+                study::scale(&conn).unwrap(),
+                &study::bands(&conn).unwrap()[0],
+            );
+            let terms = courses::terms(&conn).unwrap();
+            let soil = &courses::courses(&conn, terms[0].id).unwrap()[0];
+            if keep {
+                assert_eq!((scale, top.from), (Some(Scale::Four), 93.0));
+                assert_eq!(soil.target, None, "4.0 has no A+");
+            } else {
+                assert_eq!((scale, top.from), (Some(Scale::FourThree), 92.0));
+                assert_eq!(soil.target, Some(92));
+            }
+            assert_eq!(soil.icon.as_deref(), Some("soil"));
+            assert_eq!(courses::assessments(&conn, soil.id).unwrap().len(), 2);
+            let day = |m, d| chrono::NaiveDate::from_ymd_opt(2026, m, d);
+            assert_eq!(terms[0].starts, day(9, 1), "the user's own date stays");
+            assert_eq!((terms.len(), terms[1].name.as_str()), (2, "Spring"));
+            assert!(terms[1].exams.is_some());
+        });
+        std::fs::remove_dir_all(uni).unwrap();
+    }
+}

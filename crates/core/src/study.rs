@@ -33,6 +33,36 @@ pub fn first_run(conn: &Connection, scale: Scale, terms: &[TermInput]) -> Result
     run_again(conn, scale, &rows)
 }
 
+fn put_scale(conn: &Connection, scale: Scale) -> Result<()> {
+    // the same system again is no change, so it doesn't win over one chosen on another computer
+    conn.execute(
+        "INSERT INTO study (id, scale) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET scale = excluded.scale",
+        [scale.key()],
+    )?;
+    Ok(())
+}
+
+fn set_bands(conn: &Connection, bands: &[Band]) -> Result<()> {
+    conn.execute("DELETE FROM grade_bands", [])?;
+    for b in bands {
+        conn.execute(
+            "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
+            params![b.grade, b.from, b.points],
+        )?;
+    }
+    Ok(())
+}
+
+/// The folder import: a grading system with the university's own bands, in its transaction.
+pub(crate) fn use_grading(conn: &Connection, scale: Scale, bands: &[Band]) -> Result<()> {
+    // a new choice of system for sync, also when it is the same one: its bands then go as a whole.
+    // One by one, they would mix with those of a system chosen on another computer meanwhile
+    conn.execute("DELETE FROM study", [])?;
+    put_scale(conn, scale)?;
+    set_bands(conn, bands)
+}
+
 /// Settings › Run setup again: a term with an id is that term, renamed or re-dated; one without
 /// is new. Nothing is deleted, and the bands are only reset when the grading system changes.
 /// Returns every term's id, in order.
@@ -46,20 +76,9 @@ pub fn run_again(
     }
     let tx = conn.unchecked_transaction()?;
     let same_scale = self::scale(&tx)? == Some(scale);
-    // the same system again is no change, so it doesn't win over one chosen on another computer
-    tx.execute(
-        "INSERT INTO study (id, scale) VALUES (1, ?1)
-         ON CONFLICT (id) DO UPDATE SET scale = excluded.scale",
-        [scale.key()],
-    )?;
+    put_scale(&tx, scale)?;
     if !same_scale {
-        tx.execute("DELETE FROM grade_bands", [])?;
-        for b in scale.preset_bands() {
-            tx.execute(
-                "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
-                params![b.grade, b.from, b.points],
-            )?;
-        }
+        set_bands(&tx, &scale.preset_bands())?;
     }
     let existing = courses::terms(&tx)?;
     // names may move between these terms (a swap, or each taking the next one's), so every name
@@ -96,13 +115,7 @@ pub fn set_scale(conn: &Connection, scale: Scale) -> Result<()> {
             "Finish the first-run setup before changing the grading system.".into(),
         ));
     }
-    tx.execute("DELETE FROM grade_bands", [])?;
-    for b in scale.preset_bands() {
-        tx.execute(
-            "INSERT INTO grade_bands (grade, from_percent, points) VALUES (?1, ?2, ?3)",
-            params![b.grade, b.from, b.points],
-        )?;
-    }
+    set_bands(&tx, &scale.preset_bands())?;
     tx.commit()?;
     Ok(())
 }

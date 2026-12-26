@@ -221,3 +221,12 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - A time zone name in an `.ics` is read as local time, and "this and all following" moves only one class.
 - Once an update is on offer, Bagel doesn't look for a newer one until it is opened again. With every notice showing at once, the status bar may be too wide at 860×520. Both come from reading the code.
 - Left out on purpose: tests on every push, because they would use GitHub Actions minutes.
+
+## The import reads the whole folder (owner, 27 December 2026)
+`docs/agent-folder-guide.md` is now one complete guide for an agent that prepares a university folder: what to look up, what to ask, the layout, how links work, and a final check. It is kept current by a rule in `CLAUDE.md` and the test `the_agent_guide_matches_bagel`.
+- New `bagel-setup.txt` at the top of the folder: grading system, changed bands, and each term's name, dates and exam period. New lines in `bagel-course.txt`: `icon`, `colour`, `guide`, `notes`, `lectures`, `tutorials`.
+- The import only fills in what is missing. Another grading system, or other bands, is a choice on the Terms step, preselected when no course has a final grade.
+- A path outside the course folder is refused (audit FIL-1, for new imports). `lectures` and `./Lectures` are one link to `Lectures`.
+- Bands taken from a folder go through sync as one choice with their system, so two computers can't end with a mix.
+
+**Checked** on macOS: fmt, clippy, 320 tests (34 app, 284 core, 2 xtask), one of which clicks through the whole import in a headless window. The import was also looked at in the running app with made-up data, at 1030×660, and its first two steps at 860×520. That showed place tags covering the names in the Course guide and Course notes cards: the tags are left out where the place says it already, and the two cards stack in a narrow window. **Not tested:** Windows and Linux, and a real agent on a real folder.

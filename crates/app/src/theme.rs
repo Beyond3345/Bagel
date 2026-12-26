@@ -41,10 +41,7 @@ impl Hue {
     ];
 
     pub fn slot(self) -> &'static str {
-        [
-            "red", "orange", "amber", "olive", "green", "emerald", "teal", "cyan", "blue",
-            "purple", "magenta", "grey",
-        ][self as usize]
+        bagel_core::icons::HUES[self as usize]
     }
 
     pub fn from_slot(slot: &str) -> Option<Self> {

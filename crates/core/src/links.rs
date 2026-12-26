@@ -192,6 +192,8 @@ pub const GUIDE: &str = "course guide";
 pub const NOTES: &str = "course notes";
 pub const LECTURES: &str = "lectures";
 pub const TUTORIALS: &str = "tutorials";
+/// All four.
+pub const PLACES: [&str; 4] = [GUIDE, NOTES, LECTURES, TUTORIALS];
 
 pub fn add_link(
     conn: &Connection,
@@ -208,7 +210,9 @@ pub fn add_link(
         params![course, assessment, stored],
         |r| r.get(0),
     )?;
-    if taken > 0 {
+    // the same place written another way too: `lectures`, `./Lectures`, `Lectures/`
+    let same = |l: &Link| strip_base(&l.path, path).is_some_and(|rest| rest.is_empty());
+    if taken > 0 || links(conn, owner)?.iter().any(same) {
         return Err(Error::Rule(
             "This is already linked here. Nothing was added.".into(),
         ));

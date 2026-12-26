@@ -94,7 +94,7 @@ fn parse_decimal(s: &str) -> Option<f64> {
     parse_number(s).map(round2)
 }
 
-fn parse_number(s: &str) -> Option<f64> {
+pub(crate) fn parse_number(s: &str) -> Option<f64> {
     let v: f64 = s.trim().replace(',', ".").parse().ok()?;
     v.is_finite().then_some(v)
 }
@@ -264,6 +264,16 @@ impl Scale {
             Self::FourThree => "4.3",
             Self::Seven => "7",
             Self::Wam => "wam",
+        }
+    }
+
+    /// The name shown.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Four => "4.0",
+            Self::FourThree => "4.3",
+            Self::Seven => "7-point",
+            Self::Wam => "WAM",
         }
     }
 

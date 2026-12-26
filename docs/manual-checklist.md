@@ -64,6 +64,7 @@ Use test data first, in a folder your real sync drive carries. Update every comp
 Use a copy of your University folder.
 
 - [ ] Import the folder: every course folder is adopted, nothing is renamed, and Lectures and Tutorials list the right files. Going back a step and choosing another folder starts the questions again.
+- [ ] Prepare a folder with an agent and `docs/agent-folder-guide.md`, then import it: the Terms step shows its dates and asks about the grading system, the Courses step lists icon, colour, course guide and lectures, and a mistake in either file is named before Import.
 - [ ] Change a course code, then "Rename folder to …": its files still open. Move a course to another term: its folder and links go along.
 - [ ] Remove a linked file in a course folder: Bagel offers Cancel, Unlink only and Move to Trash. A file that is linked twice, or that the Library uses, only offers Unlink.
 - [ ] Remove a course with files: its folder is in the Trash, and a linked file elsewhere is untouched. If a project links into the folder, it stays and Bagel says so.

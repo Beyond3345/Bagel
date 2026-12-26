@@ -133,6 +133,8 @@ struct Row<'a> {
     fact: Option<&'a Fact>,
     /// Remove was clicked on this one: asking what to do with its file.
     asking: bool,
+    /// Shown in its place on the course page (Course guide, Lectures…): the places' tags go unsaid.
+    placed: bool,
     refresh: Refresh,
     say: Say,
     edit: EditLink,
@@ -143,6 +145,7 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
     let Row {
         fact,
         asking,
+        placed,
         refresh,
         say,
         edit,
@@ -184,7 +187,7 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
             .child(relink_button(id, l, t, refresh.clone()))
             .child(remove_button(id, l, false, t, refresh));
     }
-    let row = row.child(name_and_detail(l, name, detail(l, fact), t));
+    let row = row.child(name_and_detail(l, name, detail(l, fact), placed, t));
     let spectrumish = l.kind == "spectrum" || (l.kind == "notes" && l.spectrum_id.is_some());
     let open: gpui_kit::AnyElement = if spectrumish {
         let p = path.clone();
@@ -296,7 +299,8 @@ fn relink_button(id: u64, l: &Link, t: &BagelTheme, refresh: Refresh) -> gpui_ki
 }
 
 /// The name with its tag chips beside it, so the detail line keeps the row's full width.
-fn name_and_detail(l: &Link, name: String, detail: String, t: &BagelTheme) -> Div {
+fn name_and_detail(l: &Link, name: String, detail: String, placed: bool, t: &BagelTheme) -> Div {
+    let tags = (l.tags.iter()).filter(|tag| !placed || !links::PLACES.contains(&tag.as_str()));
     let title = div()
         .flex()
         .items_center()
@@ -309,7 +313,7 @@ fn name_and_detail(l: &Link, name: String, detail: String, t: &BagelTheme) -> Di
                 .min_w_0()
                 .child(name),
         )
-        .children(l.tags.iter().take(3).map(|tag| {
+        .children(tags.take(3).map(|tag| {
             ui::tag(tag.clone(), None, t)
                 .max_w(px(90.))
                 .text_size(px(11.))
@@ -450,6 +454,7 @@ pub fn card_tagged<V: HasFiles>(
         let row = Row {
             fact: facts::of(l, cx),
             asking: facts::asking(l.id, cx),
+            placed: tag.is_some(),
             refresh: refresh.clone(),
             say: say.clone(),
             edit: edit.clone(),
