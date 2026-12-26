@@ -189,6 +189,9 @@ fn one(
         if settle && failed(&r, "FOREIGN KEY") && clear_optional(conn, t, &id, &mut win)? {
             r = put(&win);
         }
+        if settle && current.is_some() && failed(&r, "FOREIGN KEY") && stay(conn, op, &mut win)? {
+            r = if win.is_empty() { Ok(()) } else { put(&win) };
+        }
         if settle && failed(&r, "FOREIGN KEY") && parent_deleted(conn, op, &win)? {
             // its parent was deleted elsewhere: keep it restorable and drop it
             if current.is_none() {
@@ -307,18 +310,27 @@ pub(super) fn tell(conn: &Connection, t: &str, id: &Value, col: &str) -> Result<
     Ok(())
 }
 
+/// The rows of `child` whose `col` names `id`.
+fn children(
+    conn: &Connection,
+    (child, child_pk): (&str, &str),
+    col: &str,
+    id: &Value,
+) -> Result<Vec<Value>> {
+    let mut st = conn.prepare(&format!(
+        "SELECT {child_pk} FROM main.{child} WHERE \"{col}\" = ?1"
+    ))?;
+    Ok(st
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Deletes a row another device deleted, children first, saving each for Restore and keeping a
 /// tombstone so it stays deleted. A row that only mentions it (a course and its lecturer) stays.
 fn remove(conn: &Connection, t: &str, pk: &str, id: &Value, h: &str) -> Result<()> {
     for (child, child_pk) in TABLES {
         for (col, _, optional) in parents(conn, child)?.into_iter().filter(|p| p.1 == t) {
-            let mut st = conn.prepare(&format!(
-                "SELECT {child_pk} FROM main.{child} WHERE \"{col}\" = ?1"
-            ))?;
-            let kids: Vec<Value> = st
-                .query_map([id], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for kid in kids {
+            for kid in children(conn, (child, child_pk), &col, id)? {
                 if optional {
                     let none = Map::from_iter([(col.clone(), Json::Null)]);
                     update(conn, child, child_pk, &kid, &none)?;
@@ -403,18 +415,58 @@ pub(crate) fn insert(
     Ok(())
 }
 
-/// Whether a row this one belongs to was deleted, unless `op` knows of a later return of it,
-/// which has yet to arrive here. At the same stamp it is deleted, as in `dead`.
+/// Whether a row this one belongs to was deleted.
 fn parent_deleted(conn: &Connection, op: &Op, set: &Map<String, Json>) -> Result<bool> {
+    Ok(!deleted_parents(conn, op, set)?.is_empty())
+}
+
+/// The columns of `set` that name a deleted row this one belongs to, unless `op` knows of a later
+/// return of it, which has yet to arrive here. At the same stamp it is deleted, as in `dead`.
+fn deleted_parents(conn: &Connection, op: &Op, set: &Map<String, Json>) -> Result<Vec<String>> {
+    let mut out = Vec::new();
     for (col, parent, _) in parents(conn, &op.t)?.into_iter().filter(|p| !p.2) {
         if let Some(v) = set.get(&col).filter(|v| !v.is_null())
             && dead(conn, &parent, &from_json(v))?
             && op.parent_back(&col) <= stamp(conn, &parent, &from_json(v), "-")?.as_deref()
         {
-            return Ok(true);
+            out.push(col);
         }
     }
-    Ok(false)
+    Ok(out)
+}
+
+/// A row moved to a parent that was deleted meanwhile stays where it is here. The device that
+/// moved it deletes it with that parent, so it goes out as brought back, with all it holds.
+/// Returns whether that was so.
+fn stay(conn: &Connection, op: &Op, win: &mut Map<String, Json>) -> Result<bool> {
+    let cols = deleted_parents(conn, op, win)?;
+    for c in &cols {
+        win.remove(c);
+    }
+    if !cols.is_empty() {
+        bring_back(conn, &op.t, &from_json(&op.id), &op.h)?;
+    }
+    Ok(!cols.is_empty())
+}
+
+/// Has the next flush send a row and all under it as brought back: `flush` does that for a row
+/// that is there but counts as deleted.
+fn bring_back(conn: &Connection, t: &str, id: &Value, h: &str) -> Result<()> {
+    let back = stamp(conn, t, id, "+")?.unwrap_or_default();
+    raise(conn, t, id, "-", h.max(&back))?;
+    tell(conn, t, id, "*")?;
+    for (child, child_pk) in TABLES {
+        for (col, _, optional) in parents(conn, child)?.into_iter().filter(|p| p.1 == t) {
+            for kid in children(conn, (child, child_pk), &col, id)? {
+                if optional {
+                    tell(conn, child, &kid, &col)?;
+                } else {
+                    bring_back(conn, child, &kid, h)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Empties the columns that point at a deleted row and may be empty, as deleting that row does.

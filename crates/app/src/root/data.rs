@@ -313,13 +313,11 @@ impl Root {
             let told = Told::new("Not yet", vec![busy.into()]);
             return self.tell(told, window, cx);
         }
-        let (mut entry, mut tag) = (None, None);
+        let (mut entry, mut own) = (None, Vec::new());
         if cx.has_global::<Db>() {
             let Db(conn) = cx.remove_global::<Db>();
             entry = sync_entry(&conn);
-            tag = settings::get(&conn, settings::AUTO_BACKUP_TAG)
-                .ok()
-                .flatten();
+            own = own_backups(&conn);
             let closed = Rc::try_unwrap(conn)
                 .and_then(|conn| conn.close().map_err(|(conn, _)| Rc::new(conn)));
             if let Err(conn) = closed {
@@ -343,7 +341,7 @@ impl Root {
         });
         cx.notify();
         let dir = self.dir.clone();
-        let work = cx.background_spawn(async move { make(&dir, change, entry, tag.as_deref()) });
+        let work = cx.background_spawn(async move { make(&dir, change, entry, &own) });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             this.update_in(cx, |this, window, cx| {
@@ -383,13 +381,27 @@ impl Root {
     }
 }
 
-/// The change itself, with the database closed. `entry` and `tag` are this computer's own, from
-/// before: its place in the sync folder and the tag of its automatic backups. Returns the key the data has now, if it is new.
+/// How this computer backs up, to keep it over a restore: where to, how often, and the tag that
+/// makes its earlier automatic backups count towards the ones kept.
+fn own_backups(conn: &Connection) -> Vec<(&'static str, String)> {
+    let get = |k| Some((k, settings::get(conn, k).ok().flatten()?));
+    [
+        settings::BACKUP_FOLDER,
+        settings::AUTO_BACKUP,
+        settings::AUTO_BACKUP_TAG,
+    ]
+    .into_iter()
+    .filter_map(get)
+    .collect()
+}
+
+/// The change itself, with the database closed. `entry` and `own` are this computer's own, from
+/// before: its place in the sync folder and how it backs up. Returns the key the data has now, if it is new.
 fn make(
     dir: &Path,
     change: Change,
     entry: Option<SyncEntry>,
-    tag: Option<&str>,
+    own: &[(&str, String)],
 ) -> bagel_core::Result<(Option<Key>, Told)> {
     let db_path = dir.join(db::FILE);
     match change {
@@ -406,12 +418,13 @@ fn make(
         }
         Change::Restore { file, key } => {
             let done = backup::restore(&file, &db_path, key.as_ref())?;
-            // so its earlier automatic backups still count towards the ones kept; without it they
-            // only stay longer
-            if tag.is_some()
+            // the data is restored whatever comes of this; Settings › Backup shows what it is
+            if !own.is_empty()
                 && let Ok(conn) = lock::open_data(dir, key.as_ref())
             {
-                let _ = settings::set(&conn, settings::AUTO_BACKUP_TAG, tag);
+                for (name, value) in own {
+                    let _ = settings::set(&conn, name, Some(value));
+                }
             }
             // the identity this computer had; the one in the backup is not looked at
             let synced = entry.is_some() || done.sync_was_on;
@@ -424,60 +437,4 @@ fn make(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_restore_says_what_was_kept_and_what_happened_to_sync() {
-        let done = Restored {
-            kept: Some("/data/bagel-before-restore-2026-12-26-1405.db".into()),
-            lock: LockAfter::FromBackup,
-            sync_was_on: false,
-        };
-        let text = |sync| told_restored(&done, sync).lines().join(" ");
-        assert!(text(true).contains("bagel-before-restore-2026-12-26-1405.db"));
-        assert!(text(true).contains("Sync is off"));
-        assert!(text(true).contains(SYNC_JOIN) && text(true).contains(SYNC_KEEP));
-        assert!(!text(false).contains("Sync"));
-        assert!(text(false).contains("password"));
-        // the data may have been plain before
-        assert!(!lock_words(LockAfter::KeptEncrypted).contains("stays encrypted"));
-    }
-
-    #[test]
-    fn a_restore_keeps_this_computers_own_backup_tag() {
-        let dir = std::env::temp_dir().join(format!("bagel-own-tag-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = lock::open_data(&dir, None).unwrap();
-        settings::set(&conn, settings::AUTO_BACKUP_TAG, Some("aaaa")).unwrap();
-        let file = backup::backup(&conn, &dir.join(db::FILE), &dir.join("b")).unwrap();
-        drop(conn);
-        for own in [Some("bbbb"), None] {
-            let (file, key) = (file.clone(), None);
-            make(&dir, Change::Restore { file, key }, None, own).unwrap();
-            let conn = lock::open_data(&dir, None).unwrap();
-            let tag = settings::get(&conn, settings::AUTO_BACKUP_TAG).unwrap();
-            assert_eq!(tag.as_deref(), own);
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_restore_takes_this_computer_out_of_the_sync_folder() {
-        let dir = std::env::temp_dir().join(format!("bagel-sync-entry-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("shared")).unwrap();
-        let conn = lock::open_data(&dir, None).unwrap();
-        let file = backup::backup(&conn, &dir.join(db::FILE), &dir.join("b")).unwrap();
-        sync::turn_on(&conn, &dir.join("shared"), "A").unwrap();
-        let entry = sync_entry(&conn).unwrap();
-        let (root, sync_key, id) = entry.clone();
-        assert!(sync::vault::device(&root, &sync_key, &id).is_some());
-        drop(conn);
-        make(&dir, Change::Restore { file, key: None }, Some(entry), None).unwrap();
-        assert!(sync::vault::device(&root, &sync_key, &id).is_none());
-        assert!(!sync::is_on(&lock::open_data(&dir, None).unwrap()).unwrap());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
+mod tests;

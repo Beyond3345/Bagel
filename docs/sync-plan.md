@@ -112,6 +112,10 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 - **Deletes:** a deletion beats every edit and is kept. Applying it removes children first; a
   row that only mentions the deleted one (a course and its lecturer) stays. Each removed row is
   saved in "Changed by sync" with **Restore** for 30 days.
+- **Moved, then the old parent removed:** a device sends its removals after its other changes, and
+  a round reads every peer's files before applying them in stamp order, so what was moved out
+  (a course out of a term) stays. A row moved into a parent that another device removed stays
+  where it was, and goes out as brought back.
 - **Brought back** (Restore, or a setting or grade band removed and added again): the row keeps
   its id. Its change carries `"at":{"+":"<hlc>"}`, a second stamp next to the deletion's; the
   later of the two decides on every device. Later changes of that row and of what is added under
@@ -471,6 +475,9 @@ Then sync:
   unaffected.
 - A device whose clock is far ahead wins simultaneous edits.
 - "Delete wins" can surprise; the Restore list covers it.
+- One device moves a course, a second then removes the empty term, and the drive brings the second's
+  file to a third device a round before the first's: the third still has the course in that term
+  and removes it, on every device. Restore there (the term, then the course and what was in it) brings it back.
 - A device left registered but unused blocks deletion; the 60-day flag and Remove device cover
   it.
 - Organised-folder files are only as private as the drive they're in.

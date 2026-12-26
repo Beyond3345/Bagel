@@ -14,7 +14,8 @@ use crate::{Error, Result, courses, library, links};
 
 /// Where every link and Library file is, read once: to ask about many files, off the UI thread.
 pub struct Uses {
-    root: Option<PathBuf>,
+    /// The organised folder of every course that has one.
+    courses: Vec<PathBuf>,
     all: Vec<Use>,
 }
 
@@ -47,19 +48,22 @@ pub fn uses(conn: &Connection) -> Result<Uses> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Uses {
-        root: root(conn)?,
-        all,
-    })
+    let mut courses = Vec::new();
+    if root(conn)?.is_some() {
+        for id in super::ids(conn, "SELECT id FROM courses WHERE folder IS NOT NULL")? {
+            courses.extend(made_course_dir(conn, id)?);
+        }
+    }
+    Ok(Uses { courses, all })
 }
 
 impl Uses {
-    /// Whether `path` is inside one of the organised course folders (`<root>/<term>/<course>/…`).
+    /// Whether `path` is inside a course's organised folder. The user's own folders in the
+    /// University folder are not Bagel's to tidy, however deep.
     pub(super) fn in_course_folder(&self, path: &Path) -> bool {
-        self.root
-            .as_ref()
-            .and_then(|root| links::strip_base(root, path))
-            .is_some_and(|rest| rest.len() >= 3)
+        self.courses
+            .iter()
+            .any(|dir| links::strip_base(dir, path).is_some_and(|rest| !rest.is_empty()))
     }
 
     /// Whether removing this link can also move its file to the Trash: a file in a course folder
@@ -189,9 +193,12 @@ pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
     })
 }
 
+/// Whether a folder holds a file. One that can't be read may, so it counts.
 pub(super) fn has_files(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|e| {
+    match std::fs::read_dir(dir) {
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Ok(mut entries) => entries.any(|e| {
+            let Ok(e) = e else { return true };
             let p = e.path();
             if p.is_dir() {
                 has_files(&p)
@@ -202,8 +209,8 @@ pub(super) fn has_files(dir: &Path) -> bool {
                     Some(".DS_Store" | "desktop.ini" | "Thumbs.db")
                 )
             }
-        })
-    })
+        }),
+    }
 }
 
 /// Removes a link. With `with_file`, a file only this link uses in a course folder goes to the

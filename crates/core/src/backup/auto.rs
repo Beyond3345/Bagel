@@ -83,6 +83,15 @@ pub fn start(conn: &Connection, db_path: &Path) -> Result<Option<Job>> {
     if terms == 0 {
         return Ok(None);
     }
+    // five backups of damaged data would push out every good one
+    // ponytail: reads the whole file on the UI thread, like the copy below; on the snapshot in
+    // `Job::copy` (with the key) if large data makes it slow
+    if !db::is_whole(conn)? {
+        return Err(Error::Rule(
+            "Your data file is damaged, so it was not backed up and your earlier backups are kept. Restore one of them in Settings › Backup."
+                .into(),
+        ));
+    }
     let dir = db_path.parent().unwrap_or(Path::new("."));
     let chosen = settings::get(conn, settings::BACKUP_FOLDER)?.map(PathBuf::from);
     let prefix = format!("Bagel-auto-{}-", tag(conn)?);

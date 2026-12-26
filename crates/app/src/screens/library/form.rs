@@ -109,7 +109,7 @@ impl LibraryPage {
                 Ok((id, followed))
             })();
             saved.map_err(|e| match placed {
-                Some((src, dest, moved)) => files::unplace(&conn, e, &src, &dest, moved),
+                Some((src, dest, moved)) => files::undo_place(&conn, e, &src, &dest, moved),
                 None => e,
             })
         })();

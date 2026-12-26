@@ -36,6 +36,8 @@ pub fn forget_bib_reads(conn: &Connection, assessment_id: i64) -> Result<()> {
     Ok(())
 }
 
+const MISSING: &str = "2:missing";
+
 /// When a `.bib` was last changed, as kept after a read. The 2 is the reader's version: a newer one
 /// reads every file once more.
 fn stamp_of(bib: &Path) -> Result<String> {
@@ -46,7 +48,7 @@ fn stamp_of(bib: &Path) -> Result<String> {
                 .unwrap_or_default()
                 .as_nanos()
         )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("2:missing".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(MISSING.into()),
         Err(e) => Err(e.into()),
     }
 }
@@ -211,13 +213,20 @@ fn twins(
 /// Reads an assessment's `.bib` and brings the Library in step: each entry becomes (or matches, see
 /// `item_of`) an item used by the assessment; a use whose entry has gone is marked `in_bib = 0` and the
 /// item stays. So are the uses from a `.bib` the assessment has left, or gone from another one still in
-/// the project. Skipped when no file's modified time has moved. A missing file reads as empty.
+/// the project. Skipped when no file's modified time has moved. A missing file reads as
+/// empty, unless this device has never read it.
 pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Result<Synced> {
     crate::courses::assessment(conn, assessment_id)?;
     let at = read_stamps(assessment_id);
     let mut stamps = other_bibs(conn, assessment_id, bib)?;
     let ours = stamps.len();
-    stamps.push((bib.to_path_buf(), Some(stamp_of(bib)?)));
+    // one never read here may not have arrived yet (a project in a synced folder): its uses stay
+    let now = stamp_of(bib)?;
+    let awaited =
+        now == MISSING && settings::get(conn, &format!("{at}{}", bib.display()))?.is_none();
+    if !awaited {
+        stamps.push((bib.to_path_buf(), Some(now)));
+    }
     let mut same = true;
     for (p, s) in &stamps {
         same &= s.is_some() && settings::get(conn, &format!("{at}{}", p.display()))? == *s;
@@ -250,7 +259,9 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
     let (here, elsewhere): (Vec<InBib>, Vec<InBib>) =
         uses.into_iter().partition(|u| u.file == file);
     let mut before = mark_gone(conn, assessment_id, &elsewhere, &index, &mut stamps[..ours])?;
-    before.extend(here.iter().map(|u| u.item));
+    if !awaited {
+        before.extend(here.iter().map(|u| u.item));
+    }
     let mut now = HashSet::new();
     for (e, ident) in &entries {
         let under_key: Vec<i64> = here

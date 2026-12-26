@@ -293,6 +293,8 @@ mod tests_folder;
 #[cfg(test)]
 mod tests_merge;
 #[cfg(test)]
+mod tests_moves;
+#[cfg(test)]
 mod tests_order;
 #[cfg(test)]
 mod tests_rows;
