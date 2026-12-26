@@ -4,7 +4,7 @@ This guide is written for an AI agent that can read and move files on the user's
 Code, Codex, Antigravity or similar. The user gives it to you so you can tidy their university
 folder before they run **Settings › Files › Import a folder** in Bagel.
 
-You have two jobs:
+You have three jobs:
 
 1. Restructure the folder into the layout Bagel reads. Move folders, but only after the user has
    approved a plan.
@@ -157,7 +157,7 @@ target: 85%
 - **Weight:** a number followed by `%`, such as `15%` or `12.5%`. It is required; use `0%` for work that doesn't count.
   A course's weights must add up to 100% or less, and any row that would take the total past 100%
   is skipped.
-- **Due:** `YYYY-MM-DD`, also required. Bagel sets the time to 23:59. If the guide gives only a week
+- **Due:** `YYYY-MM-DD`, also required. Always write the year: without one, Bagel has to guess it from the term. Bagel sets the time to 23:59. If the guide gives only a week
   ("Week 7"), work out the date from the term's start date, which you ask the user for. Mention every
   date you worked out this way.
 - **Score:** `score/out of`, for example `8/10` or `52.5/60`. Leave the cell empty when the

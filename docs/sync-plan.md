@@ -1,6 +1,8 @@
 # Files and sync plan: an organised University folder, and Bagel on two PCs now, phones later
 
-Status: steps 1–16 of section 9 built (9 December 2026; see `docs/build-log.md`), step 17 (phones) not started. Researched with a Fable subagent; claims about this
+Status: steps 1–15 of section 9 built (9 December 2026) and repaired after an audit (26 December 2026;
+see `docs/build-log.md`). Step 16, two real computers over a real drive, is still to do: so far sync has only
+run between databases in tests and two data folders on one Mac. Step 17 (phones) not started. Researched with a Fable subagent; claims about this
 repo were checked against the code. The owner's decisions are in section 11; revised the same day
 with the organised folder (section 4), deletion once every device has read a file, and paths in
 other languages (section 4b).
@@ -186,6 +188,13 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 - The snapshot is deleted once the new device has read it, or after 7 days if nobody joins.
 - No periodic compaction is needed, because logs no longer pile up.
 
+**Starting over**
+- Turning sync on where a `.bagelSync` already is (after a restore, say) offers to start a new
+  one. The old folder is renamed `.bagelSync-old-<time>` beside it, never deleted, and the new one
+  has a new sync code. Computers on the old one stop with a message, keep their changes and join
+  again.
+- Restoring a backup turns sync off here, and this computer joins again under a new id.
+
 **Encryption**
 - A random 32-byte sync key; every file sealed with XChaCha20-Poly1305 (already a dependency;
   `lock.rs`'s `seal` / `open_sealed` become `pub(crate)`), with the file's relative name as
@@ -223,8 +232,8 @@ University/                          chosen by the user, anywhere in a synced dr
 - Bagel creates a term's and a course's folders when they are added (create if missing, never
   overwrite). Deleting in Bagel keeps the folder tidy (owner, 9 Dec): removing a course moves its
   folder to the Trash / Recycle Bin, an emptied term's folder goes too, and removing a link or
-  Library item whose file sits inside a course folder moves that file to the Trash. The button
-  says so ("Move to Trash"). Nothing outside the course folders is ever touched, and it's always
+  Library item whose file sits inside a course folder can move that file to the Trash. Bagel asks
+  ("Unlink only" or "Move to Trash"), and only unlinks a file something else uses. Nothing outside the course folders is ever touched, and it's always
   the Trash, never a permanent delete.
 - **Renames:** folder names stay fixed once created. Renaming a course or term offers "Rename the
   folder too", which renames only when the folder exists and the new name is free.
@@ -330,8 +339,9 @@ of them anyway.
 
 - **Syncs:** every data table, term and course folder names, the subfolder set, and settings not
   listed below.
-- **Stays on the device:** `ui.*`, `backup.*`, `links.base_folder` (the University folder's path
-  here), `sync.*`, `bagel-lock.json`, the password, Touch ID and database encryption.
+- **Stays on the device:** settings starting with `ui.`, `backup.`, `links.` (such as the University
+  folder's path here), `sync.`, `bib_read.` or `update.`, and `files.organise`
+  (`capture::local_setting`); also `bagel-lock.json`, the password, Touch ID and database encryption.
 - **Links under the University folder** are stored relative, so each device resolves them under
   its own path.
 - **Absolute links** sync as written. Other devices show "Not on this computer"; Relink there
@@ -378,6 +388,9 @@ the second backend.
 - `sync_dirty`, `sync_peers(device, seq, name)`, `sync_pending(op)`, `sync_conflicts`,
   `link_local_paths`
 - Rebuild `library_uses` and `application_items` with an `id`
+
+**Migration 011 (audit fixes):** `sync_outbox` and what the rules in section 3 need. An older Bagel
+skips files written after it and says "Update Bagel".
 
 **Dependencies**
 - Organised folder: `unicode-normalization` (section 4b).

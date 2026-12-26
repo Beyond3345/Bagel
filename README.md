@@ -5,13 +5,15 @@ each assessment, and your CV, in one native window. Built in Rust with
 [GPUI](https://www.gpui.rs) through gpui-kit. Your data stays on your computer, in a SQLite
 database you can encrypt.
 
-**Status:** 1.0.0 beta. Feedback is welcome in Issues.
+**Status:** 1.0.0 beta, used on macOS. The Windows and Linux builds are behind and little tested.
+Feedback is welcome in Issues.
 
 ## What it does
 
 - **Courses and grades.** Terms (semesters, trimesters or your own), courses, weighted assessments,
   what you've banked so far and what you need on the rest to reach a target (as a percentage,
-  a GPA or a grade). 4.0, 4.3, 7-point and WAM scales. Today shows what to do next, upcoming
+  a GPA or a grade). 4.0, 4.3, 7-point and WAM scales, pass/fail courses, and weights and
+  credits with decimals. Today shows what to do next, upcoming
   exams and today's classes from an imported `.ics` timetable.
 - **Files.** Link files and folders to courses and assessments, or let Bagel keep an organised
   University folder (`Y1T1/COMP1080/Lectures…`, in English or 中文).
@@ -22,9 +24,10 @@ database you can encrypt.
   A reference removed from a `.bib` is never removed from Bagel.
 - **CV.** Records, applications and letters, exported through LaTeX or Typst styles.
 - **Safety.** A password lock with a recovery key, optional database encryption (SQLCipher),
-  Touch ID on macOS, and backups.
+  Touch ID on macOS, automatic backups, and Undo for what you remove.
 - **Sync (beta).** Two or more computers through a folder your sync drive already carries
-  (OneDrive, Dropbox, Synology Drive). Everything Bagel writes there is encrypted.
+  (OneDrive, Dropbox, Synology Drive). Everything Bagel writes there is encrypted. Tested between
+  data folders on one Mac, not yet between two real computers, so keep a backup.
 
 ## Download
 

@@ -14,7 +14,7 @@ that switch at launch on macOS, Windows and Linux.
 | Principle | In Bagel | Where |
 |---|---|---|
 | Follow reduced motion | **Yes, always.** It comes free from the kit; no motion is drawn by hand. | everywhere |
-| Pulse to confirm | **Yes, for deliberate actions that change a status.** The item's icon pops once (scale 1 → 1.25 → 1, 180 ms), only on the row that was acted on, never on page load. | Mark done / Undo, Mark submitted, ticking a step, a newly added assessment or deadline |
+| Pulse to confirm | **Yes, for deliberate actions that change a status.** The item's icon pops once (scale 1 → 1.25 → 1, 180 ms), only on the row that was acted on, never on page load. | Mark done / Undo, Mark submitted, ticking a step, a newly added assessment or deadline, the Undo offer in the status bar |
 | Expand the same element | **Yes, where the edit happens in place.** The edit panel opens under the header it belongs to, with a reveal, so the eye stays on the item. | course, project and assessment edit panels; the remove question |
 | Reveal with masks | **Yes.** Panels and groups open with a clipped reveal (the kit's `MotionReveal`), not a plain fade. They open with motion and close instantly, so closing never waits. | the edit panels above; collapsible groups (Library, CV) |
 | Crossfade icons with a blur | **No.** GPUI can't blur an icon. The collapsible chevron stays a plain swap, because it is used too often to animate (see Frequency of use). | — |
@@ -32,9 +32,24 @@ that switch at launch on macOS, Windows and Linux.
 | Hick's law | **Already.** Settings is grouped into eight sections with search. Assessment kinds are guessed from the title, so the seven-option kind row rarely needs a click. | — |
 | Miller's law | **Already.** Courses are chunked by year and term, Today by what's next, and the import into five steps. | — |
 | Doherty threshold (0.4 s) | **Yes.** Database reads are in-process SQLite, well under the limit. Folder work (the Lectures and Tutorials shelves, Continue working) runs when the page opens, not on every frame, and the walk is capped. Sync and update checks run in the background. | — |
-| Postel's law | **Yes, for dates.** A due date can be typed as `2026-12-11`, `2026/12/11`, `2026-1-5`, `11 Dec 2026`, `11 December`, `Dec 11` or `11 Dec` (the next 11 December), with an optional time (`9:30`, `09:30`, `23.59`, `5pm`), a weekday in front, or as `2026年12月11日`. Slashed day/month forms (`11/12`) are refused, because 11/12 means a different day in Hong Kong and the US; the error says which forms work. Dates are always shown the same way. | `bagel_core::dates::parse_due` |
-| Jakob's law | **Yes.** ⌘, (Ctrl+, elsewhere) opens Settings, as in every Mac app, alongside ⌘K for the palette. Section labels no longer show a chevron, because a chevron means "click to fold" and these labels don't fold. | `main.rs`, `ui::label` |
+| Postel's law | **Yes, for dates and numbers.** A score can be typed as `17`, `17,5`, `8/10` or `85%`; weights, credits and final marks take a point or a comma. A due date can be typed as `2026-12-11`, `2026/12/11`, `2026-1-5`, `11 Dec 2026`, `11 December`, `Dec 11` or `11 Dec` (the one in the course's term, else the next), with an optional time (`9:30`, `09:30`, `23.59`, `5pm`), a weekday in front, or as `2026年12月11日`. Slashed day/month forms (`11/12`) are refused, because 11/12 means a different day in Hong Kong and the US; the error says which forms work. Dates are always shown the same way, with the year when it isn't this one. | `bagel_core::dates`, `grades::parse_score`, `parse_weight`, `parse_credits` |
+| Jakob's law | **Yes.** ⌘, (Ctrl+, elsewhere) opens Settings, as in every Mac app, alongside ⌘K for the palette. A Mac menu bar with Edit and Window menus; ⌘Z undoes the last removal when no text field is in use; Enter saves a form and Escape closes it. Section labels no longer show a chevron, because a chevron means "click to fold" and these labels don't fold. | `menu.rs`, `undo.rs`, `form.rs`, `ui::label` |
 | Frequency of use | **Yes.** Navigation, tabs, hover and selection are instant. Motion is only for things done a few times a day: changing a status or opening an edit panel. | — |
+
+## Forgiving and reachable
+
+Added with the audit fixes (26 December 2026).
+
+- **Undo.** Removals and status changes offer Undo for ten seconds. Removing something that takes
+  more with it (a course, an assessment, a CV record) also asks first and says what goes too.
+- **Typed text is never dropped silently.** A form with changes asks before it closes, and so do
+  leaving the page and quitting. The exceptions are in the build log's known gaps: the Dock's Quit,
+  logging out, and quitting while locked.
+- **Everything works from the keyboard.** Clickable things go through `ui::press`, `ui::choice`,
+  `ui::check` or the shared buttons, which give them Tab focus, a ring (only while the keyboard is
+  in use), a role and a name. Icon-only buttons need a name. Tab stays inside an open sheet.
+- **Contrast.** Text and both greys are at least 4.5:1 on every surface, checked by a test in
+  `theme.rs`.
 
 ## Always
 
