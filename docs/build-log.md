@@ -152,3 +152,72 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 ## 1.0.0-beta.3, Mac only, built locally (owner, 23 December 2026)
 - Same recipe as beta 2: `cargo xtask package-mac` (ad hoc signed, not notarised), a pre-release made by hand with the release workflow turned off during the tag push. No `latest.json`, since the updater skips pre-releases.
 - Not checked before release: handing in on a real university site, and a real sleep and wake (both in the manual checklist).
+
+## Audit fixes and improvements (owner, 26 December 2026)
+"Fix the bugs and build the improvements." An audit of 1.0.0-beta.3 found 16 ways to lose data or be locked out, 44 important faults and a list of smaller ones and improvements. Eight lanes fixed the faults, each reviewed and repaired; they were merged with a full gate after each; two lanes then built the improvements; five reviews of the whole branch found one blocker (a course moved out of a term was lost when the emptied term was removed) and about 50 smaller faults, which were repaired and reviewed once more. Branch `audit-fixes`, 120 commits before this entry, nothing released yet. The reasons for single choices are in the commit messages.
+
+**Data file, lock and backups**
+- **Restore** checks the chosen backup first (whole, Bagel's, not from a newer Bagel, its own password when encrypted), shows its date, version, terms and courses, then closes the data, restores and opens it again without a restart. `bagel-pending.txt` is gone. The current data is kept as `bagel-before-restore-<time>.db`; an interrupted restore is finished or undone at the next start (`backup::recover`). A restore turns sync off, and this computer joins again under a new identity.
+- **Before an update** changes the data file, a checked copy `Bagel-before-update-<time>.db` goes to the backup folder, or to Backups beside the data when that folder is away. No copy, no update, and Bagel says why.
+- **Automatic backups**: weekly by default (Off, Daily, Weekly), the last five kept, never of damaged data. Names carry a tag, so two computers can share a folder.
+- **Data that can't be opened** gets its own screen with the reason, Try again, Restore a backup and Show data folder, instead of "Bagel is locked".
+- **The recovery key** works wherever the password is asked for. A new one is shown over any page, and saving it to a file reports the result. After encrypting, Bagel lists the copies that are still readable; it deletes none.
+- Migrations: 011 (`sync_safety`) and 012 (`courses.archived`).
+
+**Sync**
+- Changes are numbered into `sync_outbox` in one transaction and leave it only when their file is written and flushed, so a full drive, a missing folder or a crash sends the same batch again. Batches are not deleted while a computer may still be joining.
+- A computer that missed something knows it and is told to join again. A removed computer finds a mark in the folder and stops. Joining is all or nothing.
+- A row brought back (Restore, grade bands, settings) keeps its id. What was moved out of a term, section or person survives its removal. Swapped names are no conflict. The rules are in `docs/sync-plan.md`.
+- Settings › Sync asks before joining and before Remove, and shows for each computer when it last synced and when its changes last arrived. Turning sync on where a `.bagelSync` already is offers to start a new one; the old folder is renamed beside it, never deleted.
+- The data file is newer than beta.3's, so a computer on beta.3 shows "Update Bagel" and waits. Fixed data written by beta.3 (`core/src/sync/beta3/`) is opened and read in the tests.
+
+**Files, folder import and timetable**
+- Links and Library files follow a renamed or moved term or course folder. A file or folder something else uses is only unlinked; otherwise Remove asks between Unlink only and Move to Trash. Bagel doesn't make a missing University folder again.
+- With sync on, a relink outside the University folder is kept for that computer (`link_local_paths`).
+- The import uses the user's own folders, shows what it read from each `bagel-course.txt` and lists what it can't read. The file can be read again: that asks first and only adds.
+- **Changed decision:** a moved class now shows at its new time (it used to be left out). Classes given in UTC land on the right local day.
+
+**Courses and grades**
+- **Decimals** in weights and credits, with a point or a comma, to two places. No schema change: SQLite keeps 12.5 in the same column. Sums from 99.8 to 100.2 count as 100.
+- **Pass, Fail and Withdrawn** as final grades. A pass earns credits. Fail is the scale's failing grade when it has one; on WAM it is left out. A withdrawal counts nowhere.
+- Several what-if scores at once, and a panel with what each grade needs. Scores can be typed as 17, 17,5, 8/10 or 85%.
+- Changing the grading system first lists the final grades it would drop or change. A course and its final grade save together. Clearing a final grade puts back only the work that setting it had marked submitted.
+- **Dates without a year** follow the course's term, else the nearest date in an outline or the next one in a form. Dates outside this year show the year. More forms are read (`5pm`, `Fri 11 Dec 2026`, `2026年12月11日`).
+- A pasted table is added whole or not at all, with every wrong row listed, and cells that weren't used are named.
+- Archive a project, move a course to another term (folder and links too), remove an empty term, change an assessment's kind.
+
+**Library and CV**
+- A reused citation key makes a new item instead of overwriting another work; in doubt both are kept. A renamed `.bib` keeps its items and notes. `@string` names are written out, accents and Greek are kept.
+- CV forms save only the fields that were typed. An opened attachment is a private read-only copy, deleted on lock and quit. Each application has its own export folder, and a style folder never brings a letter, a photo or data of its own.
+- Full CV export without an application, records moved between sections, applications duplicated, better matching of Chinese adverts.
+
+**Undo and unsaved work**
+- **Undo** in the status bar for ten seconds, and with ⌘Z outside text fields, for removals and Mark submitted or Mark done. Core notes the rows an action deletes or changes with temporary triggers and puts them back under their own ids; files come back from the Trash. On macOS Bagel moves files to the Trash itself, so on some systems Finder's Put Back is missing for them.
+- Every form has the keyboard in its first field, saves with Enter and closes with Escape. Leaving a page or quitting asks when typed text would be lost; Library notes and CV forms save by themselves.
+- A change from another computer no longer rebuilds a page with an open form: the status bar offers Reload.
+
+**Window, keyboard and updater**
+- A Mac menu bar; closing the window quits. Buttons and rows take Tab, Return and Space and have a role and a name; Tab stays inside a sheet. Greys meet 4.5:1 in both themes (a test checks it). The window's place is remembered. Search matches words in any order.
+- An update download that stalls gives up after 30 seconds, can be cancelled and tried again. The installer waits in Bagel's own data folder and is checked again before it opens. In the release workflow the signing key reaches only the signing step.
+- The hand-in window asks before closing while a file may be uploading; Settings › Security can forget its sign-ins.
+- Setup can be run again without doubling terms, and first run offers "I already use Bagel".
+
+**Checked** on macOS only: fmt, clippy with warnings as errors, 304 tests (30 app, 272 core, 2 xtask). They include three databases making random edits, deletes and restores with files arriving late and in any order. Of the audit's 27 proof tests, 23 pass as written; the other four (a04, a11, a13, a23) describe behaviour that was changed on purpose, and each has its own test.
+
+**Not tested:**
+- **The running app.** Bagel was not opened during this work: layouts, focus, keys and wording were judged from the code, and a few in headless windows that are not in the repository.
+- **Windows and Linux.** Not compiled and not run.
+- **A real Moodle**, Canvas or Blackboard hand-in.
+- **Two real computers** over a real sync drive, and a computer still on beta.3 sharing a folder with this version.
+- The release workflow, a real update, and a screen reader.
+
+What to try is in `docs/manual-checklist.md`, most important first.
+
+**Known gaps**
+- Quitting from the Dock, logging out, or quitting while locked doesn't ask about an open form. From the Dock and at log-out, what saves by itself (Library notes, CV forms, a renamed step) is still saved; any other open form, or a CV form with a wrong field, is lost.
+- Three computers: one moves a course, a second then removes the emptied term, and the drive brings the removal to the third a round before the move. The third then removes the course everywhere. Restore under "Changed by sync" there brings it back (`docs/sync-plan.md`, risks).
+- An update of the data file that keeps failing leaves one more `Bagel-before-update-…` copy at each try. Bagel never deletes these copies.
+- If two computers change the grading scale before they sync, one scale wins whole. Turning sync off doesn't send changes that were still waiting.
+- A time zone name in an `.ics` is read as local time, and "this and all following" moves only one class.
+- Once an update is on offer, Bagel doesn't look for a newer one until it is opened again. With every notice showing at once, the status bar may be too wide at 860×520. Both come from reading the code.
+- Left out on purpose: tests on every push, because they would use GitHub Actions minutes.
