@@ -203,13 +203,13 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
         .child(open)
         .when(owned, |r| {
             r.child(
-                ui::ghost(("edit", id), Some("pen"), "", t)
+                ui::icon_ghost(("edit", id), "pen", "Edit", t)
                     .px(px(0.))
                     .on_click(move |_, window, cx| edit(&this, window, cx)),
             )
         })
         .child(
-            ui::ghost(("reveal", id), Some("folder"), "", t)
+            ui::icon_ghost(("reveal", id), "folder", "Show in its folder", t)
                 .px(px(0.))
                 .on_click(move |_, _, cx| cx.reveal_path(&path)),
         )

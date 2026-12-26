@@ -29,6 +29,8 @@ pub fn set_main(root: WeakEntity<Root>, window: &Window, cx: &mut App) {
         let window = cx.global::<Main>().0;
         let _ = window.update(cx, |_, window, cx| {
             save_typed(window, cx);
+            // the page's own saving at quit comes after sync's round
+            crate::screens::cv::may_leave(window, cx);
             remember(window, cx);
         });
         async {}

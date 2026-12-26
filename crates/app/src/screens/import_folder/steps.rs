@@ -130,6 +130,7 @@ impl ImportFolder {
                     div()
                         .id(("course-q", ci))
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(8.))
                         .child(ui::seg(

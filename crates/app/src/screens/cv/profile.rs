@@ -216,13 +216,15 @@ impl CvPage {
                     .when(editing, |r| r.bg(t.subtle))
                     .child(ui::ui_icon(glyph, 15., t.mute))
                     .child(ui::title_detail(c.label.clone(), c.href(), t))
-                    .child(ui::ghost(("c-up", key), Some("chu"), "", t).on_click(
+                    .child(ui::icon_ghost(("c-up", key), "chu", "Move up", t).on_click(
                         cx.listener(move |this, _, _, cx| this.move_contact(i, true, cx)),
                     ))
-                    .child(ui::ghost(("c-down", key), Some("chd"), "", t).on_click(
-                        cx.listener(move |this, _, _, cx| this.move_contact(i, false, cx)),
-                    ))
-                    .child(ui::ghost(("c-edit", key), Some("pen"), "", t).on_click(
+                    .child(
+                        ui::icon_ghost(("c-down", key), "chd", "Move down", t).on_click(
+                            cx.listener(move |this, _, _, cx| this.move_contact(i, false, cx)),
+                        ),
+                    )
+                    .child(ui::icon_ghost(("c-edit", key), "pen", "Edit", t).on_click(
                         cx.listener(move |this, _, w, cx| this.edit_contact(&line, w, cx)),
                     ))
                     .child(

@@ -79,6 +79,8 @@ impl ImportSheet {
                     }
                     Err(e) => {
                         this.parsed.clear();
+                        this.on.clear();
+                        this.there.clear();
                         this.problem = Some(e.into());
                     }
                 }

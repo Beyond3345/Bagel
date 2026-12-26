@@ -354,13 +354,15 @@ impl CvPage {
                     .when(self.editing == Some(kid), |r| r.bg(t.subtle))
                     .child(ui::title_detail(k.name.clone(), detail, t))
                     .when_some(k.rating, |r, v| r.child(bar(v, t)))
-                    .child(ui::ghost(("k-up", key), Some("chu"), "", t).on_click(
+                    .child(ui::icon_ghost(("k-up", key), "chu", "Move up", t).on_click(
                         cx.listener(move |this, _, _, cx| this.move_skill(id, i, true, cx)),
                     ))
-                    .child(ui::ghost(("k-down", key), Some("chd"), "", t).on_click(
-                        cx.listener(move |this, _, _, cx| this.move_skill(id, i, false, cx)),
-                    ))
-                    .child(ui::ghost(("k-edit", key), Some("pen"), "", t).on_click(
+                    .child(
+                        ui::icon_ghost(("k-down", key), "chd", "Move down", t).on_click(
+                            cx.listener(move |this, _, _, cx| this.move_skill(id, i, false, cx)),
+                        ),
+                    )
+                    .child(ui::icon_ghost(("k-edit", key), "pen", "Edit", t).on_click(
                         cx.listener(move |this, _, w, cx| this.edit_skill(id, kid, w, cx)),
                     ))
                     .child(

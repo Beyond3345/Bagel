@@ -9,6 +9,7 @@ use bagel_core::{Error, pick};
 use gpui_kit::{App, Context, Global, WeakEntity, Window};
 
 use super::{LibraryPage, Mode};
+use crate::screens::cv::{self, Left};
 use crate::shell::{Nav, db};
 use crate::ui::Problem;
 
@@ -113,6 +114,10 @@ impl LibraryPage {
     /// True when that page was open on the same `item` and left a form, as when synced changes rebuild
     /// it: then the form is still the one being filled in, whatever it is for.
     pub(super) fn take_over(item: Option<i64>, cx: &mut Context<Self>) -> bool {
+        cv::guard(cx, |this, _, cx| {
+            this.save_notes(cx);
+            Left::Unchanged
+        });
         let me = cx.weak_entity();
         let kept = cx.default_global::<Kept>();
         let waiting = kept.waiting.len();

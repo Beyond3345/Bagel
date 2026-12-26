@@ -4,6 +4,7 @@
 mod edit;
 pub mod handin;
 mod mark;
+mod ref_sheet;
 mod refs;
 mod steps_card;
 
@@ -33,7 +34,7 @@ pub struct AssessmentPage {
     links: Vec<Link>,
     refs: Vec<(bagel_core::library::Item, bagel_core::library::Use)>,
     bib: Option<refs::Bib>,
-    ref_sheet: Option<(Entity<refs::RefSheet>, gpui_kit::Subscription)>,
+    ref_sheet: Option<(Entity<ref_sheet::RefSheet>, gpui_kit::Subscription)>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     new_step: Entity<InputState>,
     step_edit: Option<steps_card::Editing>,

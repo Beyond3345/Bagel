@@ -41,7 +41,7 @@ impl AssessmentPage {
     }
 
     /// Saves the renamed step. Left empty by clicking away, it keeps its old words; Return says why.
-    fn save_step(&mut self, entered: bool, cx: &mut Context<Self>) {
+    pub(super) fn save_step(&mut self, entered: bool, cx: &mut Context<Self>) {
         let Some(edit) = self.step_edit.take() else {
             return;
         };

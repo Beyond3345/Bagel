@@ -10,7 +10,7 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
-use super::refs::RefSheet;
+use super::ref_sheet::RefSheet;
 use super::{AssessmentPage, trim};
 use crate::calendar::{self, CalendarState};
 use crate::form::{self, Unsaved};
@@ -123,6 +123,11 @@ impl AssessmentPage {
         // removed: there is nothing left to save into
         if self.a.is_none() {
             return Left::Unchanged;
+        }
+        self.save_step(false, cx);
+        if self.step_edit.is_some() {
+            // it couldn't be saved, and the page says why
+            return Left::Stay;
         }
         let refs = self.ref_sheet.as_ref().map(|(s, _)| s.clone());
         if refs.is_some_and(|s| s.update(cx, RefSheet::asks))

@@ -138,8 +138,8 @@ pub fn notice(cx: &App) -> Option<SharedString> {
     );
     Some(match conflicts {
         0 => when.into(),
-        1 => format!("{when} · 1 conflict").into(),
-        n => format!("{when} · {n} conflicts").into(),
+        1 => format!("{when} · 1 conflict{LOOK}").into(),
+        n => format!("{when} · {n} conflicts{LOOK}").into(),
     })
 }
 
