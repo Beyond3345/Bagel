@@ -163,3 +163,13 @@ fn a_class_goes_to_the_course_it_names() {
     let on = |m| classes_on(&conn, day(m, 2).unwrap()).unwrap()[0].course_id;
     assert_eq!((on(3), on(7)), (Some(first), Some(again)));
 }
+
+#[test]
+fn classes_after_the_last_term_are_kept() {
+    let conn = crate::db::open_in_memory().unwrap();
+    let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d);
+    crate::courses::add_term(&conn, "Year 1", "Term 1", d(2026, 9, 1), d(2026, 12, 30)).unwrap();
+    // next term isn't in Bagel yet
+    let today = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+    assert_eq!(import(&conn, ICS, today).unwrap(), (4, 1));
+}

@@ -15,7 +15,7 @@ pub mod setup;
 pub mod today;
 
 use bagel_core::grades;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{Datelike as _, NaiveDate, NaiveDateTime};
 use gpui_kit::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
 
 use crate::theme::BagelTheme;
@@ -51,9 +51,20 @@ pub fn term_input(year: &str, v: &[String]) -> bagel_core::Result<bagel_core::co
     })
 }
 
-/// "Wed 9 Dec"
+/// "Wed 9 Dec", and the year when it isn't this one.
 pub fn short_date(d: NaiveDate) -> String {
-    d.format("%a %-d %b").to_string()
+    format!("{} {}", d.format("%a"), day_month(d))
+}
+
+/// "9 Dec", and the year when it isn't this one.
+pub fn day_month(d: NaiveDate) -> String {
+    let this = chrono::Local::now().year();
+    let form = if d.year() == this {
+        "%-d %b"
+    } else {
+        "%-d %b %Y"
+    };
+    d.format(form).to_string()
 }
 
 /// "Tomorrow", "3 days", "Today", or "5 h" when due within the day.
@@ -138,7 +149,9 @@ mod tests {
             days_left(d("2026-12-11T09:00"), d("2026-12-08T10:00")),
             "3 days"
         );
-        assert_eq!(short_date(d("2026-12-09T23:59").date()), "Wed 9 Dec");
+        let this = chrono::Local::now().date_naive();
+        assert_eq!(day_month(this), this.format("%-d %b").to_string());
+        assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
         assert_eq!(final_words("B+"), "final B+");

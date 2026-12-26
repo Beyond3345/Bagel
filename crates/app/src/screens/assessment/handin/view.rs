@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use super::{AssessmentPage, Out, Panel, forget};
 use crate::screens::cv::show::size;
+use crate::screens::day_month;
 use crate::screens::files::{add_row, ago, short_path};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -20,7 +21,7 @@ use crate::ui;
 fn when(at: &str) -> String {
     chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M").map_or_else(
         |_| at.to_owned(),
-        |d| d.format("%-d %b at %H:%M").to_string(),
+        |d| format!("{} at {}", day_month(d.date()), d.format("%H:%M")),
     )
 }
 

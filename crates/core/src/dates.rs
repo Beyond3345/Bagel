@@ -36,21 +36,55 @@ fn hint() -> Error {
     Error::Rule(FORMAT_HINT.into())
 }
 
+/// Which year a day and month without one mean.
+#[derive(Clone, Copy, Debug)]
+pub enum Year {
+    /// The next such day, counted from this one.
+    Next(NaiveDate),
+    /// The one between these two days (a course's term), else the one nearest to them.
+    Around(NaiveDate, NaiveDate),
+}
+
+impl Year {
+    /// For something still to come.
+    pub fn next() -> Self {
+        Self::Next(today())
+    }
+
+    /// For what may be past or to come, without a term to go by.
+    pub fn nearest() -> Self {
+        Self::Around(today(), today())
+    }
+
+    fn pick(self, month: u32, day: u32) -> Option<NaiveDate> {
+        // 29 February can be up to eight years away
+        let days = |from: i32, to: i32| {
+            (from..=to).filter_map(move |y| NaiveDate::from_ymd_opt(y, month, day))
+        };
+        match self {
+            Self::Next(from) => days(from.year(), from.year() + 8).find(|d| *d >= from),
+            Self::Around(from, to) => days(from.year() - 8, to.year() + 8)
+                .min_by_key(|d| (from - *d).max(*d - to).num_days().max(0)),
+        }
+    }
+}
+
 /// Parses what a user typed into the stored form. Takes `2026-12-11`, `2026/12/11`, `2026-1-5`,
 /// `11 Dec 2026`, `Fri 11 December`, `Dec 11, 2026`, `Dec 11`, `2026年12月11日` and `12月11日`, each
 /// with an optional time (`9:30`, `09:30`, `23.59`, `5pm`, `5:30 pm`, or `T09:30` after a numeric
 /// date). A date without a year is the next one. Day-first or month-first slashes (`11/12`) are
 /// refused: they mean different days in different countries.
 pub fn parse_due(input: &str) -> Result<String> {
-    parse_due_on(input, today())
+    parse_due_in(input, Year::next())
 }
 
 fn today() -> NaiveDate {
     chrono::Local::now().date_naive()
 }
 
-fn parse_due_on(input: &str, today: NaiveDate) -> Result<String> {
-    let (date, time) = parts(input, today)?;
+/// `parse_due`, with the `year` a date without one gets.
+pub fn parse_due_in(input: &str, year: Year) -> Result<String> {
+    let (date, time) = parts(input, year)?;
     Ok(stored(date, time.unwrap_or(END_OF_DAY)))
 }
 
@@ -65,13 +99,9 @@ fn stored(date: NaiveDate, time: NaiveTime) -> String {
 }
 
 /// A form's date and time fields as one due date. A time typed after the date counts too; when
-/// both fields name a different one, the user has to say which.
-pub fn join(date: &str, time: &str) -> Result<String> {
-    join_on(date, time, today())
-}
-
-fn join_on(date: &str, time: &str, today: NaiveDate) -> Result<String> {
-    let (day, typed) = parts(date, today)?;
+/// both fields name a different one, the user has to say which. `year` is for a date without one.
+pub fn join(date: &str, time: &str, year: Year) -> Result<String> {
+    let (day, typed) = parts(date, year)?;
     let field = match time.trim() {
         "" => END_OF_DAY,
         t => parse_time(t).ok_or_else(|| {
@@ -120,7 +150,7 @@ pub(crate) fn parse_time(s: &str) -> Option<NaiveTime> {
 }
 
 /// The day, and the time when one was typed.
-fn parts(input: &str, today: NaiveDate) -> Result<(NaiveDate, Option<NaiveTime>)> {
+fn parts(input: &str, without: Year) -> Result<(NaiveDate, Option<NaiveTime>)> {
     let s = input
         .trim()
         .replace([',', '\u{ff0c}'], " ")
@@ -155,8 +185,8 @@ fn parts(input: &str, today: NaiveDate) -> Result<(NaiveDate, Option<NaiveTime>)
     words.retain(|w| day_name(w).is_none());
     let date = match words.as_slice() {
         [one] => numeric(one)?,
-        [first, second] => in_words(first, second, None, today)?,
-        [first, second, year] => in_words(first, second, Some(year), today)?,
+        [first, second] => in_words(first, second, None, without)?,
+        [first, second, year] => in_words(first, second, Some(year), without)?,
         _ => return Err(hint()),
     };
     if weekday.is_some_and(|w| w != date.weekday()) {
@@ -197,7 +227,7 @@ fn numeric(s: &str) -> Result<NaiveDate> {
 }
 
 /// `11 Dec [2026]` or `Dec 11 [2026]`, any case, short or full month names.
-fn in_words(first: &str, second: &str, year: Option<&&str>, today: NaiveDate) -> Result<NaiveDate> {
+fn in_words(first: &str, second: &str, year: Option<&&str>, without: Year) -> Result<NaiveDate> {
     // the word must be the start of the month's name: "Marketing 5" is not 5 March
     let month_of = |w: &str| {
         let w = w.trim_end_matches('.').to_lowercase();
@@ -228,11 +258,7 @@ fn in_words(first: &str, second: &str, year: Option<&&str>, today: NaiveDate) ->
             .ok_or_else(hint)?;
         return ymd(y, month, day);
     }
-    // the next such day; 29 February can be up to eight years away
-    (today.year()..=today.year() + 8)
-        .filter_map(|y| NaiveDate::from_ymd_opt(y, month, day))
-        .find(|d| *d >= today)
-        .ok_or_else(no_such_day)
+    without.pick(month, day).ok_or_else(no_such_day)
 }
 
 fn no_such_day() -> Error {
@@ -275,8 +301,8 @@ mod tests {
 
     #[test]
     fn accepts_dates_in_any_reasonable_form() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
-        let p = |s: &str| parse_due_on(s, today).unwrap();
+        let today = Year::Next(NaiveDate::from_ymd_opt(2026, 12, 18).unwrap());
+        let p = |s: &str| parse_due_in(s, today).unwrap();
         assert_eq!(p("2026-10-25"), "2026-10-25T23:59");
         assert_eq!(p(" 2026-12-05 09:30 "), "2026-12-05T09:30");
         assert_eq!(p("2026-12-05T09:30"), "2026-12-05T09:30");
@@ -295,7 +321,7 @@ mod tests {
 
     #[test]
     fn more_forms_people_type() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let today = Year::Next(NaiveDate::from_ymd_opt(2026, 12, 18).unwrap());
         for (typed, want) in [
             ("20 Dec 5pm", "2026-12-20T17:00"),
             ("20 Dec 2026 5:30 pm", "2026-12-20T17:30"),
@@ -310,7 +336,7 @@ mod tests {
             ("1月4日 9:30", "2027-01-04T09:30"),
             ("29 Feb", "2028-02-29T23:59"),
         ] {
-            assert_eq!(parse_due_on(typed, today).unwrap(), want, "{typed}");
+            assert_eq!(parse_due_in(typed, today).unwrap(), want, "{typed}");
         }
         for bad in [
             "Marketing 5",
@@ -320,16 +346,16 @@ mod tests {
             "30 Feb",
             "11.12",
         ] {
-            assert!(parse_due_on(bad, today).is_err(), "{bad}");
+            assert!(parse_due_in(bad, today).is_err(), "{bad}");
         }
-        let wrong_day = parse_due_on("Mon 11 Dec 2026", today).unwrap_err();
+        let wrong_day = parse_due_in("Mon 11 Dec 2026", today).unwrap_err();
         assert!(wrong_day.to_string().starts_with("11 Dec 2026 is a Friday"));
     }
 
     #[test]
     fn date_and_time_fields_join() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        let j = |d: &str, t: &str| join_on(d, t, today);
+        let today = Year::Next(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        let j = |d: &str, t: &str| join(d, t, today);
         for date in ["11 Dec", "2026-12-11", "Dec 11, 2026", "12月11日"] {
             assert_eq!(j(date, "17:00").unwrap(), "2026-12-11T17:00", "{date}");
         }
@@ -343,11 +369,11 @@ mod tests {
 
     #[test]
     fn refuses_impossible_and_ambiguous_dates() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
-        let err = |s: &str| parse_due_on(s, today).unwrap_err().to_string();
+        let today = Year::Next(NaiveDate::from_ymd_opt(2026, 12, 18).unwrap());
+        let err = |s: &str| parse_due_in(s, today).unwrap_err().to_string();
         assert!(err("2026-99-99").starts_with("That date doesn't exist"));
         assert!(err("30 Feb 2027").starts_with("That date doesn't exist"));
-        assert!(parse_due_on("2028-02-29", today).is_ok());
+        assert!(parse_due_in("2028-02-29", today).is_ok());
         for bad in [
             "11/12/2026",
             "11/12",
@@ -366,5 +392,25 @@ mod tests {
     fn fixes_legacy_timestamps() {
         assert_eq!(fix_legacy("2026_12_05_T22:05").unwrap(), "2026-12-05T22:05");
         assert!(fix_legacy("2026-12-05").is_err());
+    }
+
+    #[test]
+    fn a_date_without_a_year_falls_in_the_term() {
+        let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let on = |s: &str, year| parse_due_in(s, year).unwrap()[..10].to_owned();
+        let autumn = Year::Around(d(2026, 9, 1), d(2026, 12, 30));
+        // whatever today is, and also just outside the term
+        assert_eq!(on("5 Oct", autumn), "2026-10-05");
+        assert_eq!(on("15 Jan", autumn), "2027-01-15");
+        assert_eq!(on("25 Aug", autumn), "2026-08-25");
+        let winter = Year::Around(d(2026, 11, 20), d(2027, 2, 20));
+        assert_eq!(on("1 Dec", winter), "2026-12-01");
+        assert_eq!(on("1 Feb", winter), "2027-02-01");
+        // no term: the nearest
+        let today = Year::Around(d(2026, 12, 26), d(2026, 12, 26));
+        assert_eq!(on("5 Oct", today), "2026-10-05");
+        assert_eq!(on("5 Mar", today), "2027-03-05");
+        assert_eq!(on("29 Feb", today), "2028-02-29");
+        assert_eq!(on("5 Oct 2025", autumn), "2025-10-05");
     }
 }

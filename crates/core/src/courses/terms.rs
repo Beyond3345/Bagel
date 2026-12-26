@@ -1,9 +1,10 @@
 //! Terms: a year's semesters, trimesters or the user's own, each with dates and an exam period.
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 use super::{date, unique};
+use crate::dates::Year;
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +16,39 @@ pub struct Term {
     pub ends: Option<NaiveDate>,
     /// The exam period, inside the term.
     pub exams: Option<(NaiveDate, NaiveDate)>,
+}
+
+impl Term {
+    /// The year for a date without one in this term; `None` for a term without dates.
+    pub fn without_year(&self) -> Option<Year> {
+        let from = self.starts.or(self.ends)?;
+        Some(Year::Around(from, self.ends.unwrap_or(from)))
+    }
+}
+
+/// The same for a course, by its term.
+pub fn without_year(conn: &Connection, course_id: i64) -> Result<Option<Year>> {
+    let term = conn
+        .query_row(
+            "SELECT t.* FROM terms t JOIN courses c ON c.term_id = t.id WHERE c.id = ?1",
+            [course_id],
+            term_row,
+        )
+        .optional()?;
+    Ok(term.and_then(|t| t.without_year()))
+}
+
+/// A form's due date and time for a course's work.
+pub fn due(conn: &Connection, course_id: i64, date: &str, time: &str) -> Result<String> {
+    let year = without_year(conn, course_id)?.unwrap_or_else(Year::next);
+    crate::dates::join(date, time, year)
+}
+
+/// The latest year of `terms` as they are listed. Terms without dates come last there, such as an
+/// old year's from an imported folder: one with dates wins.
+pub fn latest_year(terms: &[Term]) -> Option<&str> {
+    let dated = terms.iter().rfind(|t| t.starts.is_some());
+    dated.or(terms.last()).map(|t| t.year.as_str())
 }
 
 /// What the term form and the first run send.

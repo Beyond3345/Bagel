@@ -14,6 +14,7 @@ use super::show::month;
 use super::{
     CvPage, New, Shown, ask_first, count, files_panel, fill, fill_area, joined, span, uid,
 };
+use crate::screens::day_month;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -392,7 +393,7 @@ impl CvPage {
             let aid = a.id;
             let due = a
                 .due_date()
-                .map_or_default(|d| format!(" · due {}", d.format("%-d %b")));
+                .map_or_default(|d| format!(" · due {}", day_month(d)));
             used = used.child(
                 ui::row(t, i + 1 == s.used.len())
                     .id(("used", i))

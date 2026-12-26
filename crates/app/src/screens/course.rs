@@ -194,8 +194,9 @@ impl CoursePage {
         let r = (|| -> bagel_core::Result<()> {
             self.course = Some(courses::course(&conn, id)?);
             self.list = courses::assessments(&conn, id)?;
-            // a row marked or removed meanwhile has nothing to try
-            let open = |id| self.list.iter().any(|a| a.id == id && a.score.is_none());
+            // a row marked or removed meanwhile has nothing to try, nor has a finished course
+            let over = self.course.as_ref().is_some_and(|c| c.grade.is_some());
+            let open = |id| !over && self.list.iter().any(|a| a.id == id && a.score.is_none());
             self.trials.retain(|(id, _)| open(*id));
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;

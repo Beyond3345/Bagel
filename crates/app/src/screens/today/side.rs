@@ -7,7 +7,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 
-use super::{Today, days_left, percent};
+use super::{Today, days_left, percent, short_date};
 use crate::assets;
 use crate::screens::files;
 use crate::shell::{Nav, Route};
@@ -191,7 +191,7 @@ impl Today {
                 if late {
                     format!("was due {}", d.format("%a %-d %b %Y"))
                 } else {
-                    format!("{} · {}", d.format("%a %-d %b"), days_left(d, self.now))
+                    format!("{} · {}", short_date(d.date()), days_left(d, self.now))
                 }
             });
             let (word, hue) = if late {

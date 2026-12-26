@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use crate::courses::{self, CourseInput};
+use crate::dates::Year;
 use crate::links::{self, Owner, nfc};
 use crate::{Result, settings};
 
@@ -92,7 +93,7 @@ pub fn scan(root: &Path) -> Scan {
                     .into_iter()
                     .map(|folder| Found {
                         code: course_code(&folder),
-                        file: read_course_file(&root.join(&name).join(&folder)),
+                        file: read_course_file(&root.join(&name).join(&folder), Year::nearest()),
                         folder,
                     })
                     .collect();
@@ -337,7 +338,7 @@ fn add_term(
                 }
             }
         }
-        if let Some(file) = read_course_file(&dir) {
+        if let Some(file) = read_course_file(&dir, course_file::years(conn, id)?) {
             add_from_file(conn, id, &dir, &file, added)?;
         }
         out.push((id, dir));

@@ -8,6 +8,7 @@ use gpui_kit::{
 };
 
 use super::{CoursePage, trim};
+use crate::screens::day_month;
 use crate::shell::{Nav, Route};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -41,7 +42,7 @@ impl CoursePage {
                 if project { "Importance" } else { "Weight" },
                 if project { 80. } else { 62. },
             ))
-            .child(th("Due", 104.))
+            .child(th("Due", 124.))
             .child(th("Status", 86.))
             .child(
                 div()
@@ -80,9 +81,9 @@ impl CoursePage {
                 || a.due.clone(),
                 |d| {
                     if d.format("%H:%M").to_string() == "23:59" {
-                        d.format("%-d %b").to_string()
+                        day_month(d.date())
                     } else {
-                        d.format("%-d %b %H:%M").to_string()
+                        format!("{} {}", day_month(d.date()), d.format("%H:%M"))
                     }
                 },
             );
@@ -184,7 +185,7 @@ impl CoursePage {
                                     )
                                 }
                             })
-                            .child(div().w(px(104.)).flex_none().text_color(t.mute).child(due))
+                            .child(div().w(px(124.)).flex_none().text_color(t.mute).child(due))
                             .child(div().w(px(86.)).flex_none().child(ui::tag(status, hue, t)))
                             .child(
                                 div()

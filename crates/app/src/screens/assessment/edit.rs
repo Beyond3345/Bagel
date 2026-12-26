@@ -2,7 +2,7 @@
 
 use bagel_core::Error;
 use bagel_core::courses::{self, AssessmentInput, KINDS};
-use bagel_core::{cv, dates, grades};
+use bagel_core::{cv, grades};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -91,7 +91,9 @@ impl AssessmentPage {
         let closes = self.edit.is_none() || self.unsaved.may_close(&now);
         self.edit_cal = None;
         if closes {
-            self.edit = None;
+            if self.edit.take().is_some() {
+                self.problem = None;
+            }
         } else {
             // the page's children: the header, the panel
             self.scroll.scroll_to_item(1);
@@ -111,6 +113,7 @@ impl AssessmentPage {
 
     fn discard_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.edit = None;
+        self.problem = None;
         self.edit_cal = None;
         cx.notify();
     }
@@ -184,7 +187,7 @@ impl AssessmentPage {
                     },
                     title,
                     weight,
-                    due: dates::join(&date, &time)?,
+                    due: courses::due(&db(cx), a.course_id, &date, &time)?,
                     max_score: Some(max),
                 },
             )

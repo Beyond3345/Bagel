@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use rusqlite::Connection;
 
-use super::{Band, Scale, total};
+use super::{Band, Scale, parse_number, total};
 use crate::Error;
 use crate::courses::{self, Course};
 use crate::{Result, study};
@@ -44,11 +44,11 @@ pub(super) fn worth(grade: &str, bands: &[Band]) -> Option<f64> {
 /// fail or withdrawn, where the scale has no grade of that name (`P` on the 7-point scale).
 pub fn parse_final(input: &str, bands: &[Band]) -> Result<String> {
     let s = input.trim().trim_end_matches('%').trim();
-    let number = s.parse::<f64>().ok();
+    let number = parse_number(s);
     let in_scale = if bands.is_empty() {
         number
             .filter(|m| (0.0..=100.0).contains(m))
-            .map(|_| s.to_owned())
+            .map(|_| s.replace(',', "."))
     } else {
         let by_points = || {
             let v = number?;

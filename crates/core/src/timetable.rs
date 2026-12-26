@@ -22,8 +22,8 @@ pub struct Class {
 const STORED: &str = "%Y-%m-%dT%H:%M";
 
 /// Reads `text` and replaces the timetable with its classes, linking each to the course whose
-/// code appears in its title. Repeating classes are written out up to the end of the last term
-/// (or 26 weeks from `today`). Returns (classes kept, events skipped).
+/// code appears in its title. Repeating classes are written out up to the end of the last term,
+/// and at least 26 weeks from `today`. Returns (classes kept, events skipped).
 pub fn import(conn: &Connection, text: &str, today: NaiveDate) -> Result<(usize, usize)> {
     let terms: Vec<_> = courses::terms(conn)?
         .into_iter()
@@ -32,9 +32,10 @@ pub fn import(conn: &Connection, text: &str, today: NaiveDate) -> Result<(usize,
     let horizon = terms
         .iter()
         .filter_map(|t| t.2)
+        // next term's timetable may come before that term is in Bagel
+        .chain([today + Days::new(26 * 7)])
         .max()
-        .filter(|d| *d > today)
-        .unwrap_or(today + Days::new(26 * 7));
+        .unwrap_or(today);
     let (classes, skipped) = parse(text, horizon);
     if classes.is_empty() {
         return Err(Error::Rule(

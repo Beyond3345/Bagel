@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::courses::{self, AssessmentInput, CourseInput};
+use crate::dates::Year;
 use crate::{Error, Result, dates, grades};
 
 #[derive(Deserialize)]
@@ -137,24 +138,24 @@ pub type PastedRow = std::result::Result<AssessmentInput, String>;
 /// Reads an assessment table pasted from a course outline: one row per line, cells split by tabs,
 /// `|` or two or more spaces. A cell with `%` is the weight, a cell that is a date is the due
 /// date (any form `dates` reads), a cell that is only a time goes with it, and the first other
-/// cell is the title. Empty lines, the header and the row called "Total" are dropped.
-pub fn parse_table(text: &str) -> Vec<PastedRow> {
-    text.lines().filter_map(parse_row).collect()
+/// cell is the title. Empty lines, the header and the row with the total are dropped.
+pub fn parse_table(text: &str, year: Year) -> Vec<PastedRow> {
+    text.lines().filter_map(|l| parse_row(l, year)).collect()
 }
 
-pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
+pub(crate) fn parse_row(line: &str, year: Year) -> Option<PastedRow> {
     // blank, or a Markdown table's `|---|---|`
     if !line.chars().any(char::is_alphanumeric) {
         return None;
     }
-    let cells = split_cells(line);
+    let cells = split_cells(line, year);
     let Read {
         title,
         weight,
         due,
         time,
         ..
-    } = read(&cells);
+    } = read(&cells, year);
     let Some(title) = title.map(str::to_owned) else {
         return Some(Err(format!(
             "\u{201c}{}\u{201d} has no title.",
@@ -172,7 +173,16 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
             let named = c.to_lowercase().contains("weight");
             named && (*c != title || is(c, &["weight", "weights", "weighting", "weightage"]))
         });
-    if header || is(&title, &["total"]) {
+    // "Grand total 100%": the sum, not a piece of work
+    let words = title.to_lowercase();
+    let sum = matches!(weight, Some(Ok(w)) if w >= 100.0)
+        && due.is_none()
+        && (words
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| is(w, &["total"]))
+            || (words.split_whitespace().last()).is_some_and(|w| is(w, &["total"])));
+    if header || sum || is(&title, &["total"]) {
         return None;
     }
     let Some(weight) = weight else {
@@ -186,7 +196,7 @@ pub(crate) fn parse_row(line: &str) -> Option<PastedRow> {
         )));
     };
     let due = match (due, time) {
-        (Some(d), Some(t)) => match t.and_then(|t| dates::join(&d, t)) {
+        (Some(d), Some(t)) => match t.and_then(|t| dates::join(&d, t, year)) {
             Ok(d) => d,
             Err(e) => return Some(Err(format!("\u{201c}{title}\u{201d}: {e}"))),
         },
@@ -212,14 +222,14 @@ struct Read<'a> {
     unused: Vec<&'a str>,
 }
 
-fn read<'a>(cells: &[&'a str]) -> Read<'a> {
+fn read<'a>(cells: &[&'a str], year: Year) -> Read<'a> {
     let mut r = Read::default();
     let (mut weight, mut due, mut time) = (None, None, None);
     for (i, &cell) in cells.iter().enumerate() {
         let earlier = if let Some(w) = weight_cell(cell) {
             r.weight = Some(w);
             weight.replace(cell)
-        } else if let Some(d) = parse_date(cell) {
+        } else if let Some(d) = parse_date(cell, year) {
             r.due = Some(d);
             due.replace(cell)
         } else if let Some(t) = time_cell(cell) {
@@ -280,7 +290,7 @@ pub(crate) fn time_cell(cell: &str) -> Option<Result<&str>> {
 }
 
 /// A line's cells without the empty ones, and without a row number in front of the title.
-pub(crate) fn split_cells(line: &str) -> Vec<&str> {
+pub(crate) fn split_cells(line: &str, year: Year) -> Vec<&str> {
     let line = line.trim().trim_matches('|');
     let parts: Vec<&str> = if line.contains('\t') || line.contains('|') {
         line.split(['\t', '|']).collect()
@@ -296,7 +306,9 @@ pub(crate) fn split_cells(line: &str) -> Vec<&str> {
         let digits = number.trim_matches(['#', '.', '(', ')']);
         // in any column: `No | Date | Task` and `No | Weight | Task` are common too
         let title_follows = rest.iter().any(|c| {
-            c.chars().any(char::is_alphabetic) && parse_date(c).is_none() && time_cell(c).is_none()
+            c.chars().any(char::is_alphabetic)
+                && parse_date(c, year).is_none()
+                && time_cell(c).is_none()
         });
         if title_follows && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
             cells.remove(0);
@@ -306,8 +318,8 @@ pub(crate) fn split_cells(line: &str) -> Vec<&str> {
 }
 
 /// A cell that is a date, as `YYYY-MM-DD`, with ` HH:MM` when it says a time.
-pub(crate) fn parse_date(cell: &str) -> Option<String> {
-    let due = dates::parse_due(cell).ok()?;
+pub(crate) fn parse_date(cell: &str, year: Year) -> Option<String> {
+    let due = dates::parse_due_in(cell, year).ok()?;
     Some(
         due.strip_suffix("T23:59")
             .map_or_else(|| due.replace('T', " "), str::to_owned),
@@ -325,17 +337,19 @@ pub struct Added {
 /// Adds a pasted table to a course: all of it, or nothing and a list of every row to correct, so
 /// a corrected table can be pasted again without doubling what was fine.
 pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added> {
+    // an outline pasted late in the term has dates that are past
+    let year = courses::without_year(conn, course_id)?.unwrap_or_else(Year::nearest);
     let tx = conn.unchecked_transaction()?;
     let (mut count, mut unused, mut wrong) = (0, Vec::new(), Vec::new());
     for line in text.lines() {
         let quoted = || -> Vec<String> {
-            let cells = read(&split_cells(line)).unused;
+            let cells = read(&split_cells(line, year), year).unused;
             cells
                 .iter()
                 .map(|c| format!("\u{201c}{c}\u{201d}"))
                 .collect()
         };
-        match parse_row(line) {
+        match parse_row(line, year) {
             None => {}
             Some(Err(e)) => wrong.push(e),
             Some(Ok(row)) if row.due.is_empty() => {

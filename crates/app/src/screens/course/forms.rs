@@ -1,7 +1,7 @@
 //! The add row, the edit panel and the pasted-table import, with their save logic.
 
 use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
-use bagel_core::{Error, dates, grades, import};
+use bagel_core::{Error, grades, import};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -46,7 +46,7 @@ impl CoursePage {
                 kind: kind.into(),
                 title,
                 weight,
-                due: dates::join(&date, &time)?,
+                due: courses::due(&db(cx), self.id(), &date, &time)?,
                 max_score: None,
             };
             courses::add_assessment(&db(cx), self.id(), &input)

@@ -277,3 +277,14 @@ fn a_step_whose_commit_fails_leaves_nothing_open() {
     drop((c, reader));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn an_archived_project_is_off_continue_working() {
+    let c = db::open_in_memory().unwrap();
+    let term = courses::add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = courses::add_project(&c, "project", "Robot", None, None).unwrap();
+    add_link(&c, Owner::Course(id), "folder", &std::env::temp_dir(), None).unwrap();
+    assert_eq!(continue_working(&c, term).unwrap().len(), 1);
+    courses::set_archived(&c, id, true).unwrap();
+    assert_eq!(continue_working(&c, term).unwrap().len(), 0);
+}

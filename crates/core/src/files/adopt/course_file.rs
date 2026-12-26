@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use super::Added;
 use crate::courses::{self, Assessment, AssessmentInput};
+use crate::dates::Year;
 use crate::links::{self, Owner};
 use crate::{Error, Result};
 
@@ -58,8 +59,8 @@ fn score_cell(cell: &str) -> Option<(f64, f64)> {
     (m > 0.0 && (0.0..=m).contains(&s)).then_some((s, m))
 }
 
-/// Reads a course file's text. Lines starting with `#` are comments.
-pub fn parse_course_file(text: &str) -> CourseFile {
+/// Reads a course file's text. Lines starting with `#` are comments. `year` is for dates without one.
+pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
     let mut f = CourseFile::default();
     for line in text.lines().map(str::trim) {
         // also the `|---|---|` under a Markdown table's header
@@ -86,14 +87,14 @@ pub fn parse_course_file(text: &str) -> CourseFile {
             }
             continue;
         }
-        match crate::import::parse_row(line) {
+        match crate::import::parse_row(line, year) {
             Some(Ok(mut a)) => {
                 if a.due.is_empty() {
                     f.problems
                         .push(format!("{}: no due date (YYYY-MM-DD)", a.title));
                     continue;
                 }
-                let cells = crate::import::split_cells(line);
+                let cells = crate::import::split_cells(line, year);
                 let score = cells.iter().copied().find_map(score_cell);
                 a.max_score = score.map(|(_, m)| m);
                 // after the title, a cell that isn't a weight, date, time or score lists files
@@ -104,7 +105,7 @@ pub fn parse_course_file(text: &str) -> CourseFile {
                     .skip(1)
                     .filter(|c| {
                         !c.ends_with('%')
-                            && crate::import::parse_date(c).is_none()
+                            && crate::import::parse_date(c, year).is_none()
                             && crate::import::time_cell(c).is_none()
                             && score_cell(c).is_none()
                     })
@@ -127,10 +128,10 @@ pub fn parse_course_file(text: &str) -> CourseFile {
 
 /// The folder's `bagel-course.txt`, or `None` when it has none. One that is there but can't be
 /// read says why: skipping it silently would lose the course's marks.
-pub fn read_course_file(dir: &Path) -> Option<CourseFile> {
+pub fn read_course_file(dir: &Path, year: Year) -> Option<CourseFile> {
     let why = match std::fs::read(dir.join(COURSE_FILE)) {
         Ok(bytes) => match decode(&bytes) {
-            Some(text) => return Some(parse_course_file(&text)),
+            Some(text) => return Some(parse_course_file(&text, year)),
             None => "it isn't UTF-8 text. Save it again as UTF-8".to_owned(),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
@@ -281,10 +282,16 @@ pub(super) fn add_from_file(
     Ok(())
 }
 
+/// For a date without a year in this course's file: the course may be over by now.
+pub(super) fn years(conn: &Connection, course_id: i64) -> Result<Year> {
+    Ok(courses::without_year(conn, course_id)?.unwrap_or_else(Year::nearest))
+}
+
 /// An organised course's folder and its `bagel-course.txt`, or why it can't be used.
 pub fn file_of(conn: &Connection, course_id: i64) -> Result<(PathBuf, CourseFile)> {
     let dir = crate::files::course_dir(conn, course_id)?;
-    let Some((dir, file)) = dir.and_then(|d| read_course_file(&d).map(|f| (d, f))) else {
+    let year = years(conn, course_id)?;
+    let Some((dir, file)) = dir.and_then(|d| read_course_file(&d, year).map(|f| (d, f))) else {
         return Err(Error::Rule(format!(
             "There is no {COURSE_FILE} in this course's folder."
         )));

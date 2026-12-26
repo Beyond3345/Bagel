@@ -12,6 +12,7 @@ use gpui_kit::{
 use super::leave::Values;
 use super::{CvPage, New, ask_first, count, fill, fill_area, text, uid};
 use crate::assets;
+use crate::screens::day_month;
 use crate::screens::files::add_row;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -39,8 +40,7 @@ pub fn letter_tag(status: &str) -> (String, Option<Hue>) {
 
 /// "24 Nov" from `2026-11-24`.
 pub fn day(d: &str) -> String {
-    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
-        .map_or_else(|_| d.to_owned(), |d| d.format("%-d %b").to_string())
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map_or_else(|_| d.to_owned(), day_month)
 }
 
 /// The person a form's values describe.

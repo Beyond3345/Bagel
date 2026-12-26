@@ -76,10 +76,7 @@ impl Today {
             original: false,
         };
         // applications have no term, so they show between terms too
-        match bagel_core::cv::upcoming_deadlines(&db(cx), me.now.date(), 30) {
-            Ok(due) => me.deadlines = due,
-            Err(e) => me.problem = Some(e.into()),
-        }
+        me.read_deadlines(cx);
         if let Some(id) = term_id
             && let Err(e) = me.load(id, cx)
         {
@@ -110,6 +107,9 @@ impl Today {
             .ranked
             .iter()
             .any(|r| r.assessment.due_at().is_some_and(|d| d < now));
+        if new_day {
+            self.read_deadlines(cx);
+        }
         if (new_day || passed)
             && let Some(id) = self.term.as_ref().map(|t| t.id)
             && let Err(e) = self.load(id, cx)
@@ -117,6 +117,13 @@ impl Today {
             self.problem = Some(e.into());
         }
         cx.notify();
+    }
+
+    fn read_deadlines(&mut self, cx: &mut Context<Self>) {
+        match bagel_core::cv::upcoming_deadlines(&db(cx), self.now.date(), 30) {
+            Ok(due) => self.deadlines = due,
+            Err(e) => self.problem = Some(e.into()),
+        }
     }
 
     fn load(&mut self, term_id: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
@@ -237,6 +244,7 @@ impl Today {
         let n = self.list.overdue.len();
         ui::panel(t).children(self.list.overdue.iter().enumerate().map(|(i, a)| {
             let (code, _, _) = self.identity(a.course_id);
+            let project = (self.courses.get(&a.course_id)).is_some_and(Course::is_project);
             let id = a.id;
             let was = a
                 .due_at()
@@ -255,7 +263,11 @@ impl Today {
                     ui::button(
                         ("submit", u64::try_from(id).unwrap_or_default()),
                         None,
-                        "Mark submitted",
+                        if project {
+                            "Mark done"
+                        } else {
+                            "Mark submitted"
+                        },
                         t,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {

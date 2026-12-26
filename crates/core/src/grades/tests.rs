@@ -216,7 +216,9 @@ fn final_grade_as_letter_or_points() {
     assert_eq!(parse_final("b+", &bands).unwrap(), "B+");
     assert_eq!(parse_final("3.3", &bands).unwrap(), "B+");
     assert!(parse_final("3.35", &bands).is_err());
+    assert_eq!(parse_final("3,3", &bands).unwrap(), "B+");
     assert_eq!(parse_final("78", &[]).unwrap(), "78", "WAM keeps the mark");
+    assert_eq!(parse_final("78,5", &[]).unwrap(), "78.5");
     assert!(parse_final("B+", &[]).is_err());
 }
 

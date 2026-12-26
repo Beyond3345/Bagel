@@ -173,6 +173,7 @@ fn plan(root: &Path, folder: &str, courses: &[&str], organise: bool) -> Plan {
 fn course_file_rows_and_encodings() {
     let f = parse_course_file(
         "| Assessment | Weight | Due |\n|:---|---|---:|\n| Lab 1 | 10% | 2027-10-01 | | Lab 1; a.pdf |\n",
+        Year::nearest(),
     );
     assert!(f.problems.is_empty(), "{:?}", f.problems);
     assert_eq!(f.rows[0].files, ["Lab 1", "a.pdf"]);
@@ -182,9 +183,12 @@ fn course_file_rows_and_encodings() {
     let dir = temp("bytes", &[""]);
     let read = |bytes: &[u8]| {
         std::fs::write(dir.join(COURSE_FILE), bytes).unwrap();
-        read_course_file(&dir).unwrap()
+        read_course_file(&dir, Year::nearest()).unwrap()
     };
-    assert!(read_course_file(&dir).is_none(), "no file is no problem");
+    assert!(
+        read_course_file(&dir, Year::nearest()).is_none(),
+        "no file is no problem"
+    );
     let name = Some("結構".to_owned());
     let utf16: Vec<u8> = "\u{feff}name: 結構"
         .encode_utf16()
@@ -387,7 +391,7 @@ fn a_graded_course_keeps_its_pending_work() {
     let c = db::open_in_memory().unwrap();
     let (course, _) = linked_course(&c, &root);
     courses::set_final_grade(&c, course, Some("78")).unwrap();
-    let resit = parse_course_file("| Resit | 10% | 2027-10-01 |")
+    let resit = parse_course_file("| Resit | 10% | 2027-10-01 |", Year::nearest())
         .rows
         .remove(0);
     courses::add_assessment(&c, course, &resit.assessment).unwrap();
@@ -418,7 +422,10 @@ fn everything_a_course_file_adds_is_listed_first() {
     let c = db::open_in_memory().unwrap();
     let (course, _) = linked_course(&c, &root);
     let row = "| Quiz 1 | 10% | 2027-10-01 | |";
-    let known = parse_course_file(row).rows.remove(0).assessment;
+    let known = parse_course_file(row, Year::nearest())
+        .rows
+        .remove(0)
+        .assessment;
     let quiz = courses::add_assessment(&c, course, &known).unwrap();
     std::fs::write(
         root.join("Y1T1/ENGG1010/bagel-course.txt"),

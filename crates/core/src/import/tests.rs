@@ -63,7 +63,7 @@ fn pasted_tables() {
                 Final examination    60%\n\
                 Participation\n\
                 Total\t100%\n";
-    let rows = parse_table(text);
+    let rows = parse_table(text, Year::next());
     assert_eq!(rows.len(), 4);
     let ok: Vec<_> = rows.iter().filter_map(|r| r.as_ref().ok()).collect();
     assert_eq!(ok[0].weight, 10.0);
@@ -101,7 +101,7 @@ fn pasted_tables() {
 
 #[test]
 fn pasted_rows_are_read_or_reported() {
-    let row = |line: &str| parse_row(line).unwrap().unwrap();
+    let row = |line: &str| parse_row(line, Year::next()).unwrap().unwrap();
     let r = row("1\tQuiz 1\t15 %\t5 Oct 2026 17:00");
     assert_eq!(
         (r.title.as_str(), r.weight, r.due.as_str()),
@@ -144,9 +144,11 @@ fn pasted_rows_are_read_or_reported() {
         "Assessment | Assessment weight | Due date",
         "Task | Weights | Due",
     ] {
-        assert!(parse_row(dropped).is_none(), "{dropped}");
+        assert!(parse_row(dropped, Year::next()).is_none(), "{dropped}");
     }
-    let untitled = parse_row("20%  2026-10-05").unwrap().unwrap_err();
+    let untitled = parse_row("20%  2026-10-05", Year::next())
+        .unwrap()
+        .unwrap_err();
     assert!(untitled.contains("has no title"));
 
     let c = db::open_in_memory().unwrap();
@@ -174,7 +176,7 @@ fn pasted_rows_are_read_or_reported() {
 #[test]
 fn a_time_cell_is_only_a_certain_time() {
     let due = |time: &str| {
-        parse_row(&format!("Exam | 50% | 14 Dec 2026 | {time}"))
+        parse_row(&format!("Exam | 50% | 14 Dec 2026 | {time}"), Year::next())
             .unwrap()
             .map(|r| r.due)
     };
@@ -220,4 +222,33 @@ fn cells_a_row_did_not_use_are_named() {
              \u{201c}noon\u{201d}",
         ]
     );
+}
+
+#[test]
+fn a_late_paste_lands_in_the_term_and_the_total_is_left_out() {
+    let c = crate::db::open_in_memory().unwrap();
+    let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d);
+    // a term long past, so that "the next 5 October" is never it
+    let t = courses::add_term(&c, "Year 1", "Semester 1", d(2020, 9, 1), d(2020, 12, 30)).unwrap();
+    let id = courses::add_course(
+        &c,
+        t,
+        &CourseInput {
+            code: "TEST1001".into(),
+            name: "Testing".into(),
+            credits: 3.0,
+            ..CourseInput::default()
+        },
+    )
+    .unwrap();
+    let text = "Quiz 1 | 10% | 5 Oct\nExam | 90% | 15 Dec\nGrand total | 100%";
+    assert_eq!(add_table(&c, id, text).unwrap().count, 2);
+    let due: Vec<_> = courses::assessments(&c, id)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.due[..10].to_owned())
+        .collect();
+    assert_eq!(due, ["2020-10-05", "2020-12-15"]);
+    // a real piece of work with the word in it still needs its date
+    assert!(add_table(&c, id, "Total station survey | 100%").is_err());
 }

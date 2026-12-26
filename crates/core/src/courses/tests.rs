@@ -438,3 +438,14 @@ fn years_and_terms_make_sense() {
         );
     }
 }
+
+#[test]
+fn the_latest_year_is_one_with_dates() {
+    let c = db::open_in_memory().unwrap();
+    let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d);
+    add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    assert_eq!(latest_year(&terms(&c).unwrap()), Some("Year 1"));
+    // an old year's folder, imported without dates, sorts last but isn't the latest
+    add_term(&c, "Year 2", "Semester 1", d(2026, 9, 1), d(2026, 12, 30)).unwrap();
+    assert_eq!(latest_year(&terms(&c).unwrap()), Some("Year 2"));
+}

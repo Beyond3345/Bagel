@@ -4,7 +4,7 @@
 mod terms;
 
 use bagel_core::grades::Scale;
-use bagel_core::{Error, files, links, study};
+use bagel_core::{Error, courses, files, links, study};
 use chrono::NaiveDate;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -95,8 +95,8 @@ impl Setup {
         s.scale = Scale::ALL.iter().position(|x| *x == scale).unwrap_or(0);
         s.organise = files::organising(&conn).unwrap_or(false);
         s.folder = files::root(&conn).ok().flatten();
-        let terms = bagel_core::courses::terms(&conn).unwrap_or_default();
-        let Some(year) = terms.last().map(|t| t.year.clone()) else {
+        let terms = courses::terms(&conn).unwrap_or_default();
+        let Some(year) = courses::latest_year(&terms).map(str::to_owned) else {
             return s;
         };
         let these: Vec<_> = terms

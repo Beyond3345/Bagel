@@ -62,7 +62,7 @@ impl ImportFolder {
                 }),
             }
         };
-        for (ti, ft) in scan.terms.into_iter().enumerate() {
+        for (ti, mut ft) in scan.terms.into_iter().enumerate() {
             let known = folders
                 .iter()
                 .find(|(_, f)| f.as_deref() == Some(ft.folder.as_str()))
@@ -77,6 +77,7 @@ impl ImportFolder {
                     .iter()
                     .find(|t| t.year == year && t.name == name)
             });
+            read_again(&root, &mut ft, term);
             let have = term.map_or(Ok(Vec::new()), |t| courses::courses(&conn, t.id))?;
             for f in &ft.inside {
                 let path = format!("{}/{}", ft.folder, f.folder);
@@ -139,6 +140,16 @@ impl ImportFolder {
             other(&name, place, &mut self.others);
         }
         Ok(())
+    }
+}
+
+/// Dates without a year are read by the dates of the term Bagel has, as the import does.
+fn read_again(root: &Path, ft: &mut adopt::FoundTerm, term: Option<&courses::Term>) {
+    let Some(year) = term.and_then(courses::Term::without_year) else {
+        return;
+    };
+    for f in ft.inside.iter_mut().filter(|f| f.file.is_some()) {
+        f.file = adopt::read_course_file(&root.join(&ft.folder).join(&f.folder), year);
     }
 }
 

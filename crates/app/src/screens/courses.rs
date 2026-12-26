@@ -417,7 +417,9 @@ impl Render for CoursesPage {
                 None => years.push((term.year.clone(), vec![i])),
             }
         }
-        let newest = years.len().saturating_sub(1);
+        let terms: Vec<_> = self.terms.iter().map(|(t, _)| t.clone()).collect();
+        let latest = courses::latest_year(&terms);
+        let newest = years.iter().position(|(y, _)| Some(y.as_str()) == latest);
         let mut col = main_column()
             .gap(px(10.))
             .id("courses")
@@ -431,7 +433,7 @@ impl Render for CoursesPage {
             .child(self.tiles(&t, cx));
         for (y, (year, idx)) in years.iter().enumerate().rev() {
             let list: Vec<Course> = idx.iter().flat_map(|&i| self.terms[i].1.clone()).collect();
-            if y == newest {
+            if Some(y) == newest {
                 col = col.child(ui::label(year.clone(), &t));
                 for &i in idx {
                     let (term, list) = &self.terms[i];

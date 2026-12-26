@@ -454,7 +454,7 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
                LEFT JOIN assessments a ON a.id = l.assessment_id
                LEFT JOIN courses ac ON ac.id = a.course_id
              WHERE c.term_id = ?1 OR ac.term_id = ?1
-                OR (c.id IS NOT NULL AND c.term_id IS NULL) OR (ac.id IS NOT NULL AND ac.term_id IS NULL)
+                OR (c.term_id IS NULL AND c.archived = 0) OR (ac.term_id IS NULL AND ac.archived = 0)
              ORDER BY l.id"
         ),
         term_id,

@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
-use super::{days_left, main_column, percent};
+use super::{days_left, main_column, percent, short_date};
 use crate::shell::{Nav, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
@@ -335,7 +335,7 @@ impl Render for AssessmentPage {
             )
             .when_some(due, |d, due| {
                 d.child(ui::tag(
-                    due.format("%a %-d %b, %H:%M").to_string(),
+                    format!("{}, {}", short_date(due.date()), due.format("%H:%M")),
                     None,
                     &t,
                 ))
