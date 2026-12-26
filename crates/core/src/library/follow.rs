@@ -282,6 +282,17 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
         record_bib_use(conn, id, assessment_id, &e.key, &file)?;
         now.insert(id);
         for twin in twins(conn, id, &under_key, &index, e, ident)? {
+            // keywords and a web link may have been typed on either
+            let (kept, other) = (super::item(conn, id)?, super::item(conn, twin)?);
+            let words = kept.keywords.iter().chain(&other.keywords);
+            conn.execute(
+                "UPDATE library_items SET url = ?2, keywords = ?3 WHERE id = ?1",
+                params![
+                    id,
+                    kept.url.or(other.url),
+                    super::join_keywords(&super::merge_keywords(words.map(String::as_str)))
+                ],
+            )?;
             conn.execute("DELETE FROM library_uses WHERE item_id = ?1", [twin])?;
             super::remove_item(conn, twin)?;
             index.retain(|k| k.id != twin);

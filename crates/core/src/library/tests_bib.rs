@@ -450,10 +450,16 @@ fn an_entry_two_computers_read_becomes_one_item() {
     put(&c, truss, &bib, entry);
     // the other computer's own copy of it arrives with sync
     let twin = paste_twin(&c, truss, entry);
+    let typed =
+        "UPDATE library_items SET keywords = 'mine', url = 'https://example.org' WHERE id = ?1";
+    c.execute(typed, [twin]).unwrap();
     assert_eq!(items(&c).unwrap().len(), 2);
     let read = put(&c, truss, &bib, &format!("{entry}\n"));
     assert_eq!(read.removed, 0);
-    assert_eq!(items(&c).unwrap().len(), 1);
+    let left = items(&c).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].keywords, ["mine"]);
+    assert_eq!(left[0].url.as_deref(), Some("https://example.org"));
 
     // one with notes of its own stays
     let twin_2 = paste_twin(&c, truss, entry);
