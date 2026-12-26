@@ -155,7 +155,17 @@ impl ExportSheet {
             return;
         };
         let data = folder.join(me.format.data_file());
-        cx.emit(Nav::Say(format!("Wrote {}.", short_path(&data)).into()));
+        let kept = match cv::own_photo(&db(cx), &folder) {
+            Ok(Some(p)) => {
+                format!(
+                    " The folder's own {p} was kept. Delete it and export again to get the new one."
+                )
+            }
+            _ => String::new(),
+        };
+        cx.emit(Nav::Say(
+            format!("Wrote {}.{kept}", short_path(&data)).into(),
+        ));
         let page = cx.entity();
         let say: Say = Rc::new(move |text, cx| {
             let text = format!("The export is written, but Spectrum didn't open. {text}");

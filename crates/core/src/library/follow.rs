@@ -179,6 +179,35 @@ fn item_of(
         .map(|k| k.id)
 }
 
+/// Items that are `id` again: two computers that read a new entry before syncing each made one. Only
+/// those used here alone, under the same key, with no notes or file of their own.
+fn twins(
+    conn: &Connection,
+    id: i64,
+    under_key: &[i64],
+    index: &[Known],
+    e: &Entry,
+    ident: &Identity,
+) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    for k in index.iter().filter(|k| k.id != id && k.is(e, ident)) {
+        if !under_key.contains(&k.id) {
+            continue;
+        }
+        let bare: bool = conn.query_row(
+            "SELECT i.notes IS NULL AND i.file_path IS NULL \
+             AND (SELECT count(*) FROM library_uses u WHERE u.item_id = i.id) = 1 \
+             FROM library_items i WHERE i.id = ?1",
+            [k.id],
+            |r| r.get(0),
+        )?;
+        if bare {
+            out.push(k.id);
+        }
+    }
+    Ok(out)
+}
+
 /// Reads an assessment's `.bib` and brings the Library in step: each entry becomes (or matches, see
 /// `item_of`) an item used by the assessment; a use whose entry has gone is marked `in_bib = 0` and the
 /// item stays. So are the uses from a `.bib` the assessment has left, or gone from another one still in
@@ -241,6 +270,12 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
         index.push(Known::new(id, e));
         record_bib_use(conn, id, assessment_id, &e.key, &file)?;
         now.insert(id);
+        for twin in twins(conn, id, &under_key, &index, e, ident)? {
+            conn.execute("DELETE FROM library_uses WHERE item_id = ?1", [twin])?;
+            super::remove_item(conn, twin)?;
+            index.retain(|k| k.id != twin);
+            before.remove(&twin);
+        }
     }
     for id in before.difference(&now) {
         conn.execute(

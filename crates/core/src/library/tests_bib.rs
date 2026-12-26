@@ -439,3 +439,39 @@ fn typed_links_open_in_a_browser() {
     );
     assert_eq!(with_scheme("  "), None);
 }
+
+#[test]
+fn an_entry_two_computers_read_becomes_one_item() {
+    let c = db::open_in_memory().unwrap();
+    let (_, truss, ..) = setup(&c);
+    let dir = temp("twins");
+    let bib = dir.join("references.bib");
+    let entry = "@misc{r, title={Alpha beams}, author={Ann Lee}, year=2001}";
+    put(&c, truss, &bib, entry);
+    // the other computer's own copy of it arrives with sync
+    let twin = paste_twin(&c, truss, entry);
+    assert_eq!(items(&c).unwrap().len(), 2);
+    let read = put(&c, truss, &bib, &format!("{entry}\n"));
+    assert_eq!(read.removed, 0);
+    assert_eq!(items(&c).unwrap().len(), 1);
+
+    // one with notes of its own stays
+    let twin_2 = paste_twin(&c, truss, entry);
+    assert_ne!(twin, twin_2);
+    set_notes(&c, twin_2, "Mine").unwrap();
+    put(&c, truss, &bib, entry);
+    assert_eq!(items(&c).unwrap().len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn paste_twin(c: &Connection, work: i64, entry: &str) -> i64 {
+    let e = crate::bibtex::parse(entry).remove(0);
+    let id = bib::save_entry(c, &e, None).unwrap();
+    c.execute(
+        "INSERT INTO library_uses (id, item_id, assessment_id, cite_key, bib_file, in_bib) \
+         VALUES (?1, ?2, ?3, 'r', 'references.bib', 1)",
+        params![db::new_id(), id, work],
+    )
+    .unwrap();
+    id
+}

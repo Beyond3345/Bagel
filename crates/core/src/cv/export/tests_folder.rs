@@ -56,6 +56,18 @@ fn a_photo_added_after_the_first_export_is_written() {
         std::fs::read(out.join("photo.jpg")).unwrap(),
         b"\xFF\xD8\xFF two"
     );
+
+    // one Bagel didn't write is kept, and said
+    assert_eq!(own_photo(&c, &out).unwrap(), None);
+    std::fs::write(out.join("photo.jpg"), b"\xFF\xD8\xFF mine").unwrap();
+    export(&c, &plain(&out, None)).unwrap();
+    assert_eq!(own_photo(&c, &out).unwrap().as_deref(), Some("photo.jpg"));
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|f| f.set_len(crate::cv::MAX_FILE + 1))
+        .unwrap();
+    assert!(set_photo(&c, Some(&file)).is_err(), "over 20 MB");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

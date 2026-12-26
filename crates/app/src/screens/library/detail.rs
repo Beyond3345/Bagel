@@ -318,7 +318,7 @@ impl LibraryPage {
                         let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
                             let saved = set_file(&conn, id, &dest);
                             // keep the file where Bagel's record says it is
-                            saved.map_err(|e| super::form::undo_place(e, &file, &dest, true))
+                            saved.map_err(|e| files::unplace(&conn, e, &file, &dest, true))
                         });
                         match r {
                             Ok(()) => this.select(id, w, cx),

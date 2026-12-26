@@ -373,7 +373,9 @@ impl CvPage {
                         r.child(
                             ui::ghost("photo-del", None, "Remove", t).on_click(cx.listener(
                                 |this, _, _, cx| {
-                                    let r = cv::set_photo(&db(cx), None);
+                                    let r = crate::undo::record("Photo removed", cx, |c| {
+                                        cv::set_photo(c, None)
+                                    });
                                     this.keep(r, cx);
                                 },
                             )),

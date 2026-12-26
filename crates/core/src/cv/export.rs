@@ -165,10 +165,7 @@ pub fn document(conn: &Connection, application: Option<i64>, today: NaiveDate) -
             });
         }
     }
-    let photo = photo(conn)?
-        .as_deref()
-        .and_then(photo_extension)
-        .map(|ext| format!("photo.{ext}"));
+    let photo = photo(conn)?.as_deref().and_then(photo_name);
     Ok(Document {
         profile,
         contacts: contacts(conn)?,
@@ -257,6 +254,21 @@ fn sha(bytes: &[u8]) -> String {
             let _ = write!(s, "{b:02x}");
             s
         })
+}
+
+fn photo_name(bytes: &[u8]) -> Option<String> {
+    photo_extension(bytes).map(|ext| format!("photo.{ext}"))
+}
+
+/// Whether an exported folder has another photo than the profile: `export` keeps one it can't tell
+/// is its own.
+pub fn own_photo(conn: &Connection, folder: &Path) -> Result<Option<String>> {
+    let Some(bytes) = photo(conn)? else {
+        return Ok(None);
+    };
+    let name = photo_name(&bytes);
+    let there = name.as_ref().map(|n| std::fs::read(folder.join(n)));
+    Ok(name.filter(|_| matches!(there, Some(Ok(t)) if t != bytes)))
 }
 
 /// Writes the photo when it is missing, or when the file there is byte for byte the copy Bagel

@@ -434,8 +434,8 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
     search::index(conn, "library", item_id, &text.join(" "))
 }
 
-/// Re-indexes the items used by a course (and its assessments) or by one assessment, after a rename.
-pub fn reindex_users(conn: &Connection, owner: Owner) -> Result<()> {
+/// The items used by a course (and its assessments) or by one assessment.
+pub(crate) fn users(conn: &Connection, owner: Owner) -> Result<Vec<i64>> {
     let sql = match owner {
         Owner::Course(_) => {
             "SELECT DISTINCT u.item_id FROM library_uses u LEFT JOIN assessments a ON a.id = u.assessment_id \
@@ -446,11 +446,16 @@ pub fn reindex_users(conn: &Connection, owner: Owner) -> Result<()> {
         }
     };
     let (Owner::Course(id) | Owner::Assessment(id)) = owner;
-    let ids: Vec<i64> = conn
+    let ids = conn
         .prepare(sql)?
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    ids.into_iter().try_for_each(|i| reindex(conn, i))
+    Ok(ids)
+}
+
+/// Re-indexes them after a rename.
+pub fn reindex_users(conn: &Connection, owner: Owner) -> Result<()> {
+    (users(conn, owner)?.into_iter()).try_for_each(|i| reindex(conn, i))
 }
 
 #[cfg(test)]

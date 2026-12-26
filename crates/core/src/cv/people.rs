@@ -82,6 +82,10 @@ pub fn update_person(conn: &Connection, id: i64, p: &PersonInput) -> Result<()> 
         )?,
         "That person",
     )?;
+    // a letter is found by its referee's name
+    for l in load_letters(conn, "WHERE l.referee_id = ?1", Some(id))? {
+        index_letter(conn, l.id, &l.referee, l.purpose.as_deref())?;
+    }
     index_person(conn, id, &[name, role, organisation, email, notes])
 }
 
@@ -211,7 +215,7 @@ pub fn add_letter(conn: &Connection, l: &LetterInput) -> Result<i64> {
             id
         ],
     )?;
-    index_letter(conn, id, &referee.name, l)?;
+    index_letter(conn, id, &referee.name, l.purpose.as_deref())?;
     Ok(id)
 }
 
@@ -234,14 +238,11 @@ pub fn update_letter(conn: &Connection, id: i64, l: &LetterInput) -> Result<()> 
         )?,
         "That letter",
     )?;
-    index_letter(conn, id, &referee.name, l)
+    index_letter(conn, id, &referee.name, l.purpose.as_deref())
 }
 
-fn index_letter(conn: &Connection, id: i64, referee: &str, l: &LetterInput) -> Result<()> {
-    let text = format!(
-        "Reference letter {referee} {}",
-        l.purpose.as_deref().unwrap_or_default()
-    );
+fn index_letter(conn: &Connection, id: i64, referee: &str, purpose: Option<&str>) -> Result<()> {
+    let text = format!("Reference letter {referee} {}", purpose.unwrap_or_default());
     search::index(conn, "letter", id, text.trim())
 }
 

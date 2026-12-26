@@ -341,16 +341,28 @@ pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &P
         )));
     }
     application(conn, application_id)?;
+    // every export says the folder again: a link made anew each time would leave a removed one behind
+    if application_folder(conn, application_id)?.as_deref() == Some(folder) {
+        return Ok(());
+    }
     let stored = links::store_path(conn, folder)?;
-    conn.execute(
-        "DELETE FROM links WHERE application_id = ?1",
-        [application_id],
-    )?;
-    conn.execute(
-        "INSERT INTO links (id, application_id, kind, path) VALUES (?3, ?1, 'spectrum', ?2)",
-        params![application_id, stored, crate::db::new_id()],
-    )?;
-    Ok(())
+    links::atomic(conn, || {
+        let had = conn.execute(
+            "UPDATE links SET kind = 'spectrum', path = ?2 WHERE application_id = ?1",
+            params![application_id, stored],
+        )?;
+        if had == 0 {
+            conn.execute(
+                "INSERT INTO links (id, application_id, kind, path) VALUES (?3, ?1, 'spectrum', ?2)",
+                params![application_id, stored, crate::db::new_id()],
+            )?;
+        }
+        conn.execute(
+            "DELETE FROM link_local_paths WHERE link_id IN (SELECT id FROM links WHERE application_id = ?1)",
+            [application_id],
+        )?;
+        Ok(())
+    })
 }
 
 /// The linked folder, resolved against the base folder. It may since have gone missing.

@@ -286,6 +286,7 @@ impl CvPage {
             at => at,
         };
         self.at = at;
+        cx.emit(Nav::At(Route::Cv(at)));
         self.new = None;
         self.editing = None;
         self.problem = None;
@@ -381,12 +382,12 @@ impl CvPage {
 
 impl Render for CvPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // every tab but the two lists is a form
         if self.new.is_some()
             || self.letter_sheet.is_some()
             || self.import_sheet.is_some()
             || self.export_sheet.is_some()
-            || !matches!(self.at, CvAt::Letters(_) | CvAt::Applications)
+            || self.changed(leave::Part::Main, cx)
+            || self.changed(leave::Part::Row, cx)
         {
             crate::shell::busy(cx);
         }

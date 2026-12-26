@@ -303,3 +303,26 @@ fn a_form_saves_only_what_was_changed_in_it() {
     assert_eq!(it.title, "Week 7: joints");
     assert_eq!(it.notes.as_deref(), Some("Long new notes"));
 }
+
+#[test]
+fn removed_work_no_longer_finds_its_items() {
+    let c = db::open_in_memory().unwrap();
+    let (course, truss, ..) = setup(&c);
+    let slides = ItemInput {
+        kind: "slides".into(),
+        title: "Week 7".into(),
+        ..ItemInput::default()
+    };
+    let id = add_item(&c, &slides).unwrap();
+    add_use(&c, id, Owner::Assessment(truss), None).unwrap();
+    let title = courses::assessment(&c, truss).unwrap().title;
+    let finds = |q: &str| matching(&c, q).unwrap().unwrap().contains(&id);
+    assert!(finds(&title));
+    courses::remove_assessment(&c, truss).unwrap();
+    assert!(!finds(&title));
+    add_use(&c, id, Owner::Course(course), None).unwrap();
+    let code = courses::course(&c, course).unwrap().code;
+    assert!(finds(&code));
+    courses::remove_course(&c, course, true).unwrap();
+    assert!(!finds(&code));
+}

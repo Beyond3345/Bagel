@@ -38,7 +38,7 @@ pub use entries::{
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
-    suggest_folder,
+    own_photo, suggest_folder,
 };
 pub use files::{
     Attachment, FileOwner, MAX_FILE, attach_file, attach_files, attachments, clear_copies,
@@ -118,6 +118,12 @@ pub(crate) fn set_profile(conn: &Connection, p: &Profile) -> Result<()> {
 pub fn set_photo(conn: &Connection, file: Option<&Path>) -> Result<()> {
     let bytes = match file {
         Some(path) => {
+            if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE) {
+                return Err(Error::Rule(
+                    "The photo is larger than 20 MB, the most Bagel keeps inside. Save a smaller copy and choose that."
+                        .into(),
+                ));
+            }
             let bytes = std::fs::read(path)?;
             if photo_extension(&bytes).is_none() {
                 return Err(Error::Rule(

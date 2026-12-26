@@ -127,3 +127,25 @@ pub fn move_course(conn: &Connection, id: i64, term: i64) -> Result<Option<Strin
     relocate(conn, &from, &to, || save(Some(&name)))?;
     Ok(None)
 }
+
+/// Takes back what `place` did when saving failed after it: Bagel's record still has the old
+/// place. Says where the file is if that fails too.
+pub fn unplace(conn: &Connection, e: Error, src: &Path, dest: &Path, moved: bool) -> Error {
+    let undone = if moved {
+        std::fs::rename(dest, src)
+            .or_else(|_| {
+                // another disk
+                std::fs::copy(dest, src)?;
+                std::fs::remove_file(dest)
+            })
+            .map_err(Error::from)
+            .and_then(|()| links::repoint(conn, &[(dest.to_path_buf(), src.to_path_buf())]))
+    } else {
+        std::fs::remove_file(dest).map_err(Error::from)
+    };
+    match undone {
+        Ok(()) => e,
+        Err(_) if src.is_file() => e,
+        Err(_) => Error::Rule(format!("{e} The file is now at {}.", dest.display())),
+    }
+}

@@ -1,9 +1,8 @@
 //! Adding and editing an item: kind, title, creators, year, link, file, keywords and notes; and
 //! deleting one, where the core refuses while the entry is still in a project's `.bib`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use bagel_core::Error;
 use bagel_core::files;
 use bagel_core::library;
 use bagel_core::links::Owner;
@@ -18,24 +17,6 @@ use super::{LibraryPage, Mode, keep};
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
-
-/// Takes back a file put in a course folder when saving failed: Bagel's record still has the old
-/// place. Says where the file is if that fails too.
-pub(super) fn undo_place(e: Error, src: &Path, dest: &Path, moved: bool) -> Error {
-    let undone = if moved {
-        std::fs::rename(dest, src).or_else(|_| {
-            // another disk
-            std::fs::copy(dest, src)?;
-            std::fs::remove_file(dest)
-        })
-    } else {
-        std::fs::remove_file(dest)
-    };
-    match undone {
-        Ok(()) => e,
-        Err(_) => Error::Rule(format!("{e} The file is now at {}.", dest.display())),
-    }
-}
 
 impl LibraryPage {
     /// Opens the form for a new item or the selected one, with what was typed in it if a page before
@@ -128,7 +109,7 @@ impl LibraryPage {
                 Ok((id, followed))
             })();
             saved.map_err(|e| match placed {
-                Some((src, dest, moved)) => undo_place(e, &src, &dest, moved),
+                Some((src, dest, moved)) => files::unplace(&conn, e, &src, &dest, moved),
                 None => e,
             })
         })();

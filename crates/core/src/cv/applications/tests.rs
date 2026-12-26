@@ -272,3 +272,43 @@ fn an_application_folder_stays_when_the_university_folder_changes() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn exporting_again_keeps_the_same_folder_link() {
+    let c = db::open_in_memory().unwrap();
+    let id = add_application(&c, &input("Grant", None, "planning")).unwrap();
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let link = || -> (i64, i64) {
+        let sql = "SELECT max(id), count(*) FROM links WHERE application_id = ?1";
+        c.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    set_application_folder(&c, id, &dir).unwrap();
+    let first = link();
+    set_application_folder(&c, id, &dir).unwrap();
+    assert_eq!(link(), first);
+    let other = dir.join(format!("bagel-app-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&other).unwrap();
+    set_application_folder(&c, id, &other).unwrap();
+    assert_eq!(link(), first, "the same link, at its new place");
+    assert_eq!(application_folder(&c, id).unwrap(), Some(other.clone()));
+    std::fs::remove_dir_all(other).unwrap();
+}
+
+#[test]
+fn a_letter_is_found_by_its_referees_new_name() {
+    let c = db::open_in_memory().unwrap();
+    let who = referee(&c, "Oldname");
+    letter_from(&c, who, "to_ask");
+    let new = PersonInput {
+        name: "Newname".into(),
+        ..PersonInput::default()
+    };
+    update_person(&c, who, &new).unwrap();
+    let letters = |q: &str| -> i64 {
+        let sql =
+            "SELECT count(*) FROM search_index WHERE area = 'letter' AND search_index MATCH ?1";
+        c.query_row(sql, [q], |r| r.get(0)).unwrap()
+    };
+    assert_eq!((letters("Newname"), letters("Oldname")), (1, 0));
+}

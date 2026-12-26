@@ -100,6 +100,8 @@ pub enum Start {
 /// What a screen asks of the shell.
 pub enum Nav {
     Go(Route),
+    /// The page itself now shows this: where a reload comes back to.
+    At(Route),
     /// Data changed: reload the sidebar and status bar.
     Changed,
     /// Show a short message in the status bar.
@@ -211,6 +213,7 @@ impl Shell {
     ) {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
+            Nav::At(route) => this.route = Some(*route),
             Nav::GoSay(route, text) => {
                 this.go(*route, window, cx);
                 this.status = text.clone();

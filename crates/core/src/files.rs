@@ -450,6 +450,10 @@ pub fn place(
             std::fs::copy(file, &dest)?;
             std::fs::remove_file(file)?;
         }
+        // whatever else in Bagel uses the file follows it
+        if let Err(e) = links::repoint(conn, &[(file.to_path_buf(), dest.clone())]) {
+            return Err(unplace(conn, e, file, &dest, true));
+        }
     } else {
         std::fs::copy(file, &dest)?;
     }
@@ -462,8 +466,8 @@ mod clean;
 mod relocate;
 pub(crate) use bin::Trashed;
 pub use clean::*;
-pub use relocate::move_course;
 use relocate::relocate;
+pub use relocate::{move_course, unplace};
 
 #[cfg(test)]
 mod tests;

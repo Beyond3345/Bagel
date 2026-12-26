@@ -265,7 +265,11 @@ pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Resu
     for a in assessments(&tx, id)? {
         remove_assessment(&tx, a.id)?;
     }
+    let items = library::users(&tx, Owner::Course(id))?;
     tx.execute("DELETE FROM courses WHERE id = ?1", [id])?;
+    for i in items {
+        library::reindex(&tx, i)?;
+    }
     tx.commit()?;
     conn.execute(
         "DELETE FROM search_index WHERE area = 'course' AND row_id = ?1",
@@ -425,8 +429,13 @@ pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessmen
 }
 
 pub fn remove_assessment(conn: &Connection, id: i64) -> Result<()> {
+    let items = library::users(conn, Owner::Assessment(id))?;
     if conn.execute("DELETE FROM assessments WHERE id = ?1", [id])? == 0 {
         return Err(Error::Rule(format!("Assessment {id} not found.")));
+    }
+    // they were found by its name too
+    for i in items {
+        library::reindex(conn, i)?;
     }
     conn.execute(
         "DELETE FROM search_index WHERE area = 'assessment' AND row_id = ?1",
