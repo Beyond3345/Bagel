@@ -273,7 +273,7 @@ impl Render for CoursePage {
         } else {
             [
                 Some(c.code.clone()),
-                Some(format!("{} credits", c.credits)),
+                Some(super::credits(c.credits)),
                 c.target
                     .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
                 c.grade.as_deref().map(final_words),

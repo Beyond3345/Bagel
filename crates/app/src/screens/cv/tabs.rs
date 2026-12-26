@@ -421,7 +421,7 @@ impl CvPage {
             );
         }
         let mut p = ui::panel(t);
-        for person in &self.people {
+        for (i, person) in self.people.iter().enumerate() {
             let id = person.id;
             let letters = self.letters.iter().filter(|l| l.referee_id == id).count();
             let detail = [
@@ -438,6 +438,7 @@ impl CvPage {
                     .id(("person", uid(id)))
                     .map(|d| ui::press(d, person.name.clone(), t))
                     .cursor_pointer()
+                    .when(i == 0, |r| r.rounded_t(ui::INSIDE))
                     .when(editing == Some(Some(id)), |r| r.bg(t.subtle))
                     .hover(|r| r.bg(t.subtle))
                     .child(ui::badge_at(assets::ui_icon("user"), Hue::Emerald, 24., t))

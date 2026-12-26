@@ -53,7 +53,9 @@ pub fn control(
     let ring = BoxShadow::new(px(0.), px(0.), t.accent)
         .spread_radius(px(2.))
         .inset();
-    el.tab_index(0)
+    let name = name.into();
+    el.debug_selector(|| name.to_string()) // tests find a control by its name
+        .tab_index(0)
         .role(role)
         .aria_label(name)
         .focus_visible(move |s| s.shadow(vec![ring]))
@@ -201,6 +203,9 @@ pub fn label(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
+/// The corners just inside a panel's border: for a highlighted first row (`row` does the last).
+pub const INSIDE: gpui_kit::Pixels = px(9.);
+
 pub fn panel(t: &BagelTheme) -> Div {
     div()
         .flex()
@@ -242,7 +247,8 @@ pub fn sheet_card(
     div().occlude().focus_trap(id, &focus)
 }
 
-/// One row of a panel; the caller drops the bottom border on the last row with `last`.
+/// One row of a panel; the caller drops the bottom border on the last row with `last`. That row is
+/// round like the panel, or its highlight would cover the panel's corners.
 pub fn row(t: &BagelTheme, last: bool) -> Div {
     let r = div()
         .flex()
@@ -251,7 +257,7 @@ pub fn row(t: &BagelTheme, last: bool) -> Div {
         .px(px(12.))
         .py(px(9.));
     if last {
-        r
+        r.rounded_b(INSIDE)
     } else {
         r.border_b_1().border_color(t.line)
     }
@@ -356,6 +362,9 @@ pub fn seg(
             choice(div().id((id, i)), on, name.clone(), t)
                 .min_h(px(28.))
                 .px(px(11.))
+                // the frame clips to a rectangle, so its ends are rounded themselves
+                .when(i == 0, |s| s.rounded_l(px(7.)))
+                .when(i + 1 == items.len(), |s| s.rounded_r(px(7.)))
                 .flex()
                 .items_center()
                 .text_size(px(12.))

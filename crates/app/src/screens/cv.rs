@@ -40,7 +40,9 @@ use import::ImportSheet;
 pub use leave::{Left, guard, may_leave};
 use leave::{Part, Values};
 use letter::LetterSheet;
-pub use show::{count, joined, size, span};
+pub use show::{joined, size, span};
+
+pub use super::count;
 pub use tabs::{day, letter_tag, status_tag};
 
 use super::application::ExportSheet;

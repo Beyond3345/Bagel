@@ -104,14 +104,14 @@ impl CvPage {
         fill(
             starts,
             get(|e| e.starts.as_deref().map(month)),
-            "Sep 2026",
+            "e.g. Sep 2026",
             window,
             cx,
         );
         fill(
             ends,
             get(|e| e.ends.as_deref().filter(|d| *d != "present").map(month)),
-            "Jun 2027",
+            "e.g. Jun 2027",
             window,
             cx,
         );
@@ -219,10 +219,10 @@ impl CvPage {
                             .flex()
                             .items_end()
                             .gap(px(8.))
-                            .child(ui::field("From", Input::new(starts), t).w(px(96.)))
+                            .child(ui::field("From", Input::new(starts), t).w(px(120.)))
                             .child(ui::muted("to", t).pb(px(6.)))
                             .when(!now, |d| {
-                                d.child(ui::field("Until", Input::new(ends), t).w(px(96.)))
+                                d.child(ui::field("Until", Input::new(ends), t).w(px(120.)))
                             })
                             .child(
                                 div()

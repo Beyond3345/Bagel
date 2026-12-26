@@ -55,13 +55,14 @@ impl Need {
 }
 
 /// What each grade asks of the work still to be marked, from the highest down to the first one
-/// already reached. Empty with nothing left to mark, or without a scale.
+/// already reached. A failing grade, worth no points, is nothing to aim for. Empty with nothing left
+/// to mark, or without a scale.
 pub fn each_grade<'a>(s: &Standing, scale: &'a [Band]) -> Vec<(&'a Band, Need)> {
     let mut out = Vec::new();
     if s.remaining <= 0.0 {
         return out;
     }
-    for b in scale {
+    for b in scale.iter().filter(|b| b.points > 0.0) {
         let need = Need::of((b.from - s.banked) / s.remaining * 100.0);
         out.push((b, need));
         if need == Need::Reached {

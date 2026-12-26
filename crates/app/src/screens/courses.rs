@@ -14,7 +14,7 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
-use super::{final_words, heading, main_column, percent};
+use super::{count, final_words, heading, main_column, percent};
 use crate::shell::{Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem, hue_of};
@@ -207,7 +207,7 @@ impl CoursesPage {
                             .flex_none()
                             .text_size(px(11.5))
                             .text_color(t.mute)
-                            .child(format!("{} credits", c.credits)),
+                            .child(super::credits(c.credits)),
                     )
                     .child(
                         div()
@@ -230,18 +230,26 @@ impl CoursesPage {
     ) -> Div {
         let id = term.id;
         let credits = grades::total(list.iter().map(|c| c.credits));
-        let dates = match (term.starts, term.ends) {
-            (Some(s), Some(e)) => format!("{} to {} · ", s.format("%-d %b"), e.format("%-d %b %Y")),
-            _ => String::new(),
-        };
-        let exams = term.exams.map_or_else(String::new, |(a, b)| {
-            format!("exams {} to {} · ", a.format("%-d %b"), b.format("%-d %b"))
-        });
-        let count = if list.is_empty() {
-            "no courses yet".into()
+        let mut facts = Vec::new();
+        if let (Some(s), Some(e)) = (term.starts, term.ends) {
+            facts.push(format!(
+                "{} to {}",
+                s.format("%-d %b"),
+                e.format("%-d %b %Y")
+            ));
+        }
+        if let Some((a, b)) = term.exams {
+            facts.push(format!(
+                "exams {} to {}",
+                a.format("%-d %b"),
+                b.format("%-d %b")
+            ));
+        }
+        if list.is_empty() {
+            facts.push("no courses yet".into());
         } else {
-            format!("{} courses · {credits} credits", list.len())
-        };
+            facts.extend([count(list.len(), "course"), super::credits(credits)]);
+        }
         let head = div()
             .flex()
             .items_center()
@@ -254,8 +262,7 @@ impl CoursesPage {
             .when(Some(id) == self.current, |h| {
                 h.child(ui::tag("Current", Some(crate::theme::Hue::Blue), t))
             })
-            .child(ui::muted(format!("{dates}{exams}{count}"), t))
-            .child(div().flex_grow(1.))
+            .child(facts_line(facts, t))
             .child(
                 ui::ghost(
                     ("edit-term", u64::try_from(id).unwrap_or_default()),
@@ -319,8 +326,15 @@ impl CoursesPage {
                             .child(term.name.clone()),
                     )
                     .child(
-                        ui::muted(format!("{} courses · {credits} credits", list.len()), t)
-                            .flex_grow(1.),
+                        ui::muted(
+                            format!(
+                                "{} · {}",
+                                count(list.len(), "course"),
+                                super::credits(credits)
+                            ),
+                            t,
+                        )
+                        .flex_grow(1.),
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(gpa)),
             )
@@ -329,6 +343,21 @@ impl CoursesPage {
                 cx.notify();
             }))
     }
+}
+
+/// Facts with a dot between them. In a narrow window the line breaks between two, never inside one.
+fn facts_line(facts: Vec<String>, t: &BagelTheme) -> Div {
+    let last = facts.len().saturating_sub(1);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(4.))
+        .children(facts.into_iter().enumerate().map(|(i, fact)| {
+            let dot = if i < last { " ·" } else { "" };
+            ui::muted(format!("{fact}{dot}"), t).whitespace_nowrap()
+        }))
 }
 
 /// An average as its scale writes it: "72.7%" for WAM, "3.65" for a GPA.
@@ -380,10 +409,10 @@ impl Render for CoursesPage {
                         this.open_form(
                             Form::Term,
                             [
-                                "Year 2",
-                                "Semester 1",
-                                "2026-09-01",
-                                "2026-12-22",
+                                "e.g. Year 2",
+                                "e.g. Semester 1",
+                                "YYYY-MM-DD",
+                                "YYYY-MM-DD",
                                 "optional",
                                 "optional",
                             ],
@@ -447,7 +476,10 @@ impl Render for CoursesPage {
                     .map_or_else(String::new, |(s, g)| {
                         format!(" · {} {}", s.word(), average(s, &g))
                     });
-                col = col.child(ui::label(format!("{year}{gpa} · {credits} credits"), &t));
+                col = col.child(ui::label(
+                    format!("{year}{gpa} · {}", super::credits(credits)),
+                    &t,
+                ));
                 let n = idx.len();
                 let mut folded = ui::panel(&t);
                 for (k, &i) in idx.iter().enumerate() {

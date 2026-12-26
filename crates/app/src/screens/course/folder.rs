@@ -196,7 +196,7 @@ impl CoursePage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_grow(1.).child(ui::muted(
+                    .child(div().flex_grow(1.).min_w_0().child(ui::muted(
                         format!(
                             "The course code changed; the folder is still called {}.",
                             current.unwrap_or_default()

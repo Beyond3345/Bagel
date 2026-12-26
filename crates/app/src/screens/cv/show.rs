@@ -33,11 +33,6 @@ pub fn span(e: &Entry) -> String {
     }
 }
 
-/// "1 record", "3 records".
-pub fn count(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
-
 /// The parts that say something, with a dot between them.
 pub fn joined(parts: impl IntoIterator<Item = Option<String>>) -> String {
     parts
@@ -91,10 +86,6 @@ mod tests {
         );
         assert_eq!(span(&e(Some("2026-03"), None)), "Mar 2026");
         assert_eq!(span(&e(None, None)), "");
-        assert_eq!(
-            [0, 1, 2].map(|n| count(n, "line")),
-            ["0 lines", "1 line", "2 lines"]
-        );
         assert_eq!(
             joined([Some(String::new()), None, Some("1 line".into())]),
             "1 line"

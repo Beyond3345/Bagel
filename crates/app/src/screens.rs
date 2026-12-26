@@ -124,6 +124,19 @@ pub fn final_words(grade: &str) -> String {
     }
 }
 
+/// "1 record", "3 records".
+pub fn count(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// "1 credit", "3 credits", "7.5 credits".
+pub fn credits(n: f64) -> String {
+    format!(
+        "{n} credit{}",
+        if (n - 1.0).abs() < 1e-9 { "" } else { "s" }
+    )
+}
+
 /// "75.7%" or "74%".
 pub fn percent(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
@@ -154,6 +167,14 @@ mod tests {
         assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
+        assert_eq!(
+            [0, 1, 2].map(|n| count(n, "course")),
+            ["0 courses", "1 course", "2 courses"]
+        );
+        assert_eq!(
+            [1.0, 1.5, 3.0].map(credits),
+            ["1 credit", "1.5 credits", "3 credits"]
+        );
         assert_eq!(final_words("B+"), "final B+");
         assert_eq!(final_words(grades::PASS), "passed");
     }

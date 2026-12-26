@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::{CoursesPage, Form};
 use crate::form::{self, Unsaved};
+use crate::screens::count;
 use crate::screens::cv::Left;
 use crate::screens::term_input;
 use crate::shell::{Nav, db};
@@ -201,9 +202,9 @@ impl CoursesPage {
                 match import::legacy(&db(cx), &dir, term) {
                     Ok(r) => {
                         let text = format!(
-                            "Imported {} courses and {} assessments; skipped {}.",
-                            r.courses,
-                            r.assessments,
+                            "Imported {} and {}; skipped {}.",
+                            count(r.courses, "course"),
+                            count(r.assessments, "assessment"),
                             r.skipped.len()
                         );
                         cx.emit(Nav::Say(text.into()));
@@ -242,11 +243,17 @@ impl CoursesPage {
                 match r {
                     Ok((n, skipped)) => {
                         let more = if skipped > 0 {
-                            format!("; left out {skipped} other events")
+                            format!("; left out {}", count(skipped, "other event"))
                         } else {
                             String::new()
                         };
-                        cx.emit(Nav::Say(format!("Imported {n} classes{more}.").into()));
+                        cx.emit(Nav::Say(
+                            format!(
+                                "Imported {n} class{}{more}.",
+                                if n == 1 { "" } else { "es" }
+                            )
+                            .into(),
+                        ));
                         cx.emit(Nav::Changed);
                     }
                     Err(e) => this.fail(e, cx),

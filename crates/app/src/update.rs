@@ -55,7 +55,8 @@ pub fn start(cx: &mut App) {
     cx.background_executor()
         .spawn(async move { update::clean(&dir) })
         .detach();
-    if !update::available() {
+    // a test opens the whole window, and must not reach the network
+    if cfg!(test) || !update::available() {
         return;
     }
     cx.spawn(async move |cx| {

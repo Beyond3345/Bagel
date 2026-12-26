@@ -5,8 +5,8 @@ use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::grades::{self, Need};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    div, px,
+    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::{AssessmentPage, percent, trim};
@@ -131,7 +131,13 @@ impl AssessmentPage {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(ui::muted(detail, t)),
             )
-            .child(div().w(px(88.)).flex_none().child(Input::new(&self.score)))
+            .child(
+                div()
+                    .debug_selector(|| "score".into())
+                    .w(px(88.))
+                    .flex_none()
+                    .child(Input::new(&self.score)),
+            )
             .child(ui::muted(format!("/ {}", trim(a.max_score)), t).flex_none())
             .child(
                 ui::button("save-score", None, "Save", t)

@@ -478,7 +478,7 @@ impl Render for LinkSheet {
                             .child(ui::ui_icon("info", 13., t.faint))
                             .child(ui::muted(
                                 if count > 0 {
-                                    format!("{count} projects read from Spectrum's list. Bagel never changes that list.")
+                                    format!("{} read from Spectrum's list. Bagel never changes that list.", crate::screens::count(count, "project"))
                                 } else {
                                     "Link any folder or file: a Word report, a spreadsheet, a Python or CAD folder.".into()
                                 },

@@ -20,6 +20,8 @@ use crate::ui::OpenSheet;
 
 mod data;
 mod open_error;
+#[cfg(test)]
+mod quit_tests;
 mod told;
 pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, say, tell};
 pub use told::Told;
@@ -59,6 +61,12 @@ fn since(from: Moment, to: Moment) -> Duration {
 /// `from` moved on by the time awake since then, so that only sleep still counts.
 fn skip_awake(from: Moment, to: Moment) -> Moment {
     (to.0, from.1 + to.0.saturating_duration_since(from.0))
+}
+
+fn quit_now(cx: &mut App) {
+    #[cfg(test)]
+    cx.set_global(quit_tests::Quitting); // a test's platform does nothing when told to quit
+    cx.quit();
 }
 
 pub struct Root {
@@ -212,9 +220,9 @@ impl Root {
 
     fn quit_hand_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::hand_browser::is_open() {
-            return cx.quit();
+            return quit_now(cx);
         }
-        self.ask_hand_in("Quit", window, cx, |cx| cx.quit());
+        self.ask_hand_in("Quit", window, cx, quit_now);
     }
 
     /// Closes the window in front: the hand-in window if it is that one, else Bagel's, which quits.

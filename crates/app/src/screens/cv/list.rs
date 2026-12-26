@@ -152,6 +152,7 @@ impl CvPage {
                         .id(("cv-rec", uid(rid)))
                         .map(|d| ui::press(d, l.entry.title.clone(), t))
                         .cursor_pointer()
+                        .when(i == 0, |r| r.rounded_t(ui::INSIDE))
                         .when(chosen == Some(rid), |r| r.bg(t.subtle))
                         .hover(|r| r.bg(t.subtle))
                         .child(ui::title_detail(l.entry.title.clone(), detail, t))
@@ -175,6 +176,7 @@ impl CvPage {
                         .id(("cv-skill", uid(k.id)))
                         .map(|d| ui::press(d, k.name.clone(), t))
                         .cursor_pointer()
+                        .when(records.is_empty() && i == 0, |r| r.rounded_t(ui::INSIDE))
                         .hover(|r| r.bg(t.subtle))
                         .child(
                             div()

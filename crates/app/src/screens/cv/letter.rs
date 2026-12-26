@@ -49,8 +49,8 @@ impl EventEmitter<Closed> for LetterSheet {}
 impl LetterSheet {
     pub fn new(id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let fields = [
-            "24 Nov 2026",
-            "2 Dec 2026",
+            "e.g. 24 Nov 2026",
+            "e.g. 2 Dec 2026",
             "What it is for, for example scholarships",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));

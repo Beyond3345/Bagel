@@ -454,6 +454,9 @@ fn what_each_grade_needs() {
     assert!(matches!(needs[0].1, Need::Percent(n) if (n - 77.5).abs() < 1e-9));
     assert_eq!(needs[3].1, Need::Reached);
     let s = standing(&[m(60.0, Some(50.0)), m(40.0, None)], None);
-    assert_eq!(each_grade(&s, &scale)[0].1, Need::OutOfReach);
+    let needs = each_grade(&s, &scale);
+    assert_eq!(needs[0].1, Need::OutOfReach);
+    // F is not on the list, though it is "reached" from the start
+    assert_eq!(needs.last().unwrap().0.grade, "P");
     assert!(each_grade(&standing(&[m(100.0, Some(90.0))], None), &scale).is_empty());
 }

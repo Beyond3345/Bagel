@@ -100,7 +100,7 @@ impl Palette {
             ("courses", "Go to Courses", Act::Go(Route::Courses)),
             ("flag", "Go to Projects", Act::Go(Route::Projects)),
             ("library", "Go to Library", Act::Go(Route::Library(None))),
-            ("chd", "Go to References", Act::Go(Route::References)),
+            ("quote", "Go to References", Act::Go(Route::References)),
             ("award", "Go to CV", Act::Go(Route::Cv(CvAt::Records))),
             (
                 "award",

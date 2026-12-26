@@ -1,5 +1,4 @@
-//! The Library's Material view (render 5): items grouped by course in collapsible sections, and the
-//! selected item's detail: where it is used, where to find it, and your notes.
+//! The Library's Material view (render 5): items by course, folded, and the chosen item's detail.
 
 mod detail;
 mod form;
@@ -317,6 +316,7 @@ impl LibraryPage {
                             .id(("item", u64::try_from(id).unwrap_or_default()))
                             .map(|d| ui::press(d, it.title.clone(), t))
                             .cursor_pointer()
+                            .when(i == 0, |r| r.rounded_t(ui::INSIDE))
                             .when(selected == Some(id), |r| r.bg(t.subtle))
                             .hover(|r| r.bg(t.subtle))
                             .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))

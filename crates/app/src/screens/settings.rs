@@ -205,7 +205,10 @@ impl SettingsPage {
         vec![opt(
             "Spectrum",
             if found {
-                format!("Found {projects} projects in Spectrum's list. Linked folders open there.")
+                format!(
+                    "Found {} in Spectrum's list. Linked folders open there.",
+                    super::count(projects, "project")
+                )
             } else {
                 "Spectrum was not found on this computer. Folders and files still link and open with their own apps.".into()
             },
