@@ -205,7 +205,7 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 **Checked** on macOS only: fmt, clippy with warnings as errors, 304 tests (30 app, 272 core, 2 xtask). They include three databases making random edits, deletes and restores with files arriving late and in any order. Of the audit's 27 proof tests, 23 pass as written; the other four (a04, a11, a13, a23) describe behaviour that was changed on purpose, and each has its own test.
 
 **Not tested:**
-- **The running app.** Bagel was not opened during this work: layouts, focus, keys and wording were judged from the code, and a few in headless windows that are not in the repository.
+- **Parts of the running app.** The main screens were opened on macOS with made-up data at 860×520 (some at 1600×1000 and in dark), Mark submitted and Undo were tried, and a data file made by beta 3 was opened. Typing, the lock, encryption, restore, file pickers and the hand-in window were not tried there; the rest was judged from the code and headless tests.
 - **Windows and Linux.** Not compiled and not run.
 - **A real Moodle**, Canvas or Blackboard hand-in.
 - **Two real computers** over a real sync drive, and a computer still on beta.3 sharing a folder with this version.
