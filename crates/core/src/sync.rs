@@ -24,8 +24,9 @@ pub mod vault;
 
 pub use apply::{Conflict, apply};
 pub use capture::{Op, flush, install};
+pub(crate) use history::forget_old_removals;
 pub use history::{Listed, clear_conflicts, conflicts, removed, restore};
-pub use join::{add_device, can_join, join};
+pub use join::{add_device, can_join, copy_left, join, load_copy};
 pub use round::{Peer, Report, peers_seen, run, unsent};
 use vault::Device;
 
@@ -288,6 +289,8 @@ pub fn turn_off(conn: &Connection) -> Result<()> {
 mod tests;
 #[cfg(test)]
 mod tests_beta3;
+#[cfg(test)]
+mod tests_copy;
 #[cfg(test)]
 mod tests_folder;
 #[cfg(test)]

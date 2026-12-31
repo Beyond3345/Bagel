@@ -101,8 +101,10 @@ pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
             "That folder's name has characters that aren't valid text. Choose another.".into(),
         )
     })?;
-    let same =
-        base(conn)?.is_none_or(|old| strip_base(&old, new).is_some_and(|rest| rest.is_empty()));
+    let before = base(conn)?;
+    let same = before
+        .as_ref()
+        .is_none_or(|old| strip_base(old, new).is_some_and(|rest| rest.is_empty()));
     let mut keep = Vec::new();
     if !moved && !same {
         for (table, row, stored) in stored_paths(conn)? {
@@ -113,6 +115,9 @@ pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
     }
     atomic(conn, || {
         settings::set(conn, settings::BASE_FOLDER, Some(text))?;
+        if let Some(old) = before.as_ref().filter(|_| moved && !same) {
+            folders_follow(conn, old, new)?;
+        }
         let synced = crate::sync::is_on(conn)?;
         let mut left = 0;
         for (table, row, path) in keep {
@@ -130,6 +135,19 @@ pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
         }
         Ok(left)
     })
+}
+
+/// The backup folder and the full CV's, when they were inside the University folder that moved.
+fn folders_follow(conn: &Connection, old: &Path, new: &Path) -> Result<()> {
+    for key in [settings::BACKUP_FOLDER, settings::CV_FOLDER] {
+        let inside = settings::get(conn, key)?.and_then(|f| {
+            Some(new.join(strip_base(old, Path::new(&f))?.iter().collect::<PathBuf>()))
+        });
+        if let Some(there) = inside.filter(|p| p.is_dir()) {
+            settings::set(conn, key, there.to_str())?;
+        }
+    }
+    Ok(())
 }
 
 /// What to tell the user about the Library files `set_base` left behind.

@@ -61,6 +61,9 @@ fn opt(title: &'static str, about: impl Into<String>, control: impl IntoElement)
     }
 }
 
+/// The Backup pane's place in `PANES` and `options`.
+const BACKUP: usize = 6;
+
 pub struct SettingsPage {
     pane: usize,
     search: Entity<InputState>,
@@ -75,6 +78,8 @@ pub struct SettingsPage {
     /// A University folder chosen while the old one still exists: asking whether it moved.
     new_base: Option<folders::NewBase>,
     problem: Option<Problem>,
+    /// A backup asked for here is being made.
+    working: bool,
     original: bool,
     subs: Vec<Subscription>,
 }
@@ -113,6 +118,7 @@ impl SettingsPage {
             sync,
             new_base: None,
             problem: None,
+            working: false,
             original: false,
             subs,
         };
@@ -282,7 +288,7 @@ impl SettingsPage {
                 }
                 opts
             }
-            6 => Self::backup(t, cx),
+            BACKUP => self.backup(t, cx),
             _ => Self::about(t, cx),
         }
     }

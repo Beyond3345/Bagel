@@ -104,7 +104,7 @@ impl LockScreen {
             }
         });
         cx.spawn(async move |this, cx| {
-            let r = task.await.map_err(|e| e.to_string());
+            let r = task.await.map_err(|e| ui::plain(&e));
             this.update(cx, |this, cx| this.done(r, cx)).ok();
         })
         .detach();

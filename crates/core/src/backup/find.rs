@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDateTime;
 use rusqlite::Connection;
 
-use super::{KEPT, default_folder, made};
+use super::{HALF, KEPT, default_folder, made};
 use crate::{db, settings};
 
 /// The folders Bagel knows backups may be in: its own data folder, the default one, and the
@@ -26,7 +26,7 @@ pub fn folders(conn: Option<&Connection>, dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The files in `folders` that Bagel made as copies of its data, by name.
+/// The files in `folders` that Bagel made as copies of its data, by name; also half-made ones.
 fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
     folders
         .iter()
@@ -35,7 +35,7 @@ fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
-            let db = p.extension().is_some_and(|e| e == "db");
+            let db = p.extension().is_some_and(|e| e == "db") || name.ends_with(HALF);
             (db && (name.starts_with("Bagel-") || name.starts_with(KEPT)))
                 // the name older versions kept the data under
                 || name == "bagel.db.before-restore"
@@ -47,6 +47,7 @@ fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
 pub fn recent(folders: &[PathBuf], most: usize) -> Vec<(PathBuf, NaiveDateTime)> {
     let mut found: Vec<_> = copies(folders)
         .into_iter()
+        .filter(|p| !p.to_string_lossy().ends_with(HALF))
         .filter_map(|p| made(&p).map(|t| (p, t)))
         .collect();
     found.sort_by_key(|(_, made)| std::cmp::Reverse(*made));

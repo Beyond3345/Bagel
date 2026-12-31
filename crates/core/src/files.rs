@@ -360,6 +360,39 @@ pub fn ensure_all(conn: &Connection) -> Result<usize> {
     Ok(courses.len())
 }
 
+/// Makes the folder of one new term or course. Only that one: the folder of another that isn't
+/// there may have been moved or renamed, and an empty one in its place would pass for it.
+pub fn ensure(conn: &Connection, which: Folder) -> Result<()> {
+    match (which, root(conn)?) {
+        (Folder::Course(id), Some(_)) => ensure_course(conn, id).map(drop),
+        (Folder::Term(id), Some(root)) => {
+            relocate::reachable(conn)?;
+            Ok(std::fs::create_dir_all(root.join(term_folder(conn, id)?))?)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The codes of the courses whose folder isn't where Bagel has it, while the University folder is
+/// there: moved or renamed since, as after restoring an older backup.
+pub fn away(conn: &Connection) -> Result<Vec<String>> {
+    let Some(root) = root(conn)?.filter(|r| r.is_dir()) else {
+        return Ok(Vec::new());
+    };
+    let mut st = conn.prepare(
+        "SELECT c.code, t.folder, c.folder FROM courses c JOIN terms t ON t.id = c.term_id
+         WHERE c.folder IS NOT NULL AND t.folder IS NOT NULL ORDER BY c.code",
+    )?;
+    let all = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+    Ok(all
+        .into_iter()
+        .filter(|(_, term, course)| !root.join(term).join(course).is_dir())
+        .map(|(code, ..)| code)
+        .collect())
+}
+
 /// `ensure_all`, and the subfolders in every course folder: after the user chose them.
 pub fn fill_all(conn: &Connection) -> Result<()> {
     ensure_all(conn)?;

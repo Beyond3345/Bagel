@@ -1,6 +1,7 @@
 //! The course and term forms, their save logic, and the legacy and timetable imports.
 
 use bagel_core::courses::{self, CourseInput};
+use bagel_core::files::Folder;
 use bagel_core::{Error, grades, import, study, timetable};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
@@ -127,13 +128,14 @@ impl CoursesPage {
                 let bands = study::bands(&conn).unwrap_or_default();
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
                     .and_then(|input| courses::add_course(&conn, term, &input))
-                    .map(|_| ())
+                    .map(|id| Some(Folder::Course(id)))
             }
             Form::Term => term_input(&v[0], &v[1..]).and_then(|t| {
                 let tx = conn.unchecked_transaction()?;
                 let id = courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?;
                 courses::update_term(&tx, id, &t)?;
-                Ok(tx.commit()?)
+                tx.commit()?;
+                Ok(Some(Folder::Term(id)))
             }),
             Form::EditTerm(id) => {
                 let now = form::values(&self.inputs, cx);
@@ -141,13 +143,15 @@ impl CoursesPage {
                     let term = (terms.iter().find(|t| t.id == id))
                         .ok_or_else(|| Error::Rule("That term no longer exists.".into()))?;
                     let v = self.unsaved.over(&now, term_texts(term).into());
-                    courses::update_term(&conn, id, &term_input(&v[0], &v[1..])?)
+                    courses::update_term(&conn, id, &term_input(&v[0], &v[1..])?)?;
+                    Ok(None)
                 })
             }
         };
-        if let Err(e) = result {
-            return self.fail(e, cx);
-        }
+        let new = match result {
+            Ok(new) => new,
+            Err(e) => return self.fail(e, cx),
+        };
         let what = if matches!(self.form, Form::Course(_)) {
             "course"
         } else {
@@ -159,7 +163,7 @@ impl CoursesPage {
         // The organised folder gets the new term's or course's folders (no-op when not
         // organising). It is saved by now, so a failure is told without keeping the form open:
         // adding again would only say it already exists.
-        if let Err(e) = bagel_core::files::ensure_all(&conn) {
+        if let Some(Err(e)) = new.map(|n| bagel_core::files::ensure(&conn, n)) {
             let problem = ui::Problem {
                 plain: format!(
                     "The {what} is saved, but its folder couldn't be made. Check that your University folder is there and can be written to. {e}"

@@ -51,7 +51,7 @@ impl Shell {
                 crate::sync::soon(cx);
                 self.refresh(window, cx);
             }
-            Some(Err(e)) => self.say(e.to_string(), cx),
+            Some(Err(e)) => self.say(ui::plain(&e), cx),
             None => {}
         }
     }

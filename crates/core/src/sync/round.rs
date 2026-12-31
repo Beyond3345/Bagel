@@ -53,6 +53,7 @@ pub fn run(conn: &Connection) -> Result<Report> {
     if let Some(why) = state(conn, STOPPED)? {
         return Err(Error::Rule(super::stop_words(&why).into()));
     }
+    super::forget_old_removals(conn)?;
     let mine = super::schema(conn)?;
     collect(conn, &m, mine)?;
     if !m.root.is_dir() {

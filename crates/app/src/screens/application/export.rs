@@ -38,13 +38,10 @@ pub struct ExportSheet {
 
 impl EventEmitter<Closed> for ExportSheet {}
 
-/// Where the full CV was last exported to, on this computer.
-const FULL_CV: &str = "ui.cv_folder";
-
 /// The application's folder, or a new one beside Spectrum's projects.
 fn folder(id: Option<i64>, conn: &Connection) -> Option<PathBuf> {
     if id.is_none()
-        && let Ok(Some(f)) = settings::get(conn, FULL_CV)
+        && let Ok(Some(f)) = settings::get(conn, settings::CV_FOLDER)
         && Path::new(&f).is_dir()
     {
         return Some(f.into());
@@ -132,7 +129,7 @@ impl ExportSheet {
             Ok(_) => {
                 if self.id.is_none() {
                     let path = folder.to_string_lossy();
-                    if let Err(e) = settings::set(&db(cx), FULL_CV, Some(&path)) {
+                    if let Err(e) = settings::set(&db(cx), settings::CV_FOLDER, Some(&path)) {
                         tracing::warn!(%e, "the full CV's folder was not remembered");
                     }
                 }

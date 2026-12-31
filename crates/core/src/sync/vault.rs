@@ -445,6 +445,11 @@ fn is_snapshot(name: &str) -> bool {
         .is_some_and(|n| n.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
 }
 
+/// When a snapshot was made, from its name (Unix milliseconds).
+pub fn made(name: &str) -> u64 {
+    u64::from_str_radix(name.get(5..17).unwrap_or(""), 16).unwrap_or(0)
+}
+
 /// Every snapshot's name with its age, newest last.
 pub fn snapshots(root: &Path) -> Vec<(String, Duration)> {
     let Ok(dir) = std::fs::read_dir(root.join("snap")) else {
@@ -456,8 +461,7 @@ pub fn snapshots(root: &Path) -> Vec<(String, Duration)> {
             let name = format!("snap/{}", e.file_name().to_str()?);
             is_snapshot(&name).then(|| {
                 // a sync drive may give the copy a new date: the time in its name counts too
-                let ms = u64::from_str_radix(name.get(5..17).unwrap_or(""), 16).unwrap_or(0);
-                let age = Duration::from_millis(super::now_ms().saturating_sub(ms));
+                let age = Duration::from_millis(super::now_ms().saturating_sub(made(&name)));
                 (name, age.max(written(&e.path())))
             })
         })

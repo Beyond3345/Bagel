@@ -88,11 +88,28 @@ fn damaged(name: &str, encrypted: bool) -> (PathBuf, PathBuf, Option<Key>) {
 fn damaged_data_is_not_backed_up_over_good_backups() {
     let (dir, db_path, _) = damaged("damaged-auto", false);
     let conn = lock::open_data(&dir, None).unwrap();
-    let e = auto::start(&conn, &db_path).unwrap_err().to_string();
+    let job = auto::start(&conn, &db_path, None).unwrap().unwrap();
+    let e = job.run().unwrap_err().to_string();
     assert!(e.contains("damaged"), "{e}");
     assert!(!default_folder(&dir).exists());
     drop(conn);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The same for "Back up now", which otherwise says it worked and silences the warning.
+#[test]
+fn damaged_data_is_not_backed_up_by_hand_either() {
+    for encrypted in [false, true] {
+        let (dir, db_path, key) = damaged("damaged-hand", encrypted);
+        let conn = lock::open_data(&dir, key.as_ref()).unwrap();
+        let folder = made_folder(&dir, "b");
+        let e = backup(&conn, &db_path, &folder, key.as_ref()).unwrap_err();
+        assert!(e.to_string().contains("damaged"), "{e}");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        assert_eq!(settings::get(&conn, settings::LAST_BACKUP).unwrap(), None);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[test]

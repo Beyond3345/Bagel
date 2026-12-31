@@ -117,6 +117,9 @@ fn everything(conn: &Connection) -> Result<Vec<Op>> {
     Ok(ops)
 }
 
+/// What to do when no other computer can write a new copy.
+const NO_OTHER: &str = "If you have no other computer with Bagel, restore a backup instead.";
+
 struct Snapshot {
     key: Key,
     name: String,
@@ -129,22 +132,22 @@ fn snapshot(conn: &Connection, folder: &Path, code: &str) -> Result<Snapshot> {
     let root = vault::root(folder);
     vault::check(&root, &key)?;
     let (name, age) = vault::snapshots(&root).pop().ok_or_else(|| {
-        Error::Rule("There's no copy to join from yet. On the other computer choose Add a device, wait for its drive to finish syncing, then try again.".into())
+        Error::Rule(format!("There's no copy to join from yet. On the other computer choose Add a device, wait for its drive to finish syncing, then try again. {NO_OTHER}"))
     })?;
     // what changed after it was made may already be gone from the folder
     if age >= vault::JOIN_WITHIN {
-        return Err(Error::Rule(
-            "The copy to join from is more than 7 days old. On the other computer choose Add a device again.".into(),
-        ));
+        return Err(Error::Rule(format!(
+            "The copy to join from is more than 7 days old. On the other computer choose Add a device again. {NO_OTHER}"
+        )));
     }
     if vault::roster(&root, &key)
         .devices
         .iter()
         .any(|d| d.from == name)
     {
-        return Err(Error::Rule(
-            "Another computer already joined with that copy. On a computer that syncs, choose Add a device again.".into(),
-        ));
+        return Err(Error::Rule(format!(
+            "Another computer already joined with that copy. On a computer that syncs, choose Add a device again. {NO_OTHER}"
+        )));
     }
     let (header, ops) = vault::read(&root, &name, &key)
         .and_then(|b| vault::decode(&b))
@@ -170,27 +173,54 @@ pub fn can_join(conn: &Connection, folder: &Path, code: &str) -> Result<()> {
     snapshot(conn, folder, code).map(drop)
 }
 
-/// Joins a sync folder from this device: this device's Bagel data is replaced by the newest
-/// snapshot (the app backs it up first), all of it or nothing. Settings that belong to this
-/// device stay. Also how a device that fell behind or was removed starts again: what it hasn't
-/// sent goes out first, unless it was stopped (`unsent` says whether something would be lost).
-pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<()> {
-    let s = snapshot(conn, folder, code)?;
-    let before = super::me(conn)?;
-    let again = before
-        .as_ref()
-        .is_some_and(|m| m.root == vault::root(folder));
-    if again {
-        // whatever stops this round is why it joins again
-        let _ = run(conn);
+/// The newest whole copy still in a sync folder that `join` refuses, as used already or too old.
+/// It can't be joined from, but after losing every computer it may be all there is.
+fn left_copy(conn: &Connection, folder: &Path, code: &str) -> Result<Option<Snapshot>> {
+    let key = vault::key_of(code)?;
+    let root = vault::root(folder);
+    vault::check(&root, &key)?;
+    let mine = schema(conn)?;
+    for (name, _) in vault::snapshots(&root).into_iter().rev() {
+        let read = vault::read(&root, &name, &key).and_then(|b| vault::decode(&b));
+        if let Some((header, ops)) = read.filter(|(h, _)| h.schema <= mine) {
+            return Ok(Some(Snapshot {
+                key,
+                name,
+                header,
+                ops,
+            }));
+        }
     }
+    Ok(None)
+}
+
+/// When the copy that [`load_copy`] would load was made, in Unix milliseconds.
+pub fn copy_left(conn: &Connection, folder: &Path, code: &str) -> Option<u64> {
+    let s = left_copy(conn, folder, code).ok()??;
+    Some(vault::made(&s.name))
+}
+
+/// Puts a copy from the sync folder in place of this device's data (the app backs it up first)
+/// without joining: sync stays off. For when no computer is left to join.
+pub fn load_copy(conn: &Connection, folder: &Path, code: &str) -> Result<()> {
+    if super::is_on(conn)? {
+        return Err(Error::Rule("Turn sync off on this computer first.".into()));
+    }
+    let s = left_copy(conn, folder, code)?
+        .ok_or_else(|| Error::Rule("There's no whole copy in that sync folder any more.".into()))?;
     let tx = conn.unchecked_transaction()?;
-    // this device's own places for links go with the links, and come back with them; joining
-    // another folder, the same number can be another link
-    tx.execute_batch(
-        "CREATE TEMP TABLE kept_paths AS SELECT link_id, path FROM link_local_paths;",
-    )?;
-    // the old rows go without being noted as deleted; `apply` turns noting on again
+    clear(&tx)?;
+    apply(&tx, &s.ops, "")?;
+    // the stamps and what waited belong to syncing
+    super::forget(&tx)?;
+    tx.execute_batch("DROP TABLE IF EXISTS temp.sync_off;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Empties every synced table, without that being noted as something to send.
+fn clear(tx: &Connection) -> Result<()> {
+    // `apply` turns noting on again
     tx.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS sync_off (x); INSERT INTO sync_off VALUES (1);",
     )?;
@@ -211,6 +241,30 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
     tx.execute_batch(
         "DELETE FROM search_index; DELETE FROM sync_conflicts; DELETE FROM sync_removed;",
     )?;
+    Ok(())
+}
+
+/// Joins a sync folder from this device: this device's Bagel data is replaced by the newest
+/// snapshot (the app backs it up first), all of it or nothing. Settings that belong to this
+/// device stay. Also how a device that fell behind or was removed starts again: what it hasn't
+/// sent goes out first, unless it was stopped (`unsent` says whether something would be lost).
+pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<()> {
+    let s = snapshot(conn, folder, code)?;
+    let before = super::me(conn)?;
+    let again = before
+        .as_ref()
+        .is_some_and(|m| m.root == vault::root(folder));
+    if again {
+        // whatever stops this round is why it joins again
+        let _ = run(conn);
+    }
+    let tx = conn.unchecked_transaction()?;
+    // this device's own places for links go with the links, and come back with them; joining
+    // another folder, the same number can be another link
+    tx.execute_batch(
+        "CREATE TEMP TABLE kept_paths AS SELECT link_id, path FROM link_local_paths;",
+    )?;
+    clear(&tx)?;
     start(&tx, folder, &vault::code_of(&s.key), name)?;
     set_state(&tx, FROM, &s.name)?;
     apply(&tx, &s.ops, &state(&tx, DEVICE)?.unwrap_or_default())?;

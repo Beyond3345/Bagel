@@ -288,3 +288,30 @@ fn an_archived_project_is_off_continue_working() {
     courses::set_archived(&c, id, true).unwrap();
     assert_eq!(continue_working(&c, term).unwrap().len(), 0);
 }
+
+#[test]
+fn the_backup_and_cv_folders_follow_a_moved_university_folder() {
+    let dir = std::env::temp_dir().join(format!("bagel-follow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (old, new) = (dir.join("old"), dir.join("new"));
+    std::fs::create_dir_all(new.join("Bagel backups")).unwrap();
+    let c = db::open_in_memory().unwrap();
+    let set = |k, p: PathBuf| settings::set(&c, k, p.to_str()).unwrap();
+    let get = |k| settings::get(&c, k).unwrap().unwrap();
+    set(settings::BASE_FOLDER, old.clone());
+    set(settings::BACKUP_FOLDER, old.join("Bagel backups"));
+    set(settings::CV_FOLDER, old.join("CV"));
+    set_base(&c, &new, true).unwrap();
+    assert_eq!(
+        get(settings::BACKUP_FOLDER),
+        new.join("Bagel backups").to_str().unwrap()
+    );
+    assert!(
+        get(settings::CV_FOLDER).contains("old"),
+        "it isn't in the new one"
+    );
+    // another folder, not the same one moved: backups stay where they were chosen
+    set_base(&c, &dir, false).unwrap();
+    assert!(get(settings::BACKUP_FOLDER).contains("new"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

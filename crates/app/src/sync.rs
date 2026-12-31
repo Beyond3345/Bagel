@@ -88,7 +88,10 @@ pub fn now(cx: &mut App) {
                 s.report = Some(report);
                 s.error = None;
             }
-            Err(e) => s.error = Some(e.to_string()),
+            Err(e) => {
+                let e = crate::ui::plain(&e);
+                s.error = Some(e);
+            }
         }
         s.last = Some(chrono::Local::now());
         cx.notify();

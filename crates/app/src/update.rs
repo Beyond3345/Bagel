@@ -135,7 +135,7 @@ impl Updates {
             Ok(Answer::Newer(release)) => State::Available(release),
             Ok(Answer::UpToDate) => State::UpToDate,
             Ok(Answer::Nothing(why)) => State::Nothing(why),
-            Err(e) => State::Failed(e.to_string()),
+            Err(e) => State::Failed(crate::ui::plain(&e)),
         };
         cx.notify();
     }
@@ -196,7 +196,7 @@ impl Updates {
 
     fn fail(&mut self, release: Release, e: &bagel_core::Error, cx: &mut Context<Self>) {
         self.failed = Some(release);
-        self.state = State::Failed(e.to_string());
+        self.state = State::Failed(crate::ui::plain(e));
         cx.notify();
     }
 

@@ -147,6 +147,37 @@ pub(crate) fn is_whole(conn: &Connection) -> Result<bool> {
     }
 }
 
+/// The same for a file that isn't open, such as a copy of the data. `key` may be the lock's while
+/// the file is plain.
+pub(crate) fn file_is_whole(path: &Path, key: Option<&Key>) -> Result<bool> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    unlock(&conn, key.filter(|_| is_encrypted(path).unwrap_or(true)))?;
+    is_whole(&conn)
+}
+
+/// Rewrites the data file without what was deleted from it: that stayed readable in it, and in
+/// every backup. Safe to stop at any point; not done to damaged data. That is looked for with a
+/// connection of its own: `SQLCipher` refuses to write with one that has met a damaged page.
+pub(crate) fn compact(conn: &Connection, path: &Path, key: Option<&Key>) -> Result<bool> {
+    let whole = file_is_whole(path, key)?;
+    if whole {
+        conn.execute_batch("VACUUM")?;
+    }
+    Ok(whole)
+}
+
+/// `compact`, when a large data file is mostly holding room for what is gone.
+pub(crate) fn compact_if_worth_it(conn: &Connection, path: &Path, key: Option<&Key>) -> Result<()> {
+    let n = |what: &str| -> Result<i64> {
+        Ok(conn.query_row(&format!("PRAGMA {what}"), [], |r| r.get(0))?)
+    };
+    let pages = n("page_count")?;
+    if pages * n("page_size")? > 20 << 20 && n("freelist_count")? * 4 >= pages {
+        compact(conn, path, key)?;
+    }
+    Ok(())
+}
+
 fn user_version(conn: &Connection) -> Result<usize> {
     let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     Ok(usize::try_from(v).unwrap_or(usize::MAX))
@@ -196,7 +227,8 @@ fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
 
 fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     unlock(conn, key)?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    // what is deleted is overwritten, or it could still be read in the file and its backups
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
     migrate(conn)?;
     crate::search::install(conn)?;
     crate::search::compose_old(conn)?;
@@ -272,11 +304,24 @@ fn raw_key(key: &Key) -> Zeroizing<String> {
 }
 
 /// Turns encryption on (`to = Some`) or off (`to = None`) for the file at `path`.
-/// Copies into a new file with `sqlcipher_export`, checks the copy, then swaps the two:
-/// `rekey` cannot move between plain and encrypted.
 pub fn set_encryption(path: &Path, from: Option<&Key>, to: Option<&Key>) -> Result<()> {
     let copy = sibling(path, "converting");
-    let _ = std::fs::remove_file(&copy);
+    converted(path, from, &copy, to)?;
+    std::fs::rename(&copy, path).map_err(|e| {
+        let _ = std::fs::remove_file(&copy);
+        e.into()
+    })
+}
+
+/// Makes `copy` hold the same data under another key, or none, with `sqlcipher_export` (`rekey`
+/// cannot move between plain and encrypted), checked and on the disk.
+pub(crate) fn converted(
+    path: &Path,
+    from: Option<&Key>,
+    copy: &Path,
+    to: Option<&Key>,
+) -> Result<()> {
+    let _ = std::fs::remove_file(copy);
     let export = || -> Result<()> {
         let src = open(path, from)?;
         let attach_key = to.map_or_else(
@@ -297,11 +342,10 @@ pub fn set_encryption(path: &Path, from: Option<&Key>, to: Option<&Key>) -> Resu
     };
     // a failed copy may be readable where the data isn't, so it never stays
     export()
-        .and_then(|()| verify(&copy, to, path, from))
-        .and_then(|()| flush(&copy))
-        .and_then(|()| Ok(std::fs::rename(&copy, path)?))
+        .and_then(|()| verify(copy, to, path, from))
+        .and_then(|()| flush(copy))
         .inspect_err(|_| {
-            let _ = std::fs::remove_file(&copy);
+            let _ = std::fs::remove_file(copy);
         })
 }
 

@@ -42,15 +42,20 @@ pub fn clear_conflicts(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Rows another device removed in the last 30 days: (id, table, its name, when). Grade bands go
-/// and come with their grading system, never one by one.
-pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> {
+/// Rows another device removed more than 30 days ago go for good, with the files in them.
+pub(crate) fn forget_old_removals(conn: &Connection) -> Result<()> {
     conn.execute(
         "DELETE FROM sync_removed WHERE at < ?1",
         [(chrono::Local::now() - chrono::Duration::days(30))
             .format("%Y-%m-%dT%H:%M")
             .to_string()],
     )?;
+    Ok(())
+}
+
+/// Rows another device removed in the last 30 days: (id, table, its name, when). Grade bands go
+/// and come with their grading system, never one by one.
+pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> {
     let mut st = conn.prepare(
         "SELECT id, tbl, data, at FROM sync_removed WHERE tbl <> 'grade_bands' ORDER BY id DESC",
     )?;

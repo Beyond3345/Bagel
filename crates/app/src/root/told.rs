@@ -56,6 +56,14 @@ impl Told {
         }
     }
 
+    /// After encrypting again under a new key.
+    pub fn renewed(recovery: Secret) -> Self {
+        let mut told = Self::recovery_key(recovery);
+        told.title = "Your new recovery key";
+        told.lines.insert(0, "Your data has a new key, so older backups and their passwords no longer open it. Your password stays the same. The recovery key you had stopped working for it; older backups still open with what they were made with.".into());
+        told
+    }
+
     /// After encryption is turned on.
     pub fn encrypted(copies: Vec<PathBuf>) -> Self {
         let mut told = Self::readable(copies);

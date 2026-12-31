@@ -13,7 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{Opt, SettingsPage, opt};
+use super::{BACKUP, Opt, SettingsPage, opt};
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
@@ -29,6 +29,11 @@ pub struct SyncFields {
     joining: Option<Joining>,
     /// Turning on where a sync folder is already, waiting for the user's yes to a new one.
     starting: Option<(PathBuf, String)>,
+    /// A copy in the sync folder that can't be joined, offered to restore, and when it was made
+    /// (Unix milliseconds).
+    left: Option<(Joining, u64)>,
+    /// What is being done to this computer's data just now.
+    busy: Option<&'static str>,
     /// The device whose Remove was clicked, waiting for a yes.
     removing: Option<String>,
 }
@@ -64,6 +69,8 @@ impl SyncFields {
             shown: None,
             joining: None,
             starting: None,
+            left: None,
+            busy: None,
             removing: None,
         }
     }
@@ -71,7 +78,7 @@ impl SyncFields {
     /// Leaving the pane: no sync code stays on screen, and nothing half-asked waits there.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
         (self.shown, self.joining, self.removing) = (None, None, None);
-        self.starting = None;
+        (self.starting, self.left) = (None, None);
         self.code.update(cx, |s, cx| s.set_value("", window, cx));
     }
 }
@@ -94,6 +101,9 @@ impl SettingsPage {
     }
 
     pub(super) fn syncing(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+        if let Some(what) = self.sync.busy {
+            return vec![opt(what, "Bagel may not answer for a moment.", div())];
+        }
         let conn = db(cx);
         if !sync::is_on(&conn).unwrap_or(false) {
             return self.sync_off(t, cx);
@@ -175,6 +185,16 @@ impl SettingsPage {
             "Devices",
             "Each device's sync files are deleted once every device here has read them. Remove a device you no longer use, so it stops holding them back; it can join again later.",
             self.devices(t, cx),
+        ));
+        out.push(opt(
+            "Sync is not a backup",
+            "What is deleted here is deleted on your other computers too, and without any of them the sync folder doesn't give your data back. Choose a backup folder as well, best in a cloud drive.",
+            ui::ghost("sync-backup", None, "Backup settings", t).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.pane = BACKUP;
+                    cx.notify();
+                },
+            )),
         ));
         out.extend(Self::history(t, cx));
         out
@@ -358,7 +378,7 @@ impl SettingsPage {
                             .on_click(cx.listener(|this, _, w, cx| this.sync_start(None, w, cx))),
                     ),
             )),
-            self.confirm_join(t, cx).unwrap_or_else(|| opt(
+            self.confirm_join(t, cx).or_else(|| self.offer_copy(t, cx)).unwrap_or_else(|| opt(
                 "Join another computer",
                 "Already syncing Bagel elsewhere? Choose Add a device there, then type its sync code here and choose the same folder. This computer's Bagel data is backed up, then replaced by the other computer's.",
                 div()

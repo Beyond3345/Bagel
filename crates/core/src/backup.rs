@@ -18,12 +18,18 @@ use crate::{Error, Result, lock, settings, sync};
 pub mod auto;
 mod before_update;
 mod find;
+mod job;
+mod renew;
 pub(crate) use before_update::before_update;
 pub use find::{folders, readable_copies, recent};
+pub use job::Job;
+pub use renew::renew;
 
 const STAMP: &str = "%Y-%m-%d-%H%M";
 /// A stamp's length: `2026-12-26-1405`.
 const STAMP_LEN: usize = 15;
+/// How the name of a copy ends while it is being made.
+const HALF: &str = ".db.partial";
 const KEPT: &str = "bagel-before-restore-";
 
 /// Where a backup's lock file sits.
@@ -36,27 +42,36 @@ pub fn default_folder(dir: &Path) -> PathBuf {
     dir.join("Backups")
 }
 
-/// Copies the database (and the lock file, when the lock is on) into `folder`, and records
-/// the time and folder in settings. Two backups in the same minute keep the later one.
-pub fn backup(conn: &Connection, db_path: &Path, folder: &Path) -> Result<PathBuf> {
-    ready_to_copy(conn)?;
-    fs::create_dir_all(folder)?;
-    let target = folder.join(format!("Bagel-{}.db", chrono::Local::now().format(STAMP)));
-    let lock_file = lock::lock_path(db_path.parent().unwrap_or(Path::new(".")));
-    let lock_file = lock_file.exists().then(|| fs::read(&lock_file));
-    write_copy(db_path, lock_file.transpose()?.as_deref(), &target)?;
-    settings::set(conn, settings::LAST_BACKUP, Some(&now_text()))?;
-    settings::set(
-        conn,
-        settings::BACKUP_FOLDER,
-        Some(&folder.display().to_string()),
-    )?;
-    Ok(target)
+/// Starts a backup the person asked for into `folder`, which has to be there unless it is the
+/// default one. `key` is the one the data is open with. Then [`Job::run`], then [`finish`].
+pub fn start(conn: &Connection, db_path: &Path, folder: &Path, key: Option<&Key>) -> Result<Job> {
+    Job::new(conn, db_path, folder.to_owned(), key, None)
 }
 
-/// The time as `settings::LAST_BACKUP` keeps it.
-fn now_text() -> String {
-    chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string()
+/// Records a backup made by [`start`]: when, and its folder when that is one the person chose.
+pub fn finish(conn: &Connection, db_path: &Path, file: &Path) -> Result<()> {
+    auto::made_one(conn)?;
+    let own = default_folder(db_path.parent().unwrap_or(Path::new(".")));
+    match file.parent() {
+        Some(folder) if folder != own => settings::set(
+            conn,
+            settings::BACKUP_FOLDER,
+            Some(&folder.display().to_string()),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The whole backup at once, where waiting for it is no trouble.
+pub fn backup(
+    conn: &Connection,
+    db_path: &Path,
+    folder: &Path,
+    key: Option<&Key>,
+) -> Result<PathBuf> {
+    let file = start(conn, db_path, folder, key)?.run()?;
+    finish(conn, db_path, &file)?;
+    Ok(file)
 }
 
 /// Leaves the database file whole and carrying this Bagel's version, ready to be copied.
@@ -388,7 +403,7 @@ pub fn recover(dir: &Path) -> Result<()> {
         }
     }
     // half-made copies, of no use and perhaps readable
-    for name in [INCOMING, CHECKING, "converting", auto::SNAPSHOT] {
+    for name in [INCOMING, CHECKING, "converting", job::SNAPSHOT] {
         remove_half(&db::sibling(&db_path, name));
     }
     Ok(())

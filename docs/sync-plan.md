@@ -178,7 +178,8 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   deletes its `devices/` entry and leaves `devices/<device>.removed`, which tells it to stop.
   Never automatic. A removed device that returns must join again.
 - Separate from this, rows removed by sync stay in the local "Changed by sync" list with Restore
-  for 30 days; that list lives in each device's database, not in the shared folder.
+  for 30 days; that list lives in each device's database, not in the shared folder. Each round, and
+  each automatic backup, removes what is older.
 
 **Adding a device: a fresh snapshot** (owner's decision)
 - **Add a device** on an existing device writes a fresh snapshot of everything (with blobs) and
@@ -187,6 +188,9 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   later logs. It is up to date in one step, with no replay.
 - The snapshot is deleted once the new device has read it, or after 7 days if nobody joins.
 - No periodic compaction is needed, because logs no longer pile up.
+- Sync is not a backup, and Settings › Sync says so. When joining is refused because the copy was
+  used or is too old, Bagel offers to load that copy with sync off, for someone with no computer
+  left to join. This computer's data is backed up first.
 
 **Starting over**
 - Turning sync on where a `.bagelSync` already is (after a restore, say) offers to start a new
