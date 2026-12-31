@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::{CvAt, Route, Shell};
 use crate::theme::BagelTheme;
+use crate::theme::Hue;
 use crate::ui::{self, hue_of};
 
 impl Shell {
@@ -44,8 +45,16 @@ impl Shell {
             .gap(px(2.))
             .overflow_y_scroll()
             .child(
-                nav_item("nav-today", "home", "Today", on(Route::Today), None, t)
-                    .on_click(cx.listener(|this, _, w, cx| this.go(Route::Today, w, cx))),
+                nav_item(
+                    "nav-today",
+                    "home",
+                    "Today",
+                    on(Route::Today),
+                    None,
+                    Hue::Amber,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.go(Route::Today, w, cx))),
             )
             .child(
                 nav_item(
@@ -54,6 +63,7 @@ impl Shell {
                     "Courses",
                     on(Route::Courses),
                     Some(self.courses.len()),
+                    Hue::Blue,
                     t,
                 )
                 .on_click(cx.listener(|this, _, w, cx| this.go(Route::Courses, w, cx))),
@@ -112,6 +122,7 @@ impl Shell {
                 "Projects",
                 on(Route::Projects),
                 Some(self.projects.len()),
+                Hue::Purple,
                 t,
             )
             .on_click(cx.listener(|this, _, w, cx| this.go(Route::Projects, w, cx))),
@@ -126,6 +137,7 @@ impl Shell {
                 "CV",
                 matches!(self.route, Some(Route::Cv(_) | Route::Application(_))),
                 None,
+                Hue::Magenta,
                 t,
             )
             .on_click(cx.listener(|this, _, w, cx| this.go(Route::Cv(CvAt::Records), w, cx))),
@@ -150,6 +162,7 @@ impl Shell {
                     "Settings",
                     self.route == Some(Route::Settings),
                     None,
+                    Hue::Grey,
                     t,
                 )
                 .on_click(cx.listener(|this, _, w, cx| this.go(Route::Settings, w, cx))),
@@ -157,7 +170,7 @@ impl Shell {
             // with the lock off there is nothing to lock: Settings › Security turns it on
             .when(crate::root::lock_state(cx).on, |side| {
                 side.child(
-                    nav_item("nav-lock", "lock", "Lock now", false, None, t).on_click(
+                    nav_item("nav-lock", "lock", "Lock now", false, None, Hue::Grey, t).on_click(
                         |_, window, cx| {
                             window.dispatch_action(Box::new(crate::menu::LockNow), cx);
                         },
@@ -222,6 +235,7 @@ impl Shell {
             "Library",
             on,
             Some(self.library),
+            Hue::Green,
             t,
         )
         .on_click(cx.listener(|this, _, w, cx| this.go(Route::Library(None), w, cx)))
@@ -235,9 +249,10 @@ fn nav_item(
     text: &'static str,
     on: bool,
     count: Option<usize>,
+    hue: Hue,
     t: &BagelTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (k, fill) = t.hue(crate::theme::Hue::Blue);
+    let (k, fill) = t.hue(hue);
     ui::press(div().id(id), text, t)
         .aria_selected(on)
         .h(px(29.))
@@ -253,7 +268,7 @@ fn nav_item(
             s.bg(fill).text_color(k).font_weight(FontWeight::SEMIBOLD)
         })
         .when(!on, |s| s.text_color(t.text).hover(|s| s.bg(t.subtle)))
-        .child(ui::ui_icon(glyph, 15., if on { k } else { t.mute }))
+        .child(ui::ui_icon(glyph, 15., k))
         .child(text)
         .when_some(count.filter(|&n| n > 0), |s, n| {
             s.child(

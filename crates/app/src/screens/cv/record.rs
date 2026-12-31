@@ -305,7 +305,7 @@ impl CvPage {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(ui::badge("briefcase", Hue::Emerald, 36., t))
+                    .child(ui::badge("briefcase", Hue::Magenta, 36., t))
                     .child(
                         div()
                             .min_w_0()

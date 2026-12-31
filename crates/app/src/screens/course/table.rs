@@ -137,7 +137,7 @@ impl CoursePage {
                                 let icon = ui::icon(
                                     crate::assets::course_icon(ui::kind_icon(&a.kind)),
                                     15.,
-                                    t.faint,
+                                    t.hue(ui::kind_hue(&a.kind)).0,
                                 );
                                 if self.pulse == Some(id) {
                                     crate::motion::pop(

@@ -253,7 +253,7 @@ impl Render for LetterSheet {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(ui::badge_at(assets::ui_icon("user"), Hue::Emerald, 36., &t))
+                    .child(ui::badge_at(assets::ui_icon("user"), Hue::Magenta, 36., &t))
                     .child(ui::title_detail(p.name.clone(), detail, &t))
                     .child(
                         ui::ghost("l-change", None, "Change", &t).on_click(cx.listener(

@@ -130,8 +130,12 @@ Simple style.
   preference.
 - **New hues.** Twelve are enough. A thirteenth would need its own contrast work in both modes.
 
-## Open questions for the owner
+## Decided and built (31 December 2026)
 
-- The section hues above: Today amber, Courses blue, Projects purple, Library green, CV magenta.
-  Change any?
-- File colours by type (Spectrum's way), or files grey and only folders coloured (calmer)?
+- The owner chose the section hues above as they are, and file icons coloured by type.
+- Built: steps 1 to 5. Tabs are `ui::tabs`, kinds `ui::kind_hue`, tags `ui::dot_tag`, files
+  `glyph` in `screens/files/facts.rs`, and a new course's or project's hue `courses::colour_new`.
+- Library items use the section's green and CV badges its magenta. Green ticks and status tags stay.
+- Not built: a folder in its owner's hue, and a Spectrum project's own colour. Bagel's folders stay
+  grey, or show what is in them, and Spectrum links stay orange.
+- Still to do: step 6, a look at a real-sized term. If it is too busy, files go grey first.

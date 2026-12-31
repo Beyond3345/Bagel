@@ -346,7 +346,19 @@ pub fn seg(
     t: &BagelTheme,
     on_pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
-    let (sel, text, mute) = (t.subtle, t.text, t.mute);
+    tabs(id, items, &[], selected, t, on_pick)
+}
+
+/// `seg` for places rather than choices: each item has its icon and hue.
+pub fn tabs(
+    id: &'static str,
+    items: &[&str],
+    marks: &[(SharedString, Hue)],
+    selected: usize,
+    t: &BagelTheme,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+) -> Div {
+    let (grey, mute) = (t.subtle, t.mute);
     div()
         .flex()
         .flex_none()
@@ -359,6 +371,8 @@ pub fn seg(
             let on = i == selected;
             let f = on_pick.clone();
             let name = SharedString::from((*item).to_owned());
+            let mark = marks.get(i).cloned();
+            let (text, sel) = mark.as_ref().map_or((t.text, grey), |(_, h)| t.hue(*h));
             choice(div().id((id, i)), on, name.clone(), t)
                 .min_h(px(28.))
                 .px(px(11.))
@@ -372,7 +386,9 @@ pub fn seg(
                 .when(on, |s| {
                     s.bg(sel).text_color(text).font_weight(FontWeight::SEMIBOLD)
                 })
-                .when(!on, |s| s.text_color(mute).hover(|s| s.bg(sel)))
+                .when(!on, |s| s.text_color(mute).hover(|s| s.bg(grey)))
+                .gap(px(5.))
+                .children(mark.map(|(path, _)| icon(path, 13., text)))
                 .child(name)
                 .on_click(move |_: &ClickEvent, w, cx| f(i, w, cx))
         }))
@@ -476,6 +492,53 @@ pub fn kind_icon(kind: &str) -> &str {
         "project" => "flag",
         k => k,
     }
+}
+
+/// An assessment kind's hue: its icon has the same colour in every list.
+pub fn kind_hue(kind: &str) -> Hue {
+    match kind {
+        "quiz" => Hue::Amber,
+        "test" => Hue::Orange,
+        "exam" => Hue::Red,
+        "lab" => Hue::Teal,
+        "assignment" => Hue::Blue,
+        "project" => Hue::Purple,
+        "presentation" => Hue::Magenta,
+        _ => Hue::Grey,
+    }
+}
+
+/// A tag's hue, from its name, so each tag keeps its colour everywhere.
+fn tag_hue(name: &str) -> Hue {
+    const HUES: [Hue; 8] = [
+        Hue::Teal,
+        Hue::Orange,
+        Hue::Magenta,
+        Hue::Olive,
+        Hue::Cyan,
+        Hue::Amber,
+        Hue::Purple,
+        Hue::Green,
+    ];
+    let sum = (name.to_lowercase().bytes()).fold(0_usize, |h, b| {
+        h.wrapping_mul(31).wrapping_add(usize::from(b))
+    });
+    HUES[sum % HUES.len()]
+}
+
+/// A tag the user wrote: neutral, with a dot in its own hue.
+pub fn dot_tag(name: &str, t: &BagelTheme) -> Div {
+    let dot = div()
+        .size(px(6.))
+        .flex_none()
+        .rounded(px(3.))
+        .bg(t.hue(tag_hue(name)).0);
+    tag("", None, t)
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .child(dot)
+        .child(div().min_w_0().truncate().child(name.to_owned()))
 }
 
 /// "Project", "Society" or "Competition".

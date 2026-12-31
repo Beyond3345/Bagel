@@ -320,7 +320,7 @@ impl LibraryPage {
                             .when(i == 0, |r| r.rounded_t(ui::INSIDE))
                             .when(selected == Some(id), |r| r.bg(t.subtle))
                             .hover(|r| r.bg(t.subtle))
-                            .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
+                            .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 24., t))
                             .child(ui::title_detail(it.title.clone(), detail, t))
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));

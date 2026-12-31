@@ -205,7 +205,7 @@ impl CvPage {
                     .map(|d| ui::press(d, format!("Letter from {}", l.referee), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
-                    .child(ui::badge_at(assets::ui_icon("mail"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("mail"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(l.referee.clone(), detail, t))
                     .child(ui::tag(word, hue, t))
                     .on_click(cx.listener(move |this, _, w, cx| this.open_letter(Some(id), w, cx))),
@@ -302,7 +302,7 @@ impl CvPage {
                     .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
-                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(a.title.clone(), detail, t))
                     .child(ui::tag(word, hue, t))
                     .on_click(
@@ -447,7 +447,7 @@ impl CvPage {
                     .when(i == 0, |r| r.rounded_t(ui::INSIDE))
                     .when(editing == Some(Some(id)), |r| r.bg(t.subtle))
                     .hover(|r| r.bg(t.subtle))
-                    .child(ui::badge_at(assets::ui_icon("user"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("user"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(person.name.clone(), detail, t))
                     .when(letters > 0, |r| {
                         r.child(ui::tag(count(letters, "letter"), None, t))

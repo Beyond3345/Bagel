@@ -212,7 +212,7 @@ impl Render for ApplicationPage {
             .gap(px(10.))
             .child(ui::badge_at(
                 assets::ui_icon("award"),
-                Hue::Emerald,
+                Hue::Magenta,
                 36.,
                 &t,
             ))

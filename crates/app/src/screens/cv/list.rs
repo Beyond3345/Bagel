@@ -60,7 +60,7 @@ impl CvPage {
                     .hover(|r| r.bg(t.subtle))
                     .child(ui::badge_at(
                         crate::assets::ui_icon("user"),
-                        Hue::Emerald,
+                        Hue::Magenta,
                         24.,
                         t,
                     ))

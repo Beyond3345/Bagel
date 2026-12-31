@@ -207,7 +207,7 @@ starting with `#` is a comment, which Bagel ignores.
 | `target:` | What the user aims for: `85%`, a letter such as `A-`, or a GPA such as `3.7`. |
 | `grade:` | The final grade of a **finished** course: a letter (`B+`), its grade points (`3.3`), the mark on WAM (`78`), or `Pass`, `Fail`, `Withdrawn`. Leave it out while the course runs. |
 | `icon:` | The course's icon, by its name in section 8. |
-| `colour:` | One of the twelve colours in section 8. Without it, the icon's usual colour. |
+| `colour:` | One of the twelve colours in section 8. Without it, the icon's usual colour; without an icon too, one that no other course of the term has. |
 | `guide:` | The course outline: a file or folder, for the page's Course guide place. |
 | `notes:` | The user's notes, for the Course notes place. |
 | `lectures:` | Lecture files or folders that aren't in a folder Bagel finds by itself (section 5). |

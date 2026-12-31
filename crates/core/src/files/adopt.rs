@@ -387,6 +387,10 @@ fn add_term(
             let file = course_file(&text, course_file::years(conn, id)?);
             add_from_file(conn, id, &dir, &file, added)?;
         }
+        // after its file, which may name a colour
+        if was.is_none() {
+            courses::colour_new(conn, id)?;
+        }
         let named = format!("{code}: ");
         seen.courses.push(CourseSeen {
             id,

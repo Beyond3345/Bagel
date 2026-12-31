@@ -28,6 +28,7 @@ use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{cv, final_words, main_column};
 use crate::form::{self, Unsaved};
 use crate::shell::{Nav, db};
+use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 use picker::Picker;
 use standing::trim;
@@ -39,6 +40,20 @@ enum Tab {
     Tutorials,
     Notes,
     Library,
+}
+
+impl Tab {
+    /// Its icon and hue.
+    fn mark(self) -> (gpui_kit::SharedString, Hue) {
+        use crate::assets::{course_icon, ui_icon};
+        match self {
+            Self::Assessments => (ui_icon("check"), Hue::Blue),
+            Self::Lectures => (course_icon("presentation"), Hue::Amber),
+            Self::Tutorials => (ui_icon("pen"), Hue::Green),
+            Self::Notes => (ui_icon("folder"), Hue::Purple),
+            Self::Library => (ui_icon("library"), Hue::Teal),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -409,9 +424,10 @@ impl Render for CoursePage {
             .children(at_top)
             .child(self.tiles(&t, cx))
             .when(!c.is_project(), |m| m.child(self.slots(&t, cx)))
-            .child(div().flex().child(ui::seg(
+            .child(div().flex().child(ui::tabs(
                 "course-tab",
                 &tabs.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(),
+                &tabs.iter().map(|(k, _)| k.mark()).collect::<Vec<_>>(),
                 tabs.iter().position(|(k, _)| *k == self.tab).unwrap_or(0),
                 &t,
                 move |i, _, cx| {

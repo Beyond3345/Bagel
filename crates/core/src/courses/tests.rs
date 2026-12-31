@@ -449,3 +449,23 @@ fn the_latest_year_is_one_with_dates() {
     add_term(&c, "Year 2", "Semester 1", d(2026, 9, 1), d(2026, 12, 30)).unwrap();
     assert_eq!(latest_year(&terms(&c).unwrap()), Some("Year 2"));
 }
+
+#[test]
+fn new_ones_get_a_colour_their_neighbours_lack() {
+    let c = db::open_in_memory().unwrap();
+    let hue = |id| course(&c, id).unwrap().hue.unwrap();
+    let ids: Vec<i64> = ["Robocon", "Choir", "Chess"]
+        .map(|n| add_project(&c, "society", n, None, None).unwrap())
+        .to_vec();
+    assert_eq!(
+        [hue(ids[0]), hue(ids[1]), hue(ids[2])],
+        ["blue", "teal", "orange"]
+    );
+    // a chosen colour stays, and one that was given up is free again
+    let red = add_project(&c, "society", "Debate", None, Some("red")).unwrap();
+    colour_new(&c, red).unwrap();
+    assert_eq!(hue(red), "red");
+    remove_course(&c, ids[1], false).unwrap();
+    let next = add_project(&c, "society", "Rowing", None, None).unwrap();
+    assert_eq!(hue(next), "teal");
+}

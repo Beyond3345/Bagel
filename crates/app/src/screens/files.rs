@@ -313,11 +313,10 @@ fn name_and_detail(l: &Link, name: String, detail: String, placed: bool, t: &Bag
                 .min_w_0()
                 .child(name),
         )
-        .children(tags.take(3).map(|tag| {
-            ui::tag(tag.clone(), None, t)
-                .max_w(px(90.))
-                .text_size(px(11.))
-        }));
+        .children(
+            tags.take(3)
+                .map(|tag| ui::dot_tag(tag, t).max_w(px(90.)).text_size(px(11.))),
+        );
     div()
         .flex_grow(1.)
         .min_w_0()

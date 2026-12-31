@@ -241,7 +241,7 @@ impl ApplicationPage {
             let (word, hue) = letter_tag(&l.status);
             p = p.child(
                 ui::row(t, false)
-                    .child(ui::badge_at(assets::ui_icon("mail"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("mail"), Hue::Magenta, 24., t))
                     .child(
                         div()
                             .id(("open-letter", uid(lid)))

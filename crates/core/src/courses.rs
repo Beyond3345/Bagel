@@ -206,6 +206,29 @@ pub fn add_course(conn: &Connection, term_id: i64, c: &CourseInput) -> Result<i6
     Ok(id)
 }
 
+/// Gives a new course or project with no colour the first one its neighbours don't have, so that
+/// two beside each other in the sidebar differ.
+pub fn colour_new(conn: &Connection, id: i64) -> Result<()> {
+    const ORDER: [&str; 11] = [
+        "blue", "teal", "orange", "purple", "green", "magenta", "amber", "cyan", "olive", "red",
+        "emerald",
+    ];
+    let mut st = conn.prepare(
+        "SELECT o.hue FROM courses c JOIN courses o ON o.term_id IS c.term_id AND o.id <> c.id
+         WHERE c.id = ?1 AND o.hue IS NOT NULL",
+    )?;
+    let taken: Vec<String> = st
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let used = |h: &str| taken.iter().filter(|t| *t == h).count();
+    let hue = ORDER.into_iter().min_by_key(|h| used(h));
+    conn.execute(
+        "UPDATE courses SET hue = ?2 WHERE id = ?1 AND hue IS NULL",
+        params![id, hue],
+    )?;
+    Ok(())
+}
+
 pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> {
     if course(conn, id)?.is_project() {
         return update_project(conn, id, c);

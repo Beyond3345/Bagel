@@ -45,6 +45,7 @@ pub fn add_project(
         "INSERT INTO courses (id, term_id, kind, code, name, credits, icon, hue) VALUES (?1, NULL, ?2, ?3, ?3, 0, ?4, ?5)",
         params![id, kind, name, icon, hue],
     )?;
+    super::colour_new(conn, id)?;
     search::index(conn, "course", id, &name)?;
     Ok(id)
 }

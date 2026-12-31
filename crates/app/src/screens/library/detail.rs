@@ -78,7 +78,7 @@ impl LibraryPage {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 36., t))
+            .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 36., t))
             .child(
                 div()
                     .flex_grow(1.)
@@ -115,9 +115,9 @@ impl LibraryPage {
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .child(ui::tag(kind_name(&it.kind), Some(Hue::Purple), t))
+            .child(ui::tag(kind_name(&it.kind), Some(Hue::Green), t))
             .children(chips)
-            .children(it.keywords.iter().map(|k| ui::tag(k.clone(), None, t)));
+            .children(it.keywords.iter().map(|k| ui::dot_tag(k, t)));
         div()
             .flex()
             .flex_col()

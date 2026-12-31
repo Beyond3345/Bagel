@@ -296,7 +296,7 @@ impl CvPage {
                     .gap(px(10.))
                     .child(ui::badge_at(
                         crate::assets::ui_icon("user"),
-                        Hue::Emerald,
+                        Hue::Magenta,
                         36.,
                         t,
                     ))

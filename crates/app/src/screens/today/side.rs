@@ -205,7 +205,7 @@ impl Today {
                     .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
-                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(a.title.clone(), when, t))
                     .child(ui::tag(word, hue, t))
                     .on_click(cx.listener(move |_, _, _, cx| {

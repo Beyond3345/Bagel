@@ -127,7 +127,7 @@ impl CoursesPage {
                 let bands = study::bands(&conn).unwrap_or_default();
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
                     .and_then(|input| courses::add_course(&conn, term, &input))
-                    .map(|_| ())
+                    .and_then(|id| courses::colour_new(&conn, id))
             }
             Form::Term => term_input(&v[0], &v[1..]).and_then(|t| {
                 let tx = conn.unchecked_transaction()?;

@@ -535,7 +535,8 @@ fn an_icon_alone_brings_its_colour_and_wrong_ones_are_named() {
     );
     let (c, _, id, added) = with_course_file("wronglook", "icon: Dragons\ncolour: pink\n");
     let course = courses::course(&c, id).unwrap();
-    assert_eq!((course.icon, course.hue), (None, None));
+    // no colour of its own: the first free one
+    assert_eq!((course.icon, course.hue.as_deref()), (None, Some("blue")));
     assert_eq!(added.problems.len(), 2, "{:?}", added.problems);
 }
 
