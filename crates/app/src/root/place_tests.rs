@@ -368,3 +368,39 @@ fn an_import_again_shows_what_is_new(cx: &mut TestAppContext) {
     assert_eq!(courses(window), 3);
     let _ = std::fs::remove_dir_all(uni);
 }
+
+#[gpui_kit::test]
+fn a_file_moved_into_a_course_can_be_moved_back(cx: &mut TestAppContext) {
+    let (root, mut window, id) = bagel(cx, "moveback");
+    let window = &mut window;
+    window.simulate_resize(size(px(BIG.0), px(BIG.1)));
+    let uni = std::env::temp_dir().join(format!("bagel-moveback-uni-{}", std::process::id()));
+    std::fs::create_dir_all(&uni).unwrap();
+    let course = window.update(|_, cx| {
+        let conn = db(cx);
+        let subs = bagel_core::files::ENGLISH.map(String::from);
+        bagel_core::files::turn_on(&conn, &uni, &subs).unwrap();
+        courses::assessment(&conn, id).unwrap().course_id
+    });
+    let from = file("slides.pdf");
+    go(&root, Route::Course(course), window);
+    press("Notes and files · 0", window);
+    press("Add file", window);
+    choose(from.clone(), window);
+    press("Move in", window);
+    settle(window);
+    let links = |window: &mut VisualTestContext| {
+        window.update(|_, cx| links::links(&db(cx), Owner::Course(course)).unwrap().len())
+    };
+    assert!(!from.exists());
+    assert_eq!(links(window), 1);
+    window.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.with_shell(cx, |shell, cx| shell.undo_last(window, cx));
+        });
+    });
+    window.run_until_parked();
+    assert!(from.exists());
+    assert_eq!(links(window), 0);
+    let _ = std::fs::remove_dir_all(uni);
+}

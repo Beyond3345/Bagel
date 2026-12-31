@@ -304,23 +304,36 @@ pub fn title_detail(
     detail: impl Into<SharedString>,
     t: &BagelTheme,
 ) -> Div {
-    title_over(title, muted(detail, t).truncate())
+    let detail: SharedString = detail.into();
+    let line = muted(detail.clone(), t).truncate();
+    title_over(title, whole_if_long(line, &detail, 60))
 }
 
 /// `title_detail` with a second line made by the caller.
 pub fn title_over(title: impl Into<SharedString>, below: Div) -> Div {
+    let title: SharedString = title.into();
+    let line = div()
+        .font_weight(FontWeight::SEMIBOLD)
+        .truncate()
+        .child(title.clone());
     div()
         .flex_grow(1.)
         .min_w_0()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(title.into()),
-        )
+        .child(whole_if_long(line, &title, 30))
         .child(below)
+}
+
+/// `line` with all of `text` on hover when it has more than `fits` letters.
+// ponytail: counts letters instead of measuring, so a long one in a wide row shows it too
+fn whole_if_long(line: Div, text: &SharedString, fits: usize) -> Div {
+    if text.chars().count() <= fits {
+        return line;
+    }
+    div()
+        .min_w_0()
+        .child(whole(line.id(text.clone()), text.clone()))
 }
 
 pub fn muted(text: impl Into<SharedString>, t: &BagelTheme) -> Div {

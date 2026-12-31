@@ -110,15 +110,40 @@ impl CoursePage {
             Err(e) => return self.done(Err(e), cx),
         };
         cx.notify();
+        let from = file.clone();
         let link = move |conn: &Connection, dest: &Path| {
             // the course may have had it linked where it was: that link followed the file
             let mine = links::links(conn, Owner::Course(id))?;
-            if dest != file && mine.iter().any(|l| links::same_place(&l.path, dest)) {
-                return Ok(());
-            }
-            links::add_link(conn, Owner::Course(id), "file", dest, None).map(|_| ())
+            let had = mine.iter().any(|l| links::same_place(&l.path, dest));
+            let added = if dest != file && had {
+                None
+            } else {
+                Some(links::add_link(
+                    conn,
+                    Owner::Course(id),
+                    "file",
+                    dest,
+                    None,
+                )?)
+            };
+            Ok((dest.to_path_buf(), added))
         };
-        place_then(placing, window, cx, link, |this, r, _, cx| this.done(r, cx));
+        place_then(placing, window, cx, link, move |this, r, _, cx| {
+            let r = r.map(|(dest, added)| {
+                // a copy is taken away with Remove beside it
+                if !move_it || dest == from {
+                    return;
+                }
+                crate::undo::offer("File moved", cx, move |conn| {
+                    files::move_back(conn, &from, &dest)?;
+                    if let Some(id) = added {
+                        links::remove_link(conn, id)?;
+                    }
+                    Ok(None)
+                });
+            });
+            this.done(r, cx);
+        });
     }
 
     /// Shown above the course's links when Bagel organises a University folder.
