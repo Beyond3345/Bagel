@@ -59,17 +59,16 @@ impl RefSheet {
         };
         let mut problem = problem;
         // with a .bib, one kept only in Bagel can still go into it
-        let done = library::assessment_references(&db(cx), aid)
-            .map(|used| {
-                (used.into_iter())
-                    .filter(|(_, u)| bib.is_none() || u.in_bib)
-                    .map(|(i, _)| i.id)
-                    .collect()
-            })
-            .unwrap_or_else(|e| {
+        let done = match library::assessment_references(&db(cx), aid) {
+            Ok(used) => (used.into_iter())
+                .filter(|(_, u)| bib.is_none() || u.in_bib)
+                .map(|(i, _)| i.id)
+                .collect(),
+            Err(e) => {
                 problem = Some(e.into());
                 Vec::new()
-            });
+            }
+        };
         if items.is_empty() {
             paste.update(cx, |s, cx| s.focus(window, cx));
         } else {

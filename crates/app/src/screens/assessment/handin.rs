@@ -80,6 +80,8 @@ pub(super) struct State {
     /// The copies a page was given and that aren't marked submitted yet, also from before Bagel
     /// was last closed.
     pub(super) out: Option<handin::Out>,
+    /// The newest hand-in page kept as a PDF, and when.
+    receipt: Option<(PathBuf, String)>,
     pub panel: Option<Panel>,
 }
 
@@ -88,6 +90,7 @@ impl State {
         let dir = &cx.global::<DataDir>().0;
         let info = handin::get(&db(cx), id)?;
         self.out = handin::out(&db(cx), dir, id)?;
+        self.receipt = handin::receipt(dir, id);
         // finding the kept copies reads them whole, so only when the record changed
         if info != self.info {
             self.kept = handin::kept(dir, id, &info);
@@ -153,6 +156,13 @@ impl AssessmentPage {
     pub fn hand_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.handin.panel.is_none() {
             self.toggle_handin(window, cx);
+        }
+    }
+
+    fn receipt_kept(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.a.as_ref().is_some_and(|a| a.id == id) {
+            self.handin.receipt = handin::receipt(&cx.global::<DataDir>().0, id);
+            cx.notify();
         }
     }
 
@@ -317,6 +327,7 @@ impl AssessmentPage {
         cx.notify();
         let dir = cx.global::<DataDir>().0.clone();
         let id = a.id;
+        let kept_in = dir.clone();
         cx.spawn(async move |this, cx| {
             // it may still offer the copies that are about to be replaced
             hand_browser::close();
@@ -344,7 +355,18 @@ impl AssessmentPage {
                     several => format!("{} files", several.len()),
                 };
                 let title = format!("Hand in {what} · {}", a.title);
-                let opened = !own_browser && hand_browser::open(&url, &copies, &title);
+                let (page, app) = (this.clone(), cx.clone());
+                // called by WebKit, outside an update
+                let keep = Box::new(move |pdf: &[u8]| {
+                    handin::keep_receipt(&kept_in, id, pdf).map_err(|e| e.to_string())?;
+                    let page = page.clone();
+                    app.spawn(async move |cx| {
+                        page.update(cx, |page, cx| page.receipt_kept(id, cx))
+                    })
+                    .detach();
+                    Ok(())
+                });
+                let opened = !own_browser && hand_browser::open(&url, &copies, &title, keep);
                 cx.update(|cx| {
                     if !opened {
                         cx.open_url(&url);

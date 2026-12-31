@@ -10,7 +10,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::{AssessmentPage, Panel, forget};
+use super::{AssessmentPage, OpenFor, Panel, forget};
 use crate::hand_browser;
 use crate::root::DataDir;
 use crate::screens::cv::show::size;
@@ -86,6 +86,15 @@ impl AssessmentPage {
                         .text_size(px(11.5))
                         .on_click(move |_, _, cx| cx.reveal_path(&copy))
                 }))
+                .when_some(self.handin.receipt.clone(), |d, (page, at)| {
+                    let word = format!("Show the receipt of {}", when(&at));
+                    d.child(
+                        ui::text_action("show-receipt", word, t)
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .on_click(move |_, _, cx| cx.reveal_path(&page)),
+                    )
+                })
                 // while pending, the page's own Hand in button does this
                 .when(!pending && self.handin.panel.is_none(), |d| {
                     d.child(
@@ -179,12 +188,13 @@ impl AssessmentPage {
                     ),
             )
             .when_some(self.handin.out.as_ref(), |p, out| {
-                p.child(Self::check_row(out, done_word, t, cx))
+                p.child(self.check_row(out, done_word, t, cx))
             })
     }
 
     /// The end of a hand-in: what the page should show by now, and whether it did.
     fn check_row(
+        &self,
         out: &Out,
         done_word: &'static str,
         t: &BagelTheme,
@@ -221,6 +231,34 @@ impl AssessmentPage {
                         .child(div().min_w_0().text_size(px(12.)).child(says))
                 }))
         });
+        let open = hand_browser::is_open()
+            && cx.try_global::<OpenFor>().and_then(|o| o.0) == self.a.as_ref().map(|a| a.id);
+        // one kept since these copies were made is of this hand-in
+        let receipt = self.handin.receipt.as_ref().filter(|(_, at)| *at >= out.at);
+        let proof = (open || receipt.is_some()).then(|| {
+            let says = receipt.map_or_else(
+                || "When it shows your hand-in, keep the page as a PDF: a receipt counts in a dispute. It is a plain file, also when your data is encrypted.".to_owned(),
+                |(_, at)| format!("You kept the page on {}.", when(at)),
+            );
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w(px(220.)).child(ui::muted(says, t)))
+                .when(open, |d| {
+                    d.child(
+                        ui::ghost("keep-page", None, "Keep this page", t)
+                            .on_click(|_, _, _| hand_browser::keep_page()),
+                    )
+                })
+        });
+        let keys = open.then(|| {
+            ui::muted(
+                "In the hand-in window: ⌘[ goes back, ⌘+ and ⌘− change the size, ⌘S keeps the page.",
+                t,
+            )
+        });
         div()
             .pt(px(10.))
             .border_t_1()
@@ -229,6 +267,8 @@ impl AssessmentPage {
             .flex_col()
             .gap(px(8.))
             .children(list)
+            .children(proof)
+            .children(keys)
             .child(
                 div()
                     .flex()

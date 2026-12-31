@@ -86,7 +86,8 @@ define_class!(
         fn key_equivalent(&self, event: &NSEvent) -> bool {
             let (command, shift, key) = pressed(event);
             // ours even when the page would like them
-            (command && !shift && self.window_key(&key)) || {
+            // (some keyboards have + behind shift)
+            (command && (!shift || key == "+") && self.window_key(&key)) || {
                 // The page goes first: editors have their own undo. WebKit sends the event round
                 // again when the page leaves it, and answers false that time.
                 // SAFETY: WKWebView implements this.
@@ -118,9 +119,20 @@ impl PageView {
                 }
             }
             "r" => self.reload_or_retry(),
+            "s" => self.keep(),
+            // SAFETY: plain calls on a live page; with nowhere to go, nothing happens.
+            "[" => drop(unsafe { self.goBack() }),
+            "]" => drop(unsafe { self.goForward() }),
+            // SAFETY: a getter and a setter.
+            "=" | "+" | "-" | "0" => unsafe { self.setPageZoom(zoomed(self.pageZoom(), key)) },
             _ => return false,
         }
         true
+    }
+
+    /// Keeps the page on screen as proof.
+    pub(super) fn keep(&self) {
+        self.ivars().guide.keep_page(self);
     }
 
     fn reload_or_retry(&self) {
@@ -132,6 +144,15 @@ impl PageView {
                 self.loadRequest(&NSURLRequest::requestWithURL(&self.ivars().home));
             }
         }
+    }
+}
+
+/// The page's size after ⌘+, ⌘− or ⌘0: a tenth more or less, from half to three times.
+pub(super) fn zoomed(now: f64, key: &str) -> f64 {
+    match key {
+        "0" => 1.,
+        "-" => (now / 1.1).max(0.5),
+        _ => (now * 1.1).min(3.),
     }
 }
 

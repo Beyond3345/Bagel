@@ -39,8 +39,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSURLCredential", "NSURLError", "NSURLProtectionSpace", "NSURLRequest", "NSURLSession",
 ] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "block2", "objc2-app-kit", "WKContentWorld", "WKFrameInfo", "WKNavigation",
-    "WKNavigationAction", "WKNavigationDelegate", "WKOpenPanelParameters", "WKSecurityOrigin",
+    "std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentWorld", "WKFrameInfo", "WKNavigation",
+    "WKNavigationAction", "WKNavigationDelegate", "WKOpenPanelParameters", "WKPDFConfiguration", "WKSecurityOrigin",
     "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration",
     "WKWebsiteDataStore", "WKWindowFeatures",
 ] }

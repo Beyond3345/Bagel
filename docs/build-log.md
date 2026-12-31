@@ -237,4 +237,5 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - `assessments.handed_files` (migration 013) lists every name and SHA-256 and syncs. `handed_file` and `handed_sha` keep the first, so earlier records read as before, and a list that doesn't start with that file (an older Bagel wrote the record) is left aside.
 - All kept copies are in place before the record changes, and older ones go only after it, so a hand-in that fails part way keeps the earlier proof. Undo goes back to the whole earlier list.
 - Which copies are out is remembered on this computer (`ui.handin_out.<assessment>`), so an unfinished hand-in shows again after a restart with the day the copies were made. "I didn't hand it in" deletes them.
-- Not checked: a real university page with one or several file places.
+- **Keep this page** (or ⌘S in the window) saves the hand-in page as a PDF beside the kept copies, in `hand-in/kept/<assessment>/receipt <time>.pdf`, with "Show the receipt of …" on the handed-in line. It is a plain file on this device, as the copies are, and is never deleted by a later hand-in. The window also has ⌘[ ⌘] for back and forward and ⌘+ ⌘− ⌘0 for the size.
+- Not checked: a real university page with one or several file places, and what the PDF of a real receipt looks like.

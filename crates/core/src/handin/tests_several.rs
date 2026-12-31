@@ -47,6 +47,7 @@ fn several_files_go_in_and_are_kept_together() {
     assert_eq!(get(&c, one).unwrap(), h);
     assert_eq!(kept(&root, one, &h).len(), 3);
 
+    let page = keep_receipt(&root, one, b"%PDF").unwrap();
     // a later one goes in, and Undo goes back to all three
     let only = file(&root.join("only.pdf"), "only", 0);
     let staged = stage(&root, one, &[only]).unwrap();
@@ -55,6 +56,22 @@ fn several_files_go_in_and_are_kept_together() {
     back.run(&c).unwrap();
     assert_eq!(get(&c, one).unwrap(), h);
     assert_eq!(kept(&root, one, &h).len(), 3);
+
+    // a receipt outlives the copies, and the newest is the one shown
+    for _ in 0..2 {
+        let next = file(&root.join("next.pdf"), &format!("{page:?}"), 0);
+        let staged = stage(&root, one, &[next]).unwrap();
+        record(&c, &root, one, &staged).unwrap();
+    }
+    assert_eq!(receipt(&root, one).unwrap().0, page);
+    let newer = page.with_file_name("receipt 2999-01-02 03.04.05.pdf");
+    std::fs::write(&newer, "%PDF").unwrap();
+    std::fs::write(page.with_file_name("receipt notes.pdf"), "x").unwrap();
+    assert_eq!(
+        receipt(&root, one),
+        Some((newer, "2999-01-02T03:04".into()))
+    );
+    assert_eq!(receipt(&root, two), None);
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,7 +1,7 @@
 use objc2::ClassType as _;
 
 use super::guide::{Guide, load_error, quoted};
-use super::page::{PageView, PromptField};
+use super::page::{PageView, PromptField, zoomed};
 use super::{allowed, holds_file};
 
 #[test]
@@ -55,6 +55,14 @@ fn the_page_and_window_methods_have_apples_signatures() {
     assert!(Guide::class().superclass().is_some());
     assert!(PageView::class().superclass().is_some());
     assert!(PromptField::class().superclass().is_some());
+}
+
+#[test]
+fn zoom_stays_within_reason_and_goes_back() {
+    assert!(zoomed(1., "=") > 1. && zoomed(1., "-") < 1.);
+    let many = |key| (0..50).fold(1., |z, _| zoomed(z, key));
+    assert!((many("+") - 3.).abs() < 1e-9 && (many("-") - 0.5).abs() < 1e-9);
+    assert!((zoomed(2.3, "0") - 1.).abs() < 1e-9);
 }
 
 #[test]

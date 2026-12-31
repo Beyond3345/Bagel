@@ -14,7 +14,7 @@ use objc2_app_kit::{
     NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
-    NSArray, NSError, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSArray, NSData, NSError, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
     NSURLAuthenticationChallenge, NSURLAuthenticationMethodHTTPBasic,
     NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM, NSURLCredential,
     NSURLErrorCancelled, NSURLErrorCannotFindHost, NSURLErrorClientCertificateRequired,
@@ -26,7 +26,7 @@ use objc2_web_kit::{
     WKOpenPanelParameters, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 
-use super::{OPEN, TAKEN, page::PromptField, url_allowed};
+use super::{Keep, OPEN, TAKEN, page::PromptField, url_allowed};
 
 pub(super) const LOADING: &str = "Loading…";
 const NOT_SECURE: &str = "Bagel only opens secure web pages (https).";
@@ -34,6 +34,7 @@ const NO_DOWNLOADS: &str = "This window can't download files. Use your own brows
 const NO_POPUPS: &str = "The page needs a second window. Use your own browser for this one.";
 const NO_SIGN_IN: &str = "This page asks for its password in a pop-up, which this window doesn't have. Use your own browser.";
 const COPY_GONE: &str = "Bagel's copy of the file is gone. Open this page from Bagel again.";
+const NOT_KEPT: &str = "This page can't be kept. Take a screenshot of it instead.";
 const STOPPED: &str = "The page stopped. Press ⌘R to load it again.";
 
 /// `WebKit`'s "frame load interrupted": the link turned out to be a download, or was refused.
@@ -56,6 +57,7 @@ pub(super) fn load_error(code: isize) -> &'static str {
 
 pub(super) struct GuideState {
     files: Vec<PathBuf>,
+    keep: Keep,
     /// The page got a file and no page has loaded since: it may still be uploading.
     uploading: Cell<bool>,
     /// The host of the page on screen, not of one still loading: a page must not be able to show
@@ -307,15 +309,39 @@ define_class!(
 );
 
 impl Guide {
-    pub(super) fn new(mtm: MainThreadMarker, files: &[PathBuf], home: &NSURL) -> Retained<Self> {
+    pub(super) fn new(
+        mtm: MainThreadMarker,
+        files: &[PathBuf],
+        home: &NSURL,
+        keep: Keep,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(GuideState {
             files: files.to_vec(),
+            keep,
             uploading: Cell::new(false),
             host: RefCell::new(home.host().map_or_default(|h| h.to_string())),
             note: RefCell::default(),
         });
         // SAFETY: NSObject's `init` has this signature.
         unsafe { msg_send![super(this), init] }
+    }
+
+    /// Has the whole page made into a PDF and kept: the receipt, once the page shows it.
+    pub(super) fn keep_page(&self, page: &WKWebView) {
+        let (me, shown) = (self.retain(), page.retain());
+        let made = RcBlock::new(move |pdf: *mut NSData, _: *mut NSError| {
+            // SAFETY: WebKit passes a live object, or nil when it failed.
+            let pdf = unsafe { pdf.as_ref() }.map_or_default(NSData::to_vec);
+            let note = if pdf.is_empty() {
+                NOT_KEPT.to_owned()
+            } else {
+                (me.ivars().keep)(&pdf).map_or_else(|e| e, |()| "Kept this page as proof.".into())
+            };
+            me.say(&shown, &note);
+        });
+        // SAFETY: no settings means the whole page; WebKit copies the block and calls it once, on
+        // the main thread.
+        unsafe { page.createPDFWithConfiguration_completionHandler(None, &made) };
     }
 
     /// Answers a "choose file" button.

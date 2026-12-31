@@ -71,6 +71,37 @@ pub fn kept(data_dir: &Path, id: i64, handed: &HandIn) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Keeps the hand-in page as the student saw it, as a PDF. A plain file, like the kept copies; it
+/// stays when a newer hand-in replaces those.
+pub fn keep_receipt(data_dir: &Path, id: i64, pdf: &[u8]) -> Result<PathBuf> {
+    let all = kept_folder(data_dir, id);
+    std::fs::create_dir_all(&all)?;
+    let name = chrono::Local::now().format("receipt %Y-%m-%d %H.%M.%S.pdf");
+    let (half, whole) = (all.join("receipt.part"), all.join(name.to_string()));
+    std::fs::write(&half, pdf)
+        .and_then(|()| std::fs::rename(&half, &whole))
+        .map_err(|e| Error::file(&whole, "saved", &e))?;
+    Ok(whole)
+}
+
+/// The newest receipt on this device and when it was kept (`2026-12-23T14:05`).
+pub fn receipt(data_dir: &Path, id: i64) -> Option<(PathBuf, String)> {
+    let at = |p: &Path| {
+        let name = file_name(p);
+        let day = name.strip_prefix("receipt ")?.strip_suffix(".pdf")?;
+        let day = chrono::NaiveDateTime::parse_from_str(day, "%Y-%m-%d %H.%M.%S").ok()?;
+        Some(day.format("%Y-%m-%dT%H:%M").to_string())
+    };
+    let files = std::fs::read_dir(kept_folder(data_dir, id)).ok()?;
+    let newest = files
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| at(p).is_some())
+        .max()?;
+    let at = at(&newest)?;
+    Some((newest, at))
+}
+
 /// Two files with one name can't be handed in together: one would take the other's place, in
 /// Bagel's folder and on most hand-in pages.
 pub fn same_name(files: &[PathBuf]) -> Result<()> {
@@ -247,7 +278,8 @@ pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &[Staged]) ->
         let needed = (before.iter().map(|(_, sha)| sha))
             .chain(staged.iter().map(|s| &s.sha))
             .any(|sha| e.file_name() == sha.as_str());
-        if !needed {
+        // (a receipt, a file beside these folders, stays)
+        if !needed && e.path().is_dir() {
             let _ = clear(&e.path());
         }
     }

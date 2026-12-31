@@ -25,6 +25,7 @@ use objc2_web_kit::{
     WKWebsiteDataStore,
 };
 
+use super::Keep;
 use guide::{Guide, LOADING};
 use page::PageView;
 
@@ -48,8 +49,9 @@ thread_local! {
 }
 
 /// Opens `url` in the hand-in window, replacing the one before. The page can only ever be given
-/// `files`. `false` when the window can't open; the caller then uses the system browser.
-pub fn open(url: &str, files: &[PathBuf], title: &str) -> bool {
+/// `files`. `false` when the window can't open; the caller then uses the system browser. `keep` gets the page as a PDF when the student keeps
+/// it.
+pub fn open(url: &str, files: &[PathBuf], title: &str, keep: Keep) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
@@ -63,7 +65,7 @@ pub fn open(url: &str, files: &[PathBuf], title: &str) -> bool {
     close();
     TAKEN.take();
 
-    let guide = Guide::new(mtm, files, &home);
+    let guide = Guide::new(mtm, files, &home, keep);
     let frame = NSRect::new(NSPoint::ZERO, NSSize::new(1040., 740.));
     // SAFETY: plain setters and initialisers with valid arguments. The configuration keeps the
     // default data store, so a sign-in lasts.
@@ -122,6 +124,15 @@ pub fn close() {
         window.endSheet_returnCode(&sheet, NSModalResponseAbort);
     }
     window.close();
+}
+
+/// Keeps the page on screen as a PDF, as ⌘S in the window does. The window's subtitle says how it
+/// went.
+pub fn keep_page() {
+    let page = OPEN.with_borrow(|w| w.as_ref().and_then(|w| w.contentView()));
+    if let Some(page) = page.and_then(|v| v.downcast::<PageView>().ok()) {
+        page.keep();
+    }
 }
 
 /// Whether the last page opened here asked for this file and got it. That it arrived whole, only the
