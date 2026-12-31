@@ -111,10 +111,22 @@ impl AssessmentPage {
         } else {
             "Open hand-in page"
         };
+        // the word limit and the format, where they are checked last
+        let notes = bagel_core::courses::first_lines(&self.notes.saved, 3).join("\n");
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
             .children(problem)
+            .when(!notes.is_empty(), |p| {
+                p.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(9.))
+                        .child(ui::ui_icon("info", 15., t.mute))
+                        .child(div().flex_1().min_w_0().child(ui::muted(notes, t))),
+                )
+            })
             .children(
                 (panel.chosen.iter().enumerate())
                     .map(|(i, c)| Self::chosen_file(i, c, &panel.chosen, t, cx)),

@@ -79,7 +79,7 @@ pub(super) struct State {
     kept: Vec<PathBuf>,
     /// The copies a page was given and that aren't marked submitted yet, also from before Bagel
     /// was last closed.
-    out: Option<handin::Out>,
+    pub(super) out: Option<handin::Out>,
     pub panel: Option<Panel>,
 }
 
@@ -101,7 +101,7 @@ pub(super) struct Panel {
     files: Vec<PathBuf>,
     /// Files found and not listed.
     more: usize,
-    chosen: Vec<Check>,
+    pub(super) chosen: Vec<Check>,
     /// The list of files is open to add one more to the chosen ones.
     adding: bool,
     link: Entity<InputState>,

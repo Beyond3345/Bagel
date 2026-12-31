@@ -177,7 +177,7 @@ fn names(file: &str, title: &str) -> usize {
 }
 
 /// The words and numbers of a name in lower case, apart where letters meet digits or a capital
-/// follows a small letter, each with whether it touches the one before: "HW1_finalBrief" is hw,
+/// follows a small letter, each with whether it touches the one before: `HW1_finalBrief` is hw,
 /// 1 (touching), final, brief (touching).
 fn words(s: &str) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();

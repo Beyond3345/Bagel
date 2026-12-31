@@ -9,12 +9,14 @@ use crate::{Error, Result, dates, library, search, timetable};
 
 mod final_grade;
 mod names;
+mod notes;
 mod projects;
 mod terms;
 pub(crate) use final_grade::is_note;
 use final_grade::{decided, submitted_by_grade};
 pub use final_grade::{save_course, set_final_grade};
 pub use names::names;
+pub use notes::{first_lines, notes, set_notes};
 pub use projects::*;
 pub use terms::*;
 
@@ -400,8 +402,8 @@ pub fn update_assessment(conn: &Connection, id: i64, a: &AssessmentInput) -> Res
         "UPDATE assessments SET kind = ?2, title = ?3, weight = ?4, due = ?5, max_score = ?6 WHERE id = ?1",
         params![id, a.kind, a.title.trim(), a.weight, due, max],
     )?;
-    search::index(conn, "assessment", id, a.title.trim())?;
-    library::reindex_users(conn, Owner::Assessment(id))
+    // with its notes, and the Library items found by its name
+    crate::sync::rows::reindex(conn, "assessments", &id.into())
 }
 
 /// Enters or clears a mark. A mark makes the assessment graded; clearing it makes it submitted.

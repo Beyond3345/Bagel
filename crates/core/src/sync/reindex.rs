@@ -64,7 +64,10 @@ fn own(conn: &Connection, t: &str, id: &Value) -> Result<()> {
             // a project's code is its name
             "SELECT CASE WHEN term_id IS NULL THEN name ELSE code || ' ' || name END FROM courses WHERE id = ?1",
         ),
-        "assessments" => ("assessment", "SELECT title FROM assessments WHERE id = ?1"),
+        "assessments" => (
+            "assessment",
+            "SELECT concat_ws(' ', title, notes) FROM assessments WHERE id = ?1",
+        ),
         // gone rows took their search text with them (`search::install`)
         "links" => {
             return match (id, read_row(conn, t, "id", id, &["path".into()])?) {

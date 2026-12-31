@@ -141,6 +141,13 @@ impl AssessmentPage {
             // it couldn't be saved, and the page says why
             return Left::Stay;
         }
+        // removed on another computer: there is nothing left to save them into
+        if let Some(Err(e)) = self.keep_notes(cx)
+            && (self.a.as_ref()).is_some_and(|a| courses::assessment(&db(cx), a.id).is_ok())
+        {
+            self.fail(e, cx);
+            return Left::Stay;
+        }
         let refs = self.ref_sheet.as_ref().map(|(s, _)| s.clone());
         if refs.is_some_and(|s| s.update(cx, RefSheet::asks)) || self.sheet_asks(cx) {
             return Left::Stay;
