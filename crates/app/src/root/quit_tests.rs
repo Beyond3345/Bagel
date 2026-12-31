@@ -88,7 +88,7 @@ pub(crate) fn click(name: &'static str, window: &mut VisualTestContext) {
 }
 
 /// Lets what unfolds finish: until then it has no height to click in. It runs on both clocks.
-pub(super) fn settle(window: &mut VisualTestContext) {
+pub(crate) fn settle(window: &mut VisualTestContext) {
     for _ in 0..3 {
         let step = std::time::Duration::from_millis(100);
         std::thread::sleep(step);

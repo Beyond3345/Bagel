@@ -1,6 +1,7 @@
 //! Today: the week strip, overdue work, the Do next ranking, application deadlines and grades so
 //! far.
 
+mod exams;
 mod side;
 
 use std::collections::HashMap;
@@ -40,6 +41,8 @@ pub struct Today {
     courses: HashMap<i64, Course>,
     list: DoNext,
     week: Vec<Assessment>,
+    /// Each with the first line of its notes.
+    exams: Vec<(Assessment, String)>,
     grades: Vec<(Course, Option<f64>)>,
     /// Applications in planning or drafting due within 30 days, or overdue.
     /// Each with the number of its reference letters still to come.
@@ -84,6 +87,7 @@ impl Today {
             courses: HashMap::new(),
             list: DoNext::default(),
             week: Vec::new(),
+            exams: Vec::new(),
             grades: Vec::new(),
             deadlines: Vec::new(),
             gpa: None,
@@ -166,6 +170,10 @@ impl Today {
                         .is_some_and(|d| d.date() >= self.now.date() && d.date() < end)
             })
             .collect();
+        self.exams = match &self.term {
+            Some(term) => courses::exams_ahead(&conn, term, self.now)?,
+            None => Vec::new(),
+        };
         self.grades = list
             .iter()
             .map(|c| Ok((c.clone(), courses::standing(&conn, c.id)?.so_far)))
@@ -317,6 +325,7 @@ impl Today {
 
     fn overdue(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (red, _) = t.hue(Hue::Red);
+        let key = |id: i64| u64::try_from(id).unwrap_or_default();
         let n = self.list.overdue.len();
         ui::panel(t).children(self.list.overdue.iter().enumerate().map(|(i, a)| {
             let (code, _, _) = self.identity(a.course_id);
@@ -324,20 +333,26 @@ impl Today {
             let id = a.id;
             let was = a
                 .due_at()
-                .map_or_default(|d| format!("was due {}", due_text(d)));
+                .map_or_default(|d| format!("was due {} · ", due_text(d)));
             ui::row(t, i + 1 == n)
                 .child(ui::ui_icon("alert", 15., red))
                 .child(open_title(
                     id,
                     &a.title,
-                    &self.detail(&code, a, false),
+                    &(was + &self.detail(&code, a, false)),
                     t,
                     cx,
                 ))
-                .child(div().text_size(px(11.5)).text_color(red).child(was))
+                .child(
+                    ui::ghost(("hand-in", key(id)), None, "Hand in", t).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            cx.emit(Nav::Start(Route::Assessment(id), Start::HandIn));
+                        },
+                    )),
+                )
                 .child(
                     ui::button(
-                        ("submit", u64::try_from(id).unwrap_or_default()),
+                        ("submit", key(id)),
                         None,
                         if project {
                             "Mark done"
@@ -478,6 +493,7 @@ impl Render for Today {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .children(self.exams(&t, cx))
             .when(!self.deadlines.is_empty(), |r| {
                 r.child(ui::label(
                     format!("Applications due · {}", self.deadlines.len()),

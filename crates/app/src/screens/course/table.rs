@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::{CoursePage, trim};
 use crate::screens::day_month;
-use crate::shell::{Nav, Route};
+use crate::shell::{Nav, Route, Start};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
@@ -19,7 +19,7 @@ impl CoursePage {
     /// A project's deadlines have no kind, weight or score: a Done toggle takes the score's place.
     pub(super) fn table(&self, narrow: bool, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let project = self.is_project();
-        let narrow = narrow || project;
+        let (wide, narrow) = (!narrow, narrow || project);
         let th = |s: &'static str, w: f32| div().w(px(w)).flex_none().child(s);
         let head = div()
             .flex()
@@ -88,6 +88,8 @@ impl CoursePage {
                 },
             );
             let done = a.status != "pending";
+            // the row opens the page too: for work that is due, one click less
+            let near = !done && a.due_at().is_some_and(|d| (d - now).num_days() < 7);
             let graded = self.course.as_ref().is_some_and(|c| c.grade.is_some());
             let score: gpui_kit::AnyElement = match a.score {
                 _ if project => ui::text_action(
@@ -160,6 +162,25 @@ impl CoursePage {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(a.title.clone()),
                             )
+                            .when(near && wide, |r| {
+                                r.child(
+                                    ui::text_action(
+                                        ("hand-in", u64::try_from(id).unwrap_or_default()),
+                                        "Hand in",
+                                        t,
+                                    )
+                                    .flex_none()
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.emit(Nav::Start(
+                                                Route::Assessment(id),
+                                                Start::HandIn,
+                                            ));
+                                        },
+                                    )),
+                                )
+                            })
                             .when(!narrow, |r| {
                                 r.child(
                                     div()

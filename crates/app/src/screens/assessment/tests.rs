@@ -1,12 +1,13 @@
 //! The page itself, in a headless window on made-up data.
 
+use bagel_core::library::{self, ItemInput};
 use bagel_core::{courses, handin};
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, TestAppContext, px, size};
 
 use super::AssessmentPage;
 use crate::root::DataDir;
-use crate::root::quit_tests::bagel;
-use crate::shell::{Page as _, db};
+use crate::root::quit_tests::{bagel, click, go, settle};
+use crate::shell::{Page as _, Route, db};
 
 /// Copies given to a hand-in page before Bagel was closed.
 #[gpui_kit::test]
@@ -67,4 +68,62 @@ fn notes_are_saved_as_the_page_goes(cx: &mut TestAppContext) {
             assert_eq!(p.notes.input.read(cx).value(), "1500 words");
         });
     });
+}
+
+/// "Hand in" on an overdue row leads to the panel, and the row fits every window.
+#[gpui_kit::test]
+fn handing_in_starts_from_today(cx: &mut TestAppContext) {
+    let (root, mut window, _) = bagel(cx, "handin-today");
+    let window = &mut window;
+    for (w, h) in [(860., 520.), (1030., 660.), (1600., 1000.)] {
+        window.simulate_resize(size(px(w), px(h)));
+        go(&root, Route::Today, window);
+        settle(window);
+        let [title, hand_in, mark] = ["Lab report", "Hand in", "Mark submitted"]
+            .map(|name| window.debug_bounds(name).expect(name));
+        assert!(title.size.width > px(100.), "{w}: {title:?}");
+        assert!(title.right() <= hand_in.left() && hand_in.right() <= mark.left());
+        assert!(mark.right() < px(w));
+        click("Hand in", window);
+        settle(window);
+        let open = window.debug_bounds("Open hand-in page").expect("the panel");
+        assert!(open.bottom() < px(h), "{w}: {open:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn several_references_go_in_one_after_another(cx: &mut TestAppContext) {
+    let (root, mut window, id) = bagel(cx, "refs");
+    let window = &mut window;
+    window.update(|_, cx| {
+        for title in ["Clay", "Sand", "Silt"] {
+            let item = ItemInput {
+                kind: "book".into(),
+                title: title.into(),
+                ..ItemInput::default()
+            };
+            let item = library::add_item(&db(cx), &item).unwrap();
+            if title == "Clay" {
+                let owner = bagel_core::links::Owner::Assessment(id);
+                library::add_use(&db(cx), item, owner, None).unwrap();
+            }
+        }
+    });
+    window.simulate_resize(size(px(860.), px(1600.)));
+    go(&root, Route::Assessment(id), window);
+    click("Add from Library or paste BibTeX", window);
+    settle(window);
+    let count = |window: &mut gpui_kit::VisualTestContext| {
+        window.update(|_, cx| library::assessment_references(&db(cx), id).unwrap().len())
+    };
+    for n in [2, 3] {
+        click("Add", window);
+        settle(window);
+        assert_eq!(count(window), n);
+        assert!(window.debug_bounds("Done").is_some(), "still open");
+    }
+    assert!(window.debug_bounds("Add").is_none(), "all are in the list");
+    click("Done", window);
+    settle(window);
+    assert!(window.debug_bounds("Add pasted").is_none());
 }

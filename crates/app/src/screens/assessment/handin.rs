@@ -149,6 +149,13 @@ impl AssessmentPage {
         }
     }
 
+    /// "Hand in" on Today or a course page: here with the panel open.
+    pub fn hand_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.handin.panel.is_none() {
+            self.toggle_handin(window, cx);
+        }
+    }
+
     pub(super) fn toggle_handin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if self.handin.panel.take().is_some() {
