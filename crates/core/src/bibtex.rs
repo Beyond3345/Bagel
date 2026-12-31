@@ -8,8 +8,8 @@ mod tex;
 pub use identity::{
     Identity, identity, key_reused, same_as_typed, same_id, same_work, typed_identity,
 };
-pub use target::{append, choose_bib, loads_bib, pick_bib, read};
-pub use tex::{latex_to_text, normalise_title};
+pub use target::{append, project_bibs, read, read_noting};
+pub use tex::{latex_to_text, normalise_title, plain_url};
 
 /// One `@type{key, name = value, ...}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,18 +35,42 @@ impl Entry {
     }
 }
 
+/// An `@type{` that can't be read as an entry: most often one of its `{` has no `}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Broken {
+    /// Empty when it has none.
+    pub key: String,
+    /// The first line is 1.
+    pub line: usize,
+}
+
+impl std::fmt::Display for Broken {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.key.is_empty() {
+            write!(f, "line {}", self.line)
+        } else {
+            write!(f, "{}, line {}", self.key, self.line)
+        }
+    }
+}
+
 /// Every entry in `text`. `@string` definitions are read and used; `@comment` and `@preamble` are skipped;
 /// anything that cannot be read as an entry, or has no key, is passed over.
 pub fn parse(text: &str) -> Vec<Entry> {
-    let mut all = read_all(text);
+    parse_noting(text).0
+}
+
+/// `parse`, and what it couldn't read.
+pub fn parse_noting(text: &str) -> (Vec<Entry>, Vec<Broken>) {
+    let (mut all, broken) = read_all(text);
     all.retain(|e| !e.key.is_empty());
-    all
+    (all, broken)
 }
 
 /// `parse` for what a person pasted or typed: an entry without a key gets one, `hibbeler2017`, that
 /// isn't in `taken`.
 pub fn parse_typed(text: &str, taken: &[String]) -> Vec<Entry> {
-    let mut all = read_all(text);
+    let mut all = read_all(text).0;
     all.retain(|e| !e.key.is_empty() || !e.get("title").is_empty());
     for i in 0..all.len() {
         if !all[i].key.is_empty() {
@@ -83,29 +107,52 @@ pub fn parse_typed(text: &str, taken: &[String]) -> Vec<Entry> {
     all
 }
 
-/// Every entry, those without a key too (their key is empty).
-fn read_all(text: &str) -> Vec<Entry> {
+/// Every entry, those without a key too (their key is empty), and what couldn't be read.
+fn read_all(text: &str) -> (Vec<Entry>, Vec<Broken>) {
     let mut strings: Vec<(String, String)> = Vec::new();
-    let mut out = Vec::new();
+    let (mut out, mut broken) = (Vec::new(), Vec::new());
     let mut i = 0;
     while let Some(off) = text[i..].find('@') {
         let at = i + off;
-        match read_item(text, at, &mut strings) {
-            Some((entry, end)) => {
-                out.extend(entry);
-                i = end;
-            }
-            None => i = at + 1,
+        if let Some((entry, end)) = read_item(text, at, &mut strings) {
+            out.extend(entry);
+            i = end;
+        } else {
+            broken.extend(broken_at(text, at));
+            i = at + 1;
         }
     }
-    out
+    (out, broken)
 }
 
-fn skip_space(s: &str, mut i: usize) -> usize {
-    while s.as_bytes().get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
+/// What the `@` at `at` was meant to start, when it looks like an entry: not an address in the
+/// text, a comment, or an entry taken out with `%`.
+fn broken_at(text: &str, at: usize) -> Option<Broken> {
+    let line_start = text[..at].rfind('\n').map_or(0, |k| k + 1);
+    let (kind, rest) = text[at + 1..].split_once(['{', '('])?;
+    let kind = kind.trim();
+    if text[line_start..at].contains('%')
+        || kind.is_empty()
+        || !kind.chars().all(|c| c.is_ascii_alphabetic())
+        || ["comment", "preamble"].contains(&kind.to_ascii_lowercase().as_str())
+    {
+        return None;
     }
-    i
+    let key = rest.split([',', '}', '\n']).next().unwrap_or("").trim();
+    Some(Broken {
+        key: if key.contains(['=', '{', ' ']) {
+            String::new()
+        } else {
+            key.to_owned()
+        },
+        line: text[..at].matches('\n').count() + 1,
+    })
+}
+
+/// Past any space, also those that a web page or a PDF puts in (U+00A0, U+3000).
+fn skip_space(s: &str, i: usize) -> usize {
+    let rest = s.get(i..).unwrap_or_default();
+    i + rest.len() - rest.trim_start().len()
 }
 
 /// The byte index of the `}` closing the `{` at `start`, skipping escaped characters.
@@ -376,3 +423,5 @@ fn squash(s: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_target;

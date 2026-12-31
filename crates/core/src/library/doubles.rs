@@ -26,6 +26,8 @@ pub(crate) fn join_uses(conn: &Connection) -> Result<()> {
             "UPDATE library_uses SET
                cite_key = CASE WHEN library_uses.bib_file IS NULL AND o.bib_file IS NOT NULL
                  THEN o.cite_key ELSE coalesce(library_uses.cite_key, o.cite_key) END,
+               entry = CASE WHEN library_uses.bib_file IS NULL THEN o.entry
+                 ELSE library_uses.entry END,
                bib_file = coalesce(library_uses.bib_file, o.bib_file),
                in_bib = CASE WHEN library_uses.bib_file IS NULL THEN o.in_bib
                  WHEN library_uses.bib_file = o.bib_file THEN max(library_uses.in_bib, o.in_bib)

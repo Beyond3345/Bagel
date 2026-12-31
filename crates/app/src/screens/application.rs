@@ -133,6 +133,7 @@ impl ApplicationPage {
             self.ticked = cv::application_entries(&conn, id)?.into_iter().collect();
             self.letters = cv::application_letters(&conn, id)?;
             self.files = cv::attachments(&conn, FileOwner::Application(id))?;
+            crate::screens::files::follow_projects(cx);
             self.folder = cv::application_folder(&conn, id)?;
             self.app = Some(app);
             Ok(())

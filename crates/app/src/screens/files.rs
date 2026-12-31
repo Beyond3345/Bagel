@@ -78,16 +78,28 @@ pub fn name_among(l: &Link, projects: &[spectrum::Project]) -> String {
     }
     projects
         .iter()
-        .find(|p| l.spectrum_id.as_deref() == Some(p.id.as_str()) || p.path == l.path)
+        .find(|p| p.path == l.path)
+        .or_else(|| (projects.iter()).find(|p| l.spectrum_id.as_ref() == Some(&p.id)))
         .map_or_else(|| plain_name(l), |p| p.name.clone())
 }
 
 /// Spectrum's project list, or empty when Spectrum is not installed or its format is unknown.
 pub fn registry() -> Vec<spectrum::Project> {
-    spectrum::data_dir()
-        .map(|d| d.join("registry.json"))
-        .and_then(|f| spectrum::read_registry(&f).ok())
-        .map_or_default(|r| r.projects)
+    read_registry().and_then(Result::ok).unwrap_or_default()
+}
+
+/// The same list, or why it can't be read; `None` without Spectrum.
+pub fn read_registry() -> Option<bagel_core::Result<Vec<spectrum::Project>>> {
+    let file = spectrum::data_dir()?.join("registry.json");
+    let list = || spectrum::read_registry(&file).map(|r| r.projects);
+    file.is_file().then(list)
+}
+
+/// Points links at where Spectrum has moved their projects; before a page reads its links.
+pub fn follow_projects(cx: &App) {
+    if let Err(e) = links::follow_projects(&db(cx), &registry()) {
+        tracing::error!(original = e.original(), "projects weren't looked up");
+    }
 }
 
 /// `~/Documents/x` for a path under the home folder.

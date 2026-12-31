@@ -104,6 +104,7 @@ impl AssessmentPage {
                     }
                 },
             ),
+            cx.observe_window_activation(window, Self::window_back),
             cx.subscribe_in(&score, window, |this, _, e: &InputEvent, _, cx| match e {
                 InputEvent::PressEnter { .. } => this.save_score(cx),
                 _ => cx.notify(),
@@ -143,6 +144,7 @@ impl AssessmentPage {
     }
 
     fn load(&mut self, id: i64, cx: &mut Context<Self>) {
+        files::follow_projects(cx);
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
             let a = courses::assessment(&conn, id)?;

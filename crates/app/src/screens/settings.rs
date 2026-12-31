@@ -19,7 +19,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
-use super::files::registry;
+use super::files::read_registry;
 use super::{cv, main_column};
 use crate::form::Unsaved;
 use crate::hand_browser;
@@ -214,25 +214,23 @@ impl SettingsPage {
     }
 
     fn spectrum(t: &BagelTheme) -> Vec<Opt> {
-        let projects = registry().len();
-        let found =
-            bagel_core::spectrum::data_dir().is_some_and(|d| d.join("registry.json").is_file());
-        vec![opt(
-            "Spectrum",
-            if found {
+        let (says, state, hue) = match read_registry() {
+            Some(Ok(list)) => (
                 format!(
                     "Found {} in Spectrum's list. Linked folders open there.",
-                    super::count(projects, "project")
-                )
-            } else {
-                "Spectrum was not found on this computer. Folders and files still link and open with their own apps.".into()
-            },
-            ui::tag(
-                if found { "Connected" } else { "Not found" },
-                found.then_some(crate::theme::Hue::Emerald),
-                t,
+                    super::count(list.len(), "project")
+                ),
+                "Connected",
+                Some(crate::theme::Hue::Emerald),
             ),
-        )]
+            Some(Err(e)) => (ui::plain(&e), "Can't be read", Some(crate::theme::Hue::Amber)),
+            None => (
+                "Spectrum was not found on this computer. Folders and files still link and open with their own apps.".into(),
+                "Not found",
+                None,
+            ),
+        };
+        vec![opt("Spectrum", says, ui::tag(state, hue, t))]
     }
 
     /// Security: what a university page leaves in the hand-in window, which only macOS has.

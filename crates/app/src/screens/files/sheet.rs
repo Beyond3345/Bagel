@@ -16,7 +16,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, hsla, px,
 };
 
-use super::{ago, registry, short_path};
+use super::{ago, read_registry, short_path};
 use crate::form::{self, Unsaved};
 use crate::shell::db;
 use crate::ui::{self, Problem};
@@ -64,8 +64,9 @@ impl LinkSheet {
         let mut linked = Vec::new();
         // ponytail: the shared path only; a link relinked on this device alone isn't marked as linked
         if let Ok(mut st) = conn.prepare(
-            "SELECT l.path, a.title, l.course_id FROM links l
-             LEFT JOIN assessments a ON a.id = l.assessment_id",
+            "SELECT l.path, coalesce(a.title, p.title), l.course_id FROM links l
+             LEFT JOIN assessments a ON a.id = l.assessment_id
+             LEFT JOIN applications p ON p.id = l.application_id",
         ) {
             let names = bagel_core::courses::names(&conn).unwrap_or_default();
             let rows = st.query_map([], |r| {
@@ -83,7 +84,11 @@ impl LinkSheet {
                 }
             }
         }
-        let projects: Vec<_> = registry().into_iter().filter(|p| !p.archived).collect();
+        let (list, problem) = match read_registry() {
+            Some(Err(e)) => (Vec::new(), Some(e.into())),
+            list => (list.and_then(Result::ok).unwrap_or_default(), None),
+        };
+        let projects: Vec<_> = list.into_iter().filter(|p| !p.archived).collect();
         // the search shows only when there is something to search
         if !projects.is_empty() {
             search.update(cx, |s, cx| s.focus(window, cx));
@@ -101,7 +106,7 @@ impl LinkSheet {
             projects,
             linked,
             search,
-            problem: None,
+            problem,
             original: false,
             preset: None,
             unsaved: Unsaved::default(),

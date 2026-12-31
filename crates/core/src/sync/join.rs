@@ -240,7 +240,8 @@ fn clear(tx: &Connection) -> Result<()> {
         }
     }
     tx.execute_batch(
-        "DELETE FROM search_index; DELETE FROM sync_conflicts; DELETE FROM sync_removed;",
+        "DELETE FROM search_index; DELETE FROM sync_conflicts; DELETE FROM sync_removed;
+         DELETE FROM settings WHERE key LIKE 'bib_read.%';",
     )?;
     Ok(())
 }

@@ -63,6 +63,7 @@ impl LibraryPage {
         let (Some(src), Some(course)) = (self.file.clone(), course) else {
             return self.write(None, window, cx);
         };
+        // `file_course` is none where the choice isn't shown
         if self.file_action == 0 || !src.is_file() {
             return self.write(None, window, cx);
         }
@@ -241,24 +242,29 @@ impl LibraryPage {
         )
     }
 
-    /// The item's BibTeX entry, or why it can't be changed here.
-    fn bib_field(&self, t: &BagelTheme) -> Div {
-        let followed = self
-            .used_in
+    /// The `.bib` that holds the item's entry.
+    fn followed(&self) -> Option<&str> {
+        self.used_in
             .iter()
             .filter(|u| u.at.in_bib)
-            .find_map(|u| u.at.bib_file.as_deref());
-        match followed {
+            .find_map(|u| u.at.bib_file.as_deref())
+    }
+
+    /// The item's BibTeX entry, or why it can't be changed here.
+    fn bib_field(&self, t: &BagelTheme) -> Div {
+        match self.followed() {
             Some(file) => ui::field(
                 "BibTeX",
                 ui::muted(
-                    format!("The entry follows {file}. Change it there in Spectrum."),
+                    format!(
+                        "The entry follows {file}. Change it there in Spectrum: when it changes, the title, authors, year and link here follow it."
+                    ),
                     t,
                 ),
                 t,
             ),
             None => ui::field(
-                "BibTeX · a change here also sets the title, authors, year and link",
+                "BibTeX · a change here also sets the title, authors, year and link. A change to those doesn't change it.",
                 div()
                     .h(px(110.))
                     .child(Textarea::new(&self.form_bib).h_full()),

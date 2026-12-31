@@ -14,3 +14,7 @@ ALTER TABLE cv_entries ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
 
 -- Notes on an assessment.
 ALTER TABLE assessments ADD COLUMN notes TEXT;
+
+-- The entry a project's `.bib` has for the item: another project may cite the same work differently.
+-- Empty until that file is read again.
+ALTER TABLE library_uses ADD COLUMN entry TEXT;

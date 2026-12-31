@@ -257,6 +257,7 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     migrate(conn)?;
     crate::search::install(conn)?;
     crate::search::renew_old(conn)?;
+    crate::library::renew_old(conn)?;
     conn.execute_batch(INDEXES)?;
     conn.set_prepared_statement_cache_capacity(128);
     // sync's change triggers are TEMP: made again on every open while sync is on

@@ -549,6 +549,12 @@ Decided by the owner (9 December 2026):
     use as no longer in the file. A reference leaves Bagel only when the user deletes it in Bagel.
     (Already how `library::bib` works, with tests.) Sync carries these marks like any other field;
     a `.bib` change on one computer never deletes a reference on another.
+    Bagel follows every `.bib` the project's document loads (owner, 31 December 2026; before, one).
+    Each use keeps the entry as its own project has it, so two projects may cite one work
+    differently. A real change in a file goes into the Library item; another project's entry only
+    fills what the item lacks; an entry that didn't change leaves what was typed in Bagel. When a
+    change to references comes in through sync, each computer looks at its files again, but only
+    adds what is missing, so two versions of one project never answer each other.
 12. **Deleting in Bagel clears the organised folder**, into the Trash, only inside course
     folders (section 4). On another device, sync applies the delete to Bagel's data; the folder
     change reaches it through the sync drive itself.

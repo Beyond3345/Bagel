@@ -9,10 +9,9 @@ use crate::{Error, Result};
 
 const BUNDLE_ID: &str = "com.beyond3345.spectrum";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct Registry {
     pub version: u32,
-    #[serde(default)]
     pub projects: Vec<Project>,
 }
 
@@ -38,15 +37,29 @@ pub fn read_registry(file: &Path) -> Result<Registry> {
     parse_registry(&std::fs::read_to_string(file)?)
 }
 
+/// One entry that doesn't fit is left out, not the whole list; so are the copies Spectrum works on
+/// while a template is edited, which go when it is saved.
 fn parse_registry(text: &str) -> Result<Registry> {
-    let registry: Registry = serde_json::from_str(text)?;
-    if registry.version != 1 {
+    #[derive(Deserialize)]
+    struct File {
+        version: u32,
+        #[serde(default)]
+        projects: Vec<serde_json::Value>,
+    }
+    let File { version, projects } = serde_json::from_str(text)?;
+    if version != 1 {
         return Err(Error::Rule(format!(
-            "Spectrum's project list is version {}; Bagel reads version 1. Choose the folder instead.",
-            registry.version
+            "Spectrum's project list is version {version}; Bagel reads version 1. Choose the folder instead."
         )));
     }
-    Ok(registry)
+    let drafts = data_dir().map(|d| d.join("template-drafts"));
+    Ok(Registry {
+        version,
+        projects: (projects.into_iter())
+            .filter_map(|p| serde_json::from_value::<Project>(p).ok())
+            .filter(|p| !drafts.as_ref().is_some_and(|d| p.path.starts_with(d)))
+            .collect(),
+    })
 }
 
 /// Opens `folder` in Spectrum: hands it to the running copy, or starts Spectrum with it.
@@ -79,7 +92,7 @@ fn hand_to_running(folder: &Path) -> std::io::Result<()> {
         let user: String = std::env::var("USERNAME")
             .unwrap_or_default()
             .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
             .collect();
         let pipe = format!(r"\\.\pipe\{BUNDLE_ID}.{user}");
         std::fs::OpenOptions::new()
@@ -104,7 +117,14 @@ fn launch(folder: &Path) -> Result<()> {
         }
         return Ok(());
     }
-    start("spectrum", folder)
+    // where its installer puts it on Windows, which isn't on the search path
+    let installed = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join(r"Programs\Spectrum\spectrum.exe"))
+        .filter(|exe| cfg!(windows) && exe.is_file());
+    match installed {
+        Some(exe) => start(&exe.to_string_lossy(), folder),
+        None => start("spectrum", folder),
+    }
 }
 
 fn start(program: &str, folder: &Path) -> Result<()> {
@@ -144,6 +164,13 @@ mod tests {
         .unwrap();
         assert_eq!(r.projects[0].name, "Lab 2");
         assert!(parse_registry(r#"{"version":2,"projects":[]}"#).is_err());
+        let odd = r#"{"version":1,"projects":[{"id":5},{"id":"b","path":"/tmp/y"}]}"#;
+        assert_eq!(parse_registry(odd).unwrap().projects.len(), 1);
+        if let Some(d) = data_dir() {
+            let draft = d.join("template-drafts/t1");
+            let one = serde_json::json!({"version": 1, "projects": [{"id": "t", "path": draft}]});
+            assert_eq!(parse_registry(&one.to_string()).unwrap().projects.len(), 0);
+        }
         assert!(open_folder(Path::new("relative/path")).is_err());
     }
     #[cfg(unix)]

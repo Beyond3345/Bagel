@@ -8,7 +8,7 @@ use super::{
     ItemInput, add_item, edit_item, in_a_bib, item, join_keywords, merge_keywords, opt, reindex,
     update_item,
 };
-use crate::bibtex::{self, Entry, Identity};
+use crate::bibtex::{self, Broken, Entry, Identity};
 use crate::{Error, Result};
 
 /// Records (or refreshes) the use of an item in an assessment's `.bib`. A use linked by hand, or one
@@ -17,7 +17,7 @@ pub(super) fn record_bib_use(
     conn: &Connection,
     item_id: i64,
     assessment_id: i64,
-    key: &str,
+    e: &Entry,
     file: &str,
 ) -> Result<()> {
     let row: Option<i64> = conn
@@ -30,15 +30,15 @@ pub(super) fn record_bib_use(
         .optional()?;
     let Some(row) = row else {
         conn.execute(
-            "INSERT INTO library_uses (id, item_id, assessment_id, cite_key, bib_file, in_bib) \
-             VALUES (?5, ?1, ?2, ?3, ?4, 1)",
-            params![item_id, assessment_id, key, file, crate::db::new_id()],
+            "INSERT INTO library_uses (id, item_id, assessment_id, cite_key, bib_file, in_bib, entry) \
+             VALUES (?5, ?1, ?2, ?3, ?4, 1, ?6)",
+            params![item_id, assessment_id, e.key, file, crate::db::new_id(), e.raw],
         )?;
         return Ok(());
     };
     conn.execute(
-        "UPDATE library_uses SET cite_key = ?2, bib_file = ?3, in_bib = 1 WHERE id = ?1",
-        params![row, key, file],
+        "UPDATE library_uses SET cite_key = ?2, bib_file = ?3, in_bib = 1, entry = ?4 WHERE id = ?1",
+        params![row, e.key, file, e.raw],
     )?;
     conn.execute(
         "DELETE FROM library_uses WHERE item_id = ?1 AND assessment_id = ?2 AND id <> ?3",
@@ -58,6 +58,7 @@ fn kind_of(e: &Entry) -> &'static str {
 }
 
 /// An item, and what its entry is known by; without one, `raw` is empty and it goes by its fields.
+#[derive(Clone)]
 pub(super) struct Known {
     pub(super) id: i64,
     key: String,
@@ -116,18 +117,63 @@ pub(super) fn bib_index(conn: &Connection) -> Result<Vec<Known>> {
     Ok(known)
 }
 
-/// Writes an entry into a new item, or over `existing` (Spectrum's file wins; the kind, notes and file
-/// stay yours, as does what the entry says nothing about, and keywords merge).
-pub(super) fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64> {
-    let title = opt(Some(&bibtex::latex_to_text(e.get("title"))));
+/// What an entry says, as people read it.
+pub(super) struct Said {
+    pub(super) title: Option<String>,
+    pub(super) creators: Option<String>,
+    pub(super) year: Option<i32>,
+    pub(super) url: Option<String>,
+    pub(super) keywords: String,
+}
+
+pub(super) fn said(e: &Entry) -> Said {
     let authors = if e.get("author").is_empty() {
         e.get("editor")
     } else {
         e.get("author")
     };
-    let creators = opt(Some(&bibtex::latex_to_text(authors)));
-    let year: Option<i32> = bibtex::identity(e).year.parse().ok();
-    let url = opt(Some(e.get("url")));
+    Said {
+        title: opt(Some(&bibtex::latex_to_text(e.get("title")))),
+        creators: opt(Some(&bibtex::latex_to_text(authors))),
+        year: bibtex::identity(e).year.parse().ok(),
+        url: opt(Some(&bibtex::plain_url(e.get("url")))),
+        keywords: bibtex::latex_to_text(e.get("keywords")),
+    }
+}
+
+/// An item's own keywords with an entry's, without those an older Bagel took over in TeX.
+fn with_keywords(conn: &Connection, id: i64, said: &Said) -> Result<Option<String>> {
+    let mine: Option<String> = conn.query_row(
+        "SELECT keywords FROM library_items WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    let mine = merge_keywords(mine.as_deref());
+    let mine: Vec<String> = mine.iter().map(|k| bibtex::latex_to_text(k)).collect();
+    let words = mine
+        .iter()
+        .map(String::as_str)
+        .chain([said.keywords.as_str()]);
+    Ok(join_keywords(&merge_keywords(words)))
+}
+
+/// Another project's entry for a work the Library follows already: it gives only what the item
+/// lacks, and its keywords.
+pub(super) fn fill_gaps(conn: &Connection, e: &Entry, id: i64) -> Result<()> {
+    let said = said(e);
+    let keywords = with_keywords(conn, id, &said)?;
+    conn.execute(
+        "UPDATE library_items SET creators = COALESCE(creators, ?2), year = COALESCE(year, ?3), \
+         url = COALESCE(url, ?4), keywords = ?5 WHERE id = ?1",
+        params![id, said.creators, said.year, said.url, keywords],
+    )?;
+    Ok(())
+}
+
+/// Writes an entry into a new item, or over `existing` (Spectrum's file wins; the kind, notes and file
+/// stay yours, as does what the entry says nothing about, and keywords merge).
+pub(super) fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) -> Result<i64> {
+    let said = said(e);
     let Some(id) = existing else {
         let new_id = crate::db::new_id();
         conn.execute(
@@ -135,34 +181,29 @@ pub(super) fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) ->
              VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 kind_of(e),
-                title.as_ref().unwrap_or(&e.key),
-                creators,
-                year,
-                url,
+                said.title.as_ref().unwrap_or(&e.key),
+                said.creators,
+                said.year,
+                said.url,
                 e.raw,
-                join_keywords(&merge_keywords([e.get("keywords")])),
+                join_keywords(&merge_keywords([said.keywords.as_str()])),
                 new_id
             ],
         )?;
         return Ok(new_id);
     };
-    let mine: Option<String> = conn.query_row(
-        "SELECT keywords FROM library_items WHERE id = ?1",
-        [id],
-        |r| r.get(0),
-    )?;
-    let keywords = merge_keywords([mine.as_deref().unwrap_or(""), e.get("keywords")]);
+    let keywords = with_keywords(conn, id, &said)?;
     conn.execute(
         "UPDATE library_items SET title = COALESCE(?2, title), creators = COALESCE(?3, creators), \
          year = COALESCE(?4, year), url = COALESCE(?5, url), bibtex = ?6, keywords = ?7 WHERE id = ?1",
         params![
             id,
-            title,
-            creators,
-            year,
-            url,
+            said.title,
+            said.creators,
+            said.year,
+            said.url,
             e.raw,
-            join_keywords(&keywords)
+            keywords
         ],
     )?;
     Ok(id)
@@ -175,6 +216,8 @@ pub struct Pasted {
     pub added: Vec<i64>,
     pub already: Vec<i64>,
     pub filled: Vec<i64>,
+    /// What looked like an entry and couldn't be read.
+    pub broken: Vec<Broken>,
 }
 
 /// "Paste BibTeX": adds each entry as an unlinked reference, unless the Library already has that work.
@@ -182,7 +225,11 @@ pub fn paste_bibtex(conn: &Connection, text: &str) -> Result<Pasted> {
     let mut index = bib_index(conn)?;
     let keys: Vec<String> = index.iter().map(|k| k.key.clone()).collect();
     let entries = bibtex::parse_typed(text, &keys);
+    let broken = bibtex::parse_noting(text).1;
     if entries.is_empty() {
+        if !broken.is_empty() {
+            return Err(Error::Rule(cannot_read(&broken)));
+        }
         return Err(Error::Rule(
             "No BibTeX entry was found in what you pasted. Paste text that starts with @, for example \
              @article{key, title = {...}}."
@@ -190,7 +237,10 @@ pub fn paste_bibtex(conn: &Connection, text: &str) -> Result<Pasted> {
         ));
     }
     let tx = conn.unchecked_transaction()?;
-    let mut out = Pasted::default();
+    let mut out = Pasted {
+        broken,
+        ..Pasted::default()
+    };
     for e in &entries {
         let id = bibtex::identity(e);
         if let Some(at) = index.iter().position(|k| k.is(e, &id)) {
@@ -212,6 +262,20 @@ pub fn paste_bibtex(conn: &Connection, text: &str) -> Result<Pasted> {
     }
     tx.commit()?;
     Ok(out)
+}
+
+/// Why entries didn't go in, and what to do.
+pub fn cannot_read(broken: &[Broken]) -> String {
+    let which: Vec<String> = broken.iter().map(ToString::to_string).collect();
+    format!(
+        "Bagel can't read {} ({}). Check that every {{ has its }}, then add it again.",
+        if broken.len() == 1 {
+            "this entry"
+        } else {
+            "these entries"
+        },
+        which.join("; ")
+    )
 }
 
 /// Changes an item's entry by hand, or removes it with an empty text. The title, authors, year and link
@@ -238,6 +302,10 @@ pub fn set_bibtex(conn: &Connection, id: i64, text: &str) -> Result<()> {
         .map(|k| k.key)
         .collect();
     let entries = bibtex::parse_typed(text, &keys);
+    let broken = bibtex::parse_noting(text).1;
+    if !entries.is_empty() && !broken.is_empty() {
+        return Err(Error::Rule(cannot_read(&broken)));
+    }
     let [entry] = entries.as_slice() else {
         return Err(Error::Rule(if entries.is_empty() {
             "Bagel can't read this BibTeX entry. It starts with @, and every { needs its }, for example \
@@ -296,16 +364,32 @@ pub(super) fn file_name(bib: &Path) -> String {
     )
 }
 
+/// What adding a reference to a project did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InProject {
+    /// The key to cite.
+    pub key: String,
+    /// The key of the entry it takes details from, when neither the file nor the Library has it.
+    pub lacks: Option<String>,
+}
+
 /// "Add from Library" on an assessment with a project: appends the item's entry to `bib` (every existing
 /// byte kept) and records the use. When the file already has that work, nothing is written and its key is
-/// used. Returns the citation key.
+/// used. An entry this one takes details from goes in after it, where BibTeX wants it.
 pub fn add_reference_to_project(
     conn: &Connection,
     item_id: i64,
     assessment_id: i64,
     bib: &Path,
-) -> Result<String> {
+) -> Result<InProject> {
     crate::courses::assessment(conn, assessment_id)?;
+    // appending would make a moved project's old folder again
+    if !bib.parent().is_some_and(Path::is_dir) {
+        return Err(Error::Rule(format!(
+            "The project folder of {} isn't there any more, so nothing was added. Relink the project under Working files, then add it again.",
+            bib.display()
+        )));
+    }
     let it = item(conn, item_id)?;
     let Some(entry) = it
         .bibtex
@@ -320,22 +404,48 @@ pub fn add_reference_to_project(
     let file = file_name(bib);
     let existing = bibtex::parse(&bibtex::read(bib)?);
     let known = Known::new(item_id, &entry);
-    let key = if let Some(same) = existing.iter().find(|x| known.is(x, &bibtex::identity(x))) {
-        same.key.clone()
+    let mut lacks = None;
+    let there = if let Some(same) = existing.iter().find(|x| known.is(x, &bibtex::identity(x))) {
+        same.clone()
     } else if existing
         .iter()
         .any(|x| x.key.eq_ignore_ascii_case(&entry.key))
     {
         return Err(Error::Rule(format!(
-            "{file} already has a different entry with the key {}. Change one of the two keys in Spectrum, \
-             then add it again.",
+            "{file} already has a different entry with the key {}. Change the key in this item's BibTeX \
+             (Library > Edit), or the other one in Spectrum, then add it again.",
             entry.key
         )));
     } else {
-        bibtex::append(bib, &entry.raw)?;
-        entry.key.clone()
+        let mut text = entry.raw.clone();
+        let parent = entry.get("crossref").trim();
+        if !parent.is_empty() && !existing.iter().any(|x| x.key.eq_ignore_ascii_case(parent)) {
+            match entry_of_key(conn, parent)? {
+                Some(p) => text = format!("{text}\n\n{}", p.raw),
+                None => lacks = Some(parent.to_owned()),
+            }
+        }
+        bibtex::append(bib, &text)?;
+        entry.clone()
     };
-    record_bib_use(conn, item_id, assessment_id, &key, &file)?;
+    let name = super::follow::name_of(conn, assessment_id, bib)?;
+    record_bib_use(conn, item_id, assessment_id, &there, &name)?;
     reindex(conn, item_id)?;
-    Ok(key)
+    Ok(InProject {
+        key: there.key,
+        lacks,
+    })
+}
+
+/// A Library entry by its citation key.
+fn entry_of_key(conn: &Connection, key: &str) -> Result<Option<Entry>> {
+    let mut st = conn.prepare("SELECT bibtex FROM library_items WHERE bibtex IS NOT NULL")?;
+    let all = st.query_map([], |r| r.get::<_, String>(0))?;
+    for text in all {
+        let first = bibtex::parse(&text?).into_iter().next();
+        if let Some(e) = first.filter(|e| e.key.eq_ignore_ascii_case(key)) {
+            return Ok(Some(e));
+        }
+    }
+    Ok(None)
 }

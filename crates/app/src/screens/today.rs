@@ -139,6 +139,7 @@ impl Today {
 
     /// Without a term there are still the projects' deadlines and the classes.
     fn load(&mut self, term: Option<i64>, cx: &mut Context<Self>) -> bagel_core::Result<()> {
+        files::follow_projects(cx);
         let conn = db(cx);
         self.term = (courses::terms(&conn)?.into_iter()).find(|t| Some(t.id) == term);
         // no term has the id 0

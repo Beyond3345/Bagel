@@ -1,5 +1,6 @@
 //! The sheet that adds a reference: one from the Library, or pasted BibTeX.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use bagel_core::library::{self, Item};
@@ -8,23 +9,34 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, hsla, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, hsla, px,
 };
 
+use super::refs::target;
 use crate::form::{self, Unsaved};
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::ui::{self, Problem};
 
-/// Emitted when the add sheet closes; `true` when something was added.
-pub struct RefsClosed(pub bool);
+/// Emitted when the add sheet closes.
+pub struct RefsClosed {
+    pub added: bool,
+    /// For the status bar; may be empty.
+    pub say: SharedString,
+}
+
+/// Items listed at once.
+const SHOWN: usize = 30;
 
 /// "Add from Library or paste BibTeX".
 pub struct RefSheet {
     aid: i64,
+    /// Where an add goes, as it was when the sheet opened; each add looks again.
     bib: Option<PathBuf>,
     items: Vec<Item>,
+    /// What the search finds; `None` before anything is typed.
+    hits: Option<HashSet<i64>>,
     search: Entity<InputState>,
     paste: Entity<TextareaState>,
     unsaved: Unsaved,
@@ -38,20 +50,28 @@ pub struct RefSheet {
 impl EventEmitter<RefsClosed> for RefSheet {}
 
 impl RefSheet {
-    pub fn new(
-        aid: i64,
-        bib: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(aid: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
         let paste = cx
             .new(|cx| TextareaState::new(window, cx).placeholder("@book{key, title = {...}, ...}"));
-        let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
-        let (items, problem) = match library::items(&db(cx)) {
+        let sub = cx.subscribe(&search, |this: &mut Self, search, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                let query = search.read(cx).value();
+                match library::matching(&db(cx), &query) {
+                    Ok(hits) => this.hits = hits,
+                    Err(e) => this.problem = Some(e.into()),
+                }
+                cx.notify();
+            }
+        });
+        let (items, mut problem) = match library::items(&db(cx)) {
             Ok(items) => (items, None),
             Err(e) => (Vec::new(), Some(e.into())),
         };
+        let bib = target(aid, cx).unwrap_or_else(|e| {
+            problem = Some(e.into());
+            None
+        });
         if items.is_empty() {
             paste.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -61,6 +81,7 @@ impl RefSheet {
             aid,
             bib,
             items,
+            hits: None,
             search,
             paste,
             unsaved: Unsaved::default(),
@@ -71,22 +92,34 @@ impl RefSheet {
         }
     }
 
-    /// Into the project's `.bib` when there is one, else a use kept in Bagel.
-    fn add(&self, item_id: i64, cx: &Context<Self>) -> bagel_core::Result<()> {
+    /// Into the project's `.bib` when there is one, else a use kept in Bagel. Returns the key to
+    /// cite, and what to say about it.
+    fn add(&self, item_id: i64, cx: &Context<Self>) -> bagel_core::Result<(String, String)> {
         let conn = db(cx);
-        if let Some(bib) = &self.bib {
-            return library::add_reference_to_project(&conn, item_id, self.aid, bib).map(|_| ());
+        if let Some(bib) = target(self.aid, cx)? {
+            let r = library::add_reference_to_project(&conn, item_id, self.aid, &bib)?;
+            let say = r.lacks.map_or_default(|parent| {
+                format!(
+                    "Added {}. It takes details from {parent}, which isn't in the project or the Library: add that entry too.",
+                    r.key
+                )
+            });
+            return Ok((r.key, say));
         }
         let key = library::item(&conn, item_id)?
             .bibtex
             .and_then(|b| bagel_core::bibtex::parse(&b).into_iter().next())
             .map(|e| e.key);
-        library::add_use(&conn, item_id, Owner::Assessment(self.aid), key.as_deref())
+        library::add_use(&conn, item_id, Owner::Assessment(self.aid), key.as_deref())?;
+        Ok((key.unwrap_or_default(), String::new()))
     }
 
-    fn finish(&mut self, r: bagel_core::Result<()>, cx: &mut Context<Self>) {
+    fn finish(&mut self, r: bagel_core::Result<String>, cx: &mut Context<Self>) {
         match r {
-            Ok(()) => cx.emit(RefsClosed(true)),
+            Ok(say) => cx.emit(RefsClosed {
+                added: true,
+                say: say.into(),
+            }),
             Err(e) => {
                 self.problem = Some(e.into());
                 cx.notify();
@@ -108,24 +141,58 @@ impl RefSheet {
     }
 
     fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(RefsClosed(self.added));
+        cx.emit(RefsClosed {
+            added: self.added,
+            say: SharedString::default(),
+        });
     }
 
     fn add_pasted(&mut self, cx: &mut Context<Self>) {
         let text = self.paste.read(cx).value().to_string();
-        let r = library::paste_bibtex(&db(cx), &text).and_then(|p| {
-            // one that can't go in doesn't hold back the rest
-            let mut first = Ok(());
-            for id in p.added.iter().chain(&p.already).chain(&p.filled) {
-                match self.add(*id, cx) {
-                    Ok(()) => self.added = true,
-                    Err(e) if first.is_ok() => first = Err(e),
-                    Err(_) => {}
-                }
-            }
-            first
-        });
+        let r = self.add_entries(&text, cx);
         self.finish(r, cx);
+    }
+
+    /// One that can't go in, or be read, doesn't hold back the rest, but keeps the sheet open.
+    fn add_entries(&mut self, text: &str, cx: &Context<Self>) -> bagel_core::Result<String> {
+        let pasted = library::paste_bibtex(&db(cx), text)?;
+        let typed: Vec<String> = bagel_core::bibtex::parse(text)
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        // those of a first try whose rest is being mended
+        let listed: Vec<i64> = library::assessment_references(&db(cx), self.aid)?
+            .iter()
+            .filter(|(_, u)| u.in_bib)
+            .map(|(it, _)| it.id)
+            .collect();
+        let (mut first, mut said) = (Ok(()), Vec::new());
+        let had = pasted.already.iter().chain(&pasted.filled);
+        for id in pasted.added.iter().chain(had) {
+            if listed.contains(id) {
+                continue;
+            }
+            match self.add(*id, cx) {
+                Ok((key, say)) => {
+                    self.added = true;
+                    if !say.is_empty() {
+                        said.push(say);
+                    }
+                    if !key.is_empty() && !typed.contains(&key) {
+                        said.push(format!("Already in the Library: added as {key}."));
+                    }
+                }
+                Err(e) if first.is_ok() => first = Err(e),
+                Err(_) => {}
+            }
+        }
+        first?;
+        if !pasted.broken.is_empty() {
+            return Err(bagel_core::Error::Rule(library::cannot_read(
+                &pasted.broken,
+            )));
+        }
+        Ok(said.join(" "))
     }
 }
 
@@ -133,20 +200,15 @@ impl Render for RefSheet {
     #[allow(clippy::too_many_lines)] // the sheet, read top to bottom
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
-        let q = self.search.read(cx).value().trim().to_lowercase();
-        let rows: Vec<_> = self
+        let found: Vec<&Item> = self
             .items
             .iter()
-            .filter(|i| {
-                q.is_empty()
-                    || i.title.to_lowercase().contains(&q)
-                    || i.creators
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_lowercase()
-                        .contains(&q)
-            })
-            .take(30)
+            .filter(|i| self.hits.as_ref().is_none_or(|h| h.contains(&i.id)))
+            .collect();
+        let more = found.len().saturating_sub(SHOWN);
+        let rows: Vec<_> = found
+            .into_iter()
+            .take(SHOWN)
             .map(|i| {
                 let id = i.id;
                 let blocked = self.bib.is_some() && i.bibtex.is_none();
@@ -179,7 +241,7 @@ impl Render for RefSheet {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    let r = this.add(id, cx);
+                                    let r = this.add(id, cx).map(|(_, say)| say);
                                     this.finish(r, cx);
                                 },
                             )),
@@ -256,6 +318,12 @@ impl Render for RefSheet {
                                 .overflow_y_scroll()
                                 .children(rows),
                         )
+                        .when(more > 0, |c| {
+                            c.child(ui::muted(
+                                format!("{more} more. Type to narrow the list."),
+                                &t,
+                            ))
+                        })
                     })
                     .when(self.items.is_empty(), |c| {
                         c.child(ui::muted("The Library is empty. Paste a BibTeX entry below to add the first reference.", &t))

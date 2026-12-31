@@ -470,6 +470,9 @@ fn isbn_of(raw: &str) -> String {
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect::<String>()
         .to_uppercase();
+    if !d.is_ascii() {
+        return String::new();
+    }
     let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
     if d.len() == 10 && digits(&d[..9]) && (d.ends_with('X') || digits(&d[9..])) {
         let sum: u32 = d

@@ -103,6 +103,10 @@ Use a copy of your University folder.
 
 - [ ] With a Spectrum project linked, add a reference from the Library: it is added at the end of the `.bib`, and nothing else in the file changes. Delete it in Spectrum and Sync now: the row turns amber.
 - [ ] Rename the `.bib`, or switch the project to another one: each reference is listed once and keeps its notes.
+- [ ] Let the document load two `.bib` files: the card lists what is in either, each work once, and an add goes into the first. An old draft beside the main document that loads another file changes nothing.
+- [ ] Leave the assessment open, add a source in Spectrum, come back: it is listed at once.
+- [ ] Take a `}` out of an entry: the card names the entry and its line, and doesn't call it removed.
+- [ ] Move the project in Spectrum: its link follows. Unlink the project: its references stay and can be edited and deleted.
 - [ ] Reuse a citation key for another work: both references are kept.
 - [ ] Make the `.bib` unreadable: the page says so and still lists the saved references. Make it readable and Sync now: the message goes.
 - [ ] Relink an item whose file is missing, and delete an item: the question about its file is right.

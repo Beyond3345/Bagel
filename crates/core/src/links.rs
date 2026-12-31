@@ -11,11 +11,13 @@ use crate::{Error, Result, settings};
 mod fresh;
 mod paths;
 mod places;
+mod projects;
 mod repair;
 pub use fresh::*;
 use paths::without_parents;
 pub use paths::*;
 pub use places::means;
+pub use projects::follow_projects;
 use repair::as_on_disk;
 pub use repair::*;
 
@@ -291,10 +293,13 @@ pub fn split_tags(s: Option<&str>) -> Vec<String> {
 
 /// Removes the link only; the folder or file is untouched.
 pub fn remove_link(conn: &Connection, id: i64) -> Result<()> {
-    if conn.execute("DELETE FROM links WHERE id = ?1", [id])? == 0 {
-        return Err(Error::Rule("That link no longer exists.".into()));
-    }
-    Ok(())
+    atomic(conn, || {
+        let project_of = projects::assessment_of_project(conn, id)?;
+        if conn.execute("DELETE FROM links WHERE id = ?1", [id])? == 0 {
+            return Err(Error::Rule("That link no longer exists.".into()));
+        }
+        project_of.map_or(Ok(()), |a| projects::without_project(conn, a))
+    })
 }
 
 /// Points a link (usually a missing one) at a new place. With sync on, a place outside the
@@ -312,17 +317,24 @@ pub fn relink(conn: &Connection, id: i64, path: &Path) -> Result<()> {
     }
     let stored = store_path(conn, path)?;
     atomic(conn, || {
-        if is_absolute_anywhere(&stored) && crate::sync::is_on(conn)? {
-            set_local_path(conn, id, &stored)?;
-        } else {
-            conn.execute(
-                "UPDATE links SET path = ?2 WHERE id = ?1",
-                params![id, stored],
-            )?;
-            conn.execute("DELETE FROM link_local_paths WHERE link_id = ?1", [id])?;
-        }
+        point_at(conn, id, &stored)?;
+        // it may be another project now: `follow_projects` learns which
+        conn.execute("UPDATE links SET spectrum_id = NULL WHERE id = ?1", [id])?;
         reindex(conn, id)
     })
+}
+
+/// Puts a stored path on a link: for this device only when it is one another computer can't use.
+fn point_at(conn: &Connection, id: i64, stored: &str) -> Result<()> {
+    if is_absolute_anywhere(stored) && crate::sync::is_on(conn)? {
+        return set_local_path(conn, id, stored);
+    }
+    conn.execute(
+        "UPDATE links SET path = ?2 WHERE id = ?1",
+        params![id, stored],
+    )?;
+    conn.execute("DELETE FROM link_local_paths WHERE link_id = ?1", [id])?;
+    Ok(())
 }
 
 pub(crate) fn set_local_path(conn: &Connection, id: i64, path: &str) -> Result<()> {

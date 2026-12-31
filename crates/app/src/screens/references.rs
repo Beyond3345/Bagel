@@ -161,9 +161,15 @@ impl ReferencesPage {
                     said.push(format!("{b} already in the Library."));
                 }
                 let msg = said.join(" ");
-                self.paste = None;
                 self.problem = None;
                 self.load(cx);
+                if p.broken.is_empty() {
+                    self.paste = None;
+                } else {
+                    // it stays open for the ones to mend
+                    let what = library::cannot_read(&p.broken);
+                    self.problem = Some(bagel_core::Error::Rule(what).into());
+                }
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Say(msg.into()));
             }
