@@ -27,6 +27,7 @@ pub fn package() -> Result<()> {
     );
 
     let exe = build_release()?;
+    oldest(&exe)?;
     let stage = dist()?.join("mac");
     if stage.exists() {
         std::fs::remove_dir_all(&stage)?;
@@ -97,6 +98,26 @@ pub fn package() -> Result<()> {
         dmg.display(),
         size / 1_000_000,
         size / 100_000 % 10
+    );
+    Ok(())
+}
+
+/// Refuses a program built for a newer macOS than Info.plist promises.
+fn oldest(exe: &Path) -> Result<()> {
+    let out = Command::new("vtool")
+        .arg("-show-build")
+        .arg(exe)
+        .output()
+        .context("can't start vtool")?;
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    let built = (out.lines()).find_map(|l| l.trim().strip_prefix("minos "));
+    let built = built.context("vtool says no minos")?;
+    let plist = std::fs::read_to_string(root().join("crates/app/macos/Info.plist"))?;
+    ensure!(
+        plist.contains(&format!(
+            "<key>LSMinimumSystemVersion</key><string>{built}</string>"
+        )),
+        "the program needs macOS {built}, which isn't what Info.plist says (see .cargo/config.toml)"
     );
     Ok(())
 }

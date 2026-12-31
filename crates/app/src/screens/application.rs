@@ -21,7 +21,7 @@ use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
 use crate::form::Unsaved;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 pub use export::ExportSheet;
@@ -167,6 +167,19 @@ impl ApplicationPage {
             cv::set_application_status(conn, id, status)
         });
         self.done(r, window, cx);
+    }
+
+    fn save_to_cv(&mut self, cx: &mut Context<Self>) {
+        match cv::save_application(&db(cx), self.id) {
+            Ok(entry) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Cv(CvAt::Record(entry))));
+            }
+            Err(e) => {
+                self.problem = Some(e.into());
+                cx.notify();
+            }
+        }
     }
 
     /// Ticks exactly these records, with Undo.
@@ -330,6 +343,12 @@ impl Render for ApplicationPage {
                     }
                 }))
             }))
+            .when(a.status == "successful", |d| {
+                d.child(
+                    ui::ghost("a-to-cv", None, "Save as CV record", &t)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_to_cv(cx))),
+                )
+            })
             .child(div().flex_grow(1.))
             .child(
                 ui::button("a-export", Some("spectrum"), "Export to Spectrum", &t)

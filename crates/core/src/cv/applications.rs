@@ -22,6 +22,82 @@ pub const APPLICATION_STATUSES: [&str; 5] = [
 
 // ---- applications
 
+/// The section an application that succeeded belongs to: words of its name, and the name it gets when
+/// there is none.
+fn section_for(kind: &str) -> (&'static [&'static str], &'static str) {
+    match kind {
+        "job" | "internship" => (
+            &[
+                "experience",
+                "employment",
+                "經驗",
+                "经验",
+                "經歷",
+                "经历",
+                "實習",
+                "实习",
+            ],
+            "Experience",
+        ),
+        "programme" => (&["education", "學歷", "学历", "教育"], "Education"),
+        _ => (
+            &[
+                "award",
+                "scholarship",
+                "honour",
+                "honor",
+                "獎",
+                "奖",
+                "榮譽",
+                "荣誉",
+            ],
+            "Awards",
+        ),
+    }
+}
+
+/// "Save as CV record": an application that succeeded, in the section for its kind. An award gets the
+/// month of the deadline; when a job starts isn't known.
+pub fn save_application(conn: &Connection, id: i64) -> Result<i64> {
+    let a = application(conn, id)?;
+    if a.status != "successful" {
+        return Err(Error::Rule(
+            "Only a successful application can be saved as a record.".into(),
+        ));
+    }
+    crate::links::atomic(conn, || {
+        let (words, name) = section_for(&a.kind);
+        let sections = super::sections(conn)?;
+        let fits = |s: &&super::Section| {
+            let title = s.title.to_lowercase();
+            s.kind == "entries" && words.iter().any(|w| title.contains(w))
+        };
+        let section = match sections.iter().find(fits) {
+            Some(s) => s.id,
+            None => super::add_section(conn, name, "entries", false)?,
+        };
+        let same =
+            |e: &super::Entry| e.title.eq_ignore_ascii_case(&a.title) && e.place == a.organisation;
+        if super::entries(conn, section)?.iter().any(same) {
+            return Err(Error::Rule(format!(
+                "\u{201c}{}\u{201d} is in your CV already.",
+                a.title
+            )));
+        }
+        let month = a.due.as_ref().and_then(|d| d.get(..7)).map(str::to_owned);
+        super::add_entry(
+            conn,
+            section,
+            &super::EntryInput {
+                title: a.title.clone(),
+                place: a.organisation.clone(),
+                starts: month.filter(|_| name == "Awards"),
+                ..super::EntryInput::default()
+            },
+        )
+    })
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ApplicationInput {
     /// `job`, `internship`, `scholarship`, `programme` or `other`.

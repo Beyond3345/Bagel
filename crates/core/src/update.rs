@@ -13,10 +13,15 @@ use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use ureq::tls::{RootCerts, TlsConfig};
 
 /// The page with every release, betas too.
 pub const RELEASES: &str = "https://github.com/Beyond3345/Bagel/releases";
 const LATEST: &str = "https://github.com/Beyond3345/Bagel/releases/latest/download/latest.json";
+/// The newest beta: a pre-release whose two files are replaced with each beta (docs/manual-checklist.md,
+/// part 12). `releases/latest` never leads to a pre-release.
+const BETAS: &str =
+    "https://github.com/Beyond3345/Bagel/releases/download/beta-channel/latest.json";
 const PUBLIC_KEY: Option<&str> = option_env!("BAGEL_UPDATE_PUB");
 /// A connection that sends nothing for this long has stalled.
 const STALL: Duration = Duration::from_secs(30);
@@ -73,6 +78,11 @@ fn agent(stall: Duration) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(stall))
         .timeout_per_read(Some(stall))
+        .tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .into()
 }
@@ -107,35 +117,46 @@ pub enum Answer {
     Nothing(String),
 }
 
-/// Ask GitHub for the latest release.
+/// Ask GitHub for the latest release; a beta also asks for the latest beta.
 pub fn check() -> Result<Answer> {
     let key = PUBLIC_KEY.ok_or_else(|| Error::Rule("This build has no update key.".into()))?;
-    check_at(LATEST, key)
+    check_at(CURRENT, LATEST, BETAS, key)
 }
 
-fn check_at(url: &str, key: &str) -> Result<Answer> {
+fn check_at(current: &str, latest: &str, betas: &str, key: &str) -> Result<Answer> {
     let agent = agent(STALL);
-    // no full release yet (only drafts and betas), or one without an update file
-    let manifest = fetch(&agent, url)?;
-    let Some(manifest) = manifest else {
-        return Ok(answer(CURRENT, None));
+    // `None`: nothing of the kind yet (only drafts and betas), or one without an update file
+    let read = |url: &str| -> Result<Option<Release>> {
+        let Some(manifest) = fetch(&agent, url)? else {
+            return Ok(None);
+        };
+        let sig = fetch(&agent, &format!("{url}.sig"))?.unwrap_or_default();
+        verify(&manifest, &sig, key).map(Some)
     };
-    let sig = fetch(&agent, &format!("{url}.sig"))?.unwrap_or_default();
-    let release = verify(&manifest, &sig, key)?;
-    Ok(answer(CURRENT, Some(release)))
+    let full = read(latest)?;
+    let beta = if is_beta(current) { read(betas)? } else { None };
+    Ok(answer(current, full, beta))
 }
 
-/// What the latest release means for `current`. Betas aren't offered: only full releases have a
-/// fixed address, so a beta is never called the latest version.
-fn answer(current: &str, latest: Option<Release>) -> Answer {
-    let beta = parts(current).is_some_and(|v| !v.1);
+fn is_beta(version: &str) -> bool {
+    parts(version).is_some_and(|v| !v.1)
+}
+
+/// What the latest full release and the latest beta mean for `current`: the higher one counts. A beta
+/// is called the latest version only when the latest beta is known.
+fn answer(current: &str, full: Option<Release>, beta: Option<Release>) -> Answer {
+    let unsure = is_beta(current) && beta.is_none();
+    let latest = match (full, beta) {
+        (Some(f), Some(b)) if parts(&b.version) > parts(&f.version) => Some(b),
+        (f, b) => f.or(b),
+    };
     match latest {
         Some(r) if newer(current, &r.version) && r.asset().is_some() => Answer::Newer(r),
         Some(r) if newer(current, &r.version) => Answer::Nothing(format!(
             "Bagel {} is out, but not yet for this system.",
             r.version
         )),
-        _ if beta => Answer::Nothing(format!(
+        _ if unsure => Answer::Nothing(format!(
             "No full release newer than Bagel {current} is out. Newer betas are on the release page."
         )),
         Some(_) => Answer::UpToDate,
@@ -206,6 +227,40 @@ pub fn newer(current: &str, candidate: &str) -> bool {
         return false;
     };
     (b.1 || !a.1) && b > a
+}
+
+/// The file that says not to look for updates unasked. Not a setting: updates are looked for before the
+/// data is unlocked.
+const BY_HAND: &str = "no-update-check";
+
+/// Whether Bagel looks for updates by itself.
+pub fn automatic(data_dir: &Path) -> bool {
+    !data_dir.join(BY_HAND).exists()
+}
+
+pub fn set_automatic(data_dir: &Path, on: bool) -> Result<()> {
+    let file = data_dir.join(BY_HAND);
+    match on {
+        true if file.exists() => std::fs::remove_file(file)?,
+        true => {}
+        false => std::fs::write(file, "")?,
+    }
+    Ok(())
+}
+
+/// Whether this version runs on this data for the first time, after another one.
+pub fn just_updated(conn: &rusqlite::Connection) -> Result<bool> {
+    const LAST_RUN: &str = "update.last_run";
+    let last = crate::settings::get(conn, LAST_RUN)?;
+    if last.as_deref() == Some(CURRENT) {
+        return Ok(false);
+    }
+    crate::settings::set(conn, LAST_RUN, Some(CURRENT))?;
+    // the versions before this was kept left no word, only data
+    Ok(
+        last.is_some()
+            || conn.query_row("SELECT EXISTS (SELECT 1 FROM terms)", [], |r| r.get(0))?,
+    )
 }
 
 /// Where installers are kept: in Bagel's own data folder, which other users of this computer
@@ -466,7 +521,10 @@ mod tests {
     fn no_update_file_is_not_called_up_to_date() {
         let gone = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let url = serve(gone.to_vec(), Duration::ZERO);
-        assert!(matches!(check_at(&url, "").unwrap(), Answer::Nothing(_)));
+        assert!(matches!(
+            check_at("1.0.0", &url, &url, "").unwrap(),
+            Answer::Nothing(_)
+        ));
         let release = |version: &str, target: &str| {
             let asset = Asset {
                 url: String::new(),
@@ -483,16 +541,56 @@ mod tests {
             Answer::Nothing(t) => t,
             a => panic!("{a:?}"),
         };
-        assert!(text(answer("1.0.0", None)).contains("couldn't find"));
-        assert!(text(answer("1.0.0-beta.3", None)).contains("Newer betas"));
-        assert!(text(answer("1.0.0", release("1.1.0", "elsewhere"))).contains("not yet for this"));
+        assert!(text(answer("1.0.0", None, None)).contains("couldn't find"));
+        assert!(text(answer("1.0.0-beta.3", None, None)).contains("Newer betas"));
+        assert!(
+            text(answer("1.0.0", release("1.1.0", "elsewhere"), None)).contains("not yet for this")
+        );
         assert!(matches!(
-            answer("1.0.0", release("1.0.0", TARGET)),
+            answer("1.0.0", release("1.0.0", TARGET), None),
             Answer::UpToDate
         ));
         assert!(matches!(
-            answer("1.0.0-beta.3", release("1.0.0", TARGET)),
+            answer("1.0.0-beta.3", release("1.0.0", TARGET), None),
             Answer::Newer(_)
         ));
+        // the higher of the two, once the latest beta is known
+        for (current, full, beta, want) in [
+            (
+                "1.0.0-beta.3",
+                None,
+                Some("1.0.0-beta.4"),
+                Some("1.0.0-beta.4"),
+            ),
+            (
+                "1.0.0-beta.3",
+                Some("1.0.0"),
+                Some("1.0.0-beta.4"),
+                Some("1.0.0"),
+            ),
+            (
+                "1.0.0-beta.3",
+                Some("1.0.0"),
+                Some("1.1.0-beta.1"),
+                Some("1.1.0-beta.1"),
+            ),
+            ("1.0.0-beta.4", None, Some("1.0.0-beta.4"), None),
+        ] {
+            let of = |v: Option<&str>| v.and_then(|v| release(v, TARGET));
+            match (answer(current, of(full), of(beta)), want) {
+                (Answer::Newer(r), Some(v)) => assert_eq!(r.version, v),
+                (Answer::UpToDate, None) => {}
+                (a, _) => panic!("{current}: {a:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_version_says_so_once() {
+        let c = crate::db::open_in_memory().unwrap();
+        assert!(!just_updated(&c).unwrap(), "new here");
+        assert!(!just_updated(&c).unwrap());
+        crate::settings::set(&c, "update.last_run", Some("0.9.0")).unwrap();
+        assert!(just_updated(&c).unwrap() && !just_updated(&c).unwrap());
     }
 }

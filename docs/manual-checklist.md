@@ -166,8 +166,11 @@ Nothing since beta 1 has been run there. The Windows code was type-checked from 
 ## 12. Release
 
 - [ ] First raise the version in `Cargo.toml` and rewrite `docs/release-notes.md`, whose first line names it: the first job stops the release when tag, version and notes don't agree. Raise the version again right after the release.
+- [ ] Before the tag, on the Mac: `cargo xtask check-win` compiles everything for Windows (needs `cargo-xwin`; about three minutes, no Actions minutes). It doesn't replace running Bagel there.
+- [ ] Before the tag: `cargo audit` finds no known security fault in the software Bagel is built from (`cargo install cargo-audit` once).
 - [ ] Next version tag (it uses GitHub Actions minutes): all three jobs pass, and the draft has the installers, `latest.json` and `latest.json.sig`.
-- [ ] Updater, from an older version to a newer signed one. Betas aren't offered, so this first happens with a full release, from a build whose version is set lower: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
+- [ ] After publishing a beta, offer it to the betas: `gh release upload beta-channel latest.json latest.json.sig --clobber` with the two files of that release. Once, before the first time: `gh release create beta-channel --prerelease --title "Beta updates" --notes "Files Bagel's betas read to find the next one."`. It must stay marked as a pre-release.
+- [ ] Updater, from an older version to a newer signed one, a beta too: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
 - [ ] Cut the network during a download: after about 30 seconds the status bar says so, with Try again. Starting offline shows nothing in the status bar.
 - [ ] Developer ID: `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
 - [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …`, then package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes, and the DMG opens on a second Mac without a warning.
