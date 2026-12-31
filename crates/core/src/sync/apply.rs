@@ -12,9 +12,9 @@ use serde_json::{Map, Value as Json};
 use super::capture::{
     Op, TABLES, columns, dead, from_json, local_setting, natural, raise, read_row, stamp,
 };
-use super::history::{keep_place, put_place};
 use super::reindex::reindex;
-use super::{clash, doubles, hlc};
+use super::removed::{keep_loose, keep_place, loose, put_place};
+use super::{clash, doubles, history, hlc};
 use crate::Result;
 
 /// The same field changed here and on a peer.
@@ -47,6 +47,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     conn.execute("DELETE FROM sync_pending", [])?;
     queue.extend(ops.iter().cloned());
     queue.sort_by(|a, b| a.h.cmp(&b.h));
+    let loose = loose(conn, &queue)?;
     let (mut conflicts, mut renamed) = (Vec::new(), Vec::new());
     let mut last = super::state(conn, super::HLC)?.unwrap_or_default();
     let mut touched = Vec::new();
@@ -58,7 +59,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
         let before = queue.len();
         let mut waiting = Vec::new();
         for op in std::mem::take(&mut queue) {
-            match one(conn, &op, settle, &mut conflicts, &mut renamed)? {
+            match one(conn, &op, settle, device, &mut conflicts, &mut renamed)? {
                 Done::Applied => {
                     last = hlc::observe(&last, &op.h, device);
                     touched.push((op.t.clone(), op.id.clone()));
@@ -79,7 +80,9 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
         }
         queue = waiting;
     }
+    keep_loose(conn, &loose, removed)?;
     conflicts.extend(clash::lasting(conn, renamed)?);
+    conflicts.extend(history::unfit(conn, ops)?);
     list(conn, &conflicts)?;
     for (t, id) in touched {
         reindex(conn, &t, &from_json(&id))?;
@@ -95,7 +98,7 @@ pub(super) fn list(conn: &Connection, conflicts: &[Conflict]) -> Result<()> {
     for c in conflicts {
         conn.execute(
             "INSERT INTO sync_conflicts (tbl, row_id, col, kept, lost, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![c.table, from_json(&c.id), c.column, c.kept.to_string(), c.lost.to_string(), now()],
+            params![c.table, from_json(&c.id), c.column, history::short(&c.kept), history::short(&c.lost), now()],
         )?;
     }
     Ok(())
@@ -111,11 +114,12 @@ pub(super) fn pending(conn: &Connection) -> Result<Vec<Op>> {
 }
 
 /// One change. `settle` renames a row whose name clashes; without it the change waits, since
-/// the row holding the name may be about to change too.
+/// the row holding the name may be about to change too. `me` is this device.
 fn one(
     conn: &Connection,
     op: &Op,
     settle: bool,
+    me: &str,
     found: &mut Vec<Conflict>,
     renamed: &mut Vec<Conflict>,
 ) -> Result<Done> {
@@ -157,7 +161,7 @@ fn one(
         // an edit of the row as it was before it was brought back: dropped, but not in silence
         // (a setting or band that lost is listed where the one that won arrives)
         if !natural(t) {
-            found.extend(newer(conn, (t, &id), op, &known, current.as_ref(), since)?.1);
+            found.extend(newer(conn, (t, &id), op, &known, current.as_ref(), since, me)?.1);
         }
         return Ok(Done::Applied);
     }
@@ -174,7 +178,7 @@ fn one(
         Some(_) => None,
     };
     let local = current.as_ref().or(saved.as_ref());
-    let (mut win, clashes) = newer(conn, (t, &id), op, &known, local, since)?;
+    let (mut win, clashes) = newer(conn, (t, &id), op, &known, local, since, me)?;
     let mut new_name = None;
     if !win.is_empty() {
         let put = |win: &Map<String, Json>| {
@@ -243,7 +247,9 @@ fn one(
 
 /// The fields of `op` newer than what is here, and the fields both sides changed. `since` is how
 /// the row's last return known to `op` compares with the one known here: a later one brings
-/// every field, an earlier one none.
+/// every field, an earlier one none; what that drops is listed everywhere. Any other clash only
+/// on the devices that made it (`me` wrote what is here): a third one may just have heard of the
+/// two edits in the wrong order.
 fn newer(
     conn: &Connection,
     (t, id): (&str, &Value),
@@ -251,6 +257,7 @@ fn newer(
     known: &[String],
     current: Option<&Map<String, Json>>,
     since: Ordering,
+    me: &str,
 ) -> Result<(Map<String, Json>, Vec<Conflict>)> {
     let (mut win, mut clashes) = (Map::new(), Vec::new());
     for (c, v) in op.set.iter().flatten() {
@@ -262,7 +269,9 @@ fn newer(
         let local = current.and_then(|r| r.get(c)).cloned();
         // both changed it: our stamp isn't the one the peer's edit replaced, nor its own
         let unseen = mine.as_deref().is_some_and(|m| {
-            op.was.get(c).and_then(Json::as_str) != Some(m) && hlc::device(m) != hlc::device(theirs)
+            op.was.get(c).and_then(Json::as_str) != Some(m)
+                && hlc::device(m) != hlc::device(theirs)
+                && (since.is_ne() || hlc::device(m) == me)
         });
         let wins = since
             .then_with(|| Some(theirs).cmp(&mine.as_deref()))
@@ -303,6 +312,9 @@ fn last_removed(conn: &Connection, t: &str, id: &Value) -> Result<Option<Map<Str
 }
 
 fn keep_removed(conn: &Connection, t: &str, id: &Value, row: Map<String, Json>) -> Result<()> {
+    if t == "classes" {
+        return Ok(()); // each import replaces them all: nothing to restore one by one
+    }
     conn.execute(
         "INSERT INTO sync_removed (tbl, row_id, data, at) VALUES (?1, ?2, ?3, ?4)",
         params![t, id, Json::Object(row).to_string(), now()],
@@ -321,7 +333,7 @@ pub(super) fn tell(conn: &Connection, t: &str, id: &Value, col: &str) -> Result<
 }
 
 /// The rows of `child` whose `col` names `id`.
-fn children(
+pub(super) fn children(
     conn: &Connection,
     (child, child_pk): (&str, &str),
     col: &str,
@@ -354,9 +366,14 @@ fn remove(conn: &Connection, t: &str, pk: &str, id: &Value, h: &str) -> Result<(
     }
     if let Some(mut row) = read_row(conn, t, pk, id, &columns(conn, t)?)? {
         keep_place(conn, t, id, &mut row)?;
+        let item = row.get("item_id").map(from_json);
         keep_removed(conn, t, id, row)?;
         conn.execute(&format!("DELETE FROM main.{t} WHERE {pk} = ?1"), [id])?;
         reindex(conn, t, id)?;
+        if let Some(item) = item {
+            // no longer found by the work that used it
+            reindex(conn, "library_items", &item)?;
+        }
     }
     raise(conn, t, id, "-", h)
 }

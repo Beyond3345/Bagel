@@ -453,8 +453,12 @@ mod tests {
 
     #[test]
     fn the_time_shows_unless_it_is_the_end_of_the_day() {
-        let d = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
-        assert_eq!(due_text(d("2026-12-09T23:59")), "Wed 9 Dec");
-        assert_eq!(due_text(d("2026-12-09T17:00")), "Wed 9 Dec 17:00");
+        // this year goes without saying
+        let year = chrono::Local::now().format("%Y");
+        let d = |s| NaiveDateTime::parse_from_str(&format!("{year}-{s}"), "%Y-%m-%dT%H:%M");
+        let (end, five) = (d("12-09T23:59").unwrap(), d("12-09T17:00").unwrap());
+        let day = end.format("%a 9 Dec").to_string();
+        assert_eq!(due_text(end), day);
+        assert_eq!(due_text(five), format!("{day} 17:00"));
     }
 }

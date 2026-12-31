@@ -4,7 +4,8 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::capture::read_row;
-use crate::Result;
+use crate::links::Owner;
+use crate::{Result, cv, library};
 
 /// Search text for a row another device changed (the same words each module indexes).
 pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
@@ -26,10 +27,12 @@ pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
             "person",
             "SELECT concat_ws(' ', name, role, organisation, email) FROM people WHERE id = ?1",
         ),
-        "letters" => (
-            "letter",
-            "SELECT concat_ws(' ', p.name, l.purpose) FROM letters l JOIN people p ON p.id = l.referee_id WHERE l.id = ?1",
-        ),
+        "letters" => {
+            return match id {
+                Value::Integer(i) => cv::reindex_letters(conn, "l.id", *i),
+                _ => Ok(()),
+            };
+        }
         "applications" => (
             "application",
             "SELECT concat_ws(' ', title, organisation) FROM applications WHERE id = ?1",
@@ -75,7 +78,14 @@ pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
     };
     let text: Option<Option<String>> = conn.query_row(sql, [row], |r| r.get(0)).optional()?;
     if let Some(text) = text {
-        return crate::search::index(conn, area, *row, text.as_deref().unwrap_or(""));
+        crate::search::index(conn, area, *row, text.as_deref().unwrap_or(""))?;
+        // what is also found by this name
+        return match t {
+            "courses" => library::reindex_users(conn, Owner::Course(*row)),
+            "assessments" => library::reindex_users(conn, Owner::Assessment(*row)),
+            "people" => cv::reindex_letters(conn, "l.referee_id", *row),
+            _ => Ok(()),
+        };
     }
     conn.execute(
         "DELETE FROM search_index WHERE area = ?1 AND row_id = ?2",

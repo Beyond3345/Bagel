@@ -79,7 +79,7 @@ fn a_link_that_comes_back_opens_where_it_did_here() {
     courses::remove_course(&a, id, true).unwrap();
     apply(&b, &flush(&a, "aaaa", 4_000).unwrap(), "bbbb").unwrap();
     restore(&b, removed_id(&b, "courses")).unwrap();
-    restore(&b, removed_id(&b, "links")).unwrap();
+
     assert_eq!(links::link(&b, 7).unwrap().path, own);
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }

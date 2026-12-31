@@ -1,6 +1,7 @@
 //! Settings › Sync: turn sync on (or join another computer's), add and remove devices, and see
-//! what sync changed: conflicts, and rows another device removed, with Restore.
+//! what sync changed (`history`).
 
+mod history;
 mod join;
 
 use std::path::{Path, PathBuf};
@@ -38,6 +39,9 @@ pub struct SyncFields {
     busy: Option<&'static str>,
     /// The device whose Remove was clicked, waiting for a yes.
     removing: Option<String>,
+    /// Turn off was clicked, waiting for a yes.
+    leaving: bool,
+    lists: history::Lists,
 }
 
 #[derive(Clone)]
@@ -75,6 +79,8 @@ impl SyncFields {
             refused: false,
             busy: None,
             removing: None,
+            leaving: false,
+            lists: history::Lists::default(),
         }
     }
 
@@ -82,6 +88,8 @@ impl SyncFields {
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
         (self.shown, self.joining, self.removing) = (None, None, None);
         (self.starting, self.left, self.refused) = (None, None, false);
+        self.leaving = false;
+        self.lists.fold();
         self.code.update(cx, |s, cx| s.set_value("", window, cx));
     }
 }
@@ -122,7 +130,7 @@ impl SettingsPage {
         };
         let again = stopped.or_else(|| crate::sync::join_again(s.report.as_ref()?));
         let problems = s.report.as_ref().map_or_default(crate::sync::problems);
-        let mut out = vec![opt(
+        let mut out = vec![self.confirm_off(t, cx).unwrap_or_else(|| opt(
             "Sync",
             format!(
                 "On, through {}. Syncs at launch, a few seconds after each change, every minute and on quit. {status}",
@@ -147,12 +155,14 @@ impl SettingsPage {
                 .child(
                     ui::ghost("sync-off", None, "Turn off", t).on_click(cx.listener(
                         |this, _, _, cx| {
-                            let r = sync::turn_off(&db(cx));
-                            this.done(r, cx);
+                            // what is still here goes out first, so the question can say what won't
+                            crate::sync::now(cx);
+                            this.sync.leaving = true;
+                            cx.notify();
                         },
                     )),
                 ),
-        )];
+        ))];
         if let Some(why) = again {
             out.push(self.confirm_join(t, cx).unwrap_or_else(|| {
                 opt(
@@ -189,8 +199,11 @@ impl SettingsPage {
                 .flex()
                 .gap(px(8.))
                 .child(ui::button("add-device", Some("plus"), "Add a device", t).on_click(cx.listener(|this, _, _, cx| {
-                    match sync::add_device(&db(cx)) {
-                        Ok(code) => this.sync.shown = Some(code.to_string()),
+                    match crate::sync::arriving(cx, sync::add_device) {
+                        Ok(code) => {
+                            this.sync.shown = Some(code.to_string());
+                            this.problem = None;
+                        }
                         Err(e) => this.problem = Some(e.into()),
                     }
                     cx.notify();
@@ -216,7 +229,7 @@ impl SettingsPage {
                 },
             )),
         ));
-        out.extend(Self::history(t, cx));
+        out.extend(self.history(t, cx));
         out
     }
 
@@ -243,7 +256,9 @@ impl SettingsPage {
         if let Some(name) = sync::this_name(&conn).ok().flatten() {
             list = list.child(line(name, "This computer".into()));
         }
-        for p in sync::peers_seen(&conn).unwrap_or_default() {
+        // what the last round found: the sync folder isn't read at every redraw
+        let report = crate::sync::syncer(cx).read(cx).report.clone();
+        for p in report.unwrap_or_default().peers {
             let (id, name) = (p.device.id.clone(), p.device.name.clone());
             let number = id_number(&id);
             let row = div().w_full().flex().items_center().gap(px(8.));
@@ -310,69 +325,46 @@ impl SettingsPage {
         list
     }
 
-    fn history(t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
-        let conn = db(cx);
-        let conflicts = sync::conflicts(&conn).unwrap_or_default();
-        let removed = sync::removed(&conn).unwrap_or_default();
-        let mut out = Vec::new();
-        if !conflicts.is_empty() {
-            let mut list = div().flex().flex_col().gap(px(4.));
-            for c in conflicts.iter().take(8) {
-                let at = c.at.replace('T', " ");
-                let said = if let Some(name) = c.same_file() {
-                    format!(
-                        "{name} was added on two computers. If those are two files, your drive may have renamed one: link that one too. ({at})"
-                    )
-                } else {
-                    format!(
-                        "{} · {}: kept {}, replaced {} ({at})",
-                        c.table.replace('_', " "),
-                        c.column.replace('_', " "),
-                        c.kept,
-                        c.replaced,
-                    )
-                };
-                list = list.child(ui::muted(said, t));
-            }
-            list = list.child(div().flex().child(
-                ui::ghost("clear-conflicts", None, "Clear the list", t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let r = sync::clear_conflicts(&db(cx));
-                        this.done(r, cx);
-                    },
-                )),
-            ));
-            out.push(stacked(
-                "Conflicts",
-                "The same field was changed on two computers before they synced. The later change was kept on both; the other is listed here.",
-                list,
-            ));
+    /// The question before sync is turned off.
+    fn confirm_off(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Opt> {
+        if !self.sync.leaving {
+            return None;
         }
-        if !removed.is_empty() {
-            let mut list = div().w_full().flex().flex_col().gap(px(6.));
-            for (i, (id, table, what, at)) in removed.into_iter().take(8).enumerate() {
-                list = list.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().flex_grow(1.).min_w_0().child(ui::title_detail(
-                            what,
-                            format!("{} · {}", table.replace('_', " "), at.replace('T', " ")),
-                            t,
-                        )))
-                        .child(ui::ghost(("restore", i), None, "Restore", t).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                let r = sync::restore(&db(cx), id);
-                                this.done(r, cx);
-                            }),
-                        )),
-                );
-            }
-            out.push(stacked("Changed by sync", "Removed on another computer in the last 30 days. Restore puts one back here and on the others.", list));
-        }
-        out
+        let unsent = if sync::unsent(&db(cx)).unwrap_or(false) {
+            " Some changes made here haven't reached the sync folder, and won't."
+        } else {
+            ""
+        };
+        Some(stacked(
+            "Stop syncing this computer?",
+            format!(
+                "Its data stays here. To sync again it has to join, which replaces that data with another computer's.{unsent}"
+            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    ui::button("sync-off-yes", None, "Turn off", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.sync.leaving = false;
+                            this.sync.shown = None;
+                            let r = sync::turn_off(&db(cx));
+                            // its devices aren't those of the next sync folder
+                            crate::sync::syncer(cx).update(cx, |s, _| s.report = None);
+                            this.done(r, cx);
+                        },
+                    )),
+                )
+                .child(
+                    ui::ghost("sync-off-no", None, "Cancel", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.sync.leaving = false;
+                            cx.notify();
+                        },
+                    )),
+                ),
+        ))
     }
 
     fn sync_off(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {

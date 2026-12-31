@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::history::same_file;
 use super::vault::{self, Device, Header};
-use super::{COPY, set_state, state};
+use super::{COPY, WAITING, set_state, state};
 use super::{Conflict, GONE, Me, OLDER, REMOVED, SEQ, STOPPED, apply, flush, now_ms, peers, seq};
 use crate::{Error, Result};
 
@@ -29,7 +29,7 @@ pub struct Report {
     pub sent: usize,
     pub received: usize,
     pub conflicts: Vec<Conflict>,
-    /// Changes waiting for their row or parent to arrive.
+    /// Changes that have waited for more than a day for their row or parent to arrive.
     pub waiting: usize,
     /// A peer runs a newer Bagel: its changes wait until this one is updated.
     pub update_needed: bool,
@@ -44,6 +44,8 @@ pub struct Report {
     pub unreadable: bool,
     /// A device whose clock is ahead of this one's, and by how many milliseconds.
     pub clock: Option<(String, u64)>,
+    /// The other devices in the sync folder.
+    pub peers: Vec<Peer>,
 }
 
 /// One round. An error leaves the changes made here kept and numbered for the next one.
@@ -110,7 +112,13 @@ pub fn run(conn: &Connection) -> Result<Report> {
     };
     vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
     report.pruned = vault::prune(&m.root, &m.id, upto)?;
-    vault::prune_snapshots(&m.root, &m.id)?;
+    vault::prune_snapshots(&m.root, &m.key)?;
+    if !hold {
+        let mut all = roster.devices.clone();
+        all.retain(|d| d.id != m.id);
+        all.push(entry);
+        vault::prune_left(&m.root, &all)?;
+    }
 
     let mut ages = roster.unreadable.iter();
     report.unreadable = ages.any(|age| (DAY..GIVE_UP).contains(age));
@@ -119,8 +127,32 @@ pub fn run(conn: &Connection) -> Result<Report> {
         .map(|d| (d.name.clone(), d.seen.saturating_sub(now)))
         .filter(|(_, ahead)| *ahead > CLOCK_MS)
         .max_by_key(|(_, ahead)| *ahead);
-    report.waiting = count(conn, "SELECT count(*) FROM sync_pending")?;
+    report.waiting = waiting(conn)?;
+    report.peers = seen(conn, &m.id, my_seq, &others)?;
     Ok(report)
+}
+
+/// How many changes wait for something that hasn't arrived, once that has lasted a day.
+fn waiting(conn: &Connection) -> Result<usize> {
+    let n = count(conn, "SELECT count(*) FROM sync_pending")?;
+    if n == 0 {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [WAITING])?;
+        return Ok(0);
+    }
+    let since = state(conn, WAITING)?.and_then(|s| s.parse::<u64>().ok());
+    let Some(since) = since else {
+        set_state(conn, WAITING, &now_ms().to_string())?;
+        return Ok(0);
+    };
+    let long = Duration::from_millis(now_ms().saturating_sub(since)) > DAY;
+    Ok(if long { n } else { 0 })
+}
+
+/// How many batches this device has read of all the others together. It goes up when changes
+/// came in, also in a round that ends in an error.
+pub fn read_so_far(conn: &Connection) -> Result<i64> {
+    let sql = "SELECT coalesce(sum(seq), 0) FROM sync_peers";
+    Ok(conn.query_row(sql, [], |r| r.get(0))?)
 }
 
 fn count(conn: &Connection, sql: &str) -> Result<usize> {
@@ -301,16 +333,10 @@ pub struct Peer {
     pub up_to_date: bool,
 }
 
-/// The other devices in the sync folder.
-pub fn peers_seen(conn: &Connection) -> Result<Vec<Peer>> {
-    let Some(m) = super::me(conn)? else {
-        return Ok(Vec::new());
-    };
-    let my_seq = seq(conn)?;
-    super::devices(conn)?
-        .into_iter()
-        .filter(|d| d.id != m.id)
-        .map(|device| {
+fn seen(conn: &Connection, me: &str, my_seq: u64, others: &[&Device]) -> Result<Vec<Peer>> {
+    others
+        .iter()
+        .map(|&device| {
             let got: Option<Option<i64>> = conn
                 .query_row(
                     "SELECT got FROM sync_peers WHERE device = ?1",
@@ -320,8 +346,8 @@ pub fn peers_seen(conn: &Connection) -> Result<Vec<Peer>> {
                 .optional()?;
             Ok(Peer {
                 got: got.flatten().and_then(|t| u64::try_from(t).ok()),
-                up_to_date: device.read.get(&m.id).copied().unwrap_or(0) >= my_seq,
-                device,
+                up_to_date: device.read.get(me).copied().unwrap_or(0) >= my_seq,
+                device: device.clone(),
             })
         })
         .collect()

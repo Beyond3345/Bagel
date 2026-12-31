@@ -82,13 +82,14 @@ bagel-sync.json                 plain: {format:1, vault_id, check}  (check = an 
 devices/<device>.json           sealed: name, joined, last seen, and how far it has read each peer {device: seq}
 log/<device>/<seq:08>.ops       one sealed batch per flush, never changed after writing
 snap/<hlc>-<device>.snap        sealed: the full data for a joining device + {device: seq} covered
-blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 ```
 
 - Write to `*.tmp`, then rename.
-- A device writes and deletes only names containing its own id, so vendor conflict copies can't
-  arise. The one exception is Remove device (below).
-- **How much is written:** the 60-second timer only reads. A batch is written only when
+- A device writes only names containing its own id (Remove device, below, is the one exception), so
+  vendor conflict copies can't arise. It deletes only its own too, except what a device that left
+  can't: its log, once every registered device has read it, and copies nobody can join from.
+- **How much is written:** each round, every 60 seconds and after a change, writes this device's
+  `devices/` entry again (a few hundred bytes). A batch is written only when
   something changed, holds only the changed fields (a score edit is a few hundred bytes), and
   keeps just the last value of a field edited several times before the batch is written.
 - Readers ignore `.tmp`, unknown names (`-DESKTOP-…`, ` (1)`) and files that fail to decrypt;
@@ -101,18 +102,23 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 ```
 {"h":"<ms:012x>-<ctr:04x>-<device>","t":"assessments","id":812345,"set":{"score":78.5},"was":{"score":"<prev hlc>"}}
 {"h":…,"t":"steps","id":…,"del":1}
-{"h":…,"t":"attachments","id":…,"set":{"name":"cv.pdf","bytes":{"blob":"<hash>","size":123456}}}
+{"h":…,"t":"attachments","id":…,"set":{"name":"cv.pdf","bytes":{"b64":"<the file>"}}}
 ```
 
 **Merge rules**
 - **Per field:** the higher HLC wins. The local clock never falls behind a stamp it has seen, so
   a wrong system clock only decides truly simultaneous edits. Warn when a peer's stamp is more
-  than 10 minutes ahead.
+  than 10 minutes ahead. A field changed on two devices is listed under Conflicts on those two.
+- **Fields that go together:** an assessment with a mark becomes graded when its status came from
+  another device. A mark above the maximum, or a term that ends before it starts, is listed under
+  Conflicts for the user to settle.
 - **Row or parent not there yet:** the change waits in `sync_pending` and is retried each round
-  (covers late files and attachments not yet downloaded).
+  (covers late files). Settings › Sync says so when that has lasted a day.
 - **Deletes:** a deletion beats every edit and is kept. Applying it removes children first; a
   row that only mentions the deleted one (a course and its lecturer) stays. Each removed row is
-  saved in "Changed by sync" with **Restore** for 30 days.
+  saved in "Changed by sync" with **Restore** for 30 days. What went with it (removed at the same
+  time) is counted in its line, and Restore brings all of it back, with the rows that mentioned it
+  pointing at it again. Classes aren't kept: each import replaces them.
 - **Moved, then the old parent removed:** a device sends its removals after its other changes, and
   a round reads every peer's files before applying them in stamp order, so what was moved out
   (a course out of a term) stays. A row moved into a parent that another device removed stays
@@ -157,8 +163,7 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 
 **Attachments**
 - `attachments.bytes` and `cv_profile.photo` stay in the local database.
-- In the change files they're a reference to `blobs/…`, named `sha256(key ‖ bytes)`.
-- Blobs follow the deletion rule above.
+- They travel inside the batches and copies (base64).
 
 **Deleting files once every device has read them** (owner's decision, replacing the 30-day rule)
 - Every linked device is registered in `devices/`, so the full set of readers is known.
@@ -176,8 +181,7 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   joining says those changes stay only in the backup.
 - Changes are numbered into `sync_outbox` first and leave it once their file is written, so a
   failed write or a crash sends the same batch again.
-- Blobs are deleted once every device has read the change that references them and no live row
-  uses them.
+- A device that left keeps its log only until every registered device has read it, and for a day.
 - **A device that never comes back** would hold files forever. Settings › Sync lists devices with
   when each was last seen, flags one not seen for 60 days, and offers **Remove device**, which
   deletes its `devices/` entry and leaves `devices/<device>.removed`, which tells it to stop.
@@ -187,11 +191,12 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   each automatic backup, removes what is older.
 
 **Adding a device: a fresh snapshot** (owner's decision)
-- **Add a device** on an existing device writes a fresh snapshot of everything (with blobs) and
+- **Add a device** on an existing device writes a fresh snapshot of everything and
   shows the sync code.
 - The new device loads it at once, records how far the snapshot covers each peer, then reads only
   later logs. It is up to date in one step, with no replay.
-- The snapshot is deleted once the new device has read it, or after 7 days if nobody joins.
+- A snapshot can be joined from once, within 7 days. After that any device deletes it, except the
+  newest whole one: it may be all that is left once every computer is lost.
 - No periodic compaction is needed, because logs no longer pile up.
 - Sync is not a backup, and Settings › Sync says so. When joining is refused because the copy was
   used or is too old, Bagel offers to load that copy with sync off, for someone with no computer
@@ -371,8 +376,8 @@ of them anyway.
 - **Settled without asking:** different fields of one row, different rows, identical values.
 - **Shown:** the same field changed on both devices before either saw the other's change. Each
   change carries `was`; it's a conflict when `winner.was < loser.h` and the values differ.
-- **Display:** Settings › Sync › "Changed on both computers": "CIVL2101 Lab 3 score: kept 78
-  (Laptop, 21:04); the other was 87 (Desk PC, 20:50). [Use 87]". "Use" is an ordinary edit.
+- **Display:** Settings › Sync › "Changed on both computers": "CIVL2101 · Lab 3 · mark: kept
+  78, replaced 87." The user types the other value again if that is the right one.
 - **Status bar:** "Synced 2 min ago" · "Syncing…" · "Waiting for OneDrive (3 changes not
   sent)" · "1 change to check" · "Sync folder not found" · "Update Bagel to keep syncing".
 

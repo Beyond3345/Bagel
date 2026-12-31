@@ -1,13 +1,12 @@
-//! What sync changed that the user may want to see: conflicts, and rows another device removed
-//! (kept 30 days for Restore).
+//! What sync changed that the user may want to see: fields two computers changed at once, and
+//! what goes wrong when each keeps its own half of a change.
 
-use rusqlite::types::Value;
 use rusqlite::{Connection, params};
-use serde_json::{Map, Value as Json};
+use serde_json::Value as Json;
 
-use super::reindex::reindex;
+use super::words::{field, name, noun, value};
 use super::{Conflict, apply, capture};
-use crate::{Error, Result};
+use crate::Result;
 
 /// Two files with one name, linked to the same course or assessment on two computers before they
 /// synced: the drive keeps both and renames one, and both links open the other.
@@ -47,6 +46,8 @@ pub(super) fn same_file(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Co
 pub struct Listed {
     pub table: String,
     pub column: String,
+    /// What it is about: "COMP1080 · Quiz 1".
+    pub name: String,
     pub kept: String,
     pub replaced: String,
     pub at: String,
@@ -54,28 +55,99 @@ pub struct Listed {
 
 /// Conflicts listed for the user, newest first.
 pub fn conflicts(conn: &Connection) -> Result<Vec<Listed>> {
+    // a photo or file listed before `apply::list` shortened them is not read whole
     let mut st = conn.prepare(
-        "SELECT tbl, col, kept, lost, at FROM sync_conflicts ORDER BY id DESC LIMIT 200",
+        "SELECT tbl, col, substr(kept, 1, 2000), substr(lost, 1, 2000), at, row_id
+         FROM sync_conflicts ORDER BY id DESC LIMIT 200",
     )?;
-    Ok(st
-        .query_map([], |r| {
-            Ok(Listed {
-                table: r.get(0)?,
-                column: r.get(1)?,
-                kept: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                replaced: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                at: r.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+    let mut rows = st.query([])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let (table, column): (String, String) = (r.get(0)?, r.get(1)?);
+        let text = |i: usize| -> Result<String> {
+            let v: Option<String> = r.get(i)?;
+            value(conn, &table, &column, &v.unwrap_or_default())
+        };
+        out.push(Listed {
+            name: name(conn, &table, &r.get(5)?)?,
+            kept: text(2)?,
+            replaced: text(3)?,
+            at: r.get(4)?,
+            table,
+            column,
+        });
+    }
+    Ok(out)
 }
+
+/// How many conflicts there are, for the status bar.
+pub fn conflict_count(conn: &Connection) -> Result<usize> {
+    let n: i64 = conn.query_row("SELECT count(*) FROM sync_conflicts", [], |r| r.get(0))?;
+    Ok(usize::try_from(n).unwrap_or(0))
+}
+
+/// Changes when the lists here do, and is cheap to ask for.
+pub fn lists_mark(conn: &Connection) -> Result<[i64; 4]> {
+    Ok(conn.query_row(
+        "SELECT (SELECT count(*) FROM sync_conflicts), (SELECT max(id) FROM sync_conflicts),
+                (SELECT count(*) FROM sync_removed), (SELECT max(id) FROM sync_removed)",
+        [],
+        |r| {
+            let n = |i| r.get::<_, Option<i64>>(i).map(Option::unwrap_or_default);
+            Ok([n(0)?, n(1)?, n(2)?, n(3)?])
+        },
+    )?)
+}
+
+/// Under these names `unfit` lists two fields that no longer go together.
+const OVER: &str = "score>max_score";
+const CROSSED: &str = "starts>ends";
 
 impl Listed {
     /// The name of a file that was linked on two computers (see `same_file`), where there aren't
     /// two values to choose between.
     pub fn same_file(&self) -> Option<&str> {
         (self.table == "links" && self.column == "path" && self.kept == self.replaced)
-            .then(|| crate::links::file_name(self.kept.trim_matches('"')))
+            .then(|| crate::links::file_name(&self.kept))
+    }
+
+    /// What happened, in one sentence.
+    pub fn says(&self) -> String {
+        let Self {
+            name,
+            kept,
+            replaced,
+            ..
+        } = self;
+        if let Some(file) = self.same_file() {
+            return format!(
+                "{file} was added on two computers. If those are two files, your drive may have renamed one: link that one too."
+            );
+        }
+        if self.table == "settings" && name.starts_with("timetable.") {
+            return "The timetable was imported on two computers. The later import is shown."
+                .into();
+        }
+        match self.column.as_str() {
+            OVER => format!(
+                "{name}: the mark {kept} is above the maximum, {replaced}. One was changed on each computer. Check both."
+            ),
+            CROSSED => format!(
+                "{name} starts on {kept} but ends on {replaced}. One was changed on each computer. Check both."
+            ),
+            c if self.table == "settings" || name.is_empty() => {
+                let what = if self.table == "settings" {
+                    name.clone()
+                } else {
+                    field(c)
+                };
+                format!(
+                    "{} · {what}: kept {kept}, replaced {replaced}.",
+                    noun(&self.table, 1)
+                )
+            }
+            c => format!("{name} · {}: kept {kept}, replaced {replaced}.", field(c)),
+        }
     }
 }
 
@@ -84,130 +156,62 @@ pub fn clear_conflicts(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Rows another device removed more than 30 days ago go for good, with the files in them.
-pub(crate) fn forget_old_removals(conn: &Connection) -> Result<()> {
-    conn.execute(
-        "DELETE FROM sync_removed WHERE at < ?1",
-        [(chrono::Local::now() - chrono::Duration::days(30))
-            .format("%Y-%m-%dT%H:%M")
-            .to_string()],
-    )?;
-    Ok(())
-}
-
-/// Rows another device removed in the last 30 days: (id, table, its name, when). Grade bands go
-/// and come with their grading system, never one by one.
-pub fn removed(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> {
-    let mut st = conn.prepare(
-        "SELECT id, tbl, data, at FROM sync_removed WHERE tbl <> 'grade_bands' ORDER BY id DESC",
-    )?;
-    Ok(st
-        .query_map([], |r| {
-            let data: String = r.get(2)?;
-            Ok((r.get(0)?, r.get(1)?, label(&data), r.get(3)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
-/// The row's own name, for the list: its title, name, code, text or label field.
-fn label(data: &str) -> String {
-    let v: Map<String, Json> = serde_json::from_str(data).unwrap_or_default();
-    ["title", "name", "code", "text", "label"]
-        .iter()
-        .find_map(|k| v.get(*k).and_then(Json::as_str))
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// Under this name a removed link's saved row has the path it had on this device alone.
-const HERE: &str = "here";
-
-/// Notes that path before the link goes, and it with it.
-pub(super) fn keep_place(
-    conn: &Connection,
-    t: &str,
-    id: &Value,
-    row: &mut Map<String, Json>,
-) -> Result<()> {
-    if t == "links" {
-        let mut st = conn.prepare("SELECT path FROM link_local_paths WHERE link_id = ?1")?;
-        for path in st.query_map([id], |r| r.get::<_, String>(0))? {
-            row.insert(HERE.into(), path?.into());
-        }
-    }
-    Ok(())
-}
-
-/// Gives it back to a link that is back.
-pub(super) fn put_place(
-    conn: &Connection,
-    t: &str,
-    id: &Value,
-    saved: Option<&Map<String, Json>>,
-) -> Result<()> {
-    let path = saved.and_then(|row| row.get(HERE)).and_then(Json::as_str);
-    if t == "links"
-        && let Some(path) = path
-    {
-        conn.execute(
-            "INSERT OR IGNORE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
-            params![id, path],
+/// Fields that go together but came from two computers: a mark whose work isn't marked graded
+/// becomes graded, everywhere. A mark above its maximum, and a term that ends before it starts,
+/// are for the user to settle: listed once.
+pub(super) fn unfit(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Conflict>> {
+    let mut out: Vec<Conflict> = Vec::new();
+    for op in ops {
+        let has = |c: &str| op.set.as_ref().is_some_and(|s| s.contains_key(c));
+        let (col, sql) = match op.t.as_str() {
+            "assessments" => {
+                let graded = "UPDATE assessments SET status = 'graded'
+                              WHERE id = ?1 AND score IS NOT NULL AND status <> 'graded'";
+                let id = capture::from_json(&op.id);
+                if (has("score") || has("status")) && conn.execute(graded, [&id])? > 0 {
+                    apply::tell(conn, "assessments", &id, "status")?;
+                }
+                if !has("score") && !has("max_score") {
+                    continue;
+                }
+                let over =
+                    "SELECT score, max_score FROM assessments WHERE id = ?1 AND score > max_score";
+                (OVER, over)
+            }
+            "terms" if has("starts") || has("ends") => (
+                CROSSED,
+                "SELECT starts, ends FROM terms WHERE id = ?1 AND starts > ends",
+            ),
+            _ => continue,
+        };
+        let id = capture::from_json(&op.id);
+        let mut st = conn.prepare(sql)?;
+        let mut rows = st.query([&id])?;
+        let Some(r) = rows.next()? else { continue };
+        let (kept, lost) = (capture::to_json(r.get(0)?), capture::to_json(r.get(1)?));
+        let c = apply::conflict(&op.t, &op.id, col, kept, lost);
+        let listed: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sync_conflicts
+              WHERE tbl = ?1 AND row_id = ?2 AND col = ?3 AND kept = ?4 AND lost = ?5)",
+            params![op.t, id, col, c.kept.to_string(), c.lost.to_string()],
+            |r| r.get(0),
         )?;
+        if !listed && !out.contains(&c) {
+            out.push(c);
+        }
     }
-    Ok(())
+    Ok(out)
 }
 
-/// Restore: puts a removed row back under its own id, so what belonged to it can follow. The
-/// next flush says it was brought back, which beats the deletion on every device.
-pub fn restore(conn: &Connection, removed_id: i64) -> Result<()> {
-    let (t, id, data): (String, Value, String) = conn.query_row(
-        "SELECT tbl, row_id, data FROM sync_removed WHERE id = ?1",
-        [removed_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    let Some(&(t, pk)) = capture::TABLES.iter().find(|(x, _)| *x == t) else {
-        return Ok(());
-    };
-    let known = capture::columns(conn, t)?;
-    let saved: Map<String, Json> = serde_json::from_str(&data).unwrap_or_default();
-    let mut set = saved.clone();
-    set.retain(|c, _| c != pk && known.contains(c));
-    let tx = conn.unchecked_transaction()?;
-    // already back (restored on another computer, or added again under the same name)?
-    if capture::read_row(&tx, t, pk, &id, &known)?.is_none() {
-        for (col, parent, optional) in apply::parents(&tx, t)? {
-            let Some(v) = set.get_mut(&col).filter(|v| !v.is_null()) else {
-                continue;
-            };
-            if capture::read_row(&tx, &parent, "id", &capture::from_json(v), &["id".into()])?
-                .is_some()
-            {
-                continue;
-            }
-            if !optional {
-                return Err(Error::Rule(
-                    "This can't be restored on its own: what it belonged to is gone too. Restore that first.".into(),
-                ));
-            }
-            *v = Json::Null;
+/// A value as it is kept for the list: a photo or file only by that name, a long text cut short.
+/// A path stays whole.
+pub(super) fn short(v: &Json) -> String {
+    const MOST: usize = 80;
+    match v {
+        Json::Object(_) => Json::from("a picture or file").to_string(),
+        Json::String(s) if s.chars().count() > MOST && !s.contains(['/', '\\']) => {
+            Json::from(format!("{}…", s.chars().take(MOST).collect::<String>())).to_string()
         }
-        apply::insert(&tx, t, pk, &id, &set).map_err(|e| {
-            if apply::broke(&e, "UNIQUE") {
-                Error::Rule(
-                    "Something else has this name now. Rename that first, then restore this."
-                        .into(),
-                )
-            } else {
-                e
-            }
-        })?;
-        put_place(&tx, t, &id, Some(&saved))?;
-        reindex(&tx, t, &id)?;
+        v => v.to_string(),
     }
-    tx.execute(
-        "DELETE FROM sync_removed WHERE tbl = ?1 AND row_id = ?2",
-        params![t, id],
-    )?;
-    tx.commit()?;
-    Ok(())
 }

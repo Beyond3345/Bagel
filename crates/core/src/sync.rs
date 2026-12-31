@@ -20,15 +20,18 @@ mod history;
 pub mod hlc;
 mod join;
 mod reindex;
+mod removed;
 mod round;
 pub mod vault;
+mod words;
 
 pub use apply::{Conflict, apply};
 pub use capture::{Op, flush, install};
-pub(crate) use history::forget_old_removals;
-pub use history::{Listed, clear_conflicts, conflicts, removed, restore};
+pub use history::{Listed, clear_conflicts, conflict_count, conflicts, lists_mark};
 pub use join::{add_device, can_join, copy_left, join, load_copy};
-pub use round::{Peer, Report, peers_seen, run, unsent};
+pub(crate) use removed::forget_old_removals;
+pub use removed::{Removed, removed, restore};
+pub use round::{Peer, Report, read_so_far, run, unsent};
 use vault::Device;
 
 /// Reading and writing any synced row by its table's name: Undo does too.
@@ -55,6 +58,8 @@ const COPY: &str = "sync.copy";
 const GONE: &str = "sync.gone";
 /// Why this device may no longer sync until it joins again (`REMOVED` or `OLDER`).
 const STOPPED: &str = "sync.stopped";
+/// Since when changes wait for something that hasn't arrived (Unix milliseconds).
+const WAITING: &str = "sync.waiting";
 const REMOVED: &str = "removed";
 const OLDER: &str = "older";
 
@@ -311,6 +316,10 @@ mod tests_copy;
 mod tests_doubles;
 #[cfg(test)]
 mod tests_folder;
+#[cfg(test)]
+mod tests_leftovers;
+#[cfg(test)]
+mod tests_lists;
 #[cfg(test)]
 mod tests_merge;
 #[cfg(test)]

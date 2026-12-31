@@ -82,10 +82,7 @@ pub fn update_person(conn: &Connection, id: i64, p: &PersonInput) -> Result<()> 
         )?,
         "That person",
     )?;
-    // a letter is found by its referee's name
-    for l in load_letters(conn, "WHERE l.referee_id = ?1", Some(id))? {
-        index_letter(conn, l.id, &l.referee, l.purpose.as_deref())?;
-    }
+    reindex_letters(conn, "l.referee_id", id)?;
     index_person(conn, id, &[name, role, organisation, email, notes])
 }
 
@@ -239,6 +236,15 @@ pub fn update_letter(conn: &Connection, id: i64, l: &LetterInput) -> Result<()> 
         "That letter",
     )?;
     index_letter(conn, id, &referee.name, l.purpose.as_deref())
+}
+
+/// A letter is found by its referee's name: after a person changed (`by` is `l.referee_id`), or
+/// one letter did (`l.id`).
+pub(crate) fn reindex_letters(conn: &Connection, by: &str, id: i64) -> Result<()> {
+    for l in load_letters(conn, &format!("WHERE {by} = ?1"), Some(id))? {
+        index_letter(conn, l.id, &l.referee, l.purpose.as_deref())?;
+    }
+    Ok(())
 }
 
 fn index_letter(conn: &Connection, id: i64, referee: &str, purpose: Option<&str>) -> Result<()> {

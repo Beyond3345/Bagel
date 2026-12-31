@@ -1,0 +1,152 @@
+//! What sync changed: fields two computers changed at once, and what another computer removed,
+//! with Restore.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use bagel_core::sync::{self, Listed, Removed};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use super::stacked;
+use crate::screens::settings::{Opt, SettingsPage};
+use crate::shell::{Nav, db};
+use crate::theme::BagelTheme;
+use crate::ui;
+
+/// How many of a list show before "Show all".
+const FEW: usize = 8;
+
+/// Both lists, read again only when `sync::lists_mark` says they changed.
+#[derive(Default)]
+pub struct Lists {
+    read: RefCell<Option<([i64; 4], Rc<Both>)>>,
+    all_conflicts: bool,
+    all_removed: bool,
+}
+
+struct Both {
+    conflicts: Vec<Listed>,
+    removed: Vec<Removed>,
+}
+
+impl Lists {
+    /// Back to the first few of each, and read again next time (a name may have changed).
+    pub fn fold(&mut self) {
+        *self = Self::default();
+    }
+
+    fn get(&self, conn: &bagel_core::rusqlite::Connection) -> Rc<Both> {
+        let mark = sync::lists_mark(conn).unwrap_or_default();
+        let mut read = self.read.borrow_mut();
+        if let Some((at, both)) = read.as_ref()
+            && *at == mark
+        {
+            return both.clone();
+        }
+        let both = Rc::new(Both {
+            conflicts: sync::conflicts(conn).unwrap_or_default(),
+            removed: sync::removed(conn).unwrap_or_default(),
+        });
+        *read = Some((mark, both.clone()));
+        both
+    }
+}
+
+/// "Show all 23", under a list cut short.
+fn more(
+    id: &'static str,
+    n: usize,
+    t: &BagelTheme,
+    cx: &Context<SettingsPage>,
+    show: fn(&mut Lists),
+) -> gpui_kit::Stateful<Div> {
+    ui::ghost(id, None, &format!("Show all {n}"), t).on_click(cx.listener(move |this, _, _, cx| {
+        show(&mut this.sync.lists);
+        cx.notify();
+    }))
+}
+
+impl SettingsPage {
+    pub(super) fn history(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+        let lists = &self.sync.lists;
+        let both = lists.get(&db(cx));
+        let mut out = Vec::new();
+        let n = both.conflicts.len();
+        if n > 0 {
+            let shown = if lists.all_conflicts { n } else { FEW };
+            let list = div().flex().flex_col().gap(px(4.)).children(
+                both.conflicts
+                    .iter()
+                    .take(shown)
+                    .map(|c| ui::muted(format!("{} ({})", c.says(), c.at.replace('T', " ")), t)),
+            );
+            let buttons = div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .when(shown < n, |d| {
+                    d.child(more("more-conflicts", n, t, cx, |l| l.all_conflicts = true))
+                })
+                .child(
+                    ui::ghost("clear-conflicts", None, "Clear the list", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            let r = sync::clear_conflicts(&db(cx));
+                            this.done(r, cx);
+                        },
+                    )),
+                );
+            out.push(stacked(
+                "Conflicts",
+                "Changed on two computers before they synced. Both keep the later change; the other is listed here.",
+                list.child(buttons),
+            ));
+        }
+        let n = both.removed.len();
+        if n > 0 {
+            let shown = if lists.all_removed { n } else { FEW };
+            let mut list = div().w_full().flex().flex_col().gap(px(6.));
+            for (i, r) in both.removed.iter().take(shown).enumerate() {
+                let id = r.id;
+                let (title, about) = if r.name.is_empty() {
+                    (r.what.clone(), String::new())
+                } else {
+                    (r.name.clone(), format!("{} · ", r.what))
+                };
+                list = list.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_grow(1.).min_w_0().child(ui::title_detail(
+                            title,
+                            format!("{about}{}", r.at.replace('T', " ")),
+                            t,
+                        )))
+                        .child(ui::ghost(("restore", i), None, "Restore", t).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let r = sync::restore(&db(cx), id);
+                                if let Ok(Some(note)) = &r {
+                                    cx.emit(Nav::Say(note.clone().into()));
+                                }
+                                this.done(r.map(drop), cx);
+                            }),
+                        )),
+                );
+            }
+            if shown < n {
+                let all = more("more-removed", n, t, cx, |l| l.all_removed = true);
+                list = list.child(div().flex().child(all));
+            }
+            out.push(stacked(
+                "Changed by sync",
+                "Removed on another computer in the last 30 days. Restore puts one back here and on the others, with all that went with it.",
+                list,
+            ));
+        }
+        out
+    }
+}

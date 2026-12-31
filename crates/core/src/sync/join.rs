@@ -10,7 +10,8 @@ use zeroize::Zeroizing;
 
 use super::vault::{self, Header};
 use super::{
-    CODE, COPY, DEVICE, FROM, HLC, Op, apply, capture, hlc, run, schema, set_state, start, state,
+    CODE, COPY, DEVICE, FROM, HLC, OLDER, Op, STOPPED, apply, capture, hlc, run, schema, set_state,
+    start, state,
 };
 use crate::db::Key;
 use crate::{Error, Result};
@@ -258,6 +259,7 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
         // whatever stops this round is why it joins again
         let _ = run(conn);
     }
+    let older = state(conn, STOPPED)?.is_some_and(|why| why == OLDER);
     let tx = conn.unchecked_transaction()?;
     // this device's own places for links and Library files go with those, and come back with
     // them; from another folder, the same number can be another link, so its path must be the same
@@ -289,8 +291,9 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
         )?;
     }
     tx.commit()?;
-    // joining again: the entry from before would wait for a computer that no longer reads
-    if let Some(m) = before {
+    // joining again: the entry from before would wait for a computer that no longer reads. But
+    // where this data is a copy, that entry can be of the computer it was copied from
+    if let Some(m) = before.filter(|_| !older) {
         let _ = vault::leave(&m.root, &m.key, &m.id);
     }
     // it has joined, whatever this first round says: the next one reports a problem that stays

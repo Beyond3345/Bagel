@@ -78,13 +78,10 @@ pub fn now(cx: &mut App) {
     if !sync::is_on(&conn).unwrap_or(false) {
         return;
     }
-    let r = sync::run(&conn);
+    let r = arriving(cx, sync::run);
     syncer(cx).update(cx, |s, cx| {
         match r {
             Ok(report) => {
-                if report.received > 0 {
-                    s.arrived += 1;
-                }
                 s.report = Some(report);
                 s.error = None;
             }
@@ -96,6 +93,22 @@ pub fn now(cx: &mut App) {
         s.last = Some(chrono::Local::now());
         cx.notify();
     });
+}
+
+/// Runs `what`, a round or something with one in it, and counts the changes that came in with it,
+/// also when it then failed.
+pub fn arriving<R>(cx: &mut App, what: impl FnOnce(&bagel_core::rusqlite::Connection) -> R) -> R {
+    let conn = db(cx);
+    let read = || sync::read_so_far(&conn).unwrap_or(0);
+    let before = read();
+    let r = what(&conn);
+    if read() != before {
+        syncer(cx).update(cx, |s, cx| {
+            s.arrived += 1;
+            cx.notify();
+        });
+    }
+    r
 }
 
 /// Ends a notice that needs a look at Settings › Sync, where a click on it goes.
@@ -135,8 +148,11 @@ pub fn notice(cx: &App) -> Option<SharedString> {
         if r.clock.is_some() {
             return see("The computers' clocks differ");
         }
+        if r.waiting > 0 {
+            return see("Some changes can't go in yet");
+        }
     }
-    let conflicts = sync::conflicts(&conn).map_or(0, |c| c.len());
+    let conflicts = sync::conflict_count(&conn).unwrap_or(0);
     let when = s.last.map_or_else(
         || "Syncing…".to_owned(),
         |t| format!("Synced {}", t.format("%H:%M")),
@@ -170,6 +186,13 @@ pub fn problems(r: &Report) -> Vec<String> {
     }
     if r.unreadable {
         out.push("One computer's file in the sync folder can't be read. Open Bagel on your other computers so each writes its file again. If one still uses an older sync folder, turn sync off there. Until then no sync files are deleted, for up to 30 days.".into());
+    }
+    if r.waiting > 0 {
+        let (n, wait) = match r.waiting {
+            1 => ("1 change".to_owned(), "waits"),
+            n => (format!("{n} changes"), "wait"),
+        };
+        out.push(format!("{n} from another computer {wait} for something that hasn't arrived for more than a day. If this stays, choose Add a device on that computer, then turn sync off here and join."));
     }
     if let Some((name, ahead)) = &r.clock {
         out.push(format!(
@@ -231,5 +254,10 @@ mod tests {
         assert!(problems(&late)[0].contains("Laptop is 2 hours ahead"));
         assert!(join_again(&late).unwrap().contains("Add a device on Desk"));
         assert_eq!(join_again(&Report::default()), None);
+        let waits = Report {
+            waiting: 3,
+            ..Report::default()
+        };
+        assert!(problems(&waits)[0].starts_with("3 changes from another computer wait"));
     }
 }

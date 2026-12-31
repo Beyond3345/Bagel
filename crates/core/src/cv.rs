@@ -48,6 +48,7 @@ pub use import::{
     ImportReport, Imported, ImportedRecord, add_imported, already_there, parse_file, parse_text,
 };
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
+pub(crate) use people::reindex_letters;
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,
     letters, people, person, remove_letter, remove_person,

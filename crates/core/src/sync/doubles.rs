@@ -28,17 +28,14 @@ pub(super) fn settle(conn: &Connection, since: i64) -> Result<()> {
     )?;
     library::join_uses(conn)?;
     let mut st =
-        conn.prepare("SELECT data FROM sync_removed WHERE id > ?1 AND tbl = 'library_items'")?;
-    let gone: Vec<String> = st
-        .query_map([since], |r| r.get(0))?
+        conn.prepare("SELECT id, data FROM sync_removed WHERE id > ?1 AND tbl = 'library_items'")?;
+    let gone: Vec<(i64, String)> = st
+        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for data in gone {
+    for (id, data) in gone {
         let row: Map<String, Json> = serde_json::from_str(&data).unwrap_or_default();
         let text = |c: &str| row.get(c).and_then(Json::as_str);
         let (notes, file, entry) = (text("notes"), text("file_path"), text("bibtex"));
-        if notes.is_none() && file.is_none() {
-            continue;
-        }
         let twin: Option<i64> = conn
             .query_row(
                 "SELECT min(id) FROM library_items WHERE bibtex = ?1",
@@ -47,9 +44,17 @@ pub(super) fn settle(conn: &Connection, since: i64) -> Result<()> {
             )
             .optional()?
             .flatten();
-        if let Some(twin) = twin {
+        let Some(twin) = twin else { continue };
+        if notes.is_some() || file.is_some() {
             library::hand_over(conn, twin, notes, file)?;
         }
+        // nothing more to restore, unless it had something the twin doesn't
+        conn.execute(
+            "DELETE FROM sync_removed WHERE id = ?1 AND EXISTS (SELECT 1 FROM library_items k
+               WHERE k.id = ?2 AND k.keywords IS json_extract(data, '$.keywords')
+                 AND k.url IS json_extract(data, '$.url'))",
+            [id, twin],
+        )?;
     }
     Ok(())
 }
