@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
 
-use super::{base, is_absolute_anywhere, nfc, reindex, resolve, store_path, strip_base};
+use super::{base, is_absolute_anywhere, is_web, nfc, reindex, resolve, store_path, strip_base};
 use crate::{Error, Result, settings};
 
 /// Runs `f` as one step, undone when it or its commit fails; works inside a transaction too.
@@ -41,9 +41,9 @@ pub(super) const ITEMS: usize = 2;
 /// Which rows of the settings those are.
 const OWN_FILES: &str = "key LIKE 'links.library.%'";
 
-/// Every stored path as (index into `PATHS`, row, stored text).
+/// Every stored path as (index into `PATHS`, row, stored text). A web page's address is none.
 pub(super) fn stored_paths(conn: &Connection) -> Result<Vec<(usize, i64, String)>> {
-    let mut out = Vec::new();
+    let mut out: Vec<(usize, i64, String)> = Vec::new();
     for (i, (table, key, col)) in PATHS.iter().enumerate() {
         let only = if *table == "settings" { OWN_FILES } else { "1" };
         let mut st = conn.prepare(&format!(
@@ -52,6 +52,7 @@ pub(super) fn stored_paths(conn: &Connection) -> Result<Vec<(usize, i64, String)
         let rows = st.query_map([], |r| Ok((i, r.get(0)?, r.get(1)?)))?;
         out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
     }
+    out.retain(|(.., stored)| !is_web(stored));
     Ok(out)
 }
 

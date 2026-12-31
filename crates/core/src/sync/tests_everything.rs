@@ -112,6 +112,8 @@ fn fill(a: &Connection, dir: &Path) -> All {
     let f = dir.join("w1.pdf");
     std::fs::write(&f, b"x").unwrap();
     let link = links::add_link(a, Owner::Course(c), "file", &f, Some("Week one")).unwrap();
+    let page = Path::new("https://www.example.edu/aa100");
+    links::add_link(a, Owner::Course(c), links::WEB, page, None).unwrap();
     let item = library::add_item(
         a,
         &ItemInput {

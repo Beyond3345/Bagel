@@ -215,7 +215,7 @@ fn a_question_is_not_under_a_sheet(cx: &mut TestAppContext) {
     go(&root, Route::Assessment(id), window);
     press("Edit", window);
     window.simulate_input("X");
-    press("Link a Spectrum project, folder or file", window);
+    press("Link a Spectrum project, folder, file or web page", window);
     window.debug_bounds("Choose folder").expect("the sheet");
     go(&root, Route::Today, window);
     settle(window);

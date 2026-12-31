@@ -239,3 +239,8 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - Which copies are out is remembered on this computer (`ui.handin_out.<assessment>`), so an unfinished hand-in shows again after a restart with the day the copies were made. "I didn't hand it in" deletes them.
 - **Keep this page** (or ⌘S in the window) saves the hand-in page as a PDF beside the kept copies, in `hand-in/kept/<assessment>/receipt <time>.pdf`, with "Show the receipt of …" on the handed-in line. It is a plain file on this device, as the copies are, and is never deleted by a later hand-in. The window also has ⌘[ ⌘] for back and forward and ⌘+ ⌘− ⌘0 for the size.
 - Not checked: a real university page with one or several file places, and what the PDF of a real receipt looks like.
+
+## Around handing in (owner, 1 January 2027)
+- **Notes on an assessment** sit beside its mark, sync, are searched and show in the hand-in panel. **Exams ahead** on Today lists pending exams and tests within 14 days, or all of them from two weeks before the exam period, with the first line of their notes for the room and seat.
+- **Hand in** also starts from Today's overdue rows and from a course's rows due within 7 days. The reference sheet stays open, so several go in one after another.
+- **Web pages are links too**: on a course, its Lectures and Tutorials tabs, a project or an assessment, opened in the browser. Only `http` and `https` addresses count, since one can arrive by sync. A page is stored in `links` as a `file` whose path is its address, not as a new kind: an older Bagel's table refuses a kind it doesn't know, and its sync would stop there. That one shows the page as a file not found. Pages are left out of Continue working and are never offered for a hand-in.

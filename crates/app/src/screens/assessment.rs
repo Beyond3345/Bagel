@@ -397,7 +397,7 @@ impl Render for AssessmentPage {
             ))
             .child(files::card(
                 &self.links,
-                "Link a Spectrum project, folder or file",
+                "Link a Spectrum project, folder, file or web page",
                 &t,
                 cx,
             ))

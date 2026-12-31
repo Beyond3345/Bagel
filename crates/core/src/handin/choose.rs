@@ -75,7 +75,7 @@ impl Check {
 pub fn candidates(conn: &Connection, id: i64) -> Result<(Vec<PathBuf>, usize)> {
     let (mut out, mut found) = (Vec::new(), Vec::new());
     for l in links::links(conn, Owner::Assessment(id))? {
-        if l.missing {
+        if l.missing || l.kind == links::WEB {
             continue;
         }
         if l.kind == "file" {

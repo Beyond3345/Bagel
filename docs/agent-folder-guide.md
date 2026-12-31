@@ -308,8 +308,8 @@ list shows linked folders and files by when they last changed.
 - In a folder Bagel organises, one made after the import shows too, whatever the subfolders in Settings
   are called. In a folder that is only linked, link it on the course page.
 - If slides are somewhere else in the course folder, list that folder after `lectures:`, or offer to
-  gather them into `Lectures`. Slides on a website have no file: ask the user to download them, or put
-  the addresses in a `#` comment.
+  gather them into `Lectures`. Slides on a website have no file: put the
+  addresses in a `#` comment, so the user can link the pages in the Lectures tab or download the slides.
 
 ### Assessment files
 
@@ -335,8 +335,9 @@ Then write the Files cell:
 
 ### Links the import can't make
 
-Web addresses, Library items, references and Spectrum projects, and files outside the course folder. A
-course page has no web links: an address goes in as a Library item used in the course.
+Web pages, Library items, references and Spectrum projects, and files outside the course folder. The user
+adds a web page (the course site, an online quiz, slides on a website) with the same "Link" row as a
+folder or file, on the course, its Lectures or Tutorials tab, or an assessment: paste the address there.
 List each in `bagel-setup.txt` as a `#` comment, so the user can add them in Bagel.
 
 ---
@@ -644,7 +645,8 @@ the section too.
 ### History
 
 - **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
-  the import of applications from `bagel-applications.txt`, with their link and notes.
+  the import of applications from `bagel-applications.txt`, with their link and notes. Web pages can be
+  linked to a course or an assessment (section 5), by hand, not by the import.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. With sync on, each computer can

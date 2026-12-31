@@ -127,3 +127,33 @@ fn several_references_go_in_one_after_another(cx: &mut TestAppContext) {
     settle(window);
     assert!(window.debug_bounds("Add pasted").is_none());
 }
+
+#[gpui_kit::test]
+fn a_web_page_is_linked_from_its_address(cx: &mut TestAppContext) {
+    let (root, mut window, id) = bagel(cx, "webpage");
+    let window = &mut window;
+    window.simulate_resize(size(px(1600.), px(1000.)));
+    go(&root, Route::Assessment(id), window);
+    click("Link a Spectrum project, folder, file or web page", window);
+    // the sheet and its row fit the smallest window too
+    window.simulate_resize(size(px(860.), px(520.)));
+    settle(window);
+    let link = window.debug_bounds("Link page").expect("the button");
+    assert!(link.right() < px(860.) && link.bottom() < px(520.));
+    // the address is typed left of its button
+    window.simulate_click(
+        gpui_kit::point(link.left() - px(100.), link.center().y),
+        gpui_kit::Modifiers::default(),
+    );
+    window.simulate_input("www.example.edu/quiz");
+    window.simulate_keystrokes("enter");
+    settle(window);
+    click("Link", window);
+    settle(window);
+    window.update(|_, cx| {
+        let all = bagel_core::links::assessment_links(&db(cx), id).unwrap();
+        let page = all.iter().find(|l| l.kind == bagel_core::links::WEB);
+        let address = page.and_then(|l| l.path.to_str());
+        assert_eq!(address, Some("https://www.example.edu/quiz"));
+    });
+}
