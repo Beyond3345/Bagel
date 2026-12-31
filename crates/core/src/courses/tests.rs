@@ -422,6 +422,8 @@ fn years_and_terms_make_sense() {
         ("Foundation", "Summer 2027"),
         ("2026/27", "3"),
         ("2027", "Term 2"),
+        ("Year 1", "Fall 26"),
+        ("Year 1", "Term 2510"),
     ] {
         add_term(&c, year, name, None, None).unwrap();
     }
@@ -430,7 +432,8 @@ fn years_and_terms_make_sense() {
         ("Year 99999", "Semester 1"),
         ("0", "Semester 1"),
         ("Year 3", "Semester -1"),
-        ("Year 3", "99999"),
+        ("Year 3", "26"),
+        ("Year 3", "Fall 99999"),
     ] {
         assert!(
             add_term(&c, year, name, None, None).is_err(),
@@ -448,4 +451,52 @@ fn the_latest_year_is_one_with_dates() {
     // an old year's folder, imported without dates, sorts last but isn't the latest
     add_term(&c, "Year 2", "Semester 1", d(2026, 9, 1), d(2026, 12, 30)).unwrap();
     assert_eq!(latest_year(&terms(&c).unwrap()), Some("Year 2"));
+}
+
+#[test]
+fn new_ones_get_a_colour_their_neighbours_lack() {
+    let c = db::open_in_memory().unwrap();
+    let hue = |id| course(&c, id).unwrap().hue.unwrap();
+    let ids: Vec<i64> = ["Robocon", "Choir", "Chess"]
+        .map(|n| add_project(&c, "society", n, None, None).unwrap())
+        .to_vec();
+    assert_eq!(
+        [hue(ids[0]), hue(ids[1]), hue(ids[2])],
+        ["blue", "teal", "orange"]
+    );
+    // a chosen colour stays, and one that was given up is free again
+    let red = add_project(&c, "society", "Debate", None, Some("red")).unwrap();
+    colour_new(&c, red).unwrap();
+    assert_eq!(hue(red), "red");
+    remove_course(&c, ids[1], false).unwrap();
+    let next = add_project(&c, "society", "Rowing", None, None).unwrap();
+    assert_eq!(hue(next), "teal");
+}
+
+#[test]
+fn work_added_to_a_finished_course_counts_as_handed_in() {
+    let c = db::open_in_memory().unwrap();
+    let term = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let id = add_course(&c, term, &course_input("AA100", "Statics")).unwrap();
+    set_final_grade(&c, id, Some("70")).unwrap();
+    let a = add_assessment(&c, id, &task("quiz", "Quiz", 10.0, "2020-10-01")).unwrap();
+    assert_eq!(assessment(&c, a).unwrap().status, "submitted");
+    // the grade was a slip: the work waits again
+    set_final_grade(&c, id, None).unwrap();
+    assert_eq!(assessment(&c, a).unwrap().status, "pending");
+}
+
+#[test]
+fn a_course_taken_twice_is_named_with_its_term() {
+    let c = db::open_in_memory().unwrap();
+    let first = add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let second = add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
+    let failed = add_course(&c, first, &course_input("MATH1010", "Calculus")).unwrap();
+    let other = add_course(&c, first, &course_input("AA100", "Statics")).unwrap();
+    let again = add_course(&c, second, &course_input("MATH1010", "Calculus")).unwrap();
+    let project = add_project(&c, "project", "Robocon", None, None).unwrap();
+    let names = names(&c).unwrap();
+    assert_eq!(names[&failed], "MATH1010 \u{b7} Year 1 Semester 1");
+    assert_eq!(names[&again], "MATH1010 \u{b7} Year 2 Semester 1");
+    assert_eq!((&*names[&other], &*names[&project]), ("AA100", "Robocon"));
 }

@@ -3,12 +3,14 @@
 
 mod chrome;
 mod sidebar;
+#[cfg(test)]
+mod tests;
 
 use std::rc::Rc;
 
 use bagel_core::courses::{self, Course, Term};
 use bagel_core::rusqlite::Connection;
-use bagel_core::{calendar, study};
+use bagel_core::study;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -102,6 +104,12 @@ pub enum Nav {
     Go(Route),
     /// The page itself now shows this: where a reload comes back to.
     At(Route),
+    /// `Go`, with something started there.
+    Start(Route, Start),
+    /// The palette, with this typed in it.
+    Search(&'static str),
+    /// It is another day: perhaps in another term.
+    NewDay,
     /// Data changed: reload the sidebar and status bar.
     Changed,
     /// Show a short message in the status bar.
@@ -114,6 +122,8 @@ pub struct Shell {
     route: Option<Route>,
     screen: AnyView,
     term: Option<i64>,
+    /// The term picked in the sidebar; without one, `term` follows the calendar.
+    picked: Option<i64>,
     terms: Vec<Term>,
     courses: Vec<Course>,
     projects: Vec<Course>,
@@ -122,6 +132,8 @@ pub struct Shell {
     status: SharedString,
     /// The data changed under the page while it was busy; it still shows the old data.
     stale: bool,
+    /// Why the sidebar's lists couldn't be read; they show what they had.
+    unread: Option<SharedString>,
     records: i64,
     library: usize,
     /// Whether Spectrum's project list can be read, in the status bar's words.
@@ -138,6 +150,7 @@ impl Shell {
             route: None,
             screen: cx.new(|_| Blank).into(),
             term: None,
+            picked: None,
             terms: Vec::new(),
             courses: Vec::new(),
             projects: Vec::new(),
@@ -145,6 +158,7 @@ impl Shell {
             sidebar: true,
             status: SharedString::default(),
             stale: false,
+            unread: None,
             records: 0,
             library: 0,
             spectrum: "",
@@ -172,39 +186,42 @@ impl Shell {
             .map(|d| d.join("registry.json"))
             .filter(|f| bagel_core::spectrum::read_registry(f).is_ok())
             .map_or("Spectrum not found", |_| "Spectrum connected");
-        let conn = db(cx);
-        self.terms = courses::terms(&conn).unwrap_or_default();
-        if self
-            .term
-            .is_none_or(|id| !self.terms.iter().any(|t| t.id == id))
-        {
-            let dates: Vec<_> = self
-                .terms
-                .iter()
-                .map(|t| (t.id, t.starts, t.ends))
-                .collect();
-            let today = chrono::Local::now().date_naive();
-            self.term = calendar::current_term(&dates, today).or(self.terms.first().map(|t| t.id));
-        }
-        self.courses = self
-            .term
-            .and_then(|id| courses::courses(&conn, id).ok())
-            .unwrap_or_default();
-        self.projects = courses::projects(&conn).unwrap_or_default();
-        self.projects.retain(|p| !p.archived);
-        self.records = conn
-            .query_row(
-                "SELECT (SELECT count(*) FROM courses) + (SELECT count(*) FROM assessments)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        self.library = conn
-            .query_row("SELECT count(*) FROM library_items", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map_or(0, |n| usize::try_from(n).unwrap_or_default());
+        let read = self.read(&db(cx));
+        self.unread = read.err().map(|e| {
+            tracing::error!(original = e.original(), "the sidebar's lists can't be read");
+            format!("Lists here may be old or empty. {e}").into()
+        });
         cx.notify();
+    }
+
+    fn read(&mut self, conn: &bagel_core::rusqlite::Connection) -> bagel_core::Result<()> {
+        self.terms = courses::terms(conn)?;
+        self.picked = (self.picked).filter(|id| self.terms.iter().any(|t| t.id == *id));
+        self.term = self.picked.or_else(|| self.default_term());
+        self.courses = match self.term {
+            Some(id) => courses::courses(conn, id)?,
+            None => Vec::new(),
+        };
+        self.projects = courses::projects(conn)?;
+        self.projects.retain(|p| !p.archived);
+        self.records = conn.query_row(
+            "SELECT (SELECT count(*) FROM courses) + (SELECT count(*) FROM assessments)",
+            [],
+            |r| r.get(0),
+        )?;
+        let library: i64 =
+            conn.query_row("SELECT count(*) FROM library_items", [], |r| r.get(0))?;
+        self.library = usize::try_from(library).unwrap_or_default();
+        Ok(())
+    }
+
+    fn default_term(&self) -> Option<i64> {
+        courses::default_term(&self.terms, chrono::Local::now().date_naive())
+    }
+
+    #[cfg(test)]
+    pub fn route(&self) -> Option<Route> {
+        self.route
     }
 
     pub fn term(&self) -> Option<&Term> {
@@ -220,6 +237,15 @@ impl Shell {
     ) {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
+            Nav::Start(route, start) => this.go_and(*route, Some(*start), window, cx),
+            Nav::Search(typed) => this.open_palette_with(typed, window, cx),
+            Nav::NewDay => {
+                let before = this.term;
+                this.reload(cx);
+                if this.term != before {
+                    this.refresh(window, cx);
+                }
+            }
             Nav::At(route) => this.route = Some(*route),
             Nav::GoSay(route, text) => {
                 this.go(*route, window, cx);
@@ -318,7 +344,8 @@ impl Shell {
         if left == Left::Stay {
             return cx.notify();
         }
-        if self.route.is_none() {
+        // a new term may have started since the last page
+        if self.route.is_none() || matches!(route, Route::Today | Route::Courses) {
             self.reload(cx);
         }
         let (route, term) = (chrome::reachable(route, cx), self.term);
@@ -397,6 +424,10 @@ impl Shell {
     }
 
     pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with("", window, cx);
+    }
+
+    fn open_palette_with(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.route.is_none() {
             return;
         }
@@ -411,7 +442,7 @@ impl Shell {
             .filter(|c| here.is_none_or(|id| id == c.id))
             .map(|c| (c.id, c.short().to_owned()))
             .collect();
-        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), window, cx));
+        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), typed, window, cx));
         let sub = cx.subscribe_in(
             &palette,
             window,

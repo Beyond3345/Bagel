@@ -103,6 +103,14 @@ fn other_links_follow_a_moved_file_and_go_back_with_it() {
     let e = undo_place(&c, Error::Rule("Refused.".into()), &file, &dest, true);
     assert_eq!(e.to_string(), "Refused.");
     assert!(at() == file && file.exists() && !dest.exists());
+    // Undo: the same, unless another file took the old place
+    let dest = place(&c, &file, second, "Labs", true).unwrap();
+    std::fs::write(&file, b"new").unwrap();
+    assert!(move_back(&c, &file, &dest).is_err());
+    assert!(at() == dest && std::fs::read(&file).unwrap() == b"new");
+    std::fs::remove_file(&file).unwrap();
+    move_back(&c, &file, &dest).unwrap();
+    assert!(at() == file && file.exists() && !dest.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

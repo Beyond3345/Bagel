@@ -7,7 +7,7 @@ link in place.
 
 **This file is all you need.** You don't need Bagel's source code or any other document. It
 describes Bagel 1.0.0-beta.3 and what was added after it (guide last changed 31 December 2026; see
-"Keeping this guide current"). The released 1.0.0-beta.3 doesn't read `bagel-setup.txt`, or the `icon`,
+"Keeping this guide current"). The released 1.0.0-beta.3 doesn't read `bagel-setup.txt` or `bagel-applications.txt`, or the `icon`,
 `colour`, `guide`, `notes`, `lectures` and `tutorials` lines: it lists those lines as unknown and
 imports the rest. If the user has that version, tell them to enter these by hand or update first.
 
@@ -15,13 +15,15 @@ A user can start you with:
 
 > Read agent-folder-guide.md, then help me prepare my university folder at `<path>` for Bagel.
 
-You produce three things:
+You produce:
 
 1. **A folder layout Bagel can read** (section 3).
 2. **A `bagel-course.txt` in every course folder** (section 4): name, credits, target, final grade,
    icon, colour, course guide and lecture links, and each assessment with its weight, due date, score
    and files.
-3. **One `bagel-setup.txt` at the top of the folder** (section 6): the grading system, and each term's
+3. **If the user wants their CV and applications in Bagel, a clean `bagel-cv.md` and one
+   `bagel-applications.txt`** (section 7).
+4. **One `bagel-setup.txt` at the top of the folder** (section 6): the grading system, and each term's
    name, dates and exam period.
 
 Never edit Bagel's own data folder or database.
@@ -88,7 +90,7 @@ that right?"). Accept "skip" for anything marked optional.
 | Target grade | | | Ask, optional |
 | Lecture and tutorial files | Section 5 | | Ask where they are |
 | Files for each assessment | Section 5 | | Ask about every uncertain match |
-| Icon and colour | | | Suggest from section 7, then ask |
+| Icon and colour | | | Suggest from section 8, then ask |
 
 **Online research:** use the university's own site and the correct academic year, note the address in
 the file, and show the user what you found before using it. A page for another year is only a hint. If
@@ -164,7 +166,10 @@ folders (starting with `.`) and loose files are ignored.
   import the user answers Project, Society, Competition or Skip.
 - **The same name in several terms** (`Y1T1/Kickstart`, `Y1T2/Kickstart`) becomes one project linked to
   all of those folders.
-- **Personal folders, CV and apps:** leave them. The user answers Skip.
+- **Applications** (jobs, internships, scholarships): list them in `bagel-applications.txt` (section 7).
+  The user answers Skip for their folder here; they have an import of their own.
+- **The CV:** see section 7. The user answers Skip for its folder here.
+- **Personal folders and apps:** leave them. The user answers Skip.
 
 ---
 
@@ -201,10 +206,10 @@ starting with `#` is a comment, which Bagel ignores.
 |---|---|
 | `name:` | The course's full name. Without it, the code is used. |
 | `credits:` | A number above 0, such as `3` or `7.5`. Without it, 3. |
-| `target:` | What the user aims for: `85%`, a letter such as `A-`, or a GPA such as `3.7`. |
+| `target:` | What the user aims for: `85%` (a part of a percent counts as the next whole one), a letter such as `A-`, or a GPA such as `3.7`. |
 | `grade:` | The final grade of a **finished** course: a letter (`B+`), its grade points (`3.3`), the mark on WAM (`78`), or `Pass`, `Fail`, `Withdrawn`. Leave it out while the course runs. |
-| `icon:` | The course's icon, by its name in section 7. |
-| `colour:` | One of the twelve colours in section 7. Without it, the icon's usual colour. |
+| `icon:` | The course's icon, by its name in section 8. |
+| `colour:` | One of the twelve colours in section 8. Without it, the icon's usual colour; without an icon too, one that no other course of the term has. |
 | `guide:` | The course outline: a file or folder, for the page's Course guide place. |
 | `notes:` | The user's notes, for the Course notes place. |
 | `lectures:` | Lecture files or folders that aren't in a folder Bagel finds by itself (section 5). |
@@ -230,16 +235,17 @@ are refused and listed as a problem.
 
   | Word in the title | Kind |
   |---|---|
-  | quiz | quiz |
-  | exam, examination | exam |
-  | lab, laboratory | lab |
-  | project | project |
-  | presentation | presentation |
-  | test, midterm | test |
+  | quiz, 小測 | quiz |
+  | exam, examination, 考試, 期末考 | exam |
+  | lab, laboratory, 實驗 | lab |
+  | project, 專題 | project |
+  | presentation, 匯報 | presentation |
+  | test, midterm, mid-term, 測驗, 期中考 | test |
+  | final, as the last word | exam |
   | anything else | assignment |
 
-  The first match from the top wins. "Quizzes", "Mid-term" and a bare "Final" are not recognised, so
-  write "Quiz", "Midterm" and "Final exam".
+  The first match from the top wins, and an English word before a Chinese one. Plurals count
+  ("Quizzes"), and so do the simplified forms of the Chinese words. A "final" essay or report is an assignment.
 - **Weight:** required, a number with `%`: `15%`, `12.5%`. Use `0%` for work that doesn't count. A row
   that would take the course past 100% is skipped, so bonus work goes in as `0%`; tell the user.
   "Best 3 of 4 quizzes" has no form here: ask how the user wants it entered.
@@ -281,7 +287,7 @@ course folder if the user agrees.
 | What is on disk | What Bagel does with it |
 |---|---|
 | A course folder | Becomes the course's folder, or is linked to the course |
-| A folder **directly inside** a course folder whose name contains `lect`, `講義` or `讲义` | Its files fill the **Lectures** tab |
+| A folder **directly inside** a course folder whose name has a word starting with `lect`, or `講義` or `讲义` | Its files fill the **Lectures** tab |
 | The same, with `tut`, `習題` or `习题` | Its files fill the **Tutorials** tab |
 | A path after `guide:`, `notes:`, `lectures:` or `tutorials:` | Linked to that place on the course page |
 | A path in the **Files** cell of an assessment | Linked to that assessment, shown as its working files |
@@ -298,8 +304,9 @@ list shows linked folders and files by when they last changed.
 - Every file in it is listed, newest first. Bagel shows the newest 200 and reads at most 5,000 entries.
 - Files in folders named `build`, `dist`, `target`, `node_modules` or `__pycache__`, or starting with
   `.` or `_minted`, are not listed. Don't keep slides there.
-- The match is on part of the name, so a folder called `Reflections`, `Electronics` or `Statutes` would
-  land on these tabs too. Suggest another name for it, such as `Reflective journal`.
+- `Lecture notes`, `01_Lectures` and `Week 1 tut` match. `Slides`, `MyLectures` and `Reflections` don't.
+- In a folder Bagel organises, one made after the import shows too, whatever the subfolders in Settings
+  are called. In a folder that is only linked, link it on the course page.
 - If slides are somewhere else in the course folder, list that folder after `lectures:`, or offer to
   gather them into `Lectures`. Slides on a website have no file: ask the user to download them, or put
   the addresses in a `#` comment.
@@ -359,18 +366,19 @@ band: A 86 4.0
 ```
 
 - **`grading:`** is `4.0`, `4.3`, `7-point` or `WAM`. **`band:`** changes one grade of that system: the
-  grade, its lowest mark and its points. Write only the bands that differ from section 7. A grade that
+  grade, its lowest mark and its points. Write only the bands that differ from section 8. A grade that
   isn't in the system can't be added; tell the user. A lower mark must not have more points than a
   higher one, the lowest grade starts at 0, and each grade has one line at most; otherwise the problem is
   listed, and for the first two the usual bands are used.
 - **The table** has these seven columns in this order. Leave a cell empty when it isn't known, but keep
   its `|`. A term without a line is still imported, without dates.
 - **Folder** is the term's folder name. Year and Name are what Bagel will call the term. If Bagel already
-  has the term, use its exact year and name, or the user can get it twice. A number standing alone in
-  either must be 1 to 10 or a full calendar year: `Fall 2025` and `Semester 1`, not `Fall 25` or
-  `Term 2510`, which stop the import.
+  has the term, use its exact year and name, or the user can get it twice. One that is only a number
+  must be 1 to 10 or a full calendar year; `Fall 26` and `Term 2510` are fine, `26` alone stops the
+  import, and so does a number below 0 or of more than four digits.
 - **Dates** are `YYYY-MM-DD`, always with the year. **Ends must include the exams:** Bagel refuses an
   exam period outside its term. Exams need both a first and a last day.
+  A term without Ends counts as the current one until the next term starts.
 - **Everything else goes in `#` comments,** which Bagel ignores: what the user must do by hand, the
   figures to compare afterwards, and what is still missing. No other lines are allowed.
 
@@ -384,12 +392,129 @@ What Bagel does with it:
 - Dates a term already has in Bagel are never changed. A difference is listed.
 
 Still by hand: the **timetable**, after the import (classes are linked to courses by the code in their
-title, written as in Bagel: `COMP1080`, not `COMP-1080`), and **deadlines** of projects, societies and
+title, or else in their description or place; `COMP-1080` and `COMP1080A` find COMP1080), and **deadlines** of projects, societies and
 competitions, which have an importance of Low, Normal, High or Critical.
 
 ---
 
-## 7. Choices Bagel offers
+## 7. The CV and applications
+
+These don't come in with the folder. Bagel's **CV** page has its own two imports. Ask the user whether
+they want their CV and applications in Bagel; without them, skip this section.
+
+### The CV: `bagel-cv.md`
+
+Bagel keeps a CV as sections with records and skills, not as a file. **Import a CV file** reads `.docx`,
+`.md` and `.txt`, but no PDF. Most ordinary CVs in Word read well. Write a clean `bagel-cv.md` when the
+CV is a PDF, is laid out in columns, tables or text boxes, or is spread over several versions. Keep the
+user's own words, and leave the original where it is.
+
+<!-- checked by Bagel's tests: cv example -->
+```
+Chan Tai Man
+taiman@example.com
++852 9123 4567
+
+# Education
+Bachelor of Engineering, Example University, Sep 2024 – Present
+- Year 2, GPA 3.45/4.0
+
+# Experience
+Engineering Intern, Example Consultants, Jun 2026 – Aug 2026
+- Checked the drawings of two footbridges
+- Wrote a script that reads survey data
+
+# Awards
+Dean's List, Jul 2025
+
+# Technical skills
+- Python: data analysis
+- AutoCAD
+
+# Languages
+- English: IELTS 8
+- Cantonese: native
+```
+
+- **`#` starts a section.** Its name is kept. If Bagel has a section of that name, the records go there.
+- **One line starts a record:** its title, place and months, separated by commas. Use one job, degree or
+  award for each. In the preview, one tick moves what follows the first comma to the place.
+- **`- ` starts a line of the record above it.**
+- **Months:** `Sep 2025 – Jun 2026`, `Sep 2025 – Present`, or one month. A record with only years
+  (`2024 – 2026`) keeps them in its title and has no dates: ask for the months.
+- **Skills and languages:** under a heading with the word skills or languages, each line is one skill, with
+  a note after `:`. The rating out of ten is entered in Bagel.
+- **The name and contact lines** may stand above the first heading, one a line: the name, then an email
+  address, a phone number and web addresses. Bagel offers them for the profile, as far as it lacks them.
+  The photo, headline and summary are added by hand.
+- **Older versions of the CV:** put every record that is in any version into the one file, once. The user
+  ticks the ones each application uses. If versions disagree on a date, ask.
+- **To import:** open **CV** and choose **Import a CV file**. Bagel shows every record first. Ones it has
+  already are not added again; ones that differ from it say so and start unticked.
+
+Reference letters, certificates and transcripts are attached by hand afterwards: a certificate to its
+record, a letter under **Letters**. List which file belongs where.
+
+### Applications: `bagel-applications.txt`
+
+Jobs, internships, scholarships and study programmes the user applied for or plans to. Without any, leave
+this file out. Put it in the folder that holds the applications, for example `Applications/`, as UTF-8
+text with exactly this name.
+
+<!-- checked by Bagel's tests: applications example -->
+```
+# From the scholarship office's page and the user's emails, 31 December 2026.
+title: Faculty of Engineering Scholarship
+kind: scholarship
+organisation: Example University
+deadline: 2025-10-01 17:00
+status: submitted
+to: Dr A. Example; Scholarship Office; Example University
+subject: Application for the Faculty of Engineering Scholarship
+link: https://scholarships.example.edu/faculty
+notes: The interview was on 20 October
+advert: 2025 Faculty Scholarship/advert.txt
+files: 2025 Faculty Scholarship/Cover letter.pdf; 2025 Faculty Scholarship/Transcript.pdf
+records: Robotics team; Teaching assistant
+
+title: Summer Internship
+kind: internship
+organisation: Example Consultants
+deadline: 2026-03-15
+status: planning
+```
+
+| Line | Meaning |
+|---|---|
+| `title:` | Required, and always first: it starts the next application. |
+| `kind:` | `job`, `internship`, `scholarship`, `programme` or `other`. Without it, `other`. |
+| `organisation:` | Who offers it. |
+| `deadline:` | `YYYY-MM-DD`, with a time if it has one. Without a time it is 23:59. |
+| `status:` | `planning`, `drafting`, `submitted`, `successful` or `unsuccessful`. Without it, `planning`. |
+| `to:` | The address block of the cover letter, its lines separated by `;`. |
+| `subject:` | The cover letter's subject line. Without it, "Application for" and the title. |
+| `link:` | The page to apply on. It must be a web address. |
+| `notes:` | Anything else worth remembering, on one line. |
+| `advert:` | A `.txt` or `.md` file with the advert's text. Bagel compares it with the CV. If the advert is a PDF or a web page, save its text in a new file, word for word. |
+| `files:` | Files to keep with the application, separated by `;`: the cover letter as sent, the CV as sent, a transcript, the offer. |
+| `records:` | Titles of records in Bagel's CV that this application uses, separated by `;`, spelled as in Bagel. |
+
+- Paths start at the folder of this file and stay inside it. `files:` takes files, not folders, of 20 MB
+  at most each. **Bagel copies them into its own data**, unlike course files, which it only links.
+- **Cover letters:** Bagel keeps an old letter as a file and doesn't read its text. A new letter's text
+  is written in Spectrum, after **Export to Spectrum** on the application.
+- **`records:` needs the CV in Bagel first.** Otherwise those lines are listed as not used; importing
+  the file again later adds them.
+- Not in this file: reference letters and the people who write them. List them for the user to enter
+  under **CV**.
+- **To import:** open **CV**, then its applications, and choose **Import applications**. Bagel shows
+  what each one adds and every line it can't use, before anything is added.
+- **Importing again is safe.** An application with the same title, organisation and round (deadlines
+  less than half a year apart) only gets what it lacks. Its status and everything filled in stay.
+
+---
+
+## 8. Choices Bagel offers
 
 ### Grading systems and their usual bands
 
@@ -434,7 +559,7 @@ clicks the icon beside its name.
 
 ---
 
-## 8. Order of work
+## 9. Order of work
 
 1. **Ask where the folder is.** List its first three levels without changing anything.
 2. **Read** outlines, handbooks and transcripts, then look online for what is missing (section 2).
@@ -442,14 +567,15 @@ clicks the icon beside its name.
 4. **Propose the layout** as a table: current path, new path, reason. Wait for the yes.
 5. **Make the moves** and log each one.
 6. **For each course:** draft `bagel-course.txt`, match the files, show the user, correct it, write it.
-7. **Write `bagel-setup.txt`.**
+7. **Write `bagel-setup.txt`**, and `bagel-cv.md` and `bagel-applications.txt` if the user wants them.
 8. **Check your work** with the list below and fix what fails.
 9. **Report:** terms and courses ready, assessments and linked files per course, folders to answer
    Project, Society, Competition or Skip, and everything still missing.
 10. **Tell the user what to do in Bagel, in this order:**
     1. Back up first if Bagel already holds data (**Settings › Backup**).
     2. With Bagel's sync on, import on **one computer only**; the others get it through sync.
-       Import: first-run setup leads to it, or use **Settings › Files › Import a folder**. In first-run
+       Import: first-run setup leads to it when the chosen folder has term folders with something in them
+       or a `bagel-setup.txt`, or use **Settings › Files › Import a folder**. In first-run
        setup, use the same grading system, and the same year and term names as in `bagel-setup.txt`.
     3. On the Terms step, check the dates and choose the folder's grading system. On the Courses step,
        check what Bagel read, and the credits. If a line can't be used, stop, fix the file and choose the
@@ -457,16 +583,17 @@ clicks the icon beside its name.
     4. Choose whether Bagel organises the folder from now on. "Yes" means new courses get their folders
        here. If Bagel already organises another folder, keep that one unless the user wants to move over.
        Either way existing files stay where they are.
-    5. Do what `bagel-setup.txt` lists by hand, the timetable included.
-    6. Compare the counts and the GPA with the figures in it.
+    5. Import the CV, then `bagel-applications.txt`, if there are any, on the **CV** page (section 7).
+    6. Do what `bagel-setup.txt` lists by hand, the timetable included.
+    7. Compare the counts and the GPA with the figures in it.
 
 ### Check before you finish
 
 - [ ] Every term folder is only `Y<year>T<term>`, and every course is directly inside one.
 - [ ] Every course folder has a `bagel-course.txt` in UTF-8 with only the field names of section 4.
-- [ ] No year or term name has a number such as `25` or `2510` in it (section 6).
+- [ ] No year or term name is only a number such as `25` or `2510` (section 6).
 - [ ] `bagel-setup.txt` has a line for every term, with exams inside the term, and only the lines of
-  section 6. Icon and colour names are spelled as in section 7.
+  section 6. Icon and colour names are spelled as in section 8.
 - [ ] Every row has a title, a weight with `%` and a full date. Titles in a course are all different.
 - [ ] Each course's weights add up to 100%, or the user has confirmed why not.
 - [ ] Every score is `number/number` and isn't above its maximum.
@@ -491,7 +618,7 @@ Once everything is in Bagel, the user can delete the `bagel-course.txt` files an
 
 ---
 
-## 9. Keeping this guide current
+## 10. Keeping this guide current
 
 This part is for whoever changes Bagel, person or agent. **A change to anything below is not finished
 until this file says the same.** Rewrite the section so it reads as if it had always been so, don't
@@ -505,9 +632,10 @@ history. Everything a preparing agent needs must stay in this one file.
 | Fields of `bagel-setup.txt` (`core/src/files/adopt/setup_file.rs`) | 6 |
 | Links, tags, Lectures and Tutorials (`core/src/links.rs`, `app/src/screens/course/shelf.rs`) | 5 |
 | The import learns to read something it didn't | Take it out of the "by hand" lists in 5 and 6 |
-| Grading systems, colours, icons (`core/src/grades.rs`, `app/src/theme.rs`, `assets/icons/course`) | 7 |
-| Names of screens, buttons and steps | 6 and 8 |
-| A new kind of information in Bagel | 2, and 4 or 6 |
+| Grading systems, colours, icons (`core/src/grades.rs`, `app/src/theme.rs`, `assets/icons/course`) | 8 |
+| The CV import (`core/src/cv/import.rs`) and the fields of `bagel-applications.txt` (`core/src/cv/app_file.rs`) | 7 |
+| Names of screens, buttons and steps | 6, 7 and 9 |
+| A new kind of information in Bagel | 2, and 4, 6 or 7 |
 
 A core test, `the_agent_guide_matches_bagel`, fails when an example no longer reads cleanly or an icon,
 colour, assessment kind, grade band or the version is missing here. It can't check the wording, so read
@@ -515,10 +643,17 @@ the section too.
 
 ### History
 
+- **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
+  the import of applications from `bagel-applications.txt`, with their link and notes.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. With sync on, each computer can
-  point a file outside the university folder at its own copy.
+  point a file outside the university folder at its own copy. More words give an assessment's
+  kind (section 4), and classes find their course in more ways (section 6). A
+  term without an end date is current until the next one starts. A folder lands on the Lectures or
+  Tutorials tab by a word that starts with `lect` or `tut`, no longer by any part of its name, also when
+  it is made after the import, and a target may have decimals (`80.5%`, `3,7`). A term may be called
+  `Fall 26` or `Term 2510`, and first-run setup leads to the import only when there is something to read.
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

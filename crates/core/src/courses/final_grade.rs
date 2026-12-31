@@ -42,6 +42,16 @@ pub(super) fn decided(conn: &Connection, id: i64, status: &str) -> Result<()> {
     settings::set(conn, &by_user(id), Some(submitted))
 }
 
+/// Work in a course that has its final grade counts as handed in. `handed` is the time of its
+/// hand-in by then.
+pub(super) fn submitted_by_grade(conn: &Connection, id: i64, handed: Option<&str>) -> Result<()> {
+    conn.execute(
+        "UPDATE assessments SET status = 'submitted' WHERE id = ?1",
+        [id],
+    )?;
+    settings::set(conn, &by_grade(id), Some(handed.unwrap_or("1")))
+}
+
 /// Sets or clears a course's final grade (see `grades::parse_final`): a letter for a points
 /// scale, a mark for WAM. Universities often give only this, so once it is set, work still
 /// waiting for a mark counts as handed in. Clearing it puts that work back to pending, but not
@@ -65,15 +75,7 @@ pub fn set_final_grade(conn: &Connection, id: i64, grade: Option<&str>) -> Resul
     for a in assessments(conn, id)? {
         let handed = handin::get(conn, a.id)?.handed.map(|(_, at)| at);
         if grade.is_some() && a.status == "pending" {
-            conn.execute(
-                "UPDATE assessments SET status = 'submitted' WHERE id = ?1",
-                [a.id],
-            )?;
-            settings::set(
-                conn,
-                &by_grade(a.id),
-                Some(handed.as_deref().unwrap_or("1")),
-            )?;
+            submitted_by_grade(conn, a.id, handed.as_deref())?;
         } else if grade.is_none()
             && let Some(before) = settings::get(conn, &by_grade(a.id))?.filter(|v| v != "0")
         {

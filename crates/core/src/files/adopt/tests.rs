@@ -406,7 +406,8 @@ fn a_graded_course_keeps_its_pending_work() {
     let resit = parse_course_file("| Resit | 10% | 2027-10-01 |", Year::nearest())
         .rows
         .remove(0);
-    courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    let resit = courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    courses::set_status(&c, resit, "pending").unwrap();
     std::fs::write(
         root.join("Y1T1/ENGG1010/bagel-course.txt"),
         "| New | 10% | 2027-11-01 | |\n",
@@ -537,7 +538,8 @@ fn an_icon_alone_brings_its_colour_and_wrong_ones_are_named() {
     );
     let (c, _, id, added) = with_course_file("wronglook", "icon: Dragons\ncolour: pink\n");
     let course = courses::course(&c, id).unwrap();
-    assert_eq!((course.icon, course.hue), (None, None));
+    // no colour of its own: the first free one
+    assert_eq!((course.icon, course.hue.as_deref()), (None, Some("blue")));
     assert_eq!(added.problems.len(), 2, "{:?}", added.problems);
 }
 
@@ -644,7 +646,7 @@ fn impossible_term_dates_are_named_before_the_import() {
 fn a_term_name_bagel_refuses_names_its_folder() {
     let root = temp("oddterm", &["Y1T1/COMP1080"]);
     let mut p = plan(&root, "Y1T1", &["COMP1080"], false);
-    p.terms[0].name = "Fall 25".into();
+    p.terms[0].name = "Term 99999".into();
     let e = import(&db::open_in_memory().unwrap(), &p).unwrap_err();
     assert!(e.to_string().starts_with("Y1T1: "), "{e}");
 }
@@ -762,6 +764,35 @@ fn the_agent_guide_matches_bagel() {
     assert!(f.problems.is_empty(), "{:?}", f.problems);
     assert!(f.name.is_some() && f.credits.is_some() && f.target.is_some() && f.grade.is_some());
     assert!(f.icon.is_some() && f.hue.is_some() && f.places.len() == 4);
+    let mut cv = crate::cv::parse_text(&block("cv example"));
+    let top = crate::cv::take_top(&mut cv);
+    assert_eq!((top.name.is_some(), top.contacts.len()), (true, 2));
+    let read: Vec<_> = (cv.iter())
+        .map(|s| (s.title.as_str(), s.records.len()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("Education", 1),
+            ("Experience", 1),
+            ("Awards", 1),
+            ("Technical skills", 2),
+            ("Languages", 2),
+        ]
+    );
+    let job = &cv[1].records[0];
+    assert_eq!(job.title, "Engineering Intern, Example Consultants");
+    assert_eq!(job.ends.as_deref(), Some("2026-08"));
+    assert_eq!(job.lines.len(), 2);
+    let a = crate::cv::parse_applications(&block("applications example"));
+    let seen = crate::cv::preview_applications(&c, &a).unwrap();
+    assert!(a.problems.is_empty() && seen.len() == 2);
+    // the example's three files and two CV records aren't here; every line itself reads
+    assert_eq!(seen[0].problems.len(), 5, "{:?}", seen[0].problems);
+    assert!(seen[1].problems.is_empty(), "{:?}", seen[1].problems);
+    for word in (crate::cv::APPLICATION_KINDS.iter()).chain(&crate::cv::APPLICATION_STATUSES) {
+        has(&format!("`{word}`"));
+    }
     for hue in crate::icons::HUES {
         has(&format!("`{hue}`"));
     }

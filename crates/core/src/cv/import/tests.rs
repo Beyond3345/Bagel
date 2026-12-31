@@ -15,8 +15,8 @@ fn markdown_and_plain_text() {
     let md = "Chan Tai Man\n\n# Experience\n\n## President, Civil Engineering Society\n\
               - Ran the bridge competition.\n* Booked six talks.\n\nTutor\n1. Taught maths.\n\n\
               Projects\n--------\n• Truss solver\n";
-    // Every heading level becomes a section; bullets with no titled record above
-    // them are records of their own.
+    // The level of "Experience" is the sections'; a heading below it is a record. Bullets with no
+    // titled record above them are records of their own.
     assert_eq!(
         parse_text(md),
         [
@@ -25,10 +25,12 @@ fn markdown_and_plain_text() {
                 records: vec![rec("Chan Tai Man", &[])],
             },
             Imported {
-                title: "President, Civil Engineering Society".into(),
+                title: "Experience".into(),
                 records: vec![
-                    rec("Ran the bridge competition.", &[]),
-                    rec("Booked six talks.", &[]),
+                    rec(
+                        "President, Civil Engineering Society",
+                        &["Ran the bridge competition.", "Booked six talks."]
+                    ),
                     rec("Tutor", &["Taught maths."]),
                 ],
             },
@@ -69,15 +71,8 @@ fn imported_sections_and_records_are_added() {
         "# experience\nTutor\n- Taught maths.\n# Skills\nAutoCAD\n# Awards\nDean's list\n\
          # Languages\nEnglish: IELTS 8\nCantonese",
     );
-    let report = add_imported(&c, &parsed).unwrap();
-    assert_eq!(
-        report,
-        ImportReport {
-            sections: 2,
-            records: 5,
-            skipped: 0
-        }
-    );
+    let report = add_imported(&c, &parsed, false).unwrap();
+    assert_eq!((report.sections, report.records, report.skipped), (2, 5, 0));
     let tutor = &entries(&c, exp).unwrap()[0];
     assert_eq!((tutor.title.as_str(), tutor.bullets.len()), ("Tutor", 1));
     let titles: Vec<String> = sections(&c).unwrap().into_iter().map(|s| s.title).collect();
@@ -89,18 +84,18 @@ fn imported_sections_and_records_are_added() {
     assert_eq!(languages[0].note.as_deref(), Some("IELTS 8"));
 
     // The same CV again adds nothing; one that changed adds only the change.
-    let again = add_imported(&c, &parsed).unwrap();
+    let again = add_imported(&c, &parsed, false).unwrap();
     assert_eq!((again.records, again.skipped, again.sections), (0, 5, 0));
     let changed = parse_text("# Experience\nTutor\n- Taught physics.\n# Skills\nAutoCAD");
     assert_eq!(
         already_there(&c, &changed).unwrap(),
-        [vec![false], vec![true]]
+        [vec![There::Changed], vec![There::Same]]
     );
-    assert_eq!(add_imported(&c, &changed).unwrap().records, 1);
+    assert_eq!(add_imported(&c, &changed, false).unwrap().records, 1);
 }
 
 /// A minimal zip: `[Content_Types].xml` stored, the document and its styles deflated.
-fn docx(document: &str, styles: &str) -> Vec<u8> {
+pub(super) fn docx(document: &str, styles: &str) -> Vec<u8> {
     let deflate = |s: &str| miniz_oxide::deflate::compress_to_vec(s.as_bytes(), 6);
     let files: [(&str, u16, Vec<u8>); 3] = [
         ("[Content_Types].xml", 0, b"<Types/>".to_vec()),
@@ -237,8 +232,11 @@ fn marks_on_lines_of_their_own() {
     assert_eq!(parsed[0].records, [rec("Tutor", &["did x", "did y"])]);
     assert_eq!(parsed[1].title, "Awards");
     let c = db::open_in_memory().unwrap();
-    add_imported(&c, &parsed).unwrap();
-    assert_eq!(already_there(&c, &parsed).unwrap(), [[true], [true]]);
+    add_imported(&c, &parsed, false).unwrap();
+    assert_eq!(
+        already_there(&c, &parsed).unwrap(),
+        [[There::Same], [There::Same]]
+    );
 }
 
 #[test]
@@ -248,7 +246,7 @@ fn dates_in_a_section_of_skills_go_in_the_note() {
     let parsed = parse_text(
         "# Certificates\nFirst aid, Sep 2025 – Jun 2026\nWelding: level 2, May 2026 - now",
     );
-    add_imported(&c, &parsed).unwrap();
+    add_imported(&c, &parsed, false).unwrap();
     let saved = skills(&c, id).unwrap();
     assert_eq!(saved[0].name, "First aid");
     assert_eq!(saved[0].note.as_deref(), Some("Sep 2025 – Jun 2026"));
@@ -256,7 +254,10 @@ fn dates_in_a_section_of_skills_go_in_the_note() {
         saved[1].note.as_deref(),
         Some("level 2, May 2026 – Present")
     );
-    assert_eq!(already_there(&c, &parsed).unwrap(), [[true, true]]);
+    assert_eq!(
+        already_there(&c, &parsed).unwrap(),
+        [[There::Same, There::Same]]
+    );
 }
 
 #[test]
@@ -322,4 +323,51 @@ fn skills_in_capitals_stay_under_their_heading() {
             is("MISC", "X"),
         ]
     );
+}
+
+#[test]
+fn an_import_can_be_taken_back() {
+    let c = crate::db::open_in_memory().unwrap();
+    let text = "# Experience\nIntern, Firm Jun 2024 - Aug 2024\n- Drew plans\nTutor Sep 2023 - Jan 2024\n- Taught\n\n# Skills\n- AutoCAD\n- Python\n";
+    let parsed = parse_text(text);
+    let report = add_imported(&c, &parsed, false).unwrap();
+    assert_eq!((report.sections, report.records), (2, 4));
+    // one was edited since: it stays, and its section with it
+    let kept = &report.added.entries[0];
+    crate::cv::update_entry(
+        &c,
+        kept.id,
+        &EntryInput {
+            title: "Edited".into(),
+            ..EntryInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(remove_imported(&c, &report.added).unwrap(), 1);
+    let left = sections(&c).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(entries(&c, left[0].id).unwrap().len(), 1);
+}
+
+#[test]
+fn doubtful_records_are_pointed_out() {
+    let record = |title: &str, starts: Option<&str>, lines: &[&str]| ImportedRecord {
+        title: title.into(),
+        starts: starts.map(str::to_owned),
+        ends: None,
+        lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+    };
+    let s = Imported {
+        title: "Experience".into(),
+        records: vec![
+            record("Intern", Some("2024-06"), &[]),
+            record("Tutor since 2023", None, &["Taught"]),
+            record("> Tutor", Some("2023-01"), &[]),
+            record("Mong Kok", None, &[]),
+            record("(Part-time) tutor", None, &["Taught"]),
+            record("學生會幹事", Some("2023-01"), &[]),
+        ],
+    };
+    let seen: Vec<bool> = s.records.iter().map(|r| doubtful(r, &s)).collect();
+    assert_eq!(seen, [false, true, true, true, false, false]);
 }

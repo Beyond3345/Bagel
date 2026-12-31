@@ -253,7 +253,7 @@ impl ReferencesPage {
             let hue = if r.uses.is_empty() {
                 Hue::Grey
             } else {
-                Hue::Purple
+                Hue::Green
             };
             let chips = self.chips(r, t, cx);
             let text = div()

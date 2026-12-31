@@ -2,6 +2,7 @@
 //! and the Letters, Applications and People tabs. Bagel records the CV; Spectrum typesets it
 //! (see `application`). What is typed is saved on the way out (`leave`).
 
+mod apps_import;
 mod attach;
 mod confirm;
 mod fields;
@@ -19,6 +20,7 @@ pub mod show;
 mod tabs;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bagel_core::cv::{
     self, Application, Attachment, Contact, Entry, FileOwner, Letter, Person, Profile, Section,
@@ -28,11 +30,12 @@ use bagel_core::search;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
+use apps_import::AppsSheet;
 pub use attach::{clear_opened, files_panel, keep_opened_private};
 pub use confirm::{ask_first, second_click};
 use fields::{fill, fill_area, text, uid};
@@ -65,6 +68,8 @@ struct Shown {
     roles: Vec<Entry>,
     files: Vec<Attachment>,
     used: Vec<Application>,
+    /// The records of the same month, or without dates: its order among them can be changed.
+    alike: Vec<i64>,
 }
 
 /// A blank form on the right instead of the chosen thing.
@@ -82,10 +87,13 @@ enum New {
 /// Emitted by the CV's sheets when they close; `true` when something changed.
 pub struct Closed(pub bool);
 
+#[allow(clippy::struct_excessive_bools)] // independent switches of one screen
 pub struct CvPage {
     at: CvAt,
     new: Option<New>,
     profile: Option<Profile>,
+    /// The profile's photo, read once with the rest of the page.
+    photo: Option<Arc<Image>>,
     contacts: Vec<Contact>,
     sections: Vec<Section>,
     records: HashMap<i64, Vec<Listed>>,
@@ -107,8 +115,9 @@ pub struct CvPage {
     flag: bool,
     /// The contact or skill being edited in its add row.
     editing: Option<i64>,
-    letter_sheet: Option<(Entity<LetterSheet>, Subscription)>,
+    letter_sheet: Option<(Entity<LetterSheet>, [Subscription; 2])>,
     import_sheet: Option<(Entity<ImportSheet>, [Subscription; 2])>,
+    apps_sheet: Option<(Entity<AppsSheet>, [Subscription; 2])>,
     export_sheet: Option<(Entity<ExportSheet>, Subscription)>,
     /// The form's text when it was last filled or saved.
     clean: Values,
@@ -116,6 +125,7 @@ pub struct CvPage {
     asking: Unsaved,
     /// "Move to another section" is showing its sections.
     moving: bool,
+    show_finished: bool,
     problem: Option<Problem>,
     original: bool,
     _subs: Vec<Subscription>,
@@ -184,6 +194,7 @@ impl CvPage {
             at,
             new: None,
             profile: None,
+            photo: None,
             contacts: Vec::new(),
             sections: Vec::new(),
             records: HashMap::new(),
@@ -202,10 +213,12 @@ impl CvPage {
             editing: None,
             letter_sheet: None,
             import_sheet: None,
+            apps_sheet: None,
             export_sheet: None,
             clean: Values::default(),
             asking: Unsaved::default(),
             moving: false,
+            show_finished: false,
             problem: None,
             original: false,
             _subs: subs,
@@ -228,6 +241,14 @@ impl CvPage {
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
             self.profile = cv::profile(&conn)?;
+            self.photo = cv::photo(&conn)?.map(|bytes| {
+                let format = if bytes.starts_with(b"\x89PNG") {
+                    ImageFormat::Png
+                } else {
+                    ImageFormat::Jpeg
+                };
+                Arc::new(Image::from_bytes(format, bytes))
+            });
             self.contacts = cv::contacts(&conn)?;
             self.sections = cv::sections(&conn)?;
             self.records.clear();
@@ -263,10 +284,17 @@ impl CvPage {
         self.hits = if q.trim().is_empty() {
             None
         } else {
-            search::search(&db(cx), &q).ok().map(|hits| {
+            let conn = db(cx);
+            let hits = search::search(&conn, &q);
+            let hits = hits.map_err(|e| self.problem = Some(e.into())).ok();
+            hits.map(|hits| {
                 hits.into_iter()
                     .filter_map(|h| match h.area.as_str() {
-                        "cv_entry" => Some((false, h.row_id)),
+                        "cv_entry" => {
+                            // an earlier role is listed with the record above it
+                            let above = cv::entry(&conn, h.row_id).ok().and_then(|e| e.parent_id);
+                            Some((false, above.unwrap_or(h.row_id)))
+                        }
                         "cv_skill" => Some((true, h.row_id)),
                         _ => None,
                     })
@@ -387,6 +415,7 @@ impl Render for CvPage {
         if self.new.is_some()
             || self.letter_sheet.is_some()
             || self.import_sheet.is_some()
+            || self.apps_sheet.is_some()
             || self.export_sheet.is_some()
             || self.changed(leave::Part::Main, cx)
             || self.changed(leave::Part::Row, cx)
@@ -475,6 +504,10 @@ impl Render for CvPage {
             )
             .when_some(
                 self.import_sheet.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
+            .when_some(
+                self.apps_sheet.as_ref().map(|(s, _)| s.clone()),
                 gpui_kit::ParentElement::child,
             )
     }

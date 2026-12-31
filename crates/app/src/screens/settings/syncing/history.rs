@@ -7,11 +7,12 @@ use std::rc::Rc;
 use bagel_core::sync::{self, Listed, Removed};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
+    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::stacked;
-use crate::screens::settings::{Opt, SettingsPage};
+use crate::screens::cv::ask_first;
+use crate::screens::settings::{Opt, SettingsPage, opt};
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -38,20 +39,20 @@ impl Lists {
         *self = Self::default();
     }
 
-    fn get(&self, conn: &bagel_core::rusqlite::Connection) -> Rc<Both> {
-        let mark = sync::lists_mark(conn).unwrap_or_default();
+    fn get(&self, conn: &bagel_core::rusqlite::Connection) -> bagel_core::Result<Rc<Both>> {
+        let mark = sync::lists_mark(conn)?;
         let mut read = self.read.borrow_mut();
         if let Some((at, both)) = read.as_ref()
             && *at == mark
         {
-            return both.clone();
+            return Ok(both.clone());
         }
         let both = Rc::new(Both {
-            conflicts: sync::conflicts(conn).unwrap_or_default(),
-            removed: sync::removed(conn).unwrap_or_default(),
+            conflicts: sync::conflicts(conn)?,
+            removed: sync::removed(conn)?,
         });
         *read = Some((mark, both.clone()));
-        both
+        Ok(both)
     }
 }
 
@@ -70,9 +71,20 @@ fn more(
 }
 
 impl SettingsPage {
-    pub(super) fn history(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+    pub(super) fn history(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Opt> {
         let lists = &self.sync.lists;
-        let both = lists.get(&db(cx));
+        let both = match lists.get(&db(cx)) {
+            Ok(both) => both,
+            Err(e) => {
+                let why = format!("The list of changes couldn't be read. {e}");
+                return vec![opt("Changed by sync", why, div())];
+            }
+        };
         let mut out = Vec::new();
         let n = both.conflicts.len();
         if n > 0 {
@@ -83,6 +95,10 @@ impl SettingsPage {
                     .take(shown)
                     .map(|c| ui::muted(format!("{} ({})", c.says(), c.at.replace('T', " ")), t)),
             );
+            let clear = cx.listener(|this, _, _, cx| {
+                let r = sync::clear_conflicts(&db(cx));
+                this.done(r, cx);
+            });
             let buttons = div()
                 .flex()
                 .flex_wrap()
@@ -90,14 +106,16 @@ impl SettingsPage {
                 .when(shown < n, |d| {
                     d.child(more("more-conflicts", n, t, cx, |l| l.all_conflicts = true))
                 })
-                .child(
-                    ui::ghost("clear-conflicts", None, "Clear the list", t).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            let r = sync::clear_conflicts(&db(cx));
-                            this.done(r, cx);
-                        },
-                    )),
-                );
+                .child(ask_first(
+                    "clear-conflicts",
+                    "Clear the list",
+                    format!("Clear all {n}? The replaced values aren't kept anywhere else."),
+                    "Clear",
+                    t,
+                    window,
+                    cx,
+                    clear,
+                ));
             out.push(stacked(
                 "Conflicts",
                 "Changed on two computers before they synced. Both keep the later change; the other is listed here.",

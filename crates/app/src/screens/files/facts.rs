@@ -23,15 +23,30 @@ const CAD: &[&str] = &[
 ];
 const SHEET: &[&str] = &["xlsx", "xls", "xlsm", "csv", "tsv", "ods", "numbers"];
 
+/// The colour of a file with the plain file icon, by its extension.
+fn file_hue(p: &Path) -> Hue {
+    let ext = p.extension().unwrap_or_default().to_string_lossy();
+    match ext.to_lowercase().as_str() {
+        "pdf" => Hue::Red,
+        "doc" | "docx" | "pages" | "odt" | "rtf" | "md" | "markdown" | "txt" => Hue::Blue,
+        "tex" | "typ" | "cls" | "sty" => Hue::Olive,
+        "bib" | "ris" => Hue::Green,
+        "ppt" | "pptx" | "key" | "odp" => Hue::Orange,
+        "png" | "jpg" | "jpeg" | "heic" | "gif" | "webp" | "tif" | "tiff" | "svg" => Hue::Magenta,
+        _ => Hue::Grey,
+    }
+}
+
+/// Code, CAD and spreadsheets have an icon of their own; a folder of them shows it too.
 fn ext_class(p: &Path) -> Option<(&'static str, Hue)> {
     let ext = p.extension()?.to_string_lossy().to_lowercase();
     let e = ext.as_str();
     if CODE.contains(&e) {
-        Some(("code", Hue::Blue))
+        Some(("code", Hue::Cyan))
     } else if CAD.contains(&e) {
         Some(("cube", Hue::Purple))
     } else if SHEET.contains(&e) {
-        Some(("table", Hue::Green))
+        Some(("table", Hue::Emerald))
     } else {
         None
     }
@@ -44,7 +59,7 @@ pub fn glyph(kind: &str, path: &Path) -> (&'static str, Hue) {
         return ("spectrum", Hue::Orange);
     }
     if kind == "file" {
-        return ext_class(path).unwrap_or(("file", Hue::Grey));
+        return ext_class(path).unwrap_or_else(|| ("file", file_hue(path)));
     }
     // ponytail: top level only, first 200 entries; a deep walk is not worth it for an icon
     std::fs::read_dir(path)
@@ -187,4 +202,18 @@ pub(super) fn toggle_original(cx: &mut App) {
     let f = cx.default_global::<Facts>();
     f.original = !f.original;
     cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_type_has_its_colour() {
+        let of = |n: &str| glyph("file", Path::new(n));
+        assert_eq!(of("a.PDF"), ("file", Hue::Red));
+        assert_eq!(of("a.csv"), ("table", Hue::Emerald));
+        assert_eq!(of("a.py"), ("code", Hue::Cyan));
+        assert_eq!(of("noext"), ("file", Hue::Grey));
+    }
 }

@@ -255,9 +255,9 @@ pub fn entry(conn: &Connection, id: i64) -> Result<Entry> {
     .ok_or_else(|| Error::Rule("That record no longer exists.".into()))
 }
 
-/// Newest first; ongoing ones (`present`) before finished ones that started at the same time.
+/// Your own order within one month, then newest first; ongoing ones (`present`) before finished ones that started at the same time.
 const NEWEST_FIRST: &str =
-    "ORDER BY starts IS NULL, starts DESC, ends = 'present' DESC, ends DESC, id DESC";
+    "ORDER BY starts IS NULL, starts DESC, sort, ends = 'present' DESC, ends DESC, id DESC";
 
 /// The records of a section, without their earlier roles.
 pub fn entries(conn: &Connection, section_id: i64) -> Result<Vec<Entry>> {
@@ -277,6 +277,31 @@ pub fn roles(conn: &Connection, parent_id: i64) -> Result<Vec<Entry>> {
     Ok(st
         .query_map([parent_id], entry_row)?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The record's neighbours in the list that have the same start, or no dates either: only among
+/// these is the order yours. With itself, in the order shown.
+pub fn alike(conn: &Connection, e: &Entry) -> Result<Vec<i64>> {
+    let all = match e.parent_id {
+        Some(parent) => roles(conn, parent)?,
+        None => entries(conn, e.section_id)?,
+    };
+    let same = all.into_iter().filter(|o| o.starts == e.starts);
+    Ok(same.map(|o| o.id).collect())
+}
+
+/// Moves a record one place up or down among those of the same month.
+pub fn shift_entry(conn: &Connection, id: i64, up: bool) -> Result<()> {
+    let mut ids = alike(conn, &entry(conn, id)?)?;
+    let at = ids.iter().position(|i| *i == id).unwrap_or_default();
+    let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+    match to.filter(|to| *to < ids.len()) {
+        Some(to) => {
+            ids.swap(at, to);
+            super::reorder(conn, "cv_entries", &ids)
+        }
+        None => Ok(()),
+    }
 }
 
 fn reindex(conn: &Connection, id: i64) -> Result<()> {

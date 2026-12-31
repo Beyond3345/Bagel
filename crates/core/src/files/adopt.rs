@@ -87,9 +87,12 @@ pub(super) fn dirs(path: &Path) -> Vec<String> {
     out
 }
 
-/// Whether the folder has any term folders, without reading what is in them.
-pub fn has_terms(root: &Path) -> bool {
-    dirs(root).iter().any(|n| term_name(n).is_some())
+/// Whether there is something to import: a term folder with a folder in it, or `bagel-setup.txt`.
+/// Asked before `turn_on`, which makes term and course folders of its own.
+pub fn worth_reading(root: &Path) -> bool {
+    root.join(SETUP_FILE).is_file()
+        || (dirs(root).iter().filter(|n| term_name(n).is_some()))
+            .any(|n| !dirs(&root.join(n)).is_empty())
 }
 
 /// Reads the folder's first two levels, which can take a while on a cloud drive. Files are ignored, except Bagel's own two.
@@ -230,14 +233,9 @@ impl Added {
 /// Subfolders whose name means lectures or tutorials, linked with that tag so the course page's
 /// Lectures and Tutorials tabs find them.
 fn tag_for(name: &str) -> Option<&'static str> {
-    let n = name.to_lowercase();
-    if n.contains("lect") || n.contains("講義") || n.contains("讲义") {
-        Some(links::LECTURES)
-    } else if n.contains("tut") || n.contains("習題") || n.contains("习题") {
-        Some(links::TUTORIALS)
-    } else {
-        None
-    }
+    [links::LECTURES, links::TUTORIALS]
+        .into_iter()
+        .find(|tag| links::means(tag, name))
 }
 
 fn link_folder(conn: &Connection, owner: Owner, path: &Path, tag: Option<&str>) -> Result<()> {
@@ -386,6 +384,10 @@ fn add_term(
         if let Some(text) = c.file.clone().or_else(|| read_text(&dir.join(COURSE_FILE))) {
             let file = course_file(&text, course_file::years(conn, id)?);
             add_from_file(conn, id, &dir, &file, added)?;
+        }
+        // after its file, which may name a colour
+        if was.is_none() {
+            courses::colour_new(conn, id)?;
         }
         let named = format!("{code}: ");
         seen.courses.push(CourseSeen {

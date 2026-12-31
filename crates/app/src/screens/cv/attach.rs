@@ -3,7 +3,8 @@
 
 use bagel_core::cv::{self, Attachment, FileOwner};
 use gpui_kit::{
-    Context, Div, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _, Window,
+    Context, Div, ExternalPaths, InteractiveElement as _, ParentElement as _, PathPromptOptions,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use super::{ask_first, size};
@@ -37,6 +38,52 @@ pub fn keep_opened_private(cx: &gpui_kit::App) {
     cx.on_app_quit(|cx| {
         clear_opened(cx);
         async {}
+    })
+    .detach();
+}
+
+/// Saves a file where the user says: it was only ever readable inside Bagel until then.
+fn save_one<V: 'static>(
+    id: i64,
+    name: &str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    done: Done<V>,
+) {
+    let home = std::env::home_dir().unwrap_or_default();
+    let path = cx.prompt_for_new_path(&home.join("Downloads"), Some(name));
+    cx.spawn_in(window, async move |this, cx| {
+        let Ok(Ok(Some(path))) = path.await else {
+            return;
+        };
+        this.update_in(cx, |this, window, cx| {
+            let r = cv::save_attachment(&db(cx), id, &path);
+            done(this, r, window, cx);
+        })
+        .ok();
+    })
+    .detach();
+}
+
+fn save_all<V: 'static>(owner: FileOwner, window: &mut Window, cx: &mut Context<V>, done: Done<V>) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Save here".into()),
+    });
+    cx.spawn_in(window, async move |this, cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        let Some(dir) = paths.into_iter().next() else {
+            return;
+        };
+        this.update_in(cx, |this, window, cx| {
+            let r = cv::save_attachments(&db(cx), owner, &dir).map(|_| ());
+            done(this, r, window, cx);
+        })
+        .ok();
     })
     .detach();
 }
@@ -84,6 +131,18 @@ pub fn files_panel<V: 'static>(
                         }
                     })),
                 )
+                .child(
+                    ui::ghost(
+                        ("f-save", u64::try_from(id).unwrap_or_default()),
+                        None,
+                        "Save a copy",
+                        t,
+                    )
+                    .on_click({
+                        let name = f.name.clone();
+                        cx.listener(move |_, _, w, cx| save_one(id, &name, w, cx, done))
+                    }),
+                )
                 .child(ask_first(
                     format!("f-del-{id}"),
                     "Remove",
@@ -96,26 +155,42 @@ pub fn files_panel<V: 'static>(
                 )),
         );
     }
-    p.child(
-        add_row("Attach a file", t).on_click(cx.listener(move |_, _, window, cx| {
-            let paths = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: Some("Attach".into()),
-            });
-            cx.spawn_in(window, async move |this, cx| {
-                let Ok(Ok(Some(paths))) = paths.await else {
-                    return;
-                };
-                this.update_in(cx, |this, window, cx| {
-                    let conn = db(cx);
-                    let r = cv::attach_files(&conn, owner, &paths);
-                    done(this, r, window, cx);
+    if files.len() > 1 {
+        p = p.child(
+            ui::row(t, false).justify_end().child(
+                ui::ghost("f-save-all", None, "Save all to a folder", t)
+                    .on_click(cx.listener(move |_, _, w, cx| save_all(owner, w, cx, done))),
+            ),
+        );
+    }
+    let fill = t.subtle;
+    p.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(fill))
+        .on_drop(
+            cx.listener(move |this, dropped: &ExternalPaths, window, cx| {
+                let r = cv::attach_files(&db(cx), owner, dropped.paths());
+                done(this, r, window, cx);
+            }),
+        )
+        .child(
+            add_row("Attach a file", t).on_click(cx.listener(move |_, _, window, cx| {
+                let paths = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: Some("Attach".into()),
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = paths.await else {
+                        return;
+                    };
+                    this.update_in(cx, |this, window, cx| {
+                        let conn = db(cx);
+                        let r = cv::attach_files(&conn, owner, &paths);
+                        done(this, r, window, cx);
+                    })
+                    .ok();
                 })
-                .ok();
-            })
-            .detach();
-        })),
-    )
+                .detach();
+            })),
+        )
 }

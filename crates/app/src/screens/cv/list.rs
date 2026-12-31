@@ -60,7 +60,7 @@ impl CvPage {
                     .hover(|r| r.bg(t.subtle))
                     .child(ui::badge_at(
                         crate::assets::ui_icon("user"),
-                        Hue::Emerald,
+                        Hue::Magenta,
                         24.,
                         t,
                     ))
@@ -76,6 +76,7 @@ impl CvPage {
                 .map(|s| s.entry.parent_id.unwrap_or(id)),
             _ => None,
         };
+        let mut drawn = false;
         for s in &self.sections {
             let records: Vec<_> = self
                 .records
@@ -99,6 +100,7 @@ impl CvPage {
             if self.hits.is_some() && n == 0 {
                 continue;
             }
+            drawn = true;
             let id = s.id;
             let open = self.hits.is_some() || self.open.contains(&id);
             let on = self.new.is_none() && self.at == CvAt::Section(id);
@@ -186,9 +188,15 @@ impl CvPage {
                                 .child(k.name.clone()),
                         )
                         .child(ui::muted(detail, t).flex_none().max_w(px(140.)).truncate())
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.visit(CvAt::Section(id), w, cx);
-                        })),
+                        .on_click({
+                            let skill = (*k).clone();
+                            cx.listener(move |this, _, w, cx| {
+                                this.visit(CvAt::Section(id), w, cx);
+                                if this.at == CvAt::Section(id) {
+                                    this.fill_skill_row(Some(&skill), w, cx);
+                                }
+                            })
+                        }),
                 );
             }
             // a section opened by hand reveals; sections a search opens appear at once
@@ -203,11 +211,7 @@ impl CvPage {
                 col.child(p)
             };
         }
-        if self
-            .hits
-            .as_ref()
-            .is_some_and(std::collections::HashSet::is_empty)
-        {
+        if self.hits.is_some() && !drawn {
             col = col.child(ui::muted("No record or skill matches that search.", t));
         } else if self.sections.is_empty() {
             col = col.child(ui::muted(

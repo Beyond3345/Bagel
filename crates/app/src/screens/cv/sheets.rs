@@ -2,7 +2,7 @@
 
 use gpui_kit::{AppContext as _, Context, Window};
 
-use super::{Closed, CvPage, ImportSheet, LetterSheet};
+use super::{AppsSheet, Closed, CvPage, ImportSheet, LetterSheet};
 use crate::screens::application::ExportSheet;
 use crate::shell::{CvAt, Nav};
 
@@ -31,6 +31,30 @@ impl CvPage {
         cx.notify();
     }
 
+    /// The sheet that imports applications, over the page.
+    pub(super) fn open_apps_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.leave(window, cx) {
+            return;
+        }
+        let sheet = cx.new(|cx| AppsSheet::new(window, cx));
+        let sub = cx.subscribe_in(&sheet, window, |this, _, e: &Closed, window, cx| {
+            this.apps_sheet = None;
+            if e.0 {
+                this.load(cx);
+                this.choose(CvAt::Applications, window, cx);
+                cx.emit(Nav::Changed);
+            }
+            cx.notify();
+        });
+        let say = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
+            if let Nav::Say(text) = nav {
+                cx.emit(Nav::Say(text.clone()));
+            }
+        });
+        self.apps_sheet = Some((sheet, [sub, say]));
+        cx.notify();
+    }
+
     /// The letter sheet (render 9): `None` asks for a new letter.
     pub(super) fn open_letter(
         &mut self,
@@ -47,7 +71,12 @@ impl CvPage {
             }
             cx.notify();
         });
-        self.letter_sheet = Some((sheet, sub));
+        let go = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
+            if let Nav::Go(to) = nav {
+                cx.emit(Nav::Go(*to));
+            }
+        });
+        self.letter_sheet = Some((sheet, [sub, go]));
         cx.notify();
     }
 

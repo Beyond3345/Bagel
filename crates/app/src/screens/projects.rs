@@ -15,6 +15,7 @@ use super::cv::{Left, guard};
 use super::{heading, main_column, short_date};
 use crate::form::{self, Unsaved};
 use crate::shell::{Nav, Route, db};
+use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 
 pub struct ProjectsPage {
@@ -154,26 +155,15 @@ impl Render for ProjectsPage {
         if n == 0 {
             panel = panel.child(ui::row(&t, true).child(ui::muted("No projects yet.", &t)));
         }
+        let now = chrono::Local::now().naive_local();
         for (i, (p, next, left)) in self.list.iter().enumerate() {
             let next = next.as_ref().filter(|_| !p.archived);
+            let late = next
+                .and_then(courses::Assessment::due_at)
+                .is_some_and(|d| d < now);
             let id = p.id;
             let (k, _) = t.hue(hue_of(p.hue.as_deref()));
-            let when = next.map_or_else(
-                || {
-                    if p.archived {
-                        "Archived: off the sidebar and Today"
-                    } else {
-                        "No deadlines to go"
-                    }
-                    .to_owned()
-                },
-                |a| {
-                    let day = a
-                        .due_at()
-                        .map_or_else(|| a.due.clone(), |d| short_date(d.date()));
-                    format!("Next: {} · {day}", a.title)
-                },
-            );
+            let when = when_text(p, next, late);
             panel = panel.child(
                 div()
                     .id(("project", u64::try_from(id).unwrap_or_default()))
@@ -183,7 +173,7 @@ impl Render for ProjectsPage {
                     .child(
                         ui::row(&t, i + 1 == n)
                             .child(ui::icon(
-                                crate::assets::course_icon(p.icon.as_deref().unwrap_or("flag")),
+                                crate::assets::course_icon(p.icon_or_default()),
                                 16.,
                                 k,
                             ))
@@ -198,7 +188,10 @@ impl Render for ProjectsPage {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(p.name.clone()),
                                     )
-                                    .child(ui::muted(when, &t)),
+                                    .child(
+                                        ui::muted(when, &t)
+                                            .when(late, |w| w.text_color(t.hue(Hue::Red).0)),
+                                    ),
                             )
                             .child(ui::tag(ui::project_word(&p.kind), None, &t))
                             .child(
@@ -231,5 +224,20 @@ impl Render for ProjectsPage {
                 m.child(ui::error_box("projects-err", p, self.original, &t, toggle))
             })
             .child(panel)
+    }
+}
+
+/// "Next: Round 1 · Fri 8 Jan", "Was due: …" for a late one, or why there is none.
+fn when_text(p: &Course, next: Option<&courses::Assessment>, late: bool) -> String {
+    match next {
+        Some(a) => {
+            let day = a
+                .due_at()
+                .map_or_else(|| a.due.clone(), |d| short_date(d.date()));
+            let word = if late { "Was due" } else { "Next" };
+            format!("{word}: {} · {day}", a.title)
+        }
+        None if p.archived => "Archived: off the sidebar and Today".into(),
+        None => "No deadlines to go".into(),
     }
 }

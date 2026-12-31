@@ -30,11 +30,12 @@ impl CoursesPage {
         self.timetable = None;
         let today = chrono::Local::now().date_naive();
         let had = timetable::count(&db(cx)).unwrap_or(0);
-        let r = std::fs::read_to_string(file)
+        let r = std::fs::read(file)
             .map_err(Error::from)
-            .and_then(|text| timetable::import_as(&db(cx), &text, today, add));
+            .and_then(|bytes| timetable::import_as(&db(cx), bytes, today, add));
         match r {
-            Ok((n, skipped)) => {
+            Ok(done) => {
+                let (n, skipped) = (done.classes, done.skipped);
                 let classes = |n: usize| format!("{n} class{}", if n == 1 { "" } else { "es" });
                 let did = match (add, had) {
                     (true, _) if n == 0 => "Nothing new in that file".to_owned(),
@@ -47,7 +48,14 @@ impl CoursesPage {
                 } else {
                     String::new()
                 };
-                cx.emit(Nav::Say(format!("{did}{more}.").into()));
+                let no_course = match done.without_course {
+                    _ if n == 0 => String::new(),
+                    0 => String::new(),
+                    none if none >= n => " None of them names a course in Bagel.".into(),
+                    1 => " 1 of them names no course in Bagel.".into(),
+                    some => format!(" {some} of them name no course in Bagel."),
+                };
+                cx.emit(Nav::Say(format!("{did}{more}.{no_course}").into()));
                 cx.emit(Nav::Changed);
             }
             Err(e) => self.fail(e, cx),

@@ -37,17 +37,10 @@ impl SettingsPage {
         );
         let mode = Self::pick(cx, |this, i, window, cx| this.organise(i == 1, window, cx));
         let names = Self::pick(cx, |this, i, _, cx| {
-            let list = if i == 1 {
-                files::CHINESE
-            } else {
-                files::ENGLISH
-            };
-            let conn = db(cx);
-            let r = files::set_subfolders(&conn, &list.map(String::from))
-                .and_then(|()| files::fill_all(&conn));
-            this.done(r, cx);
+            this.subs_pending = Some(i);
+            cx.notify();
         });
-        vec![
+        let mut out = vec![
             opt(
                 "Import a folder",
                 "Already keep your work in term folders (Y1T1, Y1T2…)? Bagel reads them and asks what each folder is: courses, societies, projects. Nothing is moved.",
@@ -97,7 +90,47 @@ impl SettingsPage {
                     names,
                 )),
             ),
-        ]
+        ];
+        out.extend(self.subs_pending.map(|i| Self::subs_question(i, t, cx)));
+        out
+    }
+
+    /// The folders are made in every course at once, and Bagel doesn't take them away again.
+    fn subs_question(pick: usize, t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        let list = if pick == 1 {
+            files::CHINESE
+        } else {
+            files::ENGLISH
+        };
+        opt(
+            "Change the subfolders?",
+            format!(
+                "Bagel makes {} in every course folder. The ones there now stay.",
+                list.join(", ")
+            ),
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(
+                    ui::ghost("subs-cancel", None, "Cancel", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.subs_pending = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    ui::button("subs-ok", None, "Change", t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.subs_pending = None;
+                            let conn = db(cx);
+                            let r = files::set_subfolders(&conn, &list.map(String::from))
+                                .and_then(|()| files::fill_all(&conn));
+                            this.done(r, cx);
+                        },
+                    )),
+                ),
+        )
     }
 
     /// Both folders exist, so only the user knows whether links inside the old one should follow.

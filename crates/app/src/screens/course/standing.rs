@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::CoursePage;
-use crate::screens::percent;
+use crate::screens::{needed_percent, percent};
 use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -101,7 +101,7 @@ impl CoursePage {
         }
         let cells = needs.into_iter().map(|(b, need)| {
             let need = match need {
-                Need::Percent(n) => percent(n),
+                Need::Percent(n) => needed_percent(n),
                 Need::Reached => "reached".into(),
                 Need::OutOfReach => "out of reach".into(),
             };
@@ -136,7 +136,7 @@ impl CoursePage {
         // often the only result a university gives: no marks needed
         if let Some(g) = self.course.as_ref().and_then(|c| c.grade.clone()) {
             let points = match bands.iter().find(|b| b.grade == g) {
-                Some(b) => format!("{:.1} points", b.points),
+                Some(b) => format!("{} points", grades::points(b.points)),
                 None if g == grades::PASS => "earns its credits, not in the average".into(),
                 None if g == grades::FAIL && bands.iter().any(|b| b.points <= 0.0) => {
                     "0 points, no credits".into()
@@ -161,7 +161,7 @@ impl CoursePage {
         });
         let (needed, goal) = match s.need() {
             None => ("–".into(), goal),
-            Some(Need::Percent(n)) => (percent(n), goal),
+            Some(Need::Percent(n)) => (needed_percent(n), goal),
             Some(Need::Reached) => (
                 "Already reached".into(),
                 goal.replacen("to finish on", "the marks so far secure", 1),

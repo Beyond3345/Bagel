@@ -1,11 +1,13 @@
 use chrono::NaiveDate;
 
 use super::*;
+use crate::cv::photo::picture;
 use crate::cv::{
     ApplicationInput, EntryInput, EntryLink, add_application, add_contact, add_entry, add_role,
     add_section, add_skill, include_entry, set_photo, set_profile,
 };
 use crate::db;
+use image::ImageFormat::Png;
 
 pub(super) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-export-{name}-{}", std::process::id()));
@@ -78,9 +80,12 @@ fn sample(c: &Connection) -> (i64, i64) {
 #[test]
 fn latex_data_file_follows_the_contract() {
     let c = db::open_in_memory().unwrap();
-    assert!(document(&c, None, today()).is_err(), "no profile yet");
+    assert!(
+        document(&c, None, today(), Printing::default()).is_err(),
+        "no profile yet"
+    );
     sample(&c);
-    let doc = document(&c, None, today()).unwrap();
+    let doc = document(&c, None, today(), Printing::default()).unwrap();
     assert_eq!(doc.counts(), (2, 1, 1));
     assert_eq!(doc.sections.len(), 3, "the empty section is left out");
     let tex = render::latex(&doc, None);
@@ -146,7 +151,10 @@ fn latex_escapes_special_characters_and_passes_chinese() {
         },
     )
     .unwrap();
-    let tex = render::latex(&document(&c, None, today()).unwrap(), None);
+    let tex = render::latex(
+        &document(&c, None, today(), Printing::default()).unwrap(),
+        None,
+    );
     assert!(tex.contains(
         r"\newcommand{\cvheadline}{R\&D 100\% \#1 \$5 a\_b \{x\} \textasciitilde{} \textasciicircum{} \textbackslash{} 土木工程}"
     ));
@@ -181,7 +189,7 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
     let (president, _) = sample(&c);
     let dir = temp("first");
     let photo_file = dir.join("me.png");
-    std::fs::write(&photo_file, b"\x89PNG sample").unwrap();
+    std::fs::write(&photo_file, picture(Png, 1)).unwrap();
     set_photo(&c, Some(&photo_file)).unwrap();
     let folder = dir.join("scholarship-2027");
     let job = Export {
@@ -190,19 +198,16 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
         style: None,
         application: None,
         today: today(),
+        print: Printing::default(),
     };
 
     let data = export(&c, &job).unwrap();
     assert_eq!(data, folder.join("cv-data.tex"));
-    for f in [
-        "style.tex",
-        "cv.tex",
-        "letter.tex",
-        "letter-cv.tex",
-        "photo.png",
-    ] {
+    for f in ["style.tex", "cv.tex", "photo.png"] {
         assert!(folder.join(f).is_file(), "{f}");
     }
+    // the letters can't be built without an application's text
+    assert!(!folder.join("letter.tex").exists() && !folder.join("letter-cv.tex").exists());
     assert!(
         std::fs::read_to_string(&data)
             .unwrap()
@@ -215,8 +220,7 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
 
     // You edit the style in Spectrum, and the photo changes in Bagel.
     std::fs::write(folder.join("cv.tex"), "% mine").unwrap();
-    std::fs::remove_file(folder.join("letter.tex")).unwrap();
-    std::fs::write(&photo_file, b"\x89PNG newer").unwrap();
+    std::fs::write(&photo_file, picture(Png, 2)).unwrap();
     set_photo(&c, Some(&photo_file)).unwrap();
     crate::cv::update_entry(
         &c,
@@ -233,16 +237,15 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
         std::fs::read_to_string(folder.join("cv.tex")).unwrap(),
         "% mine"
     );
-    assert!(!folder.join("letter.tex").exists(), "not copied again");
     // The photo there was still Bagel's own copy, so it follows the profile. Once you replace it,
     // it is yours and stays.
     let photo = || std::fs::read(folder.join("photo.png")).unwrap();
-    assert_eq!(photo(), b"\x89PNG newer");
-    std::fs::write(folder.join("photo.png"), b"\x89PNG cropped by hand").unwrap();
-    std::fs::write(&photo_file, b"\x89PNG newest").unwrap();
+    assert_eq!(photo(), picture(Png, 2));
+    std::fs::write(folder.join("photo.png"), picture(Png, 3)).unwrap();
+    std::fs::write(&photo_file, picture(Png, 4)).unwrap();
     set_photo(&c, Some(&photo_file)).unwrap();
     export(&c, &job).unwrap();
-    assert_eq!(photo(), b"\x89PNG cropped by hand");
+    assert_eq!(photo(), picture(Png, 3));
     assert!(
         std::fs::read_to_string(&data)
             .unwrap()
@@ -271,6 +274,7 @@ fn a_spectrum_style_folder_is_copied_without_overwriting() {
             style: Some(&style),
             application: None,
             today: today(),
+            print: Printing::default(),
         },
     )
     .unwrap();
@@ -296,7 +300,8 @@ fn a_spectrum_style_folder_is_copied_without_overwriting() {
                 format: Format::Latex,
                 style: Some(&missing),
                 application: None,
-                today: today()
+                today: today(),
+                print: Printing::default(),
             }
         )
         .is_err()
@@ -327,6 +332,7 @@ fn an_application_typst_export_with_its_cover_letter() {
         style: None,
         application: Some(app),
         today: today(),
+        print: Printing::default(),
     };
     let data = export(&c, &job).unwrap();
     for f in [

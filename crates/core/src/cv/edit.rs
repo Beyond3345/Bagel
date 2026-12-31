@@ -119,6 +119,8 @@ pub fn edit_application(
         recipient: pick(a.recipient, &was.recipient, &now.recipient),
         subject: pick(a.subject, &was.subject, &now.subject),
         status: pick(a.status, &was.status, &now.status),
+        url: pick(a.url, &was.url, &now.url),
+        notes: pick(a.notes, &was.notes, &now.notes),
     };
     update_application(conn, id, &a)
 }

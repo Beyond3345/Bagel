@@ -5,14 +5,16 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
-use crate::{Error, Result, dates, library, search};
+use crate::{Error, Result, dates, library, search, timetable};
 
 mod final_grade;
+mod names;
 mod projects;
 mod terms;
-use final_grade::decided;
 pub(crate) use final_grade::is_note;
+use final_grade::{decided, submitted_by_grade};
 pub use final_grade::{save_course, set_final_grade};
+pub use names::names;
 pub use projects::*;
 pub use terms::*;
 
@@ -203,11 +205,37 @@ pub fn add_course(conn: &Connection, term_id: i64, c: &CourseInput) -> Result<i6
     })?;
     let id = new_id;
     search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
+    // its classes may have been imported before it
+    timetable::relink(conn)?;
     Ok(id)
 }
 
+/// Gives a new course or project with no colour the first one its neighbours don't have, so that
+/// two beside each other in the sidebar differ.
+pub fn colour_new(conn: &Connection, id: i64) -> Result<()> {
+    const ORDER: [&str; 11] = [
+        "blue", "teal", "orange", "purple", "green", "magenta", "amber", "cyan", "olive", "red",
+        "emerald",
+    ];
+    let mut st = conn.prepare(
+        "SELECT o.hue FROM courses c JOIN courses o ON o.term_id IS c.term_id AND o.id <> c.id
+         WHERE c.id = ?1 AND o.hue IS NOT NULL",
+    )?;
+    let taken: Vec<String> = st
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let used = |h: &str| taken.iter().filter(|t| *t == h).count();
+    let hue = ORDER.into_iter().min_by_key(|h| used(h));
+    conn.execute(
+        "UPDATE courses SET hue = ?2 WHERE id = ?1 AND hue IS NULL",
+        params![id, hue],
+    )?;
+    Ok(())
+}
+
 pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> {
-    if course(conn, id)?.is_project() {
+    let old = course(conn, id)?;
+    if old.is_project() {
         return update_project(conn, id, c);
     }
     let code = check_course(c)?;
@@ -217,6 +245,9 @@ pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> 
     )
     .map_err(|e| unique(e, &format!("Course '{code}' already exists in this term.")))?;
     search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
+    if code != old.code {
+        timetable::relink(conn)?;
+    }
     library::reindex_users(conn, Owner::Course(id))
 }
 
@@ -233,6 +264,12 @@ pub fn course(conn: &Connection, id: i64) -> Result<Course> {
 impl Course {
     pub fn is_project(&self) -> bool {
         self.term_id.is_none()
+    }
+
+    /// The icon chosen, else a book, or a flag for a project.
+    pub fn icon_or_default(&self) -> &str {
+        let usual = if self.is_project() { "flag" } else { "book" };
+        self.icon.as_deref().unwrap_or(usual)
     }
 
     /// The short name the sidebar and lists show: the code, or a project's name.
@@ -319,9 +356,9 @@ fn other_weights(conn: &Connection, course_id: i64, except: Option<i64>) -> Resu
 }
 
 pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) -> Result<i64> {
-    let project = course(conn, course_id)?.is_project();
+    let course = course(conn, course_id)?;
     let due = check_assessment(a)?;
-    if !project {
+    if !course.is_project() {
         grades::check_weight(&other_weights(conn, course_id, None)?, a.weight)?;
     }
     let new_id = crate::db::new_id();
@@ -340,6 +377,9 @@ pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) ->
     )?;
     let id = new_id;
     search::index(conn, "assessment", id, a.title.trim())?;
+    if course.grade.is_some() {
+        submitted_by_grade(conn, id, None)?;
+    }
     Ok(id)
 }
 

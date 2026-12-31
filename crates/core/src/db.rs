@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/010_handin.sql"),
     include_str!("migrations/011_sync_safety.sql"),
     include_str!("migrations/012_archive.sql"),
+    include_str!("migrations/013_more.sql"),
 ];
 
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
@@ -214,7 +215,7 @@ pub fn open_in_memory() -> Result<Connection> {
 
 /// Gives `SQLCipher` the key. Its version 4 settings are stated outright: later releases changed
 /// the defaults.
-fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
+pub(crate) fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
     if let Some(key) = key {
         conn.execute_batch(&Zeroizing::new(format!(
             "PRAGMA key = \"{}\";",
@@ -262,10 +263,12 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     Ok(())
 }
 
-/// A data file as an older Bagel left it: the first `version` migrations, then its rows.
+/// A data file as an older Bagel left it, encrypted with `key`: the first `version` migrations, then
+/// its rows.
 #[cfg(test)]
-pub(crate) fn make_old(path: &Path, version: usize, rows: &str) {
+pub(crate) fn make_old(path: &Path, key: Option<&Key>, version: usize, rows: &str) {
     let conn = Connection::open(path).unwrap();
+    unlock(&conn, key).unwrap();
     conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
     for sql in &MIGRATIONS[..version] {
         conn.execute_batch(sql).unwrap();

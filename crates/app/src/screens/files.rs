@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 use bagel_core::links::{self, FileTime, Link, Owner};
 use bagel_core::spectrum;
+use chrono::NaiveDateTime;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
@@ -34,19 +35,23 @@ pub type Say = Rc<dyn Fn(String, &mut App)>;
 /// Opens the naming step for a link.
 type EditLink = Rc<dyn Fn(&Link, &mut Window, &mut App)>;
 
-/// "40 min ago", "yesterday", "23 Oct".
+/// "40 min ago", "5 h ago", "yesterday", "23 Oct", and the year when it isn't this one.
 pub fn ago(t: SystemTime) -> String {
-    let secs = SystemTime::now()
-        .duration_since(t)
-        .map_or(0, |d| d.as_secs());
-    match secs {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min ago", secs / 60),
-        3600..86_400 => format!("{} h ago", secs / 3600),
-        86_400..172_800 => "yesterday".into(),
-        _ => chrono::DateTime::<chrono::Local>::from(t)
-            .format("%-d %b")
-            .to_string(),
+    let local = |t| chrono::DateTime::<chrono::Local>::from(t).naive_local();
+    ago_at(local(t), local(SystemTime::now()))
+}
+
+fn ago_at(t: NaiveDateTime, now: NaiveDateTime) -> String {
+    let past = (now - t).num_seconds();
+    match past {
+        ..60 => "just now".into(),
+        60..3600 => format!("{} min ago", past / 60),
+        3600..43_200 => format!("{} h ago", past / 3600),
+        _ => match (now.date() - t.date()).num_days() {
+            0 => format!("{} h ago", past / 3600),
+            1 => "yesterday".into(),
+            _ => super::day_month(t.date()),
+        },
     }
 }
 
@@ -321,11 +326,10 @@ fn name_and_detail(l: &Link, name: String, detail: String, placed: bool, t: &Bag
                 .min_w_0()
                 .child(name),
         )
-        .children(tags.take(3).map(|tag| {
-            ui::tag(tag.clone(), None, t)
-                .max_w(px(90.))
-                .text_size(px(11.))
-        }));
+        .children(
+            tags.take(3)
+                .map(|tag| ui::dot_tag(tag, t).max_w(px(90.)).text_size(px(11.))),
+        );
     div()
         .flex_grow(1.)
         .min_w_0()
@@ -484,4 +488,25 @@ pub fn card_tagged<V: HasFiles>(
             open_tagged(this, None, tag, window, cx);
         })),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ago_at;
+
+    #[test]
+    fn ages_go_by_the_calendar() {
+        let at = |s: &str| s.parse().unwrap();
+        let now = at("2020-10-23T10:00:00");
+        for (t, words) in [
+            ("2020-10-23T09:59:30", "just now"),
+            ("2020-10-23T09:20:00", "40 min ago"),
+            ("2020-10-22T23:00:00", "11 h ago"),
+            ("2020-10-22T09:00:00", "yesterday"),
+            // within 48 hours, but two days ago
+            ("2020-10-21T12:00:00", "21 Oct 2020"),
+        ] {
+            assert_eq!(ago_at(at(t), now), words, "{t}");
+        }
+    }
 }

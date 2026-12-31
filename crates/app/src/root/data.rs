@@ -55,7 +55,7 @@ pub(super) struct Data {
     /// A recovery key or the result of a change, over everything until it is closed.
     pub(super) told: Option<(Entity<Told>, Subscription)>,
     /// Messages that came while another was shown.
-    waiting: VecDeque<Told>,
+    pub(super) waiting: VecDeque<Told>,
     backing_up: bool,
     /// The sync and backup rounds run once per process.
     rounds: bool,
@@ -164,7 +164,10 @@ impl Root {
         let me = cx.weak_entity();
         cx.set_global(Handle(me));
         match backup::recover(&self.dir).and_then(|()| lock::lock_state(&self.dir)) {
-            Ok(state) if state.on => self.show_lock(true, window, cx),
+            Ok(state) if state.on => {
+                self.known = state;
+                self.show_lock(true, window, cx);
+            }
             Ok(_) => self.open(None, window, cx),
             // a lock file that can't be read doesn't mean there is no lock
             Err(e) => self.fail(&e, None, window, cx),
@@ -326,7 +329,7 @@ impl Root {
         cx.notify();
     }
 
-    fn tell(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tell(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.told.is_some() {
             self.data.waiting.push_back(told);
             return;
@@ -344,9 +347,14 @@ impl Root {
         cx.notify();
     }
 
-    fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.working.is_some() {
             return;
+        }
+        // locked while the password for this was being checked: it would end by opening Bagel
+        if self.lock.is_some() {
+            let told = "Bagel was locked before the change began. Nothing was changed.";
+            return self.tell(Told::new("Not yet", vec![told.into()]), window, cx);
         }
         let busy = "Bagel is still using your data file. Nothing was changed. Wait a moment, then try again.";
         if self.data.backing_up {
@@ -395,7 +403,11 @@ impl Root {
                         (key, Told::new("That didn't work", vec![e.to_string()]))
                     }
                 };
+                // opening isn't input: someone who walked away meanwhile finds Bagel locked
+                let last_input = this.last_input;
                 this.open(key, window, cx);
+                this.last_input = last_input;
+                this.check_idle(window, cx);
                 this.tell(told, window, cx);
             })
             .ok();

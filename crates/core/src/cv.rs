@@ -2,8 +2,6 @@
 //! earlier roles, rated skills and languages. Bagel records it; Spectrum typesets it from a style
 //! (`export`). Applications are in `applications`; referees and letters in `people`.
 
-use std::path::Path;
-
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::courses::unique;
@@ -11,6 +9,7 @@ use crate::library::opt;
 use crate::links::{has_scheme, with_scheme};
 use crate::{Error, Result};
 
+mod app_file;
 mod applications;
 mod edit;
 mod entries;
@@ -20,32 +19,40 @@ mod import;
 mod matching;
 mod months;
 mod people;
+mod photo;
 mod skills;
 
+pub use app_file::{
+    APPLICATIONS_FILE, ApplicationSeen, ApplicationsFile, PlannedApplication, add_applications,
+    parse_applications, preview_applications, read_applications,
+};
 pub use applications::{
-    APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, add_application,
-    application, application_entries, application_folder, application_letters, applications,
-    duplicate_application, include_entry, include_letter, remove_application,
-    set_application_folder, upcoming_deadlines, used_in,
+    APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, Printing,
+    add_application, application, application_entries, application_folder, application_letters,
+    applications, duplicate_application, include_entries, include_entry, include_letter,
+    remove_application, set_application_folder, set_application_status, set_left_out, set_printing,
+    upcoming_deadlines, used_in,
 };
 pub use edit::{
     edit_application, edit_contact, edit_entry, edit_letter, edit_person, edit_profile,
     edit_section, edit_skill,
 };
 pub use entries::{
-    Entry, EntryInput, EntryLink, add_entry, add_role, entries, entry, move_entry, remove_entry,
-    roles, save_assessment,
+    Entry, EntryInput, EntryLink, add_entry, add_role, alike, entries, entry, move_entry,
+    remove_entry, roles, save_assessment, shift_entry,
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
-    own_photo, suggest_folder,
+    folder_beside, missing_letters, new_folder, own_photo, suggest_folder,
 };
 pub use files::{
     Attachment, FileOwner, MAX_FILE, attach_file, attach_files, attachments, clear_copies,
-    remove_attachment, write_attachment,
+    remove_attachment, save_attachment, save_attachments, write_attachment,
 };
 pub use import::{
-    ImportReport, Imported, ImportedRecord, add_imported, already_there, parse_file, parse_text,
+    Added, AddedTop, ImportReport, Imported, ImportedRecord, There, Top, add_imported, add_top,
+    already_there, doubtful, news as top_news, parse_file, parse_text, remove_imported, remove_top,
+    take_top,
 };
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub(crate) use people::reindex_letters;
@@ -57,6 +64,8 @@ pub use people::{
 pub(crate) use applications::update_application;
 pub(crate) use entries::update_entry;
 pub(crate) use people::{update_letter, update_person};
+pub use photo::{photo, set_photo};
+pub(crate) use photo::{photo_extension, printed_photo};
 pub(crate) use skills::update_skill;
 pub use skills::{Skill, add_skill, remove_skill, reorder_skills, skills};
 
@@ -115,55 +124,6 @@ pub(crate) fn set_profile(conn: &Connection, p: &Profile) -> Result<()> {
     Ok(())
 }
 
-/// Reads a JPEG or PNG into the profile; `None` removes the photo.
-pub fn set_photo(conn: &Connection, file: Option<&Path>) -> Result<()> {
-    let bytes = match file {
-        Some(path) => {
-            if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE) {
-                return Err(Error::Rule(
-                    "The photo is larger than 20 MB, the most Bagel keeps inside. Save a smaller copy and choose that."
-                        .into(),
-                ));
-            }
-            let bytes = std::fs::read(path)?;
-            if photo_extension(&bytes).is_none() {
-                return Err(Error::Rule(
-                    "The photo must be a JPEG or PNG file. Save it as one and choose it again."
-                        .into(),
-                ));
-            }
-            Some(bytes)
-        }
-        None => None,
-    };
-    if conn.execute("UPDATE cv_profile SET photo = ?1 WHERE id = 1", [bytes])? == 0 {
-        return Err(Error::Rule(
-            "Save your name in the profile first, then add the photo.".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub fn photo(conn: &Connection) -> Result<Option<Vec<u8>>> {
-    Ok(conn
-        .query_row("SELECT photo FROM cv_profile WHERE id = 1", [], |r| {
-            r.get(0)
-        })
-        .optional()?
-        .flatten())
-}
-
-/// `jpg` or `png` from the file's first bytes.
-pub(crate) fn photo_extension(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG") {
-        Some("png")
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("jpg")
-    } else {
-        None
-    }
-}
-
 // ---- contacts
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,18 +144,39 @@ impl Contact {
         let plain = |web: fn(&str) -> bool| self.url.is_none() || !(has_scheme(to) || web(to));
         match self.kind.as_str() {
             "email" if plain(|t| !t.contains('@') || t.contains('/')) => format!("mailto:{to}"),
-            "phone" if plain(|t| t.chars().any(char::is_alphabetic)) => format!(
-                "tel:{}",
-                to.chars()
-                    .filter(|c| c.is_ascii_digit() || *c == '+')
-                    .collect::<String>()
-            ),
+            "phone" if plain(|t| t.chars().any(char::is_alphabetic)) => dial(to),
             _ => with_scheme(to).unwrap_or_default(),
         }
     }
 }
 
-fn check_contact(kind: &str, label: &str) -> Result<()> {
+/// A `tel:` link to the first number in `text`: "+44 (0)20 7946 0000 ext. 56" is
+/// `tel:+442079460000;ext=56`.
+fn dial(text: &str) -> String {
+    let text = text.trim();
+    // the zero is for calls inside the country, and the code before it is for calls from outside
+    let text = if text.starts_with('+') {
+        text.replace("(0)", "")
+    } else {
+        text.to_owned()
+    };
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let from = text.find(|c: char| c == '+' || c.is_ascii_digit());
+    let number = &text[from.unwrap_or(text.len())..];
+    let end = number.find(|c: char| c.is_alphabetic() || matches!(c, '/' | ',' | ';' | '#'));
+    let (number, rest) = number.split_at(end.unwrap_or(number.len()));
+    let plus = if number.starts_with('+') { "+" } else { "" };
+    let low = rest.trim_start_matches([',', ';', ' ']).to_lowercase();
+    let extension = ["extension", "ext", "x", "#"]
+        .iter()
+        .find_map(|w| low.strip_prefix(w))
+        .map(digits)
+        .filter(|e| !e.is_empty())
+        .map_or_else(String::new, |e| format!(";ext={e}"));
+    format!("tel:{plus}{}{extension}", digits(number))
+}
+
+fn check_contact(kind: &str, label: &str, url: Option<&str>) -> Result<()> {
     if !CONTACT_KINDS.contains(&kind) {
         return Err(Error::Rule(format!(
             "'{kind}' is not a kind of contact line. Choose email, phone or link."
@@ -206,11 +187,17 @@ fn check_contact(kind: &str, label: &str) -> Result<()> {
             "Enter what the contact line should show, for example your email address.".into(),
         ));
     }
+    let address = |l: &str| l.contains('.') && !l.contains(char::is_whitespace);
+    if kind == "link" && opt(url).is_none() && !address(label.trim()) {
+        return Err(Error::Rule(
+            "Enter where the link points, for example https://example.com.".into(),
+        ));
+    }
     Ok(())
 }
 
 pub fn add_contact(conn: &Connection, kind: &str, label: &str, url: Option<&str>) -> Result<i64> {
-    check_contact(kind, label)?;
+    check_contact(kind, label, url)?;
     let new_id = crate::db::new_id();
     conn.execute(
         "INSERT INTO cv_contacts (id, kind, label, url, sort)
@@ -227,7 +214,7 @@ pub(crate) fn update_contact(
     label: &str,
     url: Option<&str>,
 ) -> Result<()> {
-    check_contact(kind, label)?;
+    check_contact(kind, label, url)?;
     found(
         conn.execute(
             "UPDATE cv_contacts SET kind = ?2, label = ?3, url = ?4 WHERE id = ?1",

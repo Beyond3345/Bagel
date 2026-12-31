@@ -79,7 +79,7 @@ impl LibraryPage {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 36., t))
+            .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 36., t))
             .child(
                 div()
                     .flex_grow(1.)
@@ -110,15 +110,15 @@ impl LibraryPage {
                 new
             })
             .filter_map(|c| self.courses.get(&c))
-            .map(|c| course_chip(c, t));
+            .map(|c| course_chip(c, self.name(c.id), t));
         let tags = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .child(ui::tag(kind_name(&it.kind), Some(Hue::Purple), t))
+            .child(ui::tag(kind_name(&it.kind), Some(Hue::Green), t))
             .children(chips)
-            .children(it.keywords.iter().map(|k| ui::tag(k.clone(), None, t)));
+            .children(it.keywords.iter().map(|k| ui::dot_tag(k, t)));
         div()
             .flex()
             .flex_col()
@@ -316,13 +316,25 @@ impl LibraryPage {
             row = row.child(
                 ui::ghost(("move-into", i), Some("folder"), &label, t).on_click(cx.listener(
                     move |this, _, w, cx| match files::placing(&db(cx), &file, course, &sub, true) {
-                        Ok(placing) => place_then(
-                            placing,
-                            w,
-                            cx,
-                            move |conn, dest| set_file(conn, id, dest),
-                            move |this, r, w, cx| this.moved(id, r, w, cx),
-                        ),
+                        Ok(placing) => {
+                            let from = file.clone();
+                            place_then(
+                                placing,
+                                w,
+                                cx,
+                                move |conn, dest| {
+                                    set_file(conn, id, dest).map(|()| dest.to_path_buf())
+                                },
+                                move |this, r, w, cx| {
+                                    let r = r.map(|dest| {
+                                        crate::undo::offer("File moved", cx, move |conn| {
+                                            files::move_back(conn, &from, &dest).map(|()| None)
+                                        });
+                                    });
+                                    this.moved(id, r, w, cx);
+                                },
+                            );
+                        }
                         Err(e) => this.moved(id, Err(e), w, cx),
                     },
                 )),

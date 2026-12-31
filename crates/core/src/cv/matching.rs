@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-use super::{Entry, entries, roles, sections};
+use super::{Entry, entries, roles, sections, skills};
 use crate::Result;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,18 +28,28 @@ pub struct Scored {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Match {
-    /// The keyword chips: keywords at least one record contains, in the order given.
+    /// The keyword chips: keywords a record or a skill contains, in the order given.
     pub found: Vec<String>,
+    /// The other keywords: nothing on the CV says them.
+    pub missing: Vec<String>,
     /// Every record (earlier roles count toward the record above them), best first.
     pub records: Vec<Scored>,
 }
 
-const STOP_WORDS: [&str; 55] = [
+const STOP_WORDS: [&str; 143] = [
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with", "by",
     "from", "as", "is", "was", "are", "were", "been", "be", "have", "has", "had", "do", "does",
     "did", "will", "would", "could", "should", "may", "might", "can", "this", "that", "these",
     "those", "i", "you", "he", "she", "it", "we", "they", "my", "your", "our", "their", "us", "if",
-    "no", "so", "up",
+    "no", "so", "up", "about", "above", "across", "after", "all", "along", "already", "also", "am",
+    "among", "another", "any", "anyone", "because", "become", "before", "being", "below",
+    "between", "both", "during", "each", "either", "enough", "etc", "ever", "every", "few",
+    "further", "get", "her", "here", "him", "his", "how", "however", "into", "its", "just", "like",
+    "many", "more", "most", "much", "must", "need", "new", "not", "now", "off", "one", "only",
+    "other", "others", "out", "over", "own", "per", "please", "same", "shall", "since", "some",
+    "such", "than", "them", "then", "there", "through", "too", "under", "until", "upon", "very",
+    "want", "well", "what", "when", "where", "whether", "which", "while", "who", "whose", "why",
+    "within", "without", "yet",
 ];
 
 fn is_word(c: char) -> bool {
@@ -118,9 +128,30 @@ pub fn advert_keywords(text: &str) -> Vec<String> {
     out
 }
 
+/// Whether lower-cased `text` contains `keyword`, in the singular or the plural: an advert asks
+/// for "projects" and a record says "project".
+fn contains(text: &str, keyword: &str) -> bool {
+    let word = keyword.len() > 3 && keyword.is_ascii();
+    let end = |s: &str| keyword.strip_suffix(s).filter(|_| word);
+    let hiss = |stem: &&str| {
+        ["s", "x", "z", "ch", "sh"]
+            .iter()
+            .any(|h| stem.ends_with(h))
+    };
+    let others = [
+        end("ies").map(|stem| format!("{stem}y")),
+        end("y").map(|stem| format!("{stem}ies")),
+        end("es").filter(hiss).map(str::to_owned),
+        end("s")
+            .filter(|stem| !stem.ends_with('s'))
+            .map(str::to_owned),
+    ];
+    contains_word(text, keyword) || others.iter().flatten().any(|w| contains_word(text, w))
+}
+
 /// Whether lower-cased `text` contains `keyword`: as plain text when it is not ASCII, else as a
 /// whole word that may end in `s` or `es` (short names like AI and R only as they are).
-fn contains(text: &str, keyword: &str) -> bool {
+fn contains_word(text: &str, keyword: &str) -> bool {
     if !keyword.is_ascii() {
         return text.contains(keyword);
     }
@@ -164,7 +195,14 @@ pub fn match_records(conn: &Connection, keywords: &[String]) -> Result<Match> {
         }
     }
     let mut records = Vec::new();
-    for section in sections(conn)?.into_iter().filter(|s| s.kind == "entries") {
+    let mut known = String::new();
+    for section in sections(conn)? {
+        if section.kind != "entries" {
+            for s in skills(conn, section.id)? {
+                known += &format!("{}\n{}\n", s.name, s.note.unwrap_or_default()).to_lowercase();
+            }
+            continue;
+        }
         for entry in entries(conn, section.id)? {
             let mut text = vec![section.title.clone(), record_text(&entry)];
             text.extend(roles(conn, entry.id)?.iter().map(record_text));
@@ -193,11 +231,14 @@ pub fn match_records(conn: &Connection, keywords: &[String]) -> Result<Match> {
             .cmp(&a.score)
             .then_with(|| b.entry.starts.cmp(&a.entry.starts))
     });
-    let found = words
+    let (found, missing) = words
         .into_iter()
-        .filter(|w| records.iter().any(|r| r.matched.contains(w)))
-        .collect();
-    Ok(Match { found, records })
+        .partition(|w| records.iter().any(|r| r.matched.contains(w)) || contains(&known, w));
+    Ok(Match {
+        found,
+        missing,
+        records,
+    })
 }
 
 fn record_text(e: &Entry) -> String {
@@ -239,6 +280,11 @@ mod tests {
         assert!(contains("用ai設計", "ai") && !contains("aid, cs", "ai"));
         assert!(contains("ran two competitions", "competition"));
         assert!(contains("built boxes", "box"));
+        assert!(contains("a bridge project", "projects"));
+        assert!(contains("led a company, took a class", "companies"));
+        assert!(contains("led two companies, took a class", "company"));
+        assert!(contains("took a class", "classes"));
+        assert!(!contains("a clas", "class"));
         assert!(contains("(design)", "design"));
         assert!(!contains("redesign work", "design"));
         assert!(!contains("designer", "design"));
@@ -327,5 +373,16 @@ mod tests {
         assert_eq!(ranked[2], (tutor, 0, Tier::NotRelated));
         assert_eq!(ranked[3].2, Tier::NotRelated);
         assert_eq!(m.records[0].section, "Experience");
+    }
+
+    #[test]
+    fn a_skill_counts_and_the_rest_is_missing() {
+        let c = db::open_in_memory().unwrap();
+        let skills = add_section(&c, "Skills", "skills", false).unwrap();
+        crate::cv::add_skill(&c, skills, "AutoCAD", None, Some("drawings")).unwrap();
+        let words = ["autocad", "drawing", "welding"].map(str::to_owned);
+        let m = match_records(&c, &words).unwrap();
+        assert_eq!(m.found, ["autocad", "drawing"]);
+        assert_eq!(m.missing, ["welding"]);
     }
 }

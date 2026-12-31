@@ -54,7 +54,9 @@ pub fn do_next(conn: &Connection, term_id: i64, now: NaiveDateTime) -> Result<Do
     let mut boost: HashMap<i64, Option<f64>> = HashMap::new();
     for c in courses::courses(conn, term_id)? {
         let s = courses::standing(conn, c.id)?;
-        boost.insert(c.id, s.needed.zip(c.target).map(|(n, t)| n - f64::from(t)));
+        // out of reach is no more urgent than needing full marks
+        let needed = s.needed.map(|n| n.min(100.0));
+        boost.insert(c.id, needed.zip(c.target).map(|(n, t)| n - f64::from(t)));
     }
     let mut out = DoNext::default();
     for a in courses::term_assessments(conn, term_id)? {
@@ -111,6 +113,48 @@ mod tests {
             (score(10.0, 48.0, Some(-5.0)) - 5.0).abs() < 1e-9,
             "ahead never sinks"
         );
+    }
+
+    #[test]
+    fn a_target_out_of_reach_does_not_come_first() {
+        let c = crate::db::open_in_memory().unwrap();
+        let term = courses::add_term(&c, "Year 1", "Term 1", None, None).unwrap();
+        let add = |code: &str, target, work: &[(&str, f64, Option<f64>)]| {
+            let input = courses::CourseInput {
+                code: code.into(),
+                name: "N".into(),
+                credits: 3.0,
+                target: Some(target),
+                ..Default::default()
+            };
+            let course = courses::add_course(&c, term, &input).unwrap();
+            for (title, weight, score) in work {
+                let input = courses::AssessmentInput {
+                    kind: "quiz".into(),
+                    title: (*title).into(),
+                    weight: *weight,
+                    due: "2026-12-11".into(),
+                    max_score: None,
+                };
+                let id = courses::add_assessment(&c, course, &input).unwrap();
+                if score.is_some() {
+                    courses::set_score(&c, id, *score).unwrap();
+                }
+            }
+        };
+        add(
+            "LOST1",
+            90,
+            &[("Exam", 95.0, Some(60.0)), ("Last quiz", 5.0, None)],
+        );
+        add(
+            "OPEN1",
+            80,
+            &[("Quiz", 70.0, Some(80.0)), ("Project", 30.0, None)],
+        );
+        let now = "2026-12-06T10:00:00".parse().unwrap();
+        let first = &do_next(&c, term, now).unwrap().ranked[0];
+        assert_eq!(first.assessment.title, "Project");
     }
 
     #[test]

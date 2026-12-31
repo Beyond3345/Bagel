@@ -10,10 +10,12 @@ use crate::{Error, Result, settings};
 
 mod fresh;
 mod paths;
+mod places;
 mod repair;
 pub use fresh::*;
 use paths::without_parents;
 pub use paths::*;
+pub use places::means;
 use repair::as_on_disk;
 pub use repair::*;
 

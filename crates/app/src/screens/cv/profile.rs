@@ -5,8 +5,8 @@ use bagel_core::cv::{self, CONTACT_KINDS, Contact, Profile};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Context, Div, FontWeight, IntoElement as _, ParentElement as _, PathPromptOptions,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
 };
 
 use super::confirm::second_click;
@@ -174,7 +174,16 @@ impl CvPage {
         self.keep(r, cx);
     }
 
-    fn pick_photo(window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // the photo is kept with the name, which may be typed and not saved yet
+        if !self.leave(window, cx) {
+            return;
+        }
+        if self.profile.is_none() {
+            let r = cv::set_photo(&db(cx), None);
+            self.keep(r, cx);
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -296,7 +305,7 @@ impl CvPage {
                     .gap(px(10.))
                     .child(ui::badge_at(
                         crate::assets::ui_icon("user"),
-                        Hue::Emerald,
+                        Hue::Magenta,
                         36.,
                         t,
                     ))
@@ -353,7 +362,15 @@ impl CvPage {
                     )
                     .children(self.discard(t, cx))
                     .child(div().flex_grow(1.))
-                    .child(ui::icon(crate::assets::course_icon("camera"), 15., t.faint))
+                    .child(match &self.photo {
+                        Some(photo) => img(photo.clone())
+                            .size(px(36.))
+                            .rounded(px(6.))
+                            .object_fit(gpui_kit::ObjectFit::Cover)
+                            .into_any_element(),
+                        None => ui::icon(crate::assets::course_icon("camera"), 15., t.faint)
+                            .into_any_element(),
+                    })
                     .child(ui::muted(
                         if has_photo {
                             "Photo kept inside Bagel"
@@ -369,7 +386,7 @@ impl CvPage {
                             if has_photo { "Change" } else { "Choose photo" },
                             t,
                         )
-                        .on_click(cx.listener(|_, _, w, cx| Self::pick_photo(w, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.pick_photo(w, cx))),
                     )
                     .when(has_photo, |r| {
                         r.child(

@@ -281,9 +281,15 @@ impl Render for AssessmentPage {
             .gap(px(10.))
             .child(if self.pulse_status {
                 let key = format!("pop-status-{}-{}", a.id, a.status);
-                ui::badge_pop(ui::kind_icon(&a.kind), hue, 36., key.into(), &t)
+                ui::badge_pop(
+                    ui::kind_icon(&a.kind),
+                    ui::kind_hue(&a.kind),
+                    36.,
+                    key.into(),
+                    &t,
+                )
             } else {
-                ui::badge(ui::kind_icon(&a.kind), hue, 36., &t)
+                ui::badge(ui::kind_icon(&a.kind), ui::kind_hue(&a.kind), 36., &t)
             })
             .child(
                 div()

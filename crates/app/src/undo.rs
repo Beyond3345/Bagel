@@ -6,12 +6,14 @@ use std::time::Duration;
 
 use bagel_core::Result;
 use bagel_core::rusqlite::Connection;
-use bagel_core::undo::Undo;
 use gpui_kit::{App, Global, SharedString};
 
 use crate::shell::db;
 
 const OFFERED: Duration = Duration::from_secs(10);
+
+/// Puts it back; a note when there is something to say about it.
+type Back = Box<dyn FnOnce(&Connection) -> Result<Option<String>>>;
 
 #[derive(Default)]
 struct Last {
@@ -23,7 +25,7 @@ impl Global for Last {}
 
 struct Offer {
     what: SharedString,
-    undo: Undo,
+    undo: Back,
     /// The data it belongs to: a restore opens another, where the ids mean nothing.
     conn: Weak<Connection>,
 }
@@ -36,15 +38,25 @@ pub fn record<T>(
 ) -> Result<T> {
     let conn = db(cx);
     let (done, undo) = bagel_core::undo::record(&conn, || action(&conn))?;
-    if undo.is_empty() {
-        return Ok(done);
+    if !undo.is_empty() {
+        offer(what, cx, move |conn| undo.run(conn));
     }
+    Ok(done)
+}
+
+/// Offers to undo something already done that `record` can't note, such as a file moved.
+pub fn offer(
+    what: impl Into<SharedString>,
+    cx: &mut App,
+    back: impl FnOnce(&Connection) -> Result<Option<String>> + 'static,
+) {
+    let conn = db(cx);
     let last = cx.default_global::<Last>();
     last.count += 1;
     let mine = last.count;
     last.offer = Some(Offer {
         what: what.into(),
-        undo,
+        undo: Box::new(back),
         conn: Rc::downgrade(&conn),
     });
     cx.refresh_windows();
@@ -57,7 +69,6 @@ pub fn record<T>(
         });
     })
     .detach();
-    Ok(done)
 }
 
 /// What can be undone now, and which offer it is.
@@ -70,7 +81,7 @@ pub fn offered(cx: &App) -> Option<(SharedString, usize)> {
 pub fn run(cx: &mut App) -> Option<Result<Option<String>>> {
     let offer = cx.default_global::<Last>().offer.take()?;
     let conn = offer.conn.upgrade()?;
-    Rc::ptr_eq(&conn, &db(cx)).then(|| offer.undo.run(&conn))
+    Rc::ptr_eq(&conn, &db(cx)).then(|| (offer.undo)(&conn))
 }
 
 /// Drops the offer: its time is over, or Bagel is locking and must not keep what was removed.

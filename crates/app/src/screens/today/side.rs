@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::{Today, days_left, percent, short_date};
 use crate::assets;
-use crate::screens::files;
+use crate::screens::{at_time, files};
 use crate::shell::{Nav, Route};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, hue_of};
@@ -183,7 +183,7 @@ impl Today {
     pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.deadlines.len();
         let mut p = ui::panel(t);
-        for (i, a) in self.deadlines.iter().enumerate() {
+        for (i, (letters, a)) in self.deadlines.iter().enumerate() {
             let id = a.id;
             let due = a
                 .due
@@ -192,11 +192,21 @@ impl Today {
             let late = due.is_some_and(|d| d < self.now);
             let when = due.map_or_else(String::new, |d| {
                 if late {
-                    format!("was due {}", d.format("%a %-d %b %Y"))
+                    format!("was due {}{}", d.format("%a %-d %b %Y"), at_time(d))
                 } else {
-                    format!("{} · {}", short_date(d.date()), days_left(d, self.now))
+                    format!(
+                        "{}{} · {}",
+                        short_date(d.date()),
+                        at_time(d),
+                        days_left(d, self.now)
+                    )
                 }
             });
+            let when = match letters {
+                0 => when,
+                1 => format!("{when} · 1 letter to come"),
+                n => format!("{when} · {n} letters to come"),
+            };
             let (word, hue) = if late {
                 ("Overdue".to_owned(), Some(Hue::Red))
             } else {
@@ -208,9 +218,27 @@ impl Today {
                     .map(|d| ui::press(d, a.title.clone(), t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
-                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(a.title.clone(), when, t))
                     .child(ui::tag(word, hue, t))
+                    .child(
+                        ui::ghost(
+                            ("sent", u64::try_from(id).unwrap_or_default()),
+                            None,
+                            "Mark submitted",
+                            t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let done = crate::undo::record("Status changed", cx, |conn| {
+                                bagel_core::cv::set_application_status(conn, id, "submitted")
+                            });
+                            this.reload(cx);
+                            if let Err(e) = done {
+                                this.problem = Some(e.into());
+                            }
+                        })),
+                    )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(Nav::Go(Route::Application(id)));
                     })),

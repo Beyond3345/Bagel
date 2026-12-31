@@ -142,10 +142,7 @@ pub fn undo_place(conn: &Connection, e: Error, src: &Path, dest: &Path, moved: b
         return e; // it was there already
     }
     let undone = if moved {
-        move_file(dest, src).and_then(|()| {
-            let back = [(dest.to_path_buf(), src.to_path_buf())];
-            links::atomic(conn, || links::repoint(conn, &back))
-        })
+        move_back(conn, src, dest)
     } else {
         std::fs::remove_file(dest).map_err(Error::from)
     };
@@ -159,6 +156,23 @@ pub fn undo_place(conn: &Connection, e: Error, src: &Path, dest: &Path, moved: b
             src.display()
         )),
     }
+}
+
+/// Moves a file that `place` moved back to where it was, with everything linked to it.
+pub fn move_back(conn: &Connection, src: &Path, dest: &Path) -> Result<()> {
+    if src.exists() {
+        return Err(Error::Rule(format!(
+            "There is another file at {} now, so this one stays at {}.",
+            src.display(),
+            dest.display()
+        )));
+    }
+    move_file(dest, src)?;
+    let back = [(dest.to_path_buf(), src.to_path_buf())];
+    links::atomic(conn, || links::repoint(conn, &back)).inspect_err(|_| {
+        // the links still name the course's folder
+        let _ = move_file(src, dest);
+    })
 }
 
 fn move_file(from: &Path, to: &Path) -> Result<()> {

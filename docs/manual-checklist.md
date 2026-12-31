@@ -113,7 +113,9 @@ Use a copy of your University folder.
 - [ ] Enter your real CV, export it to a Spectrum folder with your own style and compile, in LaTeX and in Typst: the page matches today's. Check brackets, skill notes, links and the photo.
 - [ ] One real application from start to finish: advert pasted (a Chinese one too), records ticked, letters attached, exported, compiled. An application with the same title gets its own folder.
 - [ ] Export one application with another's folder as the style: the letter is blank and the photo is yours.
-- [ ] Import a real Word CV and one with Chinese headings: check the preview. Importing it again, the records you have can't be ticked.
+- [ ] Choose a phone photo taken upright and export in LaTeX and Typst: it stands upright, the text keeps beside it, and the exported photo.jpg has no place or device in its info.
+- [ ] Export into a folder with other files in it: the sheet shows a new folder inside. With a ✓ or Korean in the CV, the plain LaTeX style says it can't print it.
+- [ ] Import a real Word CV and one with Chinese headings: check the preview. Importing it again, the records you have can't be ticked, and one you changed starts unticked as "differs from your CV".
 - [ ] Open an attached file: it is read-only, and the `opened` folder in Bagel's data folder is empty after Lock now and after quitting.
 - [ ] Remove a record with an earlier role and a file: the question names both. Afterwards no other record is selected.
 - [ ] Add and change a letter's referee; move a record to another section; duplicate an application.
@@ -127,7 +129,9 @@ Use a copy of your University folder.
 - [ ] VoiceOver reads the names of buttons, rows and icon-only buttons.
 - [ ] Menu bar: Edit works in a text field; ⌘M, ⌘H, ⌘W and ⌘, do what they say. The red button quits.
 - [ ] Palette: "quiz comp" finds a quiz by course code; Add assessment, Back up now, Sync now and Lock now work; ⌘K works right after unlocking.
-- [ ] Lock: a wrong password says so and you can type again at once. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
+- [ ] Start Bagel a second time on the same data: it says that Bagel is already open and stops. Force-quit the first one, and the next start works.
+- [ ] Press ⌘Q while "Encrypting your data…" shows: it asks first.
+- [ ] Lock: a wrong password says so and you can type again at once. The refused text is selected, so the next try replaces it; the same in the restore sheet. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
 - [ ] Idle lock at 5 min: typing Chinese or scrolling keeps Bagel open; leaving it, or 6 minutes of sleep, locks it. Unlocking returns to the same page.
 - [ ] Choose Dark with a light system and the lock on: the lock screen is dark. Small grey text is easy to read in both themes.
 - [ ] Move the window and reopen Bagel: same place. Unplug that display: it opens in the middle.

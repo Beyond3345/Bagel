@@ -6,13 +6,23 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use super::months::{month_year, trailing};
+use super::months::month_year;
 use super::{
-    Entry, EntryInput, Section, add_entry, add_section, add_skill, entries, roles, sections, skills,
+    Entry, EntryInput, Section, Skill, add_entry, add_section, add_skill, entries, entry,
+    remove_entry, remove_skill, roles, sections, skills,
 };
 use crate::{Error, Result};
 
+use headings::{Heading, Headings, is_skills};
+use records::Item;
+
 mod docx;
+mod headings;
+mod lines;
+mod records;
+mod top;
+
+pub use top::{AddedTop, Top, add_top, news, remove_top, take_top};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedRecord {
@@ -24,6 +34,15 @@ pub struct ImportedRecord {
     pub lines: Vec<String>,
 }
 
+impl ImportedRecord {
+    /// The title's words after its first comma as a place, for a record that may have one.
+    pub fn split_place(&self) -> Option<(&str, &str)> {
+        let (title, place) = self.title.split_once([',', '，'])?;
+        let (title, place) = (title.trim(), place.trim());
+        (self.starts.is_some() && !title.is_empty() && !place.is_empty()).then_some((title, place))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Imported {
     /// The section's title, from a heading.
@@ -31,13 +50,22 @@ pub struct Imported {
     pub records: Vec<ImportedRecord>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What an import added, as it was then: enough to take it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    sections: Vec<i64>,
+    entries: Vec<Entry>,
+    skills: Vec<Skill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub sections: usize,
     /// Records and skills added.
     pub records: usize,
     /// Left out: the CV has the same one already.
     pub skipped: usize,
+    pub added: Added,
 }
 
 /// Reads a CV file by its extension.
@@ -89,245 +117,63 @@ fn decode(bytes: &[u8]) -> Option<String> {
     }
 }
 
-enum Heading {
-    /// `#` or underlined: a heading for certain.
-    Marked(String),
-    /// A line in capitals: a heading only if something follows it.
-    Capitals(String),
+/// A heading and the lines under it.
+struct Block {
+    title: String,
+    items: Vec<Item>,
 }
 
-/// A Markdown heading (`#`), a heading underlined with `===` or `---`, or a line in capitals. A
-/// capital line with a number in it is a fact ("GPA 3.85/4.30"), not a heading.
-fn heading(line: &str, next: Option<&str>) -> Option<Heading> {
-    if let Some(h) = line.strip_prefix('#') {
-        return Some(Heading::Marked(h.trim_start_matches('#').trim().to_owned()));
-    }
-    if bullet(line).is_some() {
-        return None;
-    }
-    let underline = |l: &str| rule(l) && !l.starts_with('*');
-    if next.is_some_and(underline) {
-        return Some(Heading::Marked(line.to_owned()));
-    }
-    let capitals = line.chars().any(char::is_uppercase)
-        && !line.chars().any(|c| c.is_lowercase() || c.is_ascii_digit());
-    capitals.then(|| Heading::Capitals(line.to_owned()))
-}
-
-/// A heading for skills or languages, whose lines become skills.
-fn is_skills(title: &str) -> bool {
-    let t = title.to_lowercase();
-    t.split(|c: char| !c.is_alphanumeric())
-        .any(|w| ["skill", "skills", "language", "languages"].contains(&w))
-        || ["技能", "語言", "语言"].iter().any(|w| t.contains(w))
-}
-
-/// Under a skills heading a line in capitals is mostly a skill (SQL, AUTOCAD). It is a heading if
-/// it has a word that CV headings use, or if a line with dates follows, which no skill has.
-fn ends_skills(line: &str, next: Option<&str>) -> bool {
-    const WORDS: [&str; 42] = [
-        "about",
-        "academic",
-        "achievements",
-        "activities",
-        "additional",
-        "affiliations",
-        "awards",
-        "career",
-        "certificates",
-        "certifications",
-        "competitions",
-        "conferences",
-        "contact",
-        "courses",
-        "education",
-        "employment",
-        "experience",
-        "extracurricular",
-        "hobbies",
-        "honors",
-        "honours",
-        "interests",
-        "internships",
-        "involvement",
-        "leadership",
-        "memberships",
-        "objective",
-        "personal",
-        "portfolio",
-        "positions",
-        "presentations",
-        "profile",
-        "projects",
-        "publications",
-        "qualifications",
-        "referees",
-        "references",
-        "scholarships",
-        "summary",
-        "training",
-        "volunteering",
-        "work",
-    ];
-    is_skills(line)
-        || next.is_some_and(|n| bullet(n).is_none() && trailing(n).is_some())
-        || line
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|w| WORDS.contains(&w))
-}
-
-/// `===`, `---` or `***`: an underline or a horizontal rule.
-fn rule(line: &str) -> bool {
-    line.len() >= 3 && line.bytes().all(|b| matches!(b, b'=' | b'-' | b'*' | b'_'))
-}
-
-/// `- `, `* `, `+ `, `1. `, `1) `, or `•`, `·`, `▪`, with or without a space.
-fn bullet(line: &str) -> Option<&str> {
-    for m in ["- ", "* ", "+ "] {
-        if let Some(rest) = line.strip_prefix(m) {
-            return Some(rest.trim());
+/// The sections and records of a CV's text (Markdown, or plain).
+pub fn parse_text(text: &str) -> Vec<Imported> {
+    let lines = lines::read(text);
+    let headings = Headings::of(&lines);
+    // lines before any heading go under "Imported"
+    let mut blocks = vec![Block {
+        title: "Imported".into(),
+        items: Vec::new(),
+    }];
+    for (i, line) in lines.iter().enumerate() {
+        if lines::rule(&line.text) {
+            continue; // an underline or a horizontal rule
         }
-    }
-    if let Some(rest) = line.strip_prefix(['•', '·', '▪']) {
-        return Some(rest.trim());
-    }
-    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    let rest = &line[digits..];
-    if digits > 0 && (rest.starts_with(". ") || rest.starts_with(") ")) {
-        return Some(rest[2..].trim());
-    }
-    None
-}
-
-/// Text copied from a PDF often has a bullet's mark on a line of its own: it belongs to the line
-/// after it, or to nothing when that is a heading or has a mark itself.
-fn join_marks(lines: &[&str]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut mark = false;
-    for (i, line) in lines.iter().copied().enumerate() {
-        if matches!(line, "-" | "*" | "+" | "•" | "·" | "▪") {
-            mark = true;
-            continue;
-        }
-        let own = rule(line)
-            || bullet(line).is_some()
-            || matches!(
-                heading(line, lines.get(i + 1).copied()),
-                Some(Heading::Marked(_))
-            );
-        out.push(if std::mem::take(&mut mark) && !own {
-            format!("• {line}")
+        let now = blocks.len() - 1;
+        let heading = headings.at(&lines, i, is_skills(&blocks[now].title));
+        if matches!(heading, Some(Heading::Section)) {
+            blocks.push(Block {
+                title: headings::title(&line.text).to_owned(),
+                items: Vec::new(),
+            });
         } else {
-            line.to_owned()
-        });
-    }
-    out
-}
-
-/// The lines read so far, by section.
-#[derive(Default)]
-struct Reading {
-    out: Vec<Imported>,
-    /// The last heading was only a line in capitals.
-    capitals: bool,
-}
-
-impl Reading {
-    /// The section being filled; lines before any heading go under "Imported".
-    fn section(&mut self) -> &mut Imported {
-        if self.out.is_empty() {
-            self.start("Imported".into());
-        }
-        let last = self.out.len() - 1;
-        &mut self.out[last]
-    }
-
-    fn start(&mut self, title: String) {
-        self.out.push(Imported {
-            title,
-            records: Vec::new(),
-        });
-    }
-
-    /// A line in capitals with nothing under it was no heading (a name at the top): it is kept as
-    /// a record of the section before it.
-    fn end_heading(&mut self) {
-        if std::mem::take(&mut self.capitals)
-            && let Some(s) = self.out.pop_if(|s| s.records.is_empty())
-        {
-            self.section().records.push(ImportedRecord {
-                title: s.title,
-                ..ImportedRecord::default()
+            blocks[now].items.push(Item {
+                line: line.clone(),
+                starts: heading.is_some(),
             });
         }
     }
-}
-
-pub fn parse_text(text: &str) -> Vec<Imported> {
-    let lines: Vec<&str> = text
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let lines = join_marks(&lines);
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let mut r = Reading::default();
-    let mut bullet_records = false;
-    for (i, line) in lines.iter().copied().enumerate() {
-        if rule(line) {
-            continue; // an underline or a horizontal rule
-        }
-        let next = lines.get(i + 1).copied();
-        let in_skills = r.out.last().is_some_and(|s| is_skills(&s.title));
-        let found = heading(line, next)
-            .filter(|h| matches!(h, Heading::Marked(_)) || !in_skills || ends_skills(line, next));
-        if let Some(h) = found {
-            r.end_heading();
-            let (Heading::Marked(title) | Heading::Capitals(title)) = &h;
-            if !title.is_empty() {
-                r.start(title.clone());
-                r.capitals = matches!(h, Heading::Capitals(_));
+    let mut out: Vec<Imported> = Vec::new();
+    for Block { title, items } in blocks {
+        let records = if is_skills(&title) {
+            records::skills(items)
+        } else {
+            records::read(items)
+        };
+        if !records.is_empty() {
+            out.push(Imported { title, records });
+        } else if !headings::known(&title) && title != "Imported" {
+            // Nothing under it, so it was no heading (a name at the top): it is kept as a record of
+            // the section before it.
+            if out.is_empty() {
+                out.push(Imported {
+                    title: "Imported".into(),
+                    records: Vec::new(),
+                });
             }
-            continue;
-        }
-        let section = r.section();
-        let skills = is_skills(&section.title);
-        // A bullet is a line of the record above; bullets with no titled record above them (a list
-        // of skills under a heading) are records of their own.
-        match (bullet(line), section.records.last_mut()) {
-            (Some(b), Some(record)) if !bullet_records => record.lines.push(b.to_owned()),
-            (b, last) => {
-                bullet_records = b.is_some();
-                let text = b.unwrap_or(line);
-                let dates = trailing(text).filter(|_| !skills);
-                match (dates, last) {
-                    // dates on a line of their own belong to the record above
-                    (Some((title, starts, ends)), Some(last))
-                        if title.is_empty() && last.starts.is_none() && last.lines.is_empty() =>
-                    {
-                        (last.starts, last.ends) = (Some(starts), ends);
-                    }
-                    (Some((title, starts, ends)), _) if !title.is_empty() => {
-                        section.records.push(ImportedRecord {
-                            title,
-                            starts: Some(starts),
-                            ends,
-                            lines: Vec::new(),
-                        });
-                    }
-                    _ => section.records.push(ImportedRecord {
-                        title: text.to_owned(),
-                        ..ImportedRecord::default()
-                    }),
-                }
+            if let Some(last) = out.last_mut() {
+                last.records.push(records::from_heading(&title));
             }
         }
     }
-    r.end_heading();
-    r.out.retain(|s| !s.records.is_empty());
-    r.out
+    out
 }
 
 /// The section a heading's records go to: one of the same name (case ignored).
@@ -359,48 +205,86 @@ fn skill(r: &ImportedRecord) -> (String, Option<String>) {
     )
 }
 
-/// Which records the CV has already, for each section and record in `parsed`: the same title,
-/// dates and lines (or the same skill and note) in the section it would go to.
-pub fn already_there(conn: &Connection, parsed: &[Imported]) -> Result<Vec<Vec<bool>>> {
+/// What the CV has of a record in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum There {
+    No,
+    /// The same record: it is not added again.
+    Same,
+    /// One of the same title and start with other lines, another end or another note.
+    Changed,
+}
+
+/// For each record of a section in `parsed`, what `same` and `alike` find among the CV's own
+/// `have`. Each of those answers for one record: two jobs may have the same title and no dates.
+fn compare<T>(
+    records: &[ImportedRecord],
+    have: &[T],
+    same: impl Fn(&ImportedRecord, &T) -> bool,
+    alike: impl Fn(&ImportedRecord, &T) -> bool,
+) -> Vec<There> {
+    let same_as: Vec<Option<usize>> = records
+        .iter()
+        .map(|r| have.iter().position(|h| same(r, h)))
+        .collect();
+    let mut taken: Vec<usize> = same_as.iter().copied().flatten().collect();
+    records
+        .iter()
+        .zip(&same_as)
+        .map(|(r, same)| {
+            if same.is_some() {
+                return There::Same;
+            }
+            let like = (0..have.len()).find(|i| !taken.contains(i) && alike(r, &have[*i]));
+            taken.extend(like);
+            if like.is_some() {
+                There::Changed
+            } else {
+                There::No
+            }
+        })
+        .collect()
+}
+
+/// What the CV has already, for each section and record in `parsed`. A record is known again by
+/// its title and start, also when its place was moved out of the title into its own field.
+pub fn already_there(conn: &Connection, parsed: &[Imported]) -> Result<Vec<Vec<There>>> {
     let existing = sections(conn)?;
     parsed
         .iter()
         .map(|s| {
             let Some(to) = target(&existing, &s.title) else {
-                return Ok(vec![false; s.records.len()]);
+                return Ok(vec![There::No; s.records.len()]);
             };
             if to.kind == "skills" {
-                let there = skills(conn, to.id)?;
-                return Ok(s
-                    .records
-                    .iter()
-                    .map(|r| {
-                        let (name, note) = skill(r);
-                        there.iter().any(|k| k.name == name && k.note == note)
-                    })
-                    .collect());
+                let have = skills(conn, to.id)?;
+                let same =
+                    |r: &ImportedRecord, k: &Skill| skill(r) == (k.name.clone(), k.note.clone());
+                let alike = |r: &ImportedRecord, k: &Skill| skill(r).0 == k.name;
+                return Ok(compare(&s.records, &have, same, alike));
             }
-            let mut there = entries(conn, to.id)?;
-            for e in there.clone() {
-                there.extend(roles(conn, e.id)?);
+            let mut have = entries(conn, to.id)?;
+            for e in have.clone() {
+                have.extend(roles(conn, e.id)?);
             }
-            let same = |r: &ImportedRecord, e: &Entry| {
-                e.title == r.title.trim()
-                    && e.starts == r.starts
-                    && e.ends == r.ends
-                    && e.bullets == r.lines
+            let alike = |r: &ImportedRecord, e: &Entry| {
+                let placed = e.place.as_ref().map(|p| format!("{}, {p}", e.title));
+                let title = r.title.trim();
+                (e.title == title || placed.as_deref() == Some(title)) && e.starts == r.starts
             };
-            Ok(s.records
-                .iter()
-                .map(|r| there.iter().any(|e| same(r, e)))
-                .collect())
+            let same = |r: &ImportedRecord, e: &Entry| {
+                alike(r, e) && e.ends == r.ends && e.bullets == r.lines
+            };
+            Ok(compare(&s.records, &have, same, alike))
         })
         .collect()
 }
 
 /// Adds what was parsed, except what the CV has already. A section of the same name (case ignored)
 /// is reused; others are added to the main column, as skills under a skills heading.
-pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportReport> {
+///
+/// With `places`, what follows the first comma in a dated record's title becomes its place.
+pub fn add_imported(conn: &Connection, parsed: &[Imported], places: bool) -> Result<ImportReport> {
     let tx = conn.unchecked_transaction()?;
     let there = already_there(&tx, parsed)?;
     let mut report = ImportReport::default();
@@ -409,7 +293,7 @@ pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportRepo
             .records
             .iter()
             .zip(&there)
-            .filter_map(|(r, there)| (!there).then_some(r))
+            .filter_map(|(r, there)| (*there != There::Same).then_some(r))
             .collect();
         report.skipped += s.records.len() - new.len();
         report.records += new.len();
@@ -425,30 +309,96 @@ pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportRepo
             } else {
                 "entries"
             };
-            (add_section(&tx, &s.title, kind, false)?, kind.to_owned())
+            let id = add_section(&tx, &s.title, kind, false)?;
+            report.added.sections.push(id);
+            (id, kind.to_owned())
         };
-        for r in new {
-            if kind == "skills" {
+        if kind == "skills" {
+            for r in new {
                 let (name, note) = skill(r);
-                add_skill(&tx, id, &name, None, note.as_deref())?;
-            } else {
-                add_entry(
-                    &tx,
-                    id,
-                    &EntryInput {
-                        title: r.title.clone(),
-                        starts: r.starts.clone(),
-                        ends: r.ends.clone(),
-                        bullets: r.lines.clone(),
-                        ..EntryInput::default()
-                    },
-                )?;
+                let new = add_skill(&tx, id, &name, None, note.as_deref())?;
+                let all = skills(&tx, id)?;
+                report
+                    .added
+                    .skills
+                    .extend(all.into_iter().filter(|s| s.id == new));
             }
+            continue;
+        }
+        // Records without dates, or of one month, are shown newest first: added from the last to
+        // the first, they keep the file's order.
+        for r in new.into_iter().rev() {
+            let split = r.split_place().filter(|_| places);
+            let (title, place) = split.map_or((&*r.title, None), |(t, p)| (t, Some(p.to_owned())));
+            let new = add_entry(
+                &tx,
+                id,
+                &EntryInput {
+                    title: title.to_owned(),
+                    place,
+                    starts: r.starts.clone(),
+                    ends: r.ends.clone(),
+                    bullets: r.lines.clone(),
+                    ..EntryInput::default()
+                },
+            )?;
+            report.added.entries.push(entry(&tx, new)?);
         }
     }
     tx.commit()?;
     Ok(report)
 }
 
+/// Takes an import back: removes what it added and nothing has changed since, then the sections
+/// it made that are empty again. Returns how many were changed, and so stay.
+pub fn remove_imported(conn: &Connection, added: &Added) -> Result<usize> {
+    crate::links::atomic(conn, || {
+        let mut kept = 0;
+        for was in &added.entries {
+            // one removed by hand already is neither here nor there
+            let Ok(now) = entry(conn, was.id) else {
+                continue;
+            };
+            let more = !roles(conn, was.id)?.is_empty()
+                || !super::attachments(conn, super::FileOwner::Entry(was.id))?.is_empty();
+            if now == *was && !more {
+                remove_entry(conn, was.id)?;
+            } else {
+                kept += 1;
+            }
+        }
+        for was in &added.skills {
+            match skills(conn, was.section_id)?
+                .iter()
+                .find(|s| s.id == was.id)
+            {
+                Some(now) if now == was => remove_skill(conn, was.id)?,
+                Some(_) => kept += 1,
+                None => {}
+            }
+        }
+        for id in &added.sections {
+            let _ = super::remove_section(conn, *id); // refused while it holds something
+        }
+        Ok(kept)
+    })
+}
+
+/// Why a record read from a file deserves a second look: its title still holds a year, starts
+/// with a mark, or it has neither dates nor lines beside records that have dates.
+pub fn doubtful(record: &ImportedRecord, section: &Imported) -> bool {
+    let title = record.title.trim();
+    let year = title
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|n| n.len() == 4 && (n.starts_with("19") || n.starts_with("20")));
+    let mark =
+        (title.chars().next()).is_none_or(|c| !c.is_alphanumeric() && !"(\"'“‘「《".contains(c));
+    let bare = record.starts.is_none() && record.lines.is_empty();
+    let dated = section.records.iter().any(|r| r.starts.is_some());
+    (year && record.starts.is_none()) || mark || (bare && dated && !is_skills(&section.title))
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_layouts;

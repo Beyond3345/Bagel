@@ -217,10 +217,11 @@ impl Shell {
             .text_color(t.faint)
             .child(item(
                 "lock",
-                match crate::root::lock_state(cx) {
-                    s if s.encrypted => "Locked on open · encrypted",
-                    s if s.on => "Lock on · not encrypted",
-                    _ => "Lock off · not encrypted",
+                match crate::root::lock_file(cx) {
+                    Err(_) => "The lock's file can't be read",
+                    Ok(s) if s.encrypted => "Locked on open · encrypted",
+                    Ok(s) if s.on => "Lock on · not encrypted",
+                    Ok(_) => "Lock off · not encrypted",
                 },
                 t,
             ))

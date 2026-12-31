@@ -15,7 +15,10 @@ pub(super) struct Quitting;
 impl Global for Quitting {}
 
 /// Bagel's window at its smallest, on new made-up data: one course with one assessment.
-fn bagel(cx: &mut TestAppContext, name: &str) -> (gpui_kit::Entity<Root>, VisualTestContext, i64) {
+pub(crate) fn bagel(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (gpui_kit::Entity<Root>, VisualTestContext, i64) {
     let dir = std::env::temp_dir().join(format!("bagel-quit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -64,7 +67,7 @@ fn bagel(cx: &mut TestAppContext, name: &str) -> (gpui_kit::Entity<Root>, Visual
     (root, window, assessment)
 }
 
-fn go(root: &gpui_kit::Entity<Root>, route: Route, window: &mut VisualTestContext) {
+pub(crate) fn go(root: &gpui_kit::Entity<Root>, route: Route, window: &mut VisualTestContext) {
     window.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.with_shell(cx, |shell, cx| shell.go(route, window, cx));
@@ -73,7 +76,7 @@ fn go(root: &gpui_kit::Entity<Root>, route: Route, window: &mut VisualTestContex
     window.run_until_parked();
 }
 
-fn click(name: &'static str, window: &mut VisualTestContext) {
+pub(crate) fn click(name: &'static str, window: &mut VisualTestContext) {
     let at = window.debug_bounds(name).expect(name).center();
     window.simulate_click(at, Modifiers::default());
 }

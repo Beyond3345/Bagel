@@ -10,11 +10,12 @@ use gpui_kit::{
 
 use super::{CvAt, Route, Shell};
 use crate::theme::BagelTheme;
+use crate::theme::Hue;
 use crate::ui::{self, hue_of};
 
 impl Shell {
     fn pick_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.term = Some(id);
+        self.picked = (self.default_term() != Some(id)).then_some(id);
         self.reload(cx);
         let route = match self.route {
             Some(Route::Courses) => Route::Courses,
@@ -44,8 +45,16 @@ impl Shell {
             .gap(px(2.))
             .overflow_y_scroll()
             .child(
-                nav_item("nav-today", "home", "Today", on(Route::Today), None, t)
-                    .on_click(cx.listener(|this, _, w, cx| this.go(Route::Today, w, cx))),
+                nav_item(
+                    "nav-today",
+                    "home",
+                    "Today",
+                    on(Route::Today),
+                    None,
+                    Hue::Amber,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.go(Route::Today, w, cx))),
             )
             .child(
                 nav_item(
@@ -54,6 +63,7 @@ impl Shell {
                     "Courses",
                     on(Route::Courses),
                     Some(self.courses.len()),
+                    Hue::Blue,
                     t,
                 )
                 .on_click(cx.listener(|this, _, w, cx| this.go(Route::Courses, w, cx))),
@@ -112,6 +122,7 @@ impl Shell {
                 "Projects",
                 on(Route::Projects),
                 Some(self.projects.len()),
+                Hue::Purple,
                 t,
             )
             .on_click(cx.listener(|this, _, w, cx| this.go(Route::Projects, w, cx))),
@@ -126,6 +137,7 @@ impl Shell {
                 "CV",
                 matches!(self.route, Some(Route::Cv(_) | Route::Application(_))),
                 None,
+                Hue::Magenta,
                 t,
             )
             .on_click(cx.listener(|this, _, w, cx| this.go(Route::Cv(CvAt::Records), w, cx))),
@@ -141,6 +153,10 @@ impl Shell {
             .py(px(10.))
             .border_r_1()
             .border_color(t.line)
+            .children(self.unread.clone().map(|why| {
+                let red = t.hue(Hue::Red).0;
+                ui::muted(why, t).px(px(8.)).pb(px(6.)).text_color(red)
+            }))
             .child(side)
             .child(div().h(px(1.)).flex_none().mx(px(4.)).my(px(6.)).bg(t.line))
             .child(
@@ -150,6 +166,7 @@ impl Shell {
                     "Settings",
                     self.route == Some(Route::Settings),
                     None,
+                    Hue::Grey,
                     t,
                 )
                 .on_click(cx.listener(|this, _, w, cx| this.go(Route::Settings, w, cx))),
@@ -157,7 +174,7 @@ impl Shell {
             // with the lock off there is nothing to lock: Settings › Security turns it on
             .when(crate::root::lock_state(cx).on, |side| {
                 side.child(
-                    nav_item("nav-lock", "lock", "Lock now", false, None, t).on_click(
+                    nav_item("nav-lock", "lock", "Lock now", false, None, Hue::Grey, t).on_click(
                         |_, window, cx| {
                             window.dispatch_action(Box::new(crate::menu::LockNow), cx);
                         },
@@ -175,7 +192,6 @@ impl Shell {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let (id, hue) = (c.id, hue_of(c.hue.as_deref()));
         let (k, fill) = t.hue(hue);
-        let fallback = if c.is_project() { "flag" } else { "book" };
         let key = ("side-course", u64::try_from(id).unwrap_or_default());
         ui::press(div().id(key), format!("{} {}", c.code, c.name), t)
             .aria_selected(selected)
@@ -198,7 +214,7 @@ impl Shell {
                 s.text_color(t.mute).hover(|s| s.bg(t.subtle))
             })
             .child(ui::icon(
-                crate::assets::course_icon(c.icon.as_deref().unwrap_or(fallback)),
+                crate::assets::course_icon(c.icon_or_default()),
                 14.,
                 k,
             ))
@@ -222,6 +238,7 @@ impl Shell {
             "Library",
             on,
             Some(self.library),
+            Hue::Green,
             t,
         )
         .on_click(cx.listener(|this, _, w, cx| this.go(Route::Library(None), w, cx)))
@@ -235,9 +252,10 @@ fn nav_item(
     text: &'static str,
     on: bool,
     count: Option<usize>,
+    hue: Hue,
     t: &BagelTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (k, fill) = t.hue(crate::theme::Hue::Blue);
+    let (k, fill) = t.hue(hue);
     ui::press(div().id(id), text, t)
         .aria_selected(on)
         .h(px(29.))
@@ -253,7 +271,7 @@ fn nav_item(
             s.bg(fill).text_color(k).font_weight(FontWeight::SEMIBOLD)
         })
         .when(!on, |s| s.text_color(t.text).hover(|s| s.bg(t.subtle)))
-        .child(ui::ui_icon(glyph, 15., if on { k } else { t.mute }))
+        .child(ui::ui_icon(glyph, 15., k))
         .child(text)
         .when_some(count.filter(|&n| n > 0), |s, n| {
             s.child(

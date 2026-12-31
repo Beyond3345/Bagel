@@ -460,3 +460,41 @@ fn what_each_grade_needs() {
     assert_eq!(needs.last().unwrap().0.grade, "P");
     assert!(each_grade(&standing(&[m(100.0, Some(90.0))], None), &scale).is_empty());
 }
+
+#[test]
+fn targets_with_a_comma_or_decimals() {
+    let mut bands = Scale::FourThree.preset_bands();
+    for (typed, pct) in [
+        ("3,7", 80),
+        ("75.5", 76),
+        ("80,5", 81),
+        ("80.5%", 81),
+        ("80,0 %", 80),
+        ("100%", 100),
+        ("0", 0),
+    ] {
+        assert_eq!(parse_target(typed, &bands).unwrap(), Some(pct), "{typed}");
+    }
+    assert_eq!(parse_target("75,5", &[]).unwrap(), Some(76));
+    for bad in ["4.5", "100.5", "100.5%", "-1", "-0.5%", "nan"] {
+        assert!(parse_target(bad, &bands).is_err(), "{bad}");
+    }
+    // A- is worth 3.67: shown so, and 3.7 still means it
+    bands[2].points = 3.67;
+    assert_eq!(target_label(80, &bands), "80% (A- · 3.67)");
+    assert_eq!(parse_target("3.7", &bands).unwrap(), Some(80));
+    assert_eq!(parse_target("3.67", &bands).unwrap(), Some(80));
+}
+
+#[test]
+fn a_mark_below_every_band_earns_the_lowest() {
+    let mut bands = Scale::FourThree.preset_bands();
+    bands.last_mut().unwrap().from = 40.0;
+    let course = |projected| GpaCourse {
+        credits: 3.0,
+        final_grade: None,
+        projected: Some(projected),
+    };
+    let g = gpa(&[course(86.0), course(30.0)], &bands).unwrap();
+    assert!((g.value - 2.0).abs() < 1e-9, "{}", g.value);
+}

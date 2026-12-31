@@ -135,17 +135,24 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 }
 
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
-/// folders of every term and course there.
+/// folders of every term and course there that has none yet: one the user has keeps the subfolders
+/// it has.
 pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
-    if !folder.is_dir() {
-        return Err(Error::Rule(format!(
-            "The folder {} can't be reached. Connect its drive, or choose another folder.",
-            folder.display()
-        )));
-    }
+    reached(folder)?;
     use_folder(conn, folder)?;
     set_subfolders(conn, subfolders)?;
-    fill_all(conn)
+    ensure_all(conn).map(|_| ())
+}
+
+/// Refuses a folder that isn't there now.
+pub fn reached(folder: &Path) -> Result<()> {
+    if folder.is_dir() {
+        return Ok(());
+    }
+    Err(Error::Rule(format!(
+        "The folder {} can't be reached. Connect its drive, or choose another folder.",
+        folder.display()
+    )))
 }
 
 /// `folder` is the University folder from now on, organised by Bagel.
@@ -471,7 +478,7 @@ pub(crate) use bin::Trashed;
 pub use clean::*;
 pub(crate) use home::found_in;
 pub use home::{away, choose_folder, gone, plain_name, stray_folders, unknown};
-pub use place::{Placing, place, placing, undo_place};
+pub use place::{Placing, move_back, place, placing, undo_place};
 pub use relocate::move_course;
 use relocate::relocate;
 

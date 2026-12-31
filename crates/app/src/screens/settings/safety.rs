@@ -258,7 +258,13 @@ impl SettingsPage {
                 this.safety.checking = None;
                 match r {
                     Ok((key, values)) => this.commit(ask, key, values, window, cx),
-                    Err(e) => this.safety.error = Some(e),
+                    Err(e) => {
+                        this.safety.error = Some(e);
+                        // a refused password: the next try replaces it
+                        if let Some((_, fields)) = &this.safety.ask {
+                            fields[0].update(cx, |s, cx| s.select_all(window, cx));
+                        }
+                    }
                 }
                 cx.notify();
             })

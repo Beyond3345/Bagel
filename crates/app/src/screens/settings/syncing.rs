@@ -111,13 +111,23 @@ impl SettingsPage {
         self.sync_start(Some(code), window, cx);
     }
 
-    pub(super) fn syncing(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+    pub(super) fn syncing(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Opt> {
         if let Some(what) = self.sync.busy {
             return vec![opt(what, "Bagel may not answer for a moment.", div())];
         }
         let conn = db(cx);
-        if !sync::is_on(&conn).unwrap_or(false) {
-            return self.sync_off(t, cx);
+        match sync::is_on(&conn) {
+            Ok(true) => {}
+            Ok(false) => return self.sync_off(t, cx),
+            Err(e) => {
+                let why = format!("Bagel can't tell whether sync is on, so nothing syncs. {e}");
+                return vec![opt("Sync", why, div())];
+            }
         }
         let folder = sync::state_folder(&conn).ok().flatten().unwrap_or_default();
         let s = crate::sync::syncer(cx).read(cx);
@@ -229,7 +239,7 @@ impl SettingsPage {
                 },
             )),
         ));
-        out.extend(self.history(t, cx));
+        out.extend(self.history(t, window, cx));
         out
     }
 

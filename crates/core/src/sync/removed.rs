@@ -402,6 +402,9 @@ fn put_back(tx: &Connection, removed_id: i64) -> Result<Back> {
         put_place(tx, t, &id, Some(&saved))?;
         put_loose(tx, &id, &saved)?;
         reindex(tx, t, &id)?;
+        if t == "courses" {
+            crate::timetable::relink(tx)?;
+        }
     }
     tx.execute(
         "DELETE FROM sync_removed WHERE tbl = ?1 AND row_id = ?2",

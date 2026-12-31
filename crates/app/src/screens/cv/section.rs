@@ -271,7 +271,7 @@ impl CvPage {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(ui::badge("layers", Hue::Emerald, 36., t))
+                    .child(ui::badge("layers", Hue::Magenta, 36., t))
                     .child(
                         div()
                             .min_w_0()

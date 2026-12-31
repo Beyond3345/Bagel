@@ -64,10 +64,19 @@ impl LinkSheet {
         let mut linked = Vec::new();
         // ponytail: the shared path only; a link relinked on this device alone isn't marked as linked
         if let Ok(mut st) = conn.prepare(
-            "SELECT l.path, coalesce(a.title, c.code) FROM links l
-             LEFT JOIN assessments a ON a.id = l.assessment_id LEFT JOIN courses c ON c.id = l.course_id",
+            "SELECT l.path, a.title, l.course_id FROM links l
+             LEFT JOIN assessments a ON a.id = l.assessment_id",
         ) {
-            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)));
+            let names = bagel_core::courses::names(&conn).unwrap_or_default();
+            let rows = st.query_map([], |r| {
+                let course = r
+                    .get::<_, Option<i64>>(2)?
+                    .and_then(|c| names.get(&c).cloned());
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?.or(course),
+                ))
+            });
             for (stored, owner) in rows.into_iter().flatten().flatten() {
                 if let Ok(p) = links::resolve(&conn, &stored) {
                     linked.push((p, owner.unwrap_or_default()));

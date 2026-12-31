@@ -135,7 +135,7 @@ pub fn course_file(text: &FileText, year: Year) -> CourseFile {
 pub type FileText = std::result::Result<String, String>;
 
 /// A text file someone wrote for Bagel: `None` when it isn't there, or why it can't be read.
-pub(super) fn read_text(file: &Path) -> Option<FileText> {
+pub(crate) fn read_text(file: &Path) -> Option<FileText> {
     match std::fs::read(file) {
         Ok(bytes) => Some(
             decode(&bytes).ok_or_else(|| "it isn't UTF-8 text. Save it again as UTF-8".to_owned()),
@@ -145,7 +145,7 @@ pub(super) fn read_text(file: &Path) -> Option<FileText> {
     }
 }
 
-/// A path the file lists, inside the course folder: `..` or a full path could name any file on
+/// A path a file lists, inside the folder `dir` it stands in: `..` or a full path could name any file on
 /// the computer, which Remove would then offer to move to the Trash.
 pub fn listed(dir: &Path, f: &str) -> std::result::Result<PathBuf, String> {
     use std::path::Component;
@@ -154,7 +154,7 @@ pub fn listed(dir: &Path, f: &str) -> std::result::Result<PathBuf, String> {
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
         && !f.split(['/', '\\']).any(|p| p == "..");
     if !inside {
-        return Err(format!("{f} is not inside the course folder"));
+        return Err(format!("{f} is not inside the folder of this file"));
     }
     // each name as it is on the disk, so one folder has one path on every computer
     let mut path = dir.to_path_buf();
@@ -239,7 +239,7 @@ fn add_places(
 }
 
 /// UTF-8, or UTF-16 with its mark, as Notepad saves "Unicode" text.
-fn decode(bytes: &[u8]) -> Option<String> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<String> {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let (pairs, odd) = rest.as_chunks::<2>();
         let units: Vec<u16> = pairs.iter().map(|p| unit(*p)).collect();
@@ -338,10 +338,6 @@ pub(super) fn add_from_file(
                 Ok(aid) => {
                     added.assessments += 1;
                     added.news.push(row.to_string());
-                    if course.grade.is_some() {
-                        // the course is over: new work counts as handed in, the user's own stays
-                        courses::set_status(conn, aid, "submitted")?;
-                    }
                     aid
                 }
                 Err(e) => {
@@ -430,7 +426,7 @@ pub fn look(conn: &Connection, course_id: i64, dir: &Path, file: &CourseFile) ->
 }
 
 /// Does `f` for real, then takes it back.
-pub(super) fn undone<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn undone<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     conn.execute_batch("SAVEPOINT bagel_look")?;
     let r = f();
     conn.execute_batch("ROLLBACK TO bagel_look; RELEASE bagel_look")?;

@@ -1,8 +1,9 @@
 //! The course page's Lectures and Tutorials tabs, and its Course guide and Course notes slots
-//! (owner request, 10 December 2026). A tab shows the files in the organised subfolder of that
-//! name and in every folder or file linked with its tag; a slot shows the links with its tag.
+//! (owner request, 10 December 2026). A tab shows the files in the organised subfolders whose name
+//! means it and in every folder or file linked with its tag; a slot shows the links with its tag.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bagel_core::links::{self, Link};
@@ -27,22 +28,28 @@ pub struct Shelf {
     pub files: Vec<(PathBuf, SystemTime)>,
 }
 
-/// Whether an organised subfolder's name means this tab.
-fn means(tag: &str, name: &str) -> bool {
-    let n = name.to_lowercase();
-    if tag == links::LECTURES {
-        n.contains("lect") || n.contains("講義") || n.contains("讲义")
-    } else {
-        n.contains("tut") || n.contains("習題") || n.contains("习题")
-    }
+/// The folders in a course's own folder whose name means the tab, whoever made them and whatever
+/// the subfolders in Settings are called now.
+fn subfolders(dir: &Path, tag: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir).map_or_default(|e| {
+        e.flatten()
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                !name.starts_with('.') && links::means(tag, &name)
+            })
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect()
+    });
+    out.sort();
+    out
 }
 
-/// The tab's folders: the organised subfolder, then everything linked with the tag.
+/// The tab's folders: the organised subfolders, then everything linked with the tag.
 fn folders(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(Some(dir)) = bagel_core::files::course_dir(conn, course_id) {
-        let subs = bagel_core::files::subfolders(conn).unwrap_or_default();
-        dirs.extend(subs.iter().filter(|s| means(tag, s)).map(|s| dir.join(s)));
+        dirs.extend(subfolders(&dir, tag));
     }
     dirs.extend(
         linked
@@ -50,14 +57,15 @@ fn folders(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) -> Vec
             .filter(|l| !l.missing && l.tags.iter().any(|t| t == tag))
             .map(|l| l.path.clone()),
     );
-    dirs.dedup();
     dirs
 }
 
 /// What is in them. Every folder is walked, so not on the UI thread.
 fn read(dirs: Vec<PathBuf>) -> Vec<Shelf> {
+    // one can be both, or linked twice, and spelled in more than one way
+    let mut seen = HashSet::new();
     dirs.into_iter()
-        .filter(|p| p.exists())
+        .filter(|p| std::fs::canonicalize(p).is_ok_and(|real| seen.insert(real)))
         .map(|path| {
             let mut files: Vec<_> = if path.is_file() {
                 std::fs::metadata(&path)
@@ -258,4 +266,47 @@ pub fn loose(list: &[Link]) -> Vec<Link> {
         .filter(|l| !l.tags.iter().any(|t| links::PLACES.contains(&t.as_str())))
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bagel_core::courses::{self, CourseInput};
+    use bagel_core::links::{LECTURES, Owner};
+    use bagel_core::{db, files};
+
+    #[test]
+    fn a_tab_lists_every_folder_that_means_it_once() {
+        let dir = std::env::temp_dir().join(format!("bagel-shelf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = db::open_in_memory().unwrap();
+        let term = courses::add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+        let input = CourseInput {
+            code: "SOIL1001".into(),
+            name: "Soil".into(),
+            credits: 3.0,
+            ..Default::default()
+        };
+        let id = courses::add_course(&c, term, &input).unwrap();
+        files::turn_on(&c, &dir, &files::ENGLISH.map(String::from)).unwrap();
+        let course = files::course_dir(&c, id).unwrap().unwrap();
+        std::fs::write(course.join("Lectures/w1.pdf"), b"x").unwrap();
+        // the setting changes to Chinese, and one is made by hand
+        files::set_subfolders(&c, &files::CHINESE.map(String::from)).unwrap();
+        files::fill_all(&c).unwrap();
+        std::fs::create_dir(course.join("Lecture slides")).unwrap();
+        // the import links such a folder too
+        let link = Owner::Course(id);
+        let l = links::add_link(&c, link, "folder", &course.join("Lectures"), None).unwrap();
+        links::set_label(&c, l, None, &[LECTURES.to_owned()]).unwrap();
+
+        let shown = read(folders(&c, id, &links::links(&c, link).unwrap(), LECTURES));
+        let names: Vec<_> = (shown.iter())
+            .map(|s| s.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Lecture slides", "Lectures", "講義"]);
+        assert_eq!(shown[1].files.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

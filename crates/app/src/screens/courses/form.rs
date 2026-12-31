@@ -86,8 +86,7 @@ impl CoursesPage {
     /// The course form for the current term ("Add course" in the palette).
     pub fn new_course(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(term) = self.current else { return };
-        let ph = ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""];
-        self.open_form(Form::Course(term), ph, window, cx);
+        self.add_course(term, window, cx);
     }
 
     /// The term form, filled with the term's current values.
@@ -128,7 +127,9 @@ impl CoursesPage {
                 let bands = study::bands(&conn).unwrap_or_default();
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
                     .and_then(|input| courses::add_course(&conn, term, &input))
-                    .map(|id| Some(Folder::Course(id)))
+                    .and_then(|id| {
+                        courses::colour_new(&conn, id).map(|()| Some(Folder::Course(id)))
+                    })
             }
             Form::Term => term_input(&v[0], &v[1..]).and_then(|t| {
                 let tx = conn.unchecked_transaction()?;
@@ -202,14 +203,22 @@ impl CoursesPage {
             this.update(cx, |this, cx| {
                 match import::legacy(&db(cx), &dir, term) {
                     Ok(r) => {
+                        this.problem = None;
                         let text = format!(
-                            "Imported {} and {}; skipped {}.",
+                            "Imported {} and {}.",
                             count(r.courses, "course"),
                             count(r.assessments, "assessment"),
-                            r.skipped.len()
                         );
-                        cx.emit(Nav::Say(text.into()));
+                        cx.emit(Nav::Say(text.clone().into()));
                         this.load(cx);
+                        // on the page: each line is something to put right by hand
+                        if !r.skipped.is_empty() {
+                            let e = Error::Rule(format!(
+                                "{text} Check these:\n{}",
+                                r.skipped.join("\n")
+                            ));
+                            this.fail(e, cx);
+                        }
                         cx.emit(Nav::Changed);
                     }
                     Err(e) => this.fail(e, cx),

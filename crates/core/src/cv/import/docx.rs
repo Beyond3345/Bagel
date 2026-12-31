@@ -1,13 +1,32 @@
 //! Word files: a zip holding `word/document.xml` and `word/styles.xml`.
 
-use std::collections::HashMap;
+use styles::{Looks, Styles, outline};
+
+use super::headings::{is_skills, known};
+use super::lines::{Mark, marked};
+use crate::cv::months::dated;
+
+mod styles;
 
 /// The text of a .docx as Markdown lines, or `None` when it can't be opened.
 pub(super) fn read(bytes: &[u8]) -> Option<String> {
     let doc = zip_entry(bytes, "word/document.xml")?;
     let styles = zip_entry(bytes, "word/styles.xml")
         .map_or_default(|s| Styles::read(&String::from_utf8_lossy(&s)));
-    Some(text(&String::from_utf8_lossy(&doc), &styles))
+    let mut out = String::new();
+    // a name and contact lines often stand in the page's header; the first page's comes first
+    for n in 1..=3 {
+        if let Some(header) = zip_entry(bytes, &format!("word/header{n}.xml")) {
+            for line in text(&String::from_utf8_lossy(&header), &styles).lines() {
+                if !line.trim().is_empty() && !out.lines().any(|l| l == line) {
+                    out += line;
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out += &text(&String::from_utf8_lossy(&doc), &styles);
+    Some(out)
 }
 
 fn le(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
@@ -108,104 +127,97 @@ fn attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     tag[at..].split('"').next()
 }
 
-#[derive(Default)]
-struct Style {
-    name: String,
-    based_on: String,
-    outline: bool,
-}
-
-/// The paragraph styles by id. Word names its own styles in English in the file whatever language
-/// it shows them in, while ids differ: Chinese Word's "heading 1" has the id `1`.
-#[derive(Default)]
-struct Styles(HashMap<String, Style>);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Looks {
-    Plain,
-    Heading,
-    List,
-}
-
-impl Styles {
-    fn read(xml: &str) -> Self {
-        let mut all = HashMap::new();
-        let mut now: Option<(String, Style)> = None;
-        for (_, tag) in tags(xml) {
-            let val = || attr(tag, "w:val").unwrap_or_default();
-            match (name(tag), &mut now) {
-                ("w:style", _) => {
-                    now = attr(tag, "w:styleId").map(|id| (id.to_owned(), Style::default()));
-                }
-                ("/w:style", _) => all.extend(now.take()),
-                ("w:name", Some((_, s))) => s.name = unescape(val()).to_lowercase(),
-                ("w:basedOn", Some((_, s))) => val().clone_into(&mut s.based_on),
-                ("w:outlineLvl", Some((_, s))) => s.outline = val() != "9",
-                _ => {}
-            }
-        }
-        Self(all)
-    }
-
-    /// What a paragraph of this style is; a style of your own follows the one it is based on.
-    fn looks(&self, id: &str) -> Looks {
-        let mut id = id;
-        // ponytail: a fixed number of steps ends a loop of styles based on each other
-        for _ in 0..10 {
-            let style = self.0.get(id);
-            let name = style.map_or_else(|| id.to_lowercase(), |s| s.name.clone());
-            if style.is_some_and(|s| s.outline)
-                || ["heading", "標題", "标题"]
-                    .iter()
-                    .any(|h| name.starts_with(h))
-            {
-                return Looks::Heading;
-            }
-            if name.starts_with("list") {
-                return Looks::List;
-            }
-            match style {
-                Some(s) if !s.based_on.is_empty() => id = &s.based_on,
-                _ => break,
-            }
-        }
-        Looks::Plain
-    }
-}
-
 /// One paragraph being read. They nest: a text box sits inside the paragraph it is anchored to.
 #[derive(Default)]
 struct Para {
+    /// Its text; a line break (Shift+Enter) is `\n`.
     text: String,
     style: String,
-    list: bool,
-    heading: bool,
+    /// The paragraph's own word on being in a list, over its style's.
+    list: Option<bool>,
+    depth: Option<usize>,
+    /// The heading level set on the paragraph itself, over its style's; 0 is body text.
+    heading: Option<usize>,
+    /// Some of its text is not bold.
+    light: bool,
+    /// It starts with a symbol that is a bullet.
+    symbol: bool,
 }
 
+/// A run's looks: pieces of a paragraph's text have their own.
+#[derive(Default)]
+struct Run {
+    bold: bool,
+    hidden: bool,
+}
+
+/// An open table row: where its text starts, where the open cell's starts, and the lines of each
+/// cell before that.
+struct Row {
+    start: usize,
+    cell: usize,
+    cells: Vec<usize>,
+}
+
+/// The characters of Wingdings and Symbol that stand for bullets: squares, dots, arrows, ticks.
+fn bullet_symbol(tag: &str) -> bool {
+    let code = attr(tag, "w:char").and_then(|c| u32::from_str_radix(c, 16).ok());
+    code.is_some_and(|c| {
+        let c = c & 0xff;
+        [
+            0x6c, 0x6e, 0x71, 0x75, 0x76, 0x77, 0xa7, 0xa8, 0xb7, 0xd8, 0xe0, 0xf0, 0xfc, 0xfe,
+        ]
+        .contains(&c)
+    })
+}
+
+/// Parts that are not in the finished page: what was moved away, and what a paragraph or a run
+/// looked like before a tracked change.
+const NOT_PRINTED: [&str; 3] = ["w:moveFrom", "w:pPrChange", "w:rPrChange"];
+
 /// The paragraphs of `document.xml` as Markdown lines: a heading becomes `# `, a numbered or
-/// bulleted paragraph `- `.
+/// bulleted paragraph `- `, a paragraph all in bold `**text**`.
 fn text(xml: &str, styles: &Styles) -> String {
     let mut out = String::new();
     let mut open: Vec<Para> = Vec::new();
+    let mut run = Run::default();
     let mut in_text = false;
+    // the open content controls: whether each still shows its "Click here to enter text"
+    let mut controls: Vec<bool> = Vec::new();
     // Word writes a text box twice, for new and old readers (`Choice` and `Fallback`). The second
     // is read only when the first held no text. `seen` counts the characters read so far.
     let mut seen = 0;
     let mut choices: Vec<usize> = Vec::new();
-    let mut skipping = 0;
+    let mut skipping: Option<(&str, usize)> = None;
+    let mut rows: Vec<Row> = Vec::new();
+    // A text box with headings of its own goes after the rest: where it is anchored can't be seen
+    // on the page.
+    let mut boxes: Vec<usize> = Vec::new();
+    let mut later = String::new();
+    // the last heading was one for skills
+    let mut skills = false;
     for (before, tag) in tags(xml) {
         let name = name(tag);
-        if skipping > 0 {
-            match name {
-                "mc:Fallback" if !tag.ends_with('/') => skipping += 1,
-                "/mc:Fallback" => skipping -= 1,
-                _ => {}
+        let opens = !tag.ends_with('/');
+        if let Some((what, depth)) = &mut skipping {
+            if name == *what && opens {
+                *depth += 1;
+            } else if name.strip_prefix('/') == Some(*what) {
+                *depth -= 1;
+            }
+            if *depth == 0 {
+                skipping = None;
             }
             continue;
         }
-        if in_text && let Some(p) = open.last_mut() {
+        if in_text
+            && !run.hidden
+            && !controls.contains(&true)
+            && let Some(p) = open.last_mut()
+        {
             let t = unescape(before);
             seen += t.trim().len();
+            p.light |= !run.bold && !t.trim().is_empty();
             p.text.push_str(&t);
         }
         match name {
@@ -213,43 +225,177 @@ fn text(xml: &str, styles: &Styles) -> String {
             "/mc:AlternateContent" => {
                 choices.pop();
             }
-            "mc:Fallback" if !tag.ends_with('/') && choices.last().is_some_and(|n| seen > *n) => {
-                skipping = 1;
+            "mc:Fallback" if opens && choices.last().is_some_and(|n| seen > *n) => {
+                skipping = Some((name, 1));
             }
-            "w:p" if !tag.ends_with('/') => open.push(Para::default()),
-            "/w:p" => {
-                let Some(p) = open.pop() else { continue };
-                let line = p.text.trim();
-                if !line.is_empty() {
-                    let looks = styles.looks(&p.style);
-                    if p.heading || looks == Looks::Heading {
-                        out.push_str("# ");
-                    } else if p.list || looks == Looks::List {
-                        out.push_str("- ");
-                    }
-                    out.push_str(line);
-                    out.push('\n');
+            _ if opens && NOT_PRINTED.contains(&name) => skipping = Some((name, 1)),
+            "w:sdt" => controls.push(false),
+            "w:showingPlcHdr" => {
+                if let Some(c) = controls.last_mut() {
+                    *c = true;
                 }
             }
-            "w:t" => in_text = !tag.ends_with('/'),
+            "/w:sdt" => {
+                controls.pop();
+            }
+            "w:txbxContent" if opens => boxes.push(out.len()),
+            "/w:txbxContent" => {
+                if let Some(at) = boxes.pop()
+                    && boxes.is_empty()
+                    && out[at..].lines().any(is_heading)
+                {
+                    later.push_str(&out.split_off(at));
+                }
+            }
+            "w:tr" if opens => rows.push(Row {
+                start: out.len(),
+                cell: out.len(),
+                cells: Vec::new(),
+            }),
+            "w:tc" => {
+                if let Some(row) = rows.last_mut() {
+                    row.cell = out.len();
+                }
+            }
+            "/w:tc" => {
+                if let Some(row) = rows.last_mut() {
+                    row.cells.push(out[row.cell..].lines().count());
+                }
+            }
+            "/w:tr" => {
+                if let Some(row) = rows.pop() {
+                    let text = out.split_off(row.start);
+                    out.push_str(&one_row(&text, &row.cells));
+                }
+            }
+            "w:p" if opens => open.push(Para::default()),
+            "/w:p" => {
+                let Some(p) = open.pop() else { continue };
+                let written = paragraph(&p, styles, skills);
+                if let Some(h) = written.lines().rfind(|l| is_heading(l)) {
+                    skills = is_skills(h);
+                }
+                out.push_str(&written);
+            }
+            "w:t" => in_text = opens,
             "/w:t" => in_text = false,
+            "w:r" => run = Run::default(),
+            "w:b" => run.bold = is_on(tag),
+            "w:vanish" => run.hidden = is_on(tag),
             _ => {
-                let Some(p) = open.last_mut() else { continue };
-                let val = attr(tag, "w:val").unwrap_or_default();
-                match name {
-                    // only the first: a tracked change lists the old style after the new one
-                    "w:pStyle" if p.style.is_empty() => val.clone_into(&mut p.style),
-                    "w:outlineLvl" => p.heading = val != "9",
-                    "w:numPr" => p.list = true,
-                    "w:numId" if val == "0" => p.list = false, // "no numbering"
-                    "w:tab" if p.text.trim().is_empty() => {}
-                    "w:tab" => p.text.push('\t'),
-                    "w:br" | "w:cr" => p.text.push(' '),
-                    "w:noBreakHyphen" => p.text.push('-'),
-                    _ => {}
+                if let Some(p) = open.last_mut() {
+                    property(p, name, tag);
                 }
             }
         }
     }
+    out.push_str(&later);
     out
+}
+
+/// A switch such as `<w:b/>`, which `w:val` can turn off.
+fn is_on(tag: &str) -> bool {
+    !matches!(attr(tag, "w:val"), Some("0" | "false" | "off"))
+}
+
+/// What a tag inside a paragraph says about it, or adds to its text.
+fn property(p: &mut Para, name: &str, tag: &str) {
+    let val = attr(tag, "w:val").unwrap_or_default();
+    let started = !p.text.trim().is_empty();
+    match name {
+        "w:pStyle" => val.clone_into(&mut p.style),
+        "w:outlineLvl" => p.heading = outline(val),
+        "w:numPr" => p.list = Some(true),
+        "w:numId" if val == "0" => p.list = Some(false), // "no numbering"
+        "w:ilvl" => p.depth = val.parse().ok(),
+        "w:tab" | "w:ptab" if started || p.symbol => p.text.push('\t'),
+        "w:br" | "w:cr" => p.text.push('\n'),
+        "w:sym" if !started && bullet_symbol(tag) => p.symbol = true,
+        "w:noBreakHyphen" => p.text.push('-'),
+        _ => {}
+    }
+}
+
+/// Whether a line written here is a heading for certain, or a heading's word in capitals.
+fn is_heading(line: &str) -> bool {
+    line.starts_with('#') || known(line)
+}
+
+/// A finished paragraph as lines, each with its line end.
+fn paragraph(p: &Para, styles: &Styles, skills: bool) -> String {
+    let looks = styles.looks(&p.style);
+    let looks = match (p.heading, looks) {
+        (Some(0), Looks::Heading(_)) => Looks::Plain,
+        (Some(level @ 1..), _) => Looks::Heading(level),
+        _ => looks,
+    };
+    let depth = |of_style| p.depth.unwrap_or(of_style);
+    let looks = match (looks, p.list) {
+        (Looks::Heading(level), _) => Looks::Heading(level),
+        (Looks::List(level), None | Some(true)) => Looks::List(depth(level)),
+        (Looks::Plain, Some(true)) => Looks::List(depth(0)),
+        _ => Looks::Plain,
+    };
+    let start = match looks {
+        Looks::Heading(level) => "#".repeat(level) + " ",
+        Looks::List(level) => "  ".repeat(level) + "- ",
+        // a symbol with a space or tab after it, unlike a phone's before a number
+        Looks::Plain if p.symbol && p.text.starts_with([' ', '\t']) => "• ".into(),
+        Looks::Plain => String::new(),
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for l in p.text.split('\n').map(str::trim).filter(|l| !l.is_empty()) {
+        // A line break starts a line of its own before a bullet's mark, and between skills.
+        let own =
+            looks == Looks::Plain && (skills || marked(l).is_some_and(|m| m.0 == Mark::Bullet));
+        match lines.last_mut() {
+            Some(last) if !own => {
+                last.push(' ');
+                last.push_str(l);
+            }
+            _ => lines.push(l.to_owned()),
+        }
+    }
+    if let [only] = lines.as_mut_slice()
+        && start.is_empty()
+        && !p.light
+        && marked(only).is_none()
+        && !only.contains(['*', '\t'])
+    {
+        *only = format!("**{only}**");
+    }
+    lines
+        .iter()
+        .flat_map(|l| [&start, l.as_str(), "\n"])
+        .collect()
+}
+
+/// The row of a table without lines, with the dates in a cell of their own beside the job: the
+/// dates go to the end of the row's first line, together with the title and place in the cells or
+/// lines before the bullets. Other rows, such as a page in two columns, stay as they are.
+fn one_row(row: &str, cells: &[usize]) -> String {
+    let only_dates =
+        |l: &&str| dated(l.trim_matches('*')).is_some_and(|(title, _)| title.is_empty());
+    let mut dates = row.lines().filter(only_dates);
+    let (Some(when), None) = (dates.next(), dates.next()) else {
+        return row.to_owned();
+    };
+    if cells.len() < 2 || row.lines().any(is_heading) {
+        return row.to_owned();
+    }
+    let mut rest = row.lines().filter(|l| !only_dates(l)).peekable();
+    let mut title: Vec<&str> = Vec::new();
+    while title.len() < 3
+        && let Some(l) = rest.next_if(|l| marked(l.trim_start()).is_none())
+    {
+        title.push(l.trim_matches('*'));
+    }
+    if title.is_empty() {
+        return row.to_owned();
+    }
+    let first = format!("{}\t{}", title.join(", "), when.trim_matches('*'));
+    std::iter::once(first.as_str())
+        .chain(rest)
+        .flat_map(|l| [l, "\n"])
+        .collect()
 }

@@ -49,9 +49,11 @@ impl ApplicationPage {
                     .cursor_pointer()
                     .child(k.clone())
                     .child(ui::icon(assets::course_icon("cross"), 10., green))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.removed.push(word.clone());
-                        this.load(cx);
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        let Some(app) = &this.app else { return };
+                        let mut words = app.left_out.clone();
+                        words.push(word.clone());
+                        this.leave_out(&words, w, cx);
                     })),
             );
         }
@@ -69,25 +71,84 @@ impl ApplicationPage {
             .gap(px(8.))
             .child(ui::muted(text, t).max_h(px(110.)).overflow_hidden())
             .child(chips)
-            .when(!self.removed.is_empty(), |p| {
+            .children(self.missing(t, cx))
+            .when(!a.left_out.is_empty(), |p| {
                 p.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            ui::muted(format!("Removed: {}", self.removed.join(", ")), t)
+                            ui::muted(format!("Removed: {}", a.left_out.join(", ")), t)
                                 .flex_grow(1.)
                                 .truncate(),
                         )
                         .child(
-                            ui::ghost("put-back", None, "Put back", t).on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.removed.clear();
-                                    this.load(cx);
-                                },
-                            )),
+                            ui::ghost("put-back", None, "Put back", t)
+                                .on_click(cx.listener(|this, _, w, cx| this.leave_out(&[], w, cx))),
                         ),
+                )
+            })
+    }
+
+    /// The advert's words that nothing on the CV says, the first few until asked for all.
+    fn missing(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        const FEW: usize = 8;
+        let all = &self.found.missing;
+        let (first, rest) = all.split_at(all.len().min(FEW));
+        let shown = if self.show_missing { all } else { first };
+        (!all.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    ui::muted(format!("Not in your CV: {}", shown.join(", ")), t)
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .when(!rest.is_empty(), |d| {
+                    let label = if self.show_missing {
+                        "Show fewer".to_owned()
+                    } else {
+                        format!("{} more", rest.len())
+                    };
+                    d.child(ui::ghost("missing", None, &label, t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.show_missing = !this.show_missing;
+                            cx.notify();
+                        },
+                    )))
+                })
+        })
+    }
+
+    /// "Tick the most related" and "Untick all", each only when it would change something.
+    fn tick_buttons(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let best: Vec<i64> = (self.found.records.iter())
+            .filter(|r| r.tier == Tier::Most)
+            .map(|r| r.entry.id)
+            .collect();
+        let news = best.iter().any(|id| !self.ticked.contains(id));
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(4.))
+            .when(news, |d| {
+                d.child(
+                    ui::ghost("tick-best", None, "Tick the most related", t).on_click(cx.listener(
+                        move |this, _, w, cx| {
+                            let mut ids: Vec<i64> = this.ticked.iter().copied().collect();
+                            ids.extend(best.iter().filter(|id| !this.ticked.contains(id)));
+                            this.tick(&ids, w, cx);
+                        },
+                    )),
+                )
+            })
+            .when(!self.ticked.is_empty(), |d| {
+                d.child(
+                    ui::ghost("untick", None, "Untick all", t)
+                        .on_click(cx.listener(|this, _, w, cx| this.tick(&[], w, cx))),
                 )
             })
     }
@@ -196,10 +257,18 @@ impl ApplicationPage {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(ui::label(
-                format!("Records to include · {ticked} of {} ticked", all.len()),
-                t,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::label(
+                        format!("Records to include · {ticked} of {} ticked", all.len()),
+                        t,
+                    ))
+                    .child(self.tick_buttons(t, cx)),
+            )
             .child(p)
             .when(!fold.is_empty(), |d| {
                 d.child(
@@ -241,7 +310,7 @@ impl ApplicationPage {
             let (word, hue) = letter_tag(&l.status);
             p = p.child(
                 ui::row(t, false)
-                    .child(ui::badge_at(assets::ui_icon("mail"), Hue::Emerald, 24., t))
+                    .child(ui::badge_at(assets::ui_icon("mail"), Hue::Magenta, 24., t))
                     .child(
                         div()
                             .id(("open-letter", uid(lid)))

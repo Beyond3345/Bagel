@@ -14,7 +14,7 @@ fn data_from_an_older_bagel_is_copied_before_it_is_updated() {
     let dir = temp_dir("before-update");
     let db_path = dir.join(db::FILE);
     let rows = "INSERT INTO terms (id, year, name) VALUES (1, 'Year 1', 'Old');";
-    db::make_old(&db_path, 10, rows);
+    db::make_old(&db_path, None, 10, rows);
     let own = default_folder(&dir);
 
     // no copy, no update
@@ -48,15 +48,16 @@ fn data_from_an_older_bagel_is_copied_before_it_is_updated() {
 
 #[test]
 fn the_copy_of_encrypted_data_is_locked_too() {
-    let (dir, db_path) = data("before-update-locked");
-    let key = encrypt(&dir, "password");
+    let dir = temp_dir("before-update-locked");
+    let db_path = dir.join(db::FILE);
+    lock::turn_on_lock(&dir, "password").unwrap();
+    let key = lock::unlock(&dir, "password").unwrap();
     let cloud = dir.join("cloud");
     fs::create_dir_all(&cloud).unwrap();
-    let conn = db::open(&db_path, Some(&key)).unwrap();
+    db::make_old(&db_path, Some(&key), 11, "");
+    let conn = Connection::open(&db_path).unwrap();
+    db::unlock(&conn, Some(&key)).unwrap();
     settings::set(&conn, settings::BACKUP_FOLDER, cloud.to_str()).unwrap();
-    // as if the last migration were still to come
-    conn.execute_batch("ALTER TABLE courses DROP COLUMN archived; PRAGMA user_version = 11;")
-        .unwrap();
     drop(conn);
     drop(lock::open_data(&dir, Some(&key)).unwrap());
     let copies = kept(&cloud);

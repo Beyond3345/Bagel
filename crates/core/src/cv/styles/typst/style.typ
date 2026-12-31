@@ -10,17 +10,23 @@
   body
 }
 
-#let letterhead() = {
-  if cv.photo != none {
-    place(top + right, image(cv.photo, height: 24mm))
-  }
+#let letterhead-text() = {
   text(size: 18pt, weight: "bold", cv.name)
   if cv.name_alt != none { h(0.8em); text(size: 15pt, cv.name_alt) }
   parbreak()
   if cv.headline != none { cv.headline; parbreak() }
-  text(size: 9pt, cv.contacts.map(c => link(c.url, c.text)).join(h(1.2em)))
+  text(size: 9pt, cv.contacts.map(c => box(link(c.url, c.text))).join(h(1.2em)))
   parbreak()
   if cv.summary != none { cv.summary; parbreak() }
+}
+
+#let letterhead() = {
+  if cv.photo != none {
+    // the text keeps to the width that the photo leaves
+    grid(columns: (1fr, auto), column-gutter: 6mm,
+      letterhead-text(),
+      box(width: auto, image(cv.photo, height: 24mm)))
+  } else { letterhead-text() }
 }
 
 #let when(e) = {
