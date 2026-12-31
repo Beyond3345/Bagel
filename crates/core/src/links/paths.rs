@@ -139,3 +139,44 @@ pub fn left_behind(left: usize) -> Option<String> {
         "Links still open from the old University folder, but {left} Library file{s} may show as not found here. Copy them into the new folder, or edit those items and choose the file again."
     ))
 }
+
+/// `path` with every `..` taken out as text, so a path that leaves a folder doesn't count as in it.
+pub(super) fn without_parents(path: PathBuf) -> PathBuf {
+    use std::path::Component as C;
+    if !path.components().any(|c| c == C::ParentDir) {
+        return path;
+    }
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match (c, out.components().next_back()) {
+            (C::ParentDir, Some(C::Normal(_))) => {
+                out.pop();
+            }
+            (C::ParentDir, Some(C::RootDir | C::Prefix(_))) => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Where `path` really is, without symbolic links and mapped drives, as far as it exists.
+pub(crate) fn real(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+            (Some(dir), Some(name)) => real(dir).join(name),
+            _ => path.to_path_buf(),
+        })
+}
+
+/// `path` as reached through `base`, when it is in there by another way (a symbolic link, a
+/// mapped drive); else as it is.
+pub(crate) fn through(base: &Path, path: &Path) -> PathBuf {
+    let path = without_parents(path.to_path_buf());
+    if strip_base(base, &path).is_some() {
+        return path;
+    }
+    match strip_base(&real(base), &real(&path)) {
+        Some(rest) => base.join(rest.iter().collect::<PathBuf>()),
+        None => path,
+    }
+}

@@ -1,4 +1,5 @@
 mod moving;
+mod safety;
 
 use super::*;
 use crate::courses::{self, CourseInput};

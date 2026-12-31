@@ -71,6 +71,25 @@ pub enum Error {
 }
 
 impl Error {
+    /// A file or folder that couldn't be dealt with: which one, why, and what to do. `what` is
+    /// the rest of "couldn't be …".
+    pub(crate) fn file(path: &std::path::Path, what: &str, e: &std::io::Error) -> Self {
+        use std::io::ErrorKind as K;
+        let why = match e.kind() {
+            K::StorageFull | K::QuotaExceeded => {
+                "The disk is full. Make room on it, then try again.".to_owned()
+            }
+            K::PermissionDenied => format!(
+                "Bagel isn't allowed to ({e}). Close it if it is open in another app, and check that you may change its folder."
+            ),
+            K::NotFound => "It isn't there any more, or its drive isn't connected.".to_owned(),
+            _ => format!(
+                "({e}) Close it if it is open in another app. If it is in a cloud drive, make sure it is downloaded. Then try again."
+            ),
+        };
+        Self::Rule(format!("{} couldn't be {what}. {why}", path.display()))
+    }
+
     /// The underlying message, shown when the user picks "Original".
     pub fn original(&self) -> String {
         match self {

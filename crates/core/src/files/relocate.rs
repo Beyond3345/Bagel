@@ -27,7 +27,7 @@ pub(super) fn relocate(
         )));
     }
     if on_disk {
-        std::fs::rename(from, to)?;
+        std::fs::rename(from, to).map_err(|e| Error::file(from, "renamed or moved", &e))?;
     }
     let result = links::atomic(conn, || {
         save()?;

@@ -57,8 +57,9 @@ pub fn folder_name(raw: &str) -> String {
     }
     let lower = s.to_lowercase();
     let base_end = s.find('.').unwrap_or(s.len());
-    let base = lower[..base_end].trim_end();
-    let device = matches!(base, "con" | "prn" | "aux" | "nul")
+    // cut from `s`: a letter can be longer in lower case (İ), so `base_end` may not fit `lower`
+    let base = s[..base_end].trim_end().to_lowercase();
+    let device = matches!(base.as_str(), "con" | "prn" | "aux" | "nul")
         || ((base.starts_with("com") || base.starts_with("lpt"))
             && base.chars().count() == 4
             && base

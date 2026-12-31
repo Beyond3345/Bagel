@@ -22,7 +22,7 @@ pub(super) fn trash(conn: &Connection, path: &Path) -> Result<()> {
     }
     let now = to_trash(path).map_err(|e| {
         Error::Rule(format!(
-            "{} couldn't be moved to the Trash ({e}). Nothing was removed. Close it if it is open in another app, then try again.",
+            "{} couldn't be moved to the Trash ({e}). Nothing was removed. Close it if it is open in another app, then try again. If its drive has no Trash, move it somewhere else yourself first.",
             path.display()
         ))
     })?;

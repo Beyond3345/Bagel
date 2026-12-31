@@ -11,6 +11,7 @@ use crate::{Error, Result, settings};
 mod fresh;
 mod paths;
 pub use fresh::*;
+use paths::without_parents;
 pub use paths::*;
 
 pub const KINDS: [&str; 4] = ["spectrum", "notes", "file", "folder"];
@@ -64,11 +65,11 @@ pub fn store_path(conn: &Connection, path: &Path) -> Result<String> {
         ))
     })?;
     if let Some(base) = base(conn)?
-        && let Some(rest) = strip_base(&base, path)
+        && let Some(rest) = strip_base(&base, &through(&base, path))
     {
         return Ok(rest.join("/"));
     }
-    Ok(nfc(text))
+    Ok(nfc(&without_parents(PathBuf::from(text)).to_string_lossy()))
 }
 
 /// The components of `path` after `base`, in NFC, or `None` when `path` isn't inside `base`.
@@ -121,11 +122,11 @@ pub fn resolve(conn: &Connection, stored: &str) -> Result<PathBuf> {
 /// `resolve` with the base folder already read, for many paths at once.
 pub(crate) fn resolve_in(base: &Path, stored: &str) -> PathBuf {
     if is_absolute_anywhere(stored) {
-        return PathBuf::from(stored);
+        return without_parents(PathBuf::from(stored));
     }
     let mut out = base.to_path_buf();
     out.extend(stored.split('/'));
-    out
+    without_parents(out)
 }
 
 /// `https:`, `mailto:`, `sms:`...; not the port of `localhost:8080/cv`.

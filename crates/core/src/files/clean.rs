@@ -5,6 +5,7 @@
 //! file or folder something else in Bagel still uses. When the Trash refuses, nothing is removed.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -15,8 +16,33 @@ use crate::{Error, Result, courses, library, links};
 /// Where every link and Library file is, read once: to ask about many files, off the UI thread.
 pub struct Uses {
     /// The organised folder of every course that has one.
-    courses: Vec<PathBuf>,
+    courses: Vec<Place>,
     all: Vec<Use>,
+}
+
+/// A path, and where it really is once that is asked: one file can be reached by two paths.
+struct Place {
+    path: PathBuf,
+    real: OnceLock<PathBuf>,
+}
+
+impl Place {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            real: OnceLock::new(),
+        }
+    }
+
+    fn real(&self) -> &Path {
+        self.real.get_or_init(|| links::real(&self.path))
+    }
+
+    /// Whether `other` is this, or in it.
+    fn holds(&self, other: &Self) -> bool {
+        links::strip_base(&self.path, &other.path).is_some()
+            || links::strip_base(self.real(), other.real()).is_some()
+    }
 }
 
 struct Use {
@@ -24,7 +50,7 @@ struct Use {
     link: Option<i64>,
     /// The course it belongs to, if any.
     course: Option<i64>,
-    path: PathBuf,
+    place: Place,
 }
 
 /// Reads every use. A link with a path of its own here counts at both places: other computers
@@ -44,14 +70,14 @@ pub fn uses(conn: &Connection) -> Result<Uses> {
             Ok(Use {
                 link: r.get(0)?,
                 course: r.get(1)?,
-                path: links::resolve_in(&base, &r.get::<_, String>(2)?),
+                place: Place::new(links::resolve_in(&base, &r.get::<_, String>(2)?)),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut courses = Vec::new();
     if root(conn)?.is_some() {
         for id in super::ids(conn, "SELECT id FROM courses WHERE folder IS NOT NULL")? {
-            courses.extend(made_course_dir(conn, id)?);
+            courses.extend(made_course_dir(conn, id)?.map(Place::new));
         }
     }
     Ok(Uses { courses, all })
@@ -61,9 +87,10 @@ impl Uses {
     /// Whether `path` is inside a course's organised folder. The user's own folders in the
     /// University folder are not Bagel's to tidy, however deep.
     pub(super) fn in_course_folder(&self, path: &Path) -> bool {
+        let path = Place::new(path.to_path_buf());
         self.courses
             .iter()
-            .any(|dir| links::strip_base(dir, path).is_some_and(|rest| !rest.is_empty()))
+            .any(|dir| dir.holds(&path) && !path.holds(dir))
     }
 
     /// Whether removing this link can also move its file to the Trash: a file in a course folder
@@ -77,9 +104,10 @@ impl Uses {
 
     /// Whether anything but the link `except` is this file, or a linked folder it sits in.
     fn has(&self, file: &Path, except: Option<i64>) -> bool {
-        self.all.iter().any(|u| {
-            (except.is_none() || u.link != except) && links::strip_base(&u.path, file).is_some()
-        })
+        let file = Place::new(file.to_path_buf());
+        self.all
+            .iter()
+            .any(|u| (except.is_none() || u.link != except) && u.place.holds(&file))
     }
 }
 
@@ -130,32 +158,61 @@ pub fn folder_shared(conn: &Connection, which: Folder) -> Result<bool> {
 }
 
 /// Why a course's folder must stay when the course goes: another course has the same folder, or
-/// something outside the course links into it, or to a folder it is in.
-fn folder_in_use(conn: &Connection, id: i64, dir: &Path) -> Result<bool> {
+/// something outside the course links into it, or to a folder it is in. Or the course has files
+/// in it and none is there: the folder is another course's by now (renamed on another computer).
+fn folder_in_use(conn: &Connection, id: i64, dir: &Path) -> Result<Option<&'static str>> {
+    const USED: Option<&str> = Some("because something else in Bagel uses it");
     if folder_shared(conn, Folder::Course(id))? {
-        return Ok(true);
+        return Ok(USED);
     }
-    Ok(uses(conn)?.all.iter().any(|u| {
-        u.course != Some(id)
-            && (links::strip_base(dir, &u.path).is_some()
-                || links::strip_base(&u.path, dir).is_some())
-    }))
+    let dir = Place::new(dir.to_path_buf());
+    let all = uses(conn)?.all;
+    let (own, others): (Vec<_>, Vec<_>) = all.iter().partition(|u| u.course == Some(id));
+    if others
+        .iter()
+        .any(|u| dir.holds(&u.place) || u.place.holds(&dir))
+    {
+        return Ok(USED);
+    }
+    let mut own = own.iter().filter(|u| dir.holds(&u.place)).peekable();
+    let gone = own.peek().is_some() && own.all(|u| !u.place.path.exists());
+    Ok(gone
+        .then_some("because none of this course's files are in it: it may be another course's now"))
+}
+
+/// What to say of a removed course's folder that this computer can't clear away: it doesn't
+/// organise the University folder, or its drive isn't there.
+fn out_of_reach(conn: &Connection, id: i64) -> Result<Option<String>> {
+    let folder: Option<String> = conn
+        .query_row(
+            "SELECT t.folder || '/' || c.folder FROM courses c JOIN terms t ON t.id = c.term_id WHERE c.id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match (folder, root(conn)?) {
+        (Some(f), None) => Some(format!(
+            "Removed. Its folder {f} stays in the University folder; delete it by hand if you don't need it."
+        )),
+        (Some(f), Some(root)) if !root.is_dir() => Some(format!(
+            "Removed. Its folder {f} stays, because the University folder can't be reached."
+        )),
+        _ => None,
+    })
 }
 
 /// Removes a course or project (see `courses::remove_course`) and moves a course's organised
-/// folder to the Trash. Returns a note when the folder was kept because something else uses it.
+/// folder to the Trash. Returns a note when the folder was kept, saying why.
 pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Result<Option<String>> {
     let dir = made_course_dir(conn, id)?.filter(|d| d.exists());
     // refused by courses::remove_course below: the folder must not go first
     let refused = !with_assessments && courses::assessment_count(conn, id)? > 0;
-    let mut note = None;
+    let mut note = out_of_reach(conn, id)?;
     let mut gone = None;
     if let Some(d) = dir.filter(|_| !refused) {
-        if folder_in_use(conn, id, &d)? {
-            note = Some(format!(
-                "Removed. Its folder {} stays, because something else in Bagel uses it.",
-                d.display()
-            ));
+        if let Some(why) = folder_in_use(conn, id, &d)? {
+            note = Some(format!("Removed. Its folder {} stays, {why}.", d.display()));
         } else {
             trash(conn, &d)?;
             gone = Some(d);
@@ -172,7 +229,8 @@ pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Resu
 }
 
 /// Removes a term (refused while it has courses) and moves its folder to the Trash when no file
-/// is left in it (empty subfolders don't count) and no other term has the same one.
+/// is left in it (empty subfolders don't count), nothing links into it and no other term has the
+/// same one.
 pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
     let folder: Option<String> = conn
         .query_row(
@@ -187,7 +245,13 @@ pub fn remove_term(conn: &Connection, id: i64) -> Result<()> {
     links::atomic(conn, || {
         courses::remove_term(conn, id)?;
         match dir {
-            Some(d) if !has_files(&d) => trash(conn, &d),
+            Some(d) if !has_files(&d) => {
+                let place = Place::new(d);
+                if uses(conn)?.all.iter().any(|u| place.holds(&u.place)) {
+                    return Ok(());
+                }
+                trash(conn, &place.path)
+            }
             _ => Ok(()),
         }
     })

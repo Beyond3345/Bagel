@@ -369,7 +369,7 @@ pub fn stage(data_dir: &Path, id: i64, file: &Path) -> Result<Staged> {
     clear(&incoming)?;
     std::fs::create_dir_all(&incoming)?;
     let copied = std::fs::copy(file, incoming.join(&name))
-        .map_err(Error::from)
+        .map_err(|e| Error::file(file, "copied", &e))
         .and_then(|_| hash(&incoming.join(&name)));
     let sha = match copied {
         Ok(sha) => sha,
