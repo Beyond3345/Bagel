@@ -4,7 +4,9 @@ use super::*;
 
 /// The copies kept before an update, in `folder`.
 fn kept(folder: &Path) -> Vec<PathBuf> {
-    let all = recent(&[folder.to_owned()], 9).into_iter().map(|r| r.0);
+    let all = recent(&[folder.to_owned()], None)
+        .into_iter()
+        .map(|r| r.path);
     all.filter(|p| p.to_string_lossy().contains("before-update"))
         .collect()
 }

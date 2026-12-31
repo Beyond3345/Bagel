@@ -14,7 +14,7 @@ use crate::{Result, lock, settings};
 /// deleted (owner, 31 December 2026: a loss noticed late was in all of the last five).
 pub const KEEP: usize = 5;
 pub const MONTHS: i32 = 6;
-const NAME: &str = "Bagel-auto-";
+pub(super) const NAME: &str = "Bagel-auto-";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Every {

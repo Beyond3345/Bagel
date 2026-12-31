@@ -4,26 +4,30 @@
 
 use std::path::{Path, PathBuf};
 
-use bagel_core::backup::{self, Checked};
+use bagel_core::backup::{self, Checked, LockAfter};
 use bagel_core::db::{self, Key};
 use bagel_core::lock;
+use bagel_core::{settings, sync};
 use chrono::NaiveDateTime;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, px,
+    AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 
 use crate::root::{Change, DataDir, SYNC_JOIN, SYNC_KEEP, change, lock_words};
+use crate::screens::cv::size;
 use crate::screens::files::short_path;
 use crate::sheet;
 use crate::shell::{Db, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
-/// Backups offered before the file window is needed: on a Mac it hides Bagel's data folder.
+/// Backups shown until "Show more".
 const OFFERED: usize = 5;
+
+mod one;
 
 pub struct Closed;
 
@@ -32,12 +36,19 @@ enum Step {
     /// The chosen backup is encrypted.
     Password(PathBuf),
     Ready(PathBuf, Option<Key>, Checked),
+    /// The courses in it, to take one.
+    Courses(one::Courses),
 }
 
 pub struct RestoreSheet {
     dir: PathBuf,
     step: Step,
-    recent: Vec<(PathBuf, NaiveDateTime)>,
+    recent: Vec<backup::Copy>,
+    all: bool,
+    /// Sync is on, or the data can't be opened to see.
+    sync: bool,
+    /// The data is encrypted, and the key for it is at hand.
+    encrypted: bool,
     secret: Entity<InputState>,
     /// The check that is running; dropping it cancels.
     task: Option<Task<()>>,
@@ -89,13 +100,14 @@ impl RestoreSheet {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let folders = if cx.has_global::<Db>() {
-            backup::folders(Some(&db(cx)), &dir)
-        } else {
-            backup::folders(None, &dir)
-        };
+        let conn = cx.has_global::<Db>().then(|| db(cx));
+        let conn = conn.as_deref();
+        let folders = backup::folders(conn, &dir);
+        let sync = conn.is_none_or(|c| sync::is_on(c).unwrap_or(true));
+        let encrypted = conn.is_some() && db::is_encrypted(&dir.join(db::FILE)).unwrap_or(false);
+        let tag = conn.and_then(|c| settings::get(c, settings::AUTO_BACKUP_TAG).ok().flatten());
         // a cloud folder may be slow to list
-        let recent = cx.background_spawn(async move { backup::recent(&folders, OFFERED) });
+        let recent = cx.background_spawn(async move { backup::recent(&folders, tag.as_deref()) });
         cx.spawn(async move |this, cx| {
             let recent = recent.await;
             this.update(cx, |this, cx| {
@@ -109,6 +121,9 @@ impl RestoreSheet {
             dir,
             step: Step::Choose,
             recent: Vec::new(),
+            all: false,
+            sync,
+            encrypted,
             secret,
             task: None,
             error: None,
@@ -185,39 +200,57 @@ impl RestoreSheet {
     }
 
     fn choices(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
+        let n = if self.all { usize::MAX } else { OFFERED }.min(self.recent.len());
+        let rows = self.recent[..n].iter().enumerate().map(|(i, c)| {
+            let file = c.path.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(ui::title_detail(when(c.made), about(c), t))
+                .child(ui::ghost(("pick-backup", i), None, "Choose", t).on_click(
+                    cx.listener(move |this, _, window, cx| this.pick(file.clone(), window, cx)),
+                ))
+        });
         sheet::body()
             .child(ui::muted(
                 "Choose the backup to go back to. It is checked first, and nothing changes until you confirm.",
                 t,
             ))
-            .children(self.recent.iter().enumerate().map(|(i, (path, made))| {
-                let file = path.clone();
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let why = if name.contains("before-restore") {
-                    "Kept before a restore"
-                } else if name.starts_with("Bagel-auto-") {
-                    "Automatic backup"
-                } else {
-                    "Backup"
-                };
+            .child(
                 div()
+                    .id("backups")
+                    .max_h(px(300.))
+                    .overflow_y_scroll()
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(when(*made))
-                            .child(ui::muted(why, t)),
-                    )
-                    .child(
-                        ui::ghost(("pick-backup", i), None, "Choose", t).on_click(cx.listener(
-                            move |this, _, window, cx| this.pick(file.clone(), window, cx),
-                        )),
-                    )
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(rows),
+            )
+            .children((n < self.recent.len()).then(|| {
+                let label = format!("Show all {}", self.recent.len());
+                div().flex().child(
+                    ui::ghost("more-backups", None, &label, t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.all = true;
+                            cx.notify();
+                        },
+                    )),
+                )
             }))
     }
+}
+
+/// "Automatic backup · this computer · 1.2 MB · ~/Bagel"
+fn about(c: &backup::Copy) -> String {
+    let whose = match c.ours {
+        Some(true) => " · this computer",
+        Some(false) => " · another computer",
+        None => "",
+    };
+    let size = size(i64::try_from(c.bytes).unwrap_or(i64::MAX));
+    let place = c.path.parent().map_or_default(short_path);
+    format!("{}{whose} · {size} · {place}", c.what)
 }
 
 /// `None` when the backup is encrypted and there is no `secret` yet.
@@ -265,6 +298,14 @@ impl Render for RestoreSheet {
                     .child(Input::new(&self.secret))
             }
             Step::Ready(file, _, checked) => {
+                // it goes into the data that is open now
+                if checked.courses > 0 && cx.has_global::<Db>() {
+                    buttons = buttons.child(
+                        ui::ghost("restore-one", None, "Take one course", &t).on_click(
+                            cx.listener(|this, _, window, cx| this.open_backup(window, cx)),
+                        ),
+                    );
+                }
                 buttons = buttons.child(
                     ui::button("restore-ok", None, "Restore", &t)
                         .on_click(cx.listener(|this, _, window, cx| this.restore(window, cx))),
@@ -277,9 +318,17 @@ impl Render for RestoreSheet {
                             .child(describe(checked)),
                     )
                     .child("It replaces everything in Bagel now. The data you have now is kept as a file beside it.")
-                    .child(ui::muted(lock_words(checked.lock), &t))
-                    .child(ui::muted(format!("If you use sync, it is turned off on this computer. {SYNC_JOIN} {SYNC_KEEP}"), &t))
+                    .child(ui::muted(
+                        if checked.lock == LockAfter::KeptPlain && self.encrypted {
+                            "This backup is not encrypted, so Bagel encrypts your data again afterwards. The lock stays on with your current password."
+                        } else {
+                            lock_words(checked.lock)
+                        },
+                        &t,
+                    ))
+                    .children(self.sync.then(|| ui::muted(format!("If you use sync, it is turned off on this computer. {SYNC_JOIN} {SYNC_KEEP}"), &t)))
             }
+            Step::Courses(list) => Self::courses(list, &t, cx),
         };
         if self.task.is_some() {
             body = body.child(ui::muted("Checking the backup…", &t));

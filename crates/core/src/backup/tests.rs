@@ -376,6 +376,6 @@ fn copies_readable_after_encrypting_are_found() {
     fs::remove_file(&plain).unwrap();
     let sealed = back_up(&db_path, Some(&key), &chosen);
     assert!(!readable_copies(&dir, &known).contains(&sealed));
-    assert!(recent(&known, 5).iter().any(|(p, _)| *p == sealed));
+    assert!(recent(&known, None).iter().any(|c| c.path == sealed));
     fs::remove_dir_all(&dir).unwrap();
 }

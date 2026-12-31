@@ -347,8 +347,12 @@ impl Root {
     fn show_lock(&mut self, offer: bool, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.dir.clone();
         let screen = cx.new(|cx| LockScreen::new(dir, offer, window, cx));
-        let sub = cx.subscribe_in(&screen, window, |this, _, Unlocked(key), window, cx| {
+        let sub = cx.subscribe_in(&screen, window, |this, _, Unlocked(key, recovery), window, cx| {
             this.open(Some(key.clone()), window, cx);
+            if *recovery && this.shell.is_some() {
+                let lines = vec!["If you have forgotten your password, choose a new one now: Settings › Security › Change password. The recovery key works there as the current password.".into()];
+                this.tell(Told::new("Unlocked with your recovery key", lines), window, cx);
+            }
         });
         self.lock = Some((screen, sub));
         cx.set_global(Locked(true));

@@ -60,7 +60,10 @@ fn a_copy_cut_short_is_listed_and_goes_with_the_next_backup() {
     }
     let known = folders(Some(&conn), &dir);
     assert!(readable_copies(&dir, &known).contains(&half("abcd")));
-    assert!(recent(&known, 9).is_empty(), "never offered for a restore");
+    assert!(
+        recent(&known, None).is_empty(),
+        "never offered for a restore"
+    );
     let job = auto::start(&conn, &db_path, None).unwrap().unwrap();
     job.run().unwrap();
     assert!(!half("abcd").exists() && half("ffff").exists());

@@ -22,7 +22,7 @@ mod job;
 mod one_course;
 mod renew;
 pub(crate) use before_update::before_update;
-pub use find::{folders, readable_copies, recent, space};
+pub use find::{Copy, folders, readable_copies, recent, space};
 pub use job::Job;
 pub use one_course::{InBackup, Opened};
 pub use renew::renew;

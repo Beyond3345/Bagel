@@ -11,7 +11,7 @@ use gpui_kit::{
 use super::{CoursePage, Panel};
 use crate::calendar::{self, CalendarState};
 use crate::form;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -302,93 +302,6 @@ impl CoursePage {
             })
     }
 
-    /// The first click on Remove: asks, saying what goes with it.
-    fn ask_remove(&mut self, cx: &mut Context<Self>) {
-        match courses::assessment_count(&db(cx), self.id()) {
-            Ok(n) => self.confirm_remove = Some(n),
-            Err(e) => self.fail(e, cx),
-        }
-        cx.notify();
-    }
-
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        let back = if self.is_project() {
-            Route::Projects
-        } else {
-            Route::Courses
-        };
-        let (id, what) = (
-            self.id(),
-            if self.is_project() {
-                "Project removed"
-            } else {
-                "Course removed"
-            },
-        );
-        let gone = |c: &_| bagel_core::files::remove_course(c, id, true);
-        match crate::undo::record(what, cx, gone) {
-            Ok(note) => {
-                self.course = None;
-                cx.emit(Nav::Changed);
-                cx.emit(note.map_or(Nav::Go(back), |n| Nav::GoSay(back, n.into())));
-            }
-            Err(e) => self.fail(e, cx),
-        }
-    }
-
-    /// "Remove course", then a question that says what goes with it.
-    fn remove_row(&self, label: &str, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let Some(n) = self.confirm_remove else {
-            return div().child(
-                ui::ghost("remove-c", None, label, t)
-                    .on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))),
-            );
-        };
-        let what = if self.is_project() {
-            "deadline"
-        } else {
-            "assessment"
-        };
-        let plural = if n == 1 { "" } else { "s" };
-        let (red, _) = t.hue(crate::theme::Hue::Red);
-        let (question, yes) = if n > 0 {
-            (
-                format!(
-                    "{label}? Its {n} {what}{plural} and their {}links go too.",
-                    if self.is_project() { "" } else { "marks and " }
-                ),
-                format!("Remove with {n} {what}{plural}"),
-            )
-        } else {
-            (format!("{label}? Its links go too."), "Remove".to_owned())
-        };
-        div()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .min_w_0()
-                    .text_size(px(12.))
-                    .text_color(red)
-                    .child(question),
-            )
-            .child(
-                ui::button("remove-all", None, &yes, t)
-                    .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
-            )
-            .child(
-                ui::ghost("remove-keep", None, "Keep it", t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.confirm_remove = None;
-                        cx.notify();
-                    },
-                )),
-            )
-    }
-
     fn project_edit_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let me = cx.entity();
         let words = ["Project", "Society", "Competition"];
@@ -450,15 +363,6 @@ impl CoursePage {
         };
         let names = ["Code", "Name", "Credits", target, last];
         let widths = [130., 0., 70., 115., 100.];
-        let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
-            .ok()
-            .flatten()
-            .is_some_and(|d| d.is_dir());
-        let remove_label = if has_folder {
-            "Remove course, folder to Trash"
-        } else {
-            "Remove course"
-        };
         ui::panel(t)
             .p(px(12.))
             .gap(px(10.))
@@ -480,6 +384,7 @@ impl CoursePage {
             )
             .child(ui::muted(about, t))
             .children(self.move_row(t, cx))
+            .children(self.merge_row(t, cx))
             .child(
                 div()
                     .flex()
@@ -493,7 +398,7 @@ impl CoursePage {
                             .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
                     )
                     .child(div().flex_grow(1.))
-                    .child(self.remove_row(remove_label, t, cx)),
+                    .child(self.remove_row("Remove course", t, cx)),
             )
     }
 }

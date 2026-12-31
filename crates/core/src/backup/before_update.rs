@@ -11,7 +11,7 @@ use crate::db::{self, Key};
 use crate::{Error, Result, lock, settings};
 
 /// Not the name of an automatic backup, so those never push it out.
-const PREFIX: &str = "Bagel-before-update-";
+pub(super) const PREFIX: &str = "Bagel-before-update-";
 
 /// Keeps a checked copy of the data in `dir`, with its lock file, when opening it with this Bagel
 /// would change it. It goes where the automatic backups go, or beside the data while that folder

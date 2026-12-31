@@ -253,7 +253,54 @@ impl CoursesPage {
         })
     }
 
-    pub(super) fn form_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    /// For "Term 1 (2)", as sync names a term that was added on two computers. It can move the
+    /// courses' folders, which Undo doesn't move back: asked first.
+    fn merge_term_row(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let Form::EditTerm(id) = self.form else {
+            return None;
+        };
+        let (into, name) = bagel_core::files::twin(&db(cx), Folder::Term(id)).ok()??;
+        let question = format!(
+            "Its courses go to {name}, their folders too, and this one is removed. This can't be undone."
+        );
+        let yes = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
+            match bagel_core::files::merge_term(&db(cx), id, into) {
+                Ok(note) => {
+                    this.form = Form::None;
+                    this.problem = None;
+                    this.load(cx);
+                    cx.emit(Nav::Changed);
+                    let said = note.unwrap_or_else(|| "The terms are merged.".into());
+                    cx.emit(Nav::Say(said.into()));
+                    cx.notify();
+                }
+                Err(e) => this.fail(e, cx),
+            }
+        });
+        let label = format!("Merge into {name}");
+        Some(crate::screens::cv::ask_first(
+            "merge-term",
+            &label,
+            question,
+            "Merge",
+            t,
+            window,
+            cx,
+            yes,
+        ))
+    }
+
+    pub(super) fn form_view(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let target = if Self::on_wam(cx) {
             "Target %"
         } else {
@@ -327,6 +374,7 @@ impl CoursesPage {
                     ),
             )
             .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(self.merge_term_row(t, window, cx))
             .children(self.remove_term_row(t, cx))
     }
 }

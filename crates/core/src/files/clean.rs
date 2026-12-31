@@ -211,17 +211,12 @@ fn out_of_reach(conn: &Connection, id: i64) -> Result<Option<String>> {
     })
 }
 
-/// How many files a course's own folder holds, with its path, when removing the course can take it
-/// to the Trash. Walks the folder: off the UI thread for a large one.
-pub fn course_files(conn: &Connection, id: i64) -> Result<Option<(PathBuf, usize)>> {
+/// A course's own folder, when removing the course can take it to the Trash.
+pub fn removable_folder(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
     let Some(dir) = made_course_dir(conn, id)?.filter(|d| d.is_dir()) else {
         return Ok(None);
     };
-    if folder_in_use(conn, id, &dir)?.is_some() {
-        return Ok(None);
-    }
-    let files = links::walk(&dir).len();
-    Ok(Some((dir, files)))
+    Ok(folder_in_use(conn, id, &dir)?.is_none().then_some(dir))
 }
 
 /// Removes a course or project (see `courses::remove_course`) and moves a course's organised

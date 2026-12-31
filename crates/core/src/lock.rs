@@ -133,6 +133,11 @@ pub fn unlock_with_recovery(dir: &Path, recovery: &str) -> Result<Key> {
     })
 }
 
+/// Whether `secret` opened the lock as its recovery key: the password may be forgotten.
+pub fn is_recovery_key(dir: &Path, secret: &str) -> bool {
+    normalise(secret).len() == RECOVERY_LEN && unlock_with_recovery(dir, secret).is_ok()
+}
+
 /// Unlocks with the password or the recovery key, whichever `secret` is.
 pub fn unlock_any(dir: &Path, secret: &str) -> Result<Key> {
     unwrap_any(&read(&lock_path(dir))?, secret).ok_or_else(|| {

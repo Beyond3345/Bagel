@@ -16,7 +16,7 @@ use crate::restore::{Closed, RestoreSheet, when};
 use crate::root;
 use crate::screens::cv::size;
 use crate::screens::files::short_path;
-use crate::shell::db;
+use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
@@ -124,6 +124,8 @@ impl SettingsPage {
         let sheet = cx.new(|cx| RestoreSheet::new(window, cx));
         let sub = cx.subscribe(&sheet, |this, _, _: &Closed, cx| {
             this.safety = Safety::default();
+            // a course may have come back
+            cx.emit(Nav::Changed);
             cx.notify();
         });
         self.safety = Safety::restoring(sheet, sub);

@@ -230,7 +230,7 @@ fn tile(label: String, value: String, detail: &str, t: &BagelTheme) -> Div {
 
 impl Render for CoursesPage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.form != Form::None {
             crate::shell::busy(cx);
         }
@@ -298,7 +298,9 @@ impl Render for CoursesPage {
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .child(head.children(self.timetable_question(&t, cx)))
-            .when(self.form != Form::None, |c| c.child(self.form_view(&t, cx)))
+            .when(self.form != Form::None, |c| {
+                c.child(self.form_view(&t, window, cx))
+            })
             .when_some(self.problem.as_ref(), |c, p| {
                 c.child(ui::error_box("courses-err", p, self.original, &t, toggle))
             })

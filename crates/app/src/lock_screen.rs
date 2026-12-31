@@ -17,8 +17,8 @@ use crate::fingerprint::{self, Refused};
 use crate::theme::Hue;
 use crate::ui;
 
-/// Emitted with the unwrapped key.
-pub struct Unlocked(pub Key);
+/// Emitted with the unwrapped key, and whether the recovery key gave it.
+pub struct Unlocked(pub Key, pub bool);
 
 pub struct LockScreen {
     dir: PathBuf,
@@ -72,10 +72,10 @@ impl LockScreen {
         }
     }
 
-    fn done(&mut self, r: Result<Key, String>, cx: &mut Context<Self>) {
+    fn done(&mut self, r: Result<(Key, bool), String>, cx: &mut Context<Self>) {
         self.busy = false;
         match r {
-            Ok(key) => cx.emit(Unlocked(key)),
+            Ok((key, recovery)) => cx.emit(Unlocked(key, recovery)),
             Err(e) => {
                 self.problem = Some(e);
                 cx.notify();
@@ -97,10 +97,10 @@ impl LockScreen {
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             if recovery {
-                lock::unlock_with_recovery(&dir, &text)
+                lock::unlock_with_recovery(&dir, &text).map(|key| (key, true))
             } else {
                 // the recovery key works here too
-                lock::unlock_any(&dir, &text)
+                lock::unlock_any(&dir, &text).map(|key| (key, lock::is_recovery_key(&dir, &text)))
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -129,7 +129,7 @@ impl LockScreen {
         });
         cx.spawn(async move |this, cx| {
             let r = match task.await {
-                Ok(key) => Ok(key),
+                Ok(key) => Ok((key, false)),
                 Err(Refused::Because(why)) => Err(why),
                 Err(Refused::Cancelled) => return,
             };

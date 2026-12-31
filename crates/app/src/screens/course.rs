@@ -7,6 +7,7 @@ mod gone;
 mod material;
 mod picker;
 mod place;
+mod remove;
 mod shelf;
 mod standing;
 mod table;
@@ -96,8 +97,8 @@ pub struct CoursePage {
     problem: Option<Problem>,
     scroll: ScrollHandle,
     original: bool,
-    /// Remove was clicked on a course with this many assessments: asking before removing them.
-    confirm_remove: Option<usize>,
+    /// Remove was clicked: asking first.
+    confirm_remove: Option<remove::Removing>,
     /// The terms to move the course to are shown in the edit panel.
     moving: bool,
     /// The row just acted on (marked done, added): its icon pops once.
