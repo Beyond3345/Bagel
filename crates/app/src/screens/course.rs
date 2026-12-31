@@ -66,6 +66,8 @@ pub struct CoursePage {
     links: Vec<Link>,
     lectures: Vec<shelf::Shelf>,
     tutorials: Vec<shelf::Shelf>,
+    /// The folders of both are being read.
+    reading: Option<gpui_kit::Task<()>>,
     material: Vec<bagel_core::library::Item>,
     pick_library: bool,
     lib_search: Entity<InputState>,
@@ -156,6 +158,7 @@ impl CoursePage {
             links: Vec::new(),
             lectures: Vec::new(),
             tutorials: Vec::new(),
+            reading: None,
             material: Vec::new(),
             pick_library: false,
             lib_search,
@@ -201,7 +204,7 @@ impl CoursePage {
             self.trials.retain(|(id, _)| open(*id));
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
-            (self.lectures, self.tutorials) = shelf::load(&conn, id, &self.links);
+            self.read_shelves(id, cx);
             self.material = bagel_core::library::by_course(&conn)?
                 .into_iter()
                 .find(|g| g.course_id == Some(id))

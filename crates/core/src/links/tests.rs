@@ -164,8 +164,7 @@ fn freshness_and_continue_working() {
     let sheet = root.join("loads.xlsx");
     touch(&sheet, 600);
     add_link(&c, Owner::Assessment(task), "file", &sheet, None).unwrap();
-    let order: Vec<PathBuf> = continue_working(&c, term)
-        .unwrap()
+    let order: Vec<PathBuf> = by_newest(term_links(&c, term).unwrap())
         .into_iter()
         .map(|(l, _)| l.path)
         .collect();
@@ -284,9 +283,9 @@ fn an_archived_project_is_off_continue_working() {
     let term = courses::add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
     let id = courses::add_project(&c, "project", "Robot", None, None).unwrap();
     add_link(&c, Owner::Course(id), "folder", &std::env::temp_dir(), None).unwrap();
-    assert_eq!(continue_working(&c, term).unwrap().len(), 1);
+    assert_eq!(term_links(&c, term).unwrap().len(), 1);
     courses::set_archived(&c, id, true).unwrap();
-    assert_eq!(continue_working(&c, term).unwrap().len(), 0);
+    assert_eq!(term_links(&c, term).unwrap().len(), 0);
 }
 
 #[test]

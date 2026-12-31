@@ -204,9 +204,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let update = crate::update::updates(cx);
-        let spectrum = bagel_core::spectrum::data_dir()
-            .map(|d| d.join("registry.json"))
-            .is_some_and(|f| bagel_core::spectrum::read_registry(&f).is_ok());
         div()
             .h(px(28.))
             .flex_none()
@@ -227,15 +224,7 @@ impl Shell {
                 },
                 t,
             ))
-            .child(item(
-                "spectrum",
-                if spectrum {
-                    "Spectrum connected"
-                } else {
-                    "Spectrum not found"
-                },
-                t,
-            ))
+            .child(item("spectrum", self.spectrum, t))
             .when_some(crate::sync::notice(cx), |s, n| {
                 let look = n.ends_with(crate::sync::LOOK);
                 let update = n == crate::sync::UPDATE;

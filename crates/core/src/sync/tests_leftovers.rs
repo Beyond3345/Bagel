@@ -162,3 +162,33 @@ fn changes_that_wait_for_a_day_are_reported() {
     assert_eq!(state(&a, WAITING).unwrap(), None);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
+
+/// Only a round with a lot to send or read is worth a word on screen first.
+#[test]
+fn a_large_file_makes_the_next_round_a_heavy_one() {
+    let dir = folder("left-heavy");
+    let (a, _, code) = first(&dir);
+    let b = joined(&a, &dir, &code, "Laptop");
+    for c in [&a, &b, &a] {
+        run(c).unwrap();
+    }
+    target(&a, 70);
+    assert!(!heavy(&a).unwrap() && !heavy(&b).unwrap());
+    a.execute_batch(
+        "INSERT INTO cv_sections (id, title, kind) VALUES (1, 'Work', 'entries');
+         INSERT INTO cv_entries (id, section_id, title) VALUES (1, 1, 'Site work')",
+    )
+    .unwrap();
+    a.execute(
+        "INSERT INTO attachments (entry_id, name, bytes, added)
+         VALUES (1, 'a.pdf', randomblob(2000000), '2027-01-01')",
+        [],
+    )
+    .unwrap();
+    assert!(heavy(&a).unwrap() && !heavy(&b).unwrap());
+    run(&a).unwrap();
+    assert!(!heavy(&a).unwrap() && heavy(&b).unwrap());
+    run(&b).unwrap();
+    assert!(!heavy(&b).unwrap());
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}

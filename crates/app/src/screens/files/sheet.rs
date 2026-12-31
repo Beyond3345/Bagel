@@ -3,6 +3,7 @@
 //! for an optional nickname and tags; several at once are linked under their own names.
 //! The same naming step edits a link. Nothing is copied; Spectrum's list is only read.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bagel_core::links::{self, Link, Owner};
@@ -39,6 +40,8 @@ pub struct LinkSheet {
     naming: Option<Naming>,
     title: String,
     projects: Vec<Project>,
+    /// "edited 2 h ago" for each project's folder, read once: drawing must not ask the disk.
+    edited: HashMap<PathBuf, String>,
     /// Paths already linked somewhere, with where: "Linked to Lab report 1".
     linked: Vec<(PathBuf, String)>,
     search: Entity<InputState>,
@@ -80,6 +83,12 @@ impl LinkSheet {
             owner,
             naming: None,
             title: title.to_owned(),
+            edited: (projects.iter())
+                .filter_map(|p| {
+                    let at = std::fs::metadata(&p.path).and_then(|m| m.modified()).ok()?;
+                    Some((p.path.clone(), format!("edited {}", ago(at))))
+                })
+                .collect(),
             projects,
             linked,
             search,
@@ -354,10 +363,7 @@ impl Render for LinkSheet {
             .take(40)
             .enumerate()
             .map(|(i, p)| {
-                let edited = std::fs::metadata(&p.path)
-                    .and_then(|m| m.modified())
-                    .map(ago)
-                    .map_or_else(|_| "folder not found".into(), |a| format!("edited {a}"));
+                let edited = (self.edited.get(&p.path)).map_or("folder not found", String::as_str);
                 let elsewhere = self
                     .linked
                     .iter()

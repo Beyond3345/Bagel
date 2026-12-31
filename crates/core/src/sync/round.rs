@@ -148,6 +148,28 @@ fn waiting(conn: &Connection) -> Result<usize> {
     Ok(if long { n } else { 0 })
 }
 
+/// Whether the next round may take a moment: a file or a great many changes go out, or a large
+/// batch is there to be read.
+pub fn heavy(conn: &Connection) -> Result<bool> {
+    const LARGE: u64 = 1_000_000;
+    let Some(m) = super::me(conn)? else {
+        return Ok(false);
+    };
+    let out: bool = conn.query_row(
+        "SELECT (SELECT count(*) FROM sync_dirty) > 1000 OR EXISTS
+           (SELECT 1 FROM sync_dirty d JOIN attachments a ON d.tbl = 'attachments' AND a.id = d.id
+             WHERE length(a.bytes) > ?1)",
+        [i64::try_from(LARGE).unwrap_or(0)],
+        |r| r.get(0),
+    )?;
+    let read = peers(conn)?;
+    Ok(out
+        || vault::log_devices(&m.root, &m.id).iter().any(|d| {
+            let next = vault::log_name(d, read.get(d).copied().unwrap_or(0) + 1);
+            std::fs::metadata(m.root.join(next)).is_ok_and(|f| f.len() > LARGE)
+        }))
+}
+
 /// How many batches this device has read of all the others together. It goes up when changes
 /// came in, also in a round that ends in an error.
 pub fn read_so_far(conn: &Connection) -> Result<i64> {

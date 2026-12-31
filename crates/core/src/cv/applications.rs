@@ -209,10 +209,6 @@ pub fn remove_application(conn: &Connection, id: i64) -> Result<()> {
         conn.execute("DELETE FROM applications WHERE id = ?1", [id])?,
         "That application",
     )?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'application' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 

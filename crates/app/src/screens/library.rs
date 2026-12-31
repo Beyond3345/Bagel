@@ -19,6 +19,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, Window, div, px,
 };
 
+use super::more;
 use crate::assets;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -32,6 +33,7 @@ enum Mode {
     Edit(i64),
 }
 
+#[allow(clippy::struct_excessive_bools)] // each is a question or a state of its own
 pub struct LibraryPage {
     /// The item the page was opened on.
     opened_on: Option<i64>,
@@ -40,6 +42,8 @@ pub struct LibraryPage {
     all_courses: Vec<Course>,
     /// Open sections, by course; `None` is "No course".
     open: HashSet<Option<i64>>,
+    /// The most rows of one group shown at once.
+    shown: usize,
     /// Items matching the search, or `None` with an empty search.
     hits: Option<HashSet<i64>>,
     selected: Option<Item>,
@@ -66,6 +70,8 @@ pub struct LibraryPage {
     closing: crate::form::Unsaved,
     /// The form came back from a page that was left with unsaved changes.
     back: bool,
+    /// Save was clicked and the form's file is on its way to a course's folder.
+    placing: bool,
     /// Delete was clicked: asking before it goes.
     confirm_delete: bool,
     /// Saves the notes after a pause in typing.
@@ -138,6 +144,8 @@ impl LibraryPage {
             opened: None,
             closing: crate::form::Unsaved::default(),
             back: false,
+            placing: false,
+            shown: more::FIRST,
             confirm_delete: false,
             saving: None,
             problem: None,
@@ -187,6 +195,7 @@ impl LibraryPage {
             Ok(hits) => self.hits = hits,
             Err(e) => self.problem = Some(e.into()),
         }
+        self.shown = more::FIRST;
         cx.notify();
     }
 
@@ -303,29 +312,39 @@ impl LibraryPage {
                 continue;
             }
             let n = items.len();
-            let panel =
-                ui::panel(t)
-                    .id(("group-items", gid))
-                    .children(items.into_iter().enumerate().map(|(i, it)| {
-                        let id = it.id;
-                        let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                        ui::row(t, i + 1 == n)
-                            .id(("item", u64::try_from(id).unwrap_or_default()))
-                            .map(|d| ui::press(d, it.title.clone(), t))
-                            .cursor_pointer()
-                            .when(i == 0, |r| r.rounded_t(ui::INSIDE))
-                            .when(selected == Some(id), |r| r.bg(t.subtle))
-                            .hover(|r| r.bg(t.subtle))
-                            .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
-                            .child(ui::title_detail(it.title.clone(), detail, t))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
-                            }))
-                    }));
+            // the one selected always shows, however far down
+            let far = |i: usize, it: &Item| i >= self.shown && selected != Some(it.id);
+            let rows = (items.into_iter().enumerate()).filter(|(i, it)| !far(*i, it));
+            let panel = ui::panel(t)
+                .id(("group-items", gid))
+                .children(rows.map(|(i, it)| {
+                    let id = it.id;
+                    let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui::row(t, i + 1 == n)
+                        .id(("item", u64::try_from(id).unwrap_or_default()))
+                        .map(|d| ui::press(d, it.title.clone(), t))
+                        .cursor_pointer()
+                        .when(i == 0, |r| r.rounded_t(ui::INSIDE))
+                        .when(selected == Some(id), |r| r.bg(t.subtle))
+                        .hover(|r| r.bg(t.subtle))
+                        .child(ui::badge_at(kind_icon(&it.kind), Hue::Purple, 24., t))
+                        .child(ui::title_detail(it.title.clone(), detail, t))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
+                        }))
+                }))
+                .when(n > self.shown, |p| {
+                    p.child(more::show_more(("more", gid), t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.shown += more::FIRST;
+                            cx.notify();
+                        },
+                    )))
+                });
             // a group opened by hand reveals; groups a search opens appear at once
             col = if self.hits.is_none() {
                 col.child(crate::motion::reveal(

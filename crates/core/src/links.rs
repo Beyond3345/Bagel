@@ -292,10 +292,6 @@ pub fn remove_link(conn: &Connection, id: i64) -> Result<()> {
     if conn.execute("DELETE FROM links WHERE id = ?1", [id])? == 0 {
         return Err(Error::Rule("That link no longer exists.".into()));
     }
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'link' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 
@@ -459,10 +455,9 @@ pub fn assessment_links(conn: &Connection, assessment_id: i64) -> Result<Vec<Lin
     )
 }
 
-/// "Continue working": everything linked to a term's courses and assessments, folders and files,
-/// the most recently changed first; empty or missing ones last.
-pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Option<FileTime>)>> {
-    let links = load(
+/// Everything linked to a term's courses and assessments, folders and files, for `by_newest`.
+pub fn term_links(conn: &Connection, term_id: i64) -> Result<Vec<Link>> {
+    load(
         conn,
         &format!(
             "SELECT {COLS}, NULL FROM links l
@@ -474,7 +469,13 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
              ORDER BY l.id"
         ),
         term_id,
-    )?;
+    )
+}
+
+/// "Continue working": the most recently changed first; empty or missing ones last. It walks every
+/// linked folder, so it belongs off the UI thread.
+#[must_use]
+pub fn by_newest(links: Vec<Link>) -> Vec<(Link, Option<FileTime>)> {
     let mut out: Vec<(Link, Option<FileTime>)> = links
         .into_iter()
         .map(|l| {
@@ -496,7 +497,7 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
         let time = |x: &(Link, Option<FileTime>)| x.1.as_ref().map(|f| f.modified);
         time(b).cmp(&time(a))
     });
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

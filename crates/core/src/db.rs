@@ -225,13 +225,36 @@ fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
     Ok(())
 }
 
+/// What belongs to a row is looked up by it on every page, and by each deletion. Made on every
+/// open like the search triggers, as a migration that rebuilds a table drops them.
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS by_course_assessments ON assessments(course_id);
+CREATE INDEX IF NOT EXISTS by_assessment_steps ON steps(assessment_id);
+CREATE INDEX IF NOT EXISTS by_course_links ON links(course_id);
+CREATE INDEX IF NOT EXISTS by_assessment_links ON links(assessment_id);
+CREATE INDEX IF NOT EXISTS by_application_links ON links(application_id);
+CREATE INDEX IF NOT EXISTS by_item_uses ON library_uses(item_id);
+CREATE INDEX IF NOT EXISTS by_course_uses ON library_uses(course_id);
+CREATE INDEX IF NOT EXISTS by_assessment_uses ON library_uses(assessment_id);
+CREATE INDEX IF NOT EXISTS by_entry_attachments ON attachments(entry_id);
+CREATE INDEX IF NOT EXISTS by_letter_attachments ON attachments(letter_id);
+CREATE INDEX IF NOT EXISTS by_application_attachments ON attachments(application_id);
+CREATE INDEX IF NOT EXISTS by_section_entries ON cv_entries(section_id);
+CREATE INDEX IF NOT EXISTS by_parent_entries ON cv_entries(parent_id);
+CREATE INDEX IF NOT EXISTS by_course_classes ON classes(course_id);
+CREATE INDEX IF NOT EXISTS by_application_items ON application_items(application_id);
+CREATE INDEX IF NOT EXISTS by_entry_items ON application_items(entry_id);
+";
+
 fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     unlock(conn, key)?;
     // what is deleted is overwritten, or it could still be read in the file and its backups
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
     migrate(conn)?;
     crate::search::install(conn)?;
-    crate::search::compose_old(conn)?;
+    crate::search::renew_old(conn)?;
+    conn.execute_batch(INDEXES)?;
+    conn.set_prepared_statement_cache_capacity(128);
     // sync's change triggers are TEMP: made again on every open while sync is on
     if crate::sync::is_on(conn)? {
         crate::sync::install(conn)?;

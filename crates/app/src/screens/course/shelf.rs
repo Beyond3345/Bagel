@@ -9,8 +9,8 @@ use bagel_core::links::{self, Link};
 use bagel_core::rusqlite::Connection;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    AppContext as _, Context, Div, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::CoursePage;
@@ -38,7 +38,7 @@ fn means(tag: &str, name: &str) -> bool {
 }
 
 /// The tab's folders: the organised subfolder, then everything linked with the tag.
-pub fn shelves(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) -> Vec<Shelf> {
+fn folders(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(Some(dir)) = bagel_core::files::course_dir(conn, course_id) {
         let subs = bagel_core::files::subfolders(conn).unwrap_or_default();
@@ -51,6 +51,11 @@ pub fn shelves(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) ->
             .map(|l| l.path.clone()),
     );
     dirs.dedup();
+    dirs
+}
+
+/// What is in them. Every folder is walked, so not on the UI thread.
+fn read(dirs: Vec<PathBuf>) -> Vec<Shelf> {
     dirs.into_iter()
         .filter(|p| p.exists())
         .map(|path| {
@@ -93,7 +98,7 @@ impl CoursePage {
             "Link a tutorials folder or file"
         };
         let mut col = div().flex().flex_col().gap(px(10.));
-        if shelves.is_empty() {
+        if self.reading.is_none() && shelves.is_empty() {
             col = col.child(ui::muted(
                 format!(
                     "No {word} yet. Link the folder where you keep them; Bagel lists what is in it, newest first."
@@ -227,12 +232,24 @@ impl CoursePage {
     }
 }
 
-/// Loads both tabs' folders for the page.
-pub fn load(conn: &Connection, id: i64, linked: &[Link]) -> (Vec<Shelf>, Vec<Shelf>) {
-    (
-        shelves(conn, id, linked, links::LECTURES),
-        shelves(conn, id, linked, links::TUTORIALS),
-    )
+impl CoursePage {
+    /// Reads both tabs' folders in the background; what was read before shows until then.
+    pub(super) fn read_shelves(&mut self, id: i64, cx: &mut Context<Self>) {
+        let conn = crate::shell::db(cx);
+        let [lectures, tutorials] =
+            [links::LECTURES, links::TUTORIALS].map(|tag| folders(&conn, id, &self.links, tag));
+        let work = cx.background_spawn(async move { (read(lectures), read(tutorials)) });
+        // a read still going on for the page as it was is dropped
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let shelves = work.await;
+            this.update(cx, |this, cx| {
+                (this.lectures, this.tutorials) = shelves;
+                this.reading = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
 }
 
 /// The course's links, for the Notes tab: everything without a place of its own.

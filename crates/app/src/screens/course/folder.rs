@@ -1,9 +1,12 @@
 //! The course's folder in the organised University folder: where it is, Open folder, Add file
 //! (copied or moved into a subfolder, then linked), and renaming the folder after the code changes.
 
+use std::path::Path;
+
 use bagel_core::files::adopt;
 use bagel_core::files::{self, Folder};
 use bagel_core::links::{self, Owner};
+use bagel_core::rusqlite::Connection;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _,
@@ -12,6 +15,7 @@ use gpui_kit::{
 
 use super::CoursePage;
 use super::gone::in_root;
+use crate::screens::files::place_then;
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -106,25 +110,30 @@ impl CoursePage {
         .detach();
     }
 
-    fn put(&mut self, move_it: bool, cx: &mut Context<Self>) {
+    fn put(&mut self, move_it: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.pending_file.take() else {
             return;
         };
         let conn = db(cx);
         let id = self.id();
-        let r = files::subfolders(&conn).and_then(|subs| {
+        let placing = files::subfolders(&conn).and_then(|subs| {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
-            let dest = files::place(&conn, &file, id, &sub, move_it)?;
+            files::placing(&conn, &file, id, &sub, move_it)
+        });
+        let placing = match placing {
+            Ok(placing) => placing,
+            Err(e) => return self.done(Err(e), cx),
+        };
+        cx.notify();
+        let link = move |conn: &Connection, dest: &Path| {
             // the course may have had it linked where it was: that link followed the file
-            let mine = links::links(&conn, Owner::Course(id))?;
-            if dest != file && mine.iter().any(|l| links::same_place(&l.path, &dest)) {
+            let mine = links::links(conn, Owner::Course(id))?;
+            if dest != file && mine.iter().any(|l| links::same_place(&l.path, dest)) {
                 return Ok(());
             }
-            links::add_link(&conn, Owner::Course(id), "file", &dest, None)
-                .map(|_| ())
-                .map_err(|e| files::undo_place(&conn, e, &file, &dest, move_it))
-        });
-        self.done(r, cx);
+            links::add_link(conn, Owner::Course(id), "file", dest, None).map(|_| ())
+        };
+        place_then(placing, window, cx, link, |this, r, _, cx| this.done(r, cx));
     }
 
     /// Shown above the course's links when Bagel organises a University folder.
@@ -252,11 +261,11 @@ impl CoursePage {
                 .child(div().flex_grow(1.))
                 .child(
                     ui::button("copy-in", None, "Copy in", t)
-                        .on_click(cx.listener(|this, _, _, cx| this.put(false, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.put(false, w, cx))),
                 )
                 .child(
                     ui::ghost("move-in", None, "Move in", t)
-                        .on_click(cx.listener(|this, _, _, cx| this.put(true, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.put(true, w, cx))),
                 )
                 .child(
                     ui::ghost("put-cancel", None, "Cancel", t).on_click(cx.listener(

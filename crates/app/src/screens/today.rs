@@ -12,14 +12,15 @@ use bagel_core::{grades, study};
 use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
+    AppContext as _, Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Task, Window, div, px,
+    relative,
 };
 
 use super::courses::average;
 use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Db, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -32,6 +33,8 @@ struct Working {
     detail: String,
 }
 
+type Newest = (String, (&'static str, Hue), Link, Option<links::FileTime>);
+
 pub struct Today {
     term: Option<Term>,
     courses: HashMap<i64, Course>,
@@ -41,7 +44,9 @@ pub struct Today {
     /// Applications in planning or drafting due within 30 days, or overdue.
     deadlines: Vec<bagel_core::cv::Application>,
     gpa: Option<(String, String)>,
-    working: Vec<Working>,
+    /// `None` until the linked folders have been read.
+    working: Option<Vec<Working>>,
+    reading: Option<Task<()>>,
     classes: Vec<bagel_core::timetable::Class>,
     now: NaiveDateTime,
     problem: Option<Problem>,
@@ -69,7 +74,8 @@ impl Today {
             grades: Vec::new(),
             deadlines: Vec::new(),
             gpa: None,
-            working: Vec::new(),
+            working: None,
+            reading: None,
             classes: Vec::new(),
             now: chrono::Local::now().naive_local(),
             problem: None,
@@ -158,10 +164,51 @@ impl Today {
             }
             (label, average(scale, &g))
         });
-        self.working = links::continue_working(&conn, term_id)?
+        self.read_working(links::term_links(&conn, term_id)?, cx);
+        self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
+        self.courses = list
             .into_iter()
-            .take(5)
-            .map(|(l, newest)| {
+            .chain(courses::projects(&conn)?)
+            .map(|c| (c.id, c))
+            .collect();
+        Ok(())
+    }
+
+    /// The newest of these, for "Continue working". Every linked folder is walked, so that is done
+    /// in the background; what was read before shows until then.
+    fn read_working(&mut self, list: Vec<Link>, cx: &mut Context<Self>) {
+        let work = cx.background_spawn(async move {
+            (links::by_newest(list).into_iter().take(5))
+                .map(|(l, newest)| {
+                    (
+                        files::link_name(&l),
+                        files::glyph(&l.kind, &l.path),
+                        l,
+                        newest,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        // a read still going on for the page as it was is dropped
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let newest = work.await;
+            this.update(cx, |this, cx| {
+                // locked meanwhile: the page goes with it
+                if cx.has_global::<Db>() {
+                    this.working = Some(Self::working(newest, cx));
+                }
+                this.reading = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn working(newest: Vec<Newest>, cx: &Context<Self>) -> Vec<Working> {
+        let conn = db(cx);
+        newest
+            .into_iter()
+            .map(|(name, glyph, l, newest)| {
                 let place = match l.owner {
                     Owner::Course(id) => courses::course(&conn, id)
                         .ok()
@@ -182,20 +229,13 @@ impl Today {
                     (None, _) => "empty".to_owned(),
                 };
                 Working {
-                    name: files::link_name(&l),
-                    glyph: files::glyph(&l.kind, &l.path),
+                    name,
+                    glyph,
                     detail: format!("{place} · {fresh}"),
                     link: l,
                 }
             })
-            .collect();
-        self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
-        self.courses = list
-            .into_iter()
-            .chain(courses::projects(&conn)?)
-            .map(|c| (c.id, c))
-            .collect();
-        Ok(())
+            .collect()
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

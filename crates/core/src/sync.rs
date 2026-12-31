@@ -31,7 +31,7 @@ pub use history::{Listed, clear_conflicts, conflict_count, conflicts, lists_mark
 pub use join::{add_device, can_join, copy_left, join, load_copy};
 pub(crate) use removed::forget_old_removals;
 pub use removed::{Removed, removed, restore};
-pub use round::{Peer, Report, read_so_far, run, unsent};
+pub use round::{Peer, Report, heavy, read_so_far, run, unsent};
 use vault::Device;
 
 /// Reading and writing any synced row by its table's name: Undo does too.

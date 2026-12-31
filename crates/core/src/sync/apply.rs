@@ -4,6 +4,8 @@
 //! `clash`.
 
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
@@ -12,7 +14,7 @@ use serde_json::{Map, Value as Json};
 use super::capture::{
     Op, TABLES, columns, dead, from_json, local_setting, natural, raise, read_row, stamp,
 };
-use super::reindex::reindex;
+use super::reindex::{reindex, reindex_all};
 use super::removed::{keep_loose, keep_place, loose, put_place};
 use super::{clash, doubles, history, hlc};
 use crate::Result;
@@ -50,7 +52,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     let loose = loose(conn, &queue)?;
     let (mut conflicts, mut renamed) = (Vec::new(), Vec::new());
     let mut last = super::state(conn, super::HLC)?.unwrap_or_default();
-    let mut touched = Vec::new();
+    let mut touched = HashSet::new();
     // a change can wait on another in this same round (a child before its parent, a name still
     // held by a row about to be renamed): retry until a pass applies nothing, settle the names
     // that still clash, then keep the rest for the next round
@@ -62,7 +64,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
             match one(conn, &op, settle, device, &mut conflicts, &mut renamed)? {
                 Done::Applied => {
                     last = hlc::observe(&last, &op.h, device);
-                    touched.push((op.t.clone(), op.id.clone()));
+                    touched.insert((op.t.clone(), op.id.clone()));
                 }
                 Done::Wait => waiting.push(op),
             }
@@ -84,9 +86,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     conflicts.extend(clash::lasting(conn, renamed)?);
     conflicts.extend(history::unfit(conn, ops)?);
     list(conn, &conflicts)?;
-    for (t, id) in touched {
-        reindex(conn, &t, &from_json(&id))?;
-    }
+    reindex_all(conn, &touched)?;
     super::set_state(conn, super::HLC, &last)?;
     conn.execute("DELETE FROM sync_off", [])?;
     doubles::settle(conn, removed)?;
@@ -288,15 +288,25 @@ fn newer(
     Ok((win, clashes))
 }
 
+type Parent = (String, String, bool);
+
 /// A foreign key of `child`: the column, the table it points at, and whether deleting that row
-/// only empties the column.
-pub(super) fn parents(conn: &Connection, child: &str) -> Result<Vec<(String, String, bool)>> {
+/// only empties the column. Asked once per table: a removal asks for every table each time, and an
+/// open database always has this Bagel's own schema.
+pub(super) fn parents(conn: &Connection, child: &str) -> Result<Vec<Parent>> {
+    static KNOWN: LazyLock<Mutex<HashMap<String, Vec<Parent>>>> = LazyLock::new(Mutex::default);
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(of) = known.get(child) {
+        return Ok(of.clone());
+    }
     let mut st = conn.prepare(
         "SELECT \"from\", \"table\", on_delete = 'SET NULL' FROM pragma_foreign_key_list(?1)",
     )?;
-    Ok(st
+    let of: Vec<Parent> = st
         .query_map([child], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    known.insert(child.to_owned(), of.clone());
+    Ok(of)
 }
 
 /// The row as it was when sync last removed it here, while it can still be restored.
@@ -339,7 +349,7 @@ pub(super) fn children(
     col: &str,
     id: &Value,
 ) -> Result<Vec<Value>> {
-    let mut st = conn.prepare(&format!(
+    let mut st = conn.prepare_cached(&format!(
         "SELECT {child_pk} FROM main.{child} WHERE \"{col}\" = ?1"
     ))?;
     Ok(st
@@ -368,7 +378,8 @@ fn remove(conn: &Connection, t: &str, pk: &str, id: &Value, h: &str) -> Result<(
         keep_place(conn, t, id, &mut row)?;
         let item = row.get("item_id").map(from_json);
         keep_removed(conn, t, id, row)?;
-        conn.execute(&format!("DELETE FROM main.{t} WHERE {pk} = ?1"), [id])?;
+        conn.prepare_cached(&format!("DELETE FROM main.{t} WHERE {pk} = ?1"))?
+            .execute([id])?;
         reindex(conn, t, id)?;
         if let Some(item) = item {
             // no longer found by the work that used it
@@ -411,10 +422,8 @@ pub(crate) fn update(
         .join(", ");
     let mut vals: Vec<Value> = vec![id.clone()];
     vals.extend(cols.iter().map(|c| from_json(&set[*c])));
-    conn.execute(
-        &format!("UPDATE main.{t} SET {assign} WHERE {pk} = ?1"),
-        rusqlite::params_from_iter(vals),
-    )?;
+    conn.prepare_cached(&format!("UPDATE main.{t} SET {assign} WHERE {pk} = ?1"))?
+        .execute(rusqlite::params_from_iter(vals))?;
     Ok(())
 }
 
@@ -436,10 +445,10 @@ pub(crate) fn insert(
         .concat();
     let mut vals: Vec<Value> = vec![id.clone()];
     vals.extend(cols.iter().map(|c| from_json(&set[*c])));
-    conn.execute(
-        &format!("INSERT INTO main.{t} ({pk}{names}) VALUES (?1{marks})"),
-        rusqlite::params_from_iter(vals),
-    )?;
+    conn.prepare_cached(&format!(
+        "INSERT INTO main.{t} ({pk}{names}) VALUES (?1{marks})"
+    ))?
+    .execute(rusqlite::params_from_iter(vals))?;
     Ok(())
 }
 

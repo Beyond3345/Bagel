@@ -56,6 +56,8 @@ pub struct Palette {
     /// `courses` is the one open on screen, so adding to it shows before anything is typed.
     here: bool,
     items: Vec<Item>,
+    /// Spectrum's list, read once: a letter typed must not wait for the disk.
+    projects: Option<Vec<bagel_core::spectrum::Project>>,
     selected: usize,
     scroll: ScrollHandle,
     /// The card's: Tab stays inside it.
@@ -85,6 +87,7 @@ impl Palette {
             courses,
             here,
             items: Vec::new(),
+            projects: None,
             selected: 0,
             scroll: ScrollHandle::new(),
             trap: cx.focus_handle(),
@@ -159,6 +162,9 @@ impl Palette {
         let q = self.input.read(cx).value().trim().to_lowercase();
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);
+        let projects = self
+            .projects
+            .get_or_insert_with(crate::screens::files::registry);
         for hit in search::search(&conn, &q)
             .unwrap_or_default()
             .into_iter()
@@ -197,7 +203,13 @@ impl Palette {
                 }),
                 "link" => links::link(&conn, hit.row_id).ok().map(|l| {
                     let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
-                    let (glyph, _) = crate::screens::files::glyph(&l.kind, &l.path);
+                    // a folder's own icon would have to be read from the folder, at each letter
+                    let glyph = if l.kind == "file" || spectrum {
+                        let kind = if spectrum { "spectrum" } else { "file" };
+                        crate::screens::files::glyph(kind, &l.path).0
+                    } else {
+                        "folder"
+                    };
                     let tags = if l.tags.is_empty() {
                         String::new()
                     } else {
@@ -207,7 +219,7 @@ impl Palette {
                         icon: crate::assets::ui_icon(glyph),
                         title: format!(
                             "Open {}{}",
-                            crate::screens::files::link_name(&l),
+                            crate::screens::files::name_among(&l, projects),
                             if spectrum { " in Spectrum" } else { "" }
                         ),
                         area: format!("Linked{tags}"),

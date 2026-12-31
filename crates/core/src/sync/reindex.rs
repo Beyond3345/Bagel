@@ -1,14 +1,63 @@
 //! Search text for rows sync wrote: the same words each module indexes itself.
 
-use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{BTreeSet, HashSet};
 
-use super::capture::read_row;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::Value as Json;
+
+use super::capture::{from_json, read_row};
 use crate::links::Owner;
 use crate::{Result, cv, library};
 
-/// Search text for a row another device changed (the same words each module indexes).
+/// Search text for a row another device changed (the same words each module indexes), and for the
+/// Library items found by its name.
 pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
+    own(conn, t, id)?;
+    items(conn, t, id)?
+        .into_iter()
+        .try_for_each(|i| item(conn, i))
+}
+
+/// The same for many rows, each Library item once: with a course come all its references.
+pub(super) fn reindex_all(conn: &Connection, rows: &HashSet<(String, Json)>) -> Result<()> {
+    let mut found = BTreeSet::new();
+    for (t, id) in rows {
+        let id = from_json(id);
+        own(conn, t, &id)?;
+        found.extend(items(conn, t, &id)?);
+    }
+    found.into_iter().try_for_each(|i| item(conn, i))
+}
+
+/// The Library items whose text holds something of this row.
+fn items(conn: &Connection, t: &str, id: &Value) -> Result<Vec<i64>> {
+    let Value::Integer(row) = *id else {
+        return Ok(Vec::new());
+    };
+    match t {
+        "library_items" => Ok(vec![row]),
+        "library_uses" => Ok(conn
+            .prepare_cached("SELECT item_id FROM library_uses WHERE id = ?1")?
+            .query_map([row], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?),
+        "courses" => library::users(conn, Owner::Course(row)),
+        "assessments" => library::users(conn, Owner::Assessment(row)),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn item(conn: &Connection, id: i64) -> Result<()> {
+    let there: bool = conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM library_items WHERE id = ?1)")?
+        .query_row([id], |r| r.get(0))?;
+    if there {
+        return library::reindex(conn, id);
+    }
+    crate::search::remove(conn, "library", id)
+}
+
+fn own(conn: &Connection, t: &str, id: &Value) -> Result<()> {
     let (area, sql) = match t {
         "courses" => (
             "course",
@@ -41,36 +90,6 @@ pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
             "cv_entry",
             "SELECT concat_ws(' ', title, place, bullets) FROM cv_entries WHERE id = ?1",
         ),
-        "library_items" | "library_uses" => {
-            let item = if t == "library_items" {
-                Some(id.clone())
-            } else {
-                conn.query_row(
-                    "SELECT item_id FROM library_uses WHERE id = ?1",
-                    [id],
-                    |r| r.get::<_, Value>(0),
-                )
-                .optional()?
-            };
-            if let Some(Value::Integer(i)) = item {
-                if read_row(
-                    conn,
-                    "library_items",
-                    "id",
-                    &Value::Integer(i),
-                    &["title".into()],
-                )?
-                .is_some()
-                {
-                    return crate::library::reindex(conn, i);
-                }
-                conn.execute(
-                    "DELETE FROM search_index WHERE area = 'library' AND row_id = ?1",
-                    [i],
-                )?;
-            }
-            return Ok(());
-        }
         _ => return Ok(()),
     };
     let Value::Integer(row) = id else {
@@ -79,17 +98,12 @@ pub(crate) fn reindex(conn: &Connection, t: &str, id: &Value) -> Result<()> {
     let text: Option<Option<String>> = conn.query_row(sql, [row], |r| r.get(0)).optional()?;
     if let Some(text) = text {
         crate::search::index(conn, area, *row, text.as_deref().unwrap_or(""))?;
-        // what is also found by this name
-        return match t {
-            "courses" => library::reindex_users(conn, Owner::Course(*row)),
-            "assessments" => library::reindex_users(conn, Owner::Assessment(*row)),
-            "people" => cv::reindex_letters(conn, "l.referee_id", *row),
-            _ => Ok(()),
+        return if t == "people" {
+            // a letter is found by its referee's name
+            cv::reindex_letters(conn, "l.referee_id", *row)
+        } else {
+            Ok(())
         };
     }
-    conn.execute(
-        "DELETE FROM search_index WHERE area = ?1 AND row_id = ?2",
-        params![area, row],
-    )?;
-    Ok(())
+    crate::search::remove(conn, area, *row)
 }

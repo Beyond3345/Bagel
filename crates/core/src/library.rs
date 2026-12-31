@@ -321,10 +321,6 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
     }
     conn.execute("DELETE FROM library_items WHERE id = ?1", [id])?;
     set_own_file(conn, id, None)?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'library' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 
@@ -430,7 +426,7 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
             .and_then(|b| bibtex::parse(b).into_iter().next())
             .map(|e| e.key),
     );
-    let mut st = conn.prepare(
+    let mut st = conn.prepare_cached(
         "SELECT c.code, c.name, a.title, u.cite_key FROM library_uses u \
          LEFT JOIN assessments a ON a.id = u.assessment_id \
          LEFT JOIN courses c ON c.id = COALESCE(u.course_id, a.course_id) WHERE u.item_id = ?1",
@@ -463,7 +459,7 @@ pub(crate) fn users(conn: &Connection, owner: Owner) -> Result<Vec<i64>> {
     };
     let (Owner::Course(id) | Owner::Assessment(id)) = owner;
     let ids = conn
-        .prepare(sql)?
+        .prepare_cached(sql)?
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(ids)

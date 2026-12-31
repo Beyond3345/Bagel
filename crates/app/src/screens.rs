@@ -8,6 +8,7 @@ pub mod cv;
 pub mod files;
 pub mod import_folder;
 pub mod library;
+mod more;
 pub mod projects;
 pub mod references;
 pub mod settings;

@@ -99,12 +99,15 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
         }
     }
     found.sort_by_key(|(p, m)| (CODE.contains(&ext(p).as_str()), std::cmp::Reverse(*m)));
+    out.truncate(MOST);
     for (p, _) in found {
+        if out.len() == MOST {
+            break; // a data set or a large code project can hold thousands
+        }
         if !out.contains(&p) {
             out.push(p);
         }
     }
-    out.truncate(MOST);
     Ok(out)
 }
 

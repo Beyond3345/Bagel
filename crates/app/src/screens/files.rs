@@ -3,6 +3,7 @@
 //! "not found" with Relink. Shared by Assessment, Course and Today.
 
 mod facts;
+mod place;
 pub mod sheet;
 
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 use facts::Fact;
 pub use facts::glyph;
+pub use place::place_then;
 use sheet::{LinkSheet, SheetClosed};
 
 /// Reloads the owning screen after a relink, rename or removal, or shows why it failed by the link.
@@ -60,13 +62,19 @@ fn plain_name(l: &Link) -> String {
 
 /// The name a row shows: the nickname, else Spectrum's project name, else the folder or file.
 pub fn link_name(l: &Link) -> String {
+    let listed = l.label.is_none() && (l.kind == "spectrum" || l.kind == "notes");
+    name_among(l, &if listed { registry() } else { Vec::new() })
+}
+
+/// `link_name` with Spectrum's list already read.
+pub fn name_among(l: &Link, projects: &[spectrum::Project]) -> String {
     if l.label.is_some() || (l.kind != "spectrum" && l.kind != "notes") {
         return plain_name(l);
     }
-    registry()
-        .into_iter()
+    projects
+        .iter()
         .find(|p| l.spectrum_id.as_deref() == Some(p.id.as_str()) || p.path == l.path)
-        .map_or_else(|| plain_name(l), |p| p.name)
+        .map_or_else(|| plain_name(l), |p| p.name.clone())
 }
 
 /// Spectrum's project list, or empty when Spectrum is not installed or its format is unknown.

@@ -22,15 +22,18 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut p = ui::panel(t);
-        if self.working.is_empty() {
+        let Some(working) = &self.working else {
+            return p.child(ui::row(t, true).child(ui::muted("Reading your files…", t)));
+        };
+        if working.is_empty() {
             return p.child(ui::row(t, true).child(ui::muted(
                 "Link a folder or file to an assessment and it shows here.",
                 t,
             )));
         }
         let me = cx.entity();
-        let n = self.working.len();
-        for (i, work) in self.working.iter().enumerate() {
+        let n = working.len();
+        for (i, work) in working.iter().enumerate() {
             let (link, (glyph, hue)) = (&work.link, work.glyph);
             let (k, fill) = t.hue(hue);
             let path = link.path.clone();

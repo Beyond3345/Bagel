@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use bagel_core::sync::{self, Report};
-use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
+use gpui_kit::{App, AppContext as _, AsyncApp, Entity, Global, SharedString};
 
 use crate::shell::db;
 
@@ -20,6 +20,8 @@ pub struct Syncer {
     pub error: Option<String>,
     /// Counts rounds that brought changes in, so screens know to reload.
     pub arrived: u64,
+    /// A round that may take a moment is about to start.
+    busy: bool,
     /// Bumped by each change; a scheduled round runs only if no newer change came after it.
     change: u64,
 }
@@ -42,6 +44,7 @@ pub fn start(cx: &mut App) {
     .detach();
     cx.spawn(async move |cx| {
         loop {
+            say_first(cx).await;
             cx.update(now);
             cx.background_executor().timer(EVERY).await;
         }
@@ -58,13 +61,32 @@ pub fn soon(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         cx.background_executor().timer(AFTER_CHANGE).await;
-        cx.update(|cx| {
-            if me.read(cx).change == mine {
-                now(cx);
-            }
-        });
+        if cx.update(|cx| me.read(cx).change == mine) {
+            say_first(cx).await;
+            cx.update(now);
+        }
     })
     .detach();
+}
+
+/// Before a round that holds the window for a moment, the status bar says so, and gets the time to
+/// be drawn.
+async fn say_first(cx: &mut AsyncApp) {
+    let heavy = cx.update(|cx| {
+        let heavy = !crate::root::is_locked(cx) && sync::heavy(&db(cx)).unwrap_or(false);
+        if heavy {
+            syncer(cx).update(cx, |s, cx| {
+                s.busy = true;
+                cx.notify();
+            });
+        }
+        heavy
+    });
+    if heavy {
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
 }
 
 /// One round now (nothing when sync is off or Bagel is locked).
@@ -74,6 +96,7 @@ pub fn now(cx: &mut App) {
     if !cx.has_global::<Shared>() || crate::root::is_locked(cx) {
         return;
     }
+    syncer(cx).update(cx, |s, _| s.busy = false);
     let conn = db(cx);
     if !sync::is_on(&conn).unwrap_or(false) {
         return;
@@ -123,6 +146,9 @@ pub fn notice(cx: &App) -> Option<SharedString> {
         return None;
     }
     let s = syncer(cx).read(cx);
+    if s.busy {
+        return Some("Syncing…".into());
+    }
     let see = |what: &str| Some(format!("{what}{LOOK}").into());
     if s.error.is_some() {
         let stopped = sync::stopped(&conn).ok().flatten().is_some();

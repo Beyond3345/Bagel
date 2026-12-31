@@ -108,10 +108,6 @@ pub fn remove_person(conn: &Connection, id: i64) -> Result<()> {
         conn.execute("DELETE FROM people WHERE id = ?1", [id])?,
         "That person",
     )?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'person' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 
@@ -256,10 +252,6 @@ pub fn remove_letter(conn: &Connection, id: i64) -> Result<()> {
     found(
         conn.execute("DELETE FROM letters WHERE id = ?1", [id])?,
         "That letter",
-    )?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'letter' AND row_id = ?1",
-        [id],
     )?;
     Ok(())
 }

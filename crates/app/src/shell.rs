@@ -124,6 +124,8 @@ pub struct Shell {
     stale: bool,
     records: i64,
     library: usize,
+    /// Whether Spectrum's project list can be read, in the status bar's words.
+    spectrum: &'static str,
     palette: Option<(Entity<Palette>, Subscription)>,
     focus: FocusHandle,
     subscriptions: Vec<Subscription>,
@@ -145,6 +147,7 @@ impl Shell {
             stale: false,
             records: 0,
             library: 0,
+            spectrum: "",
             palette: None,
             focus: cx.focus_handle(),
             subscriptions: vec![follow],
@@ -165,6 +168,10 @@ impl Shell {
 
     /// Reloads terms, the chosen term's courses and the record count.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.spectrum = bagel_core::spectrum::data_dir()
+            .map(|d| d.join("registry.json"))
+            .filter(|f| bagel_core::spectrum::read_registry(f).is_ok())
+            .map_or("Spectrum not found", |_| "Spectrum connected");
         let conn = db(cx);
         self.terms = courses::terms(&conn).unwrap_or_default();
         if self
