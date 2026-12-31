@@ -422,6 +422,8 @@ fn years_and_terms_make_sense() {
         ("Foundation", "Summer 2027"),
         ("2026/27", "3"),
         ("2027", "Term 2"),
+        ("Year 1", "Fall 26"),
+        ("Year 1", "Term 2510"),
     ] {
         add_term(&c, year, name, None, None).unwrap();
     }
@@ -430,7 +432,8 @@ fn years_and_terms_make_sense() {
         ("Year 99999", "Semester 1"),
         ("0", "Semester 1"),
         ("Year 3", "Semester -1"),
-        ("Year 3", "99999"),
+        ("Year 3", "26"),
+        ("Year 3", "Fall 99999"),
     ] {
         assert!(
             add_term(&c, year, name, None, None).is_err(),

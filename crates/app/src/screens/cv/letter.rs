@@ -62,10 +62,15 @@ impl LetterSheet {
             "Email (optional)",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
+        let people = cv::people(&db(cx));
+        let problem = people.as_ref().err().map(|e| Problem {
+            plain: e.to_string().into(),
+            original: e.original().into(),
+        });
         let mut me = Self {
             id,
             referee: None,
-            people: cv::people(&db(cx)).unwrap_or_default(),
+            people: people.unwrap_or_default(),
             status: 0,
             choosing: id.is_none(),
             fields,
@@ -74,7 +79,7 @@ impl LetterSheet {
             asking: Unsaved::default(),
             files: Vec::new(),
             used: Vec::new(),
-            problem: None,
+            problem,
             original: false,
         };
         me.clean = me.typed(cx);

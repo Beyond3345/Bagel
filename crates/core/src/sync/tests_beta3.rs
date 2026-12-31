@@ -20,7 +20,7 @@ const SCHEMA: usize = 10;
 fn data_file(dir: &Path, name: &str, rows: &str) -> PathBuf {
     let path = dir.join(name);
     let folder = dir.display().to_string().replace('\'', "''");
-    db::make_old(&path, SCHEMA, &rows.replace("SYNC-FOLDER", &folder));
+    db::make_old(&path, None, SCHEMA, &rows.replace("SYNC-FOLDER", &folder));
     path
 }
 

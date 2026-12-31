@@ -644,7 +644,7 @@ fn impossible_term_dates_are_named_before_the_import() {
 fn a_term_name_bagel_refuses_names_its_folder() {
     let root = temp("oddterm", &["Y1T1/COMP1080"]);
     let mut p = plan(&root, "Y1T1", &["COMP1080"], false);
-    p.terms[0].name = "Fall 25".into();
+    p.terms[0].name = "Term 99999".into();
     let e = import(&db::open_in_memory().unwrap(), &p).unwrap_err();
     assert!(e.to_string().starts_with("Y1T1: "), "{e}");
 }

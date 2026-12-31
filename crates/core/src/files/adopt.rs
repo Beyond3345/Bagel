@@ -87,9 +87,12 @@ fn dirs(path: &Path) -> Vec<String> {
     out
 }
 
-/// Whether the folder has any term folders, without reading what is in them.
-pub fn has_terms(root: &Path) -> bool {
-    dirs(root).iter().any(|n| term_name(n).is_some())
+/// Whether there is something to import: a term folder with a folder in it, or `bagel-setup.txt`.
+/// Asked before `turn_on`, which makes term and course folders of its own.
+pub fn worth_reading(root: &Path) -> bool {
+    root.join(SETUP_FILE).is_file()
+        || (dirs(root).iter().filter(|n| term_name(n).is_some()))
+            .any(|n| !dirs(&root.join(n)).is_empty())
 }
 
 /// Reads the folder's first two levels, which can take a while on a cloud drive. Files are ignored, except Bagel's own two.

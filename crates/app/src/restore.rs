@@ -178,7 +178,11 @@ impl RestoreSheet {
                         this.step = Step::Password(file);
                         this.secret.update(cx, |s, cx| s.focus(window, cx));
                     }
-                    Err(e) => this.error = Some(e.to_string()),
+                    Err(e) => {
+                        this.error = Some(e.to_string());
+                        // a refused password: the next try replaces it
+                        this.secret.update(cx, |s, cx| s.select_all(window, cx));
+                    }
                 }
                 cx.notify();
             })

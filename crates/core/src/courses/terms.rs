@@ -194,13 +194,16 @@ fn check(t: &TermInput) -> Result<(&str, &str)> {
     Ok((year, name))
 }
 
-/// Years and terms are free text, but a number in one is a year of study or a term (1 to 10), or a
-/// calendar year: "-5" or "Year 99999" is a slip.
+/// Years and terms are free text ("Fall 26", "Term 2510"), but one that is only a number is a year
+/// of study or a term (1 to 10), or a calendar year. A number below 0 or of more than four digits
+/// is a slip anywhere.
 fn check_numbers(year: &str, name: &str) -> Result<()> {
     let odd = |s: &str| {
-        s.split_whitespace()
-            .filter_map(|w| w.parse::<i64>().ok())
-            .any(|n| !(1..=10).contains(&n) && !(1900..=2199).contains(&n))
+        let alone = |n| !(1..=10).contains(&n) && !(1900..=2199).contains(&n);
+        s.parse::<i64>().is_ok_and(alone)
+            || s.split_whitespace()
+                .filter_map(|w| w.parse::<i64>().ok())
+                .any(|n| !(0..=9999).contains(&n))
     };
     if odd(year) {
         return Err(Error::Rule(

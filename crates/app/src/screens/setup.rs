@@ -2,21 +2,24 @@
 //! Asked once; terms are edited later on the Courses page, the grading system and files in Settings.
 
 mod terms;
+#[cfg(test)]
+mod tests;
+mod view;
 
 use bagel_core::grades::Scale;
-use bagel_core::{Error, courses, files, links, study};
-use gpui_kit::component::input::{Input, InputState};
+use bagel_core::{Error, courses, files, links, settings as saved, study};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 
 use crate::form::{self, Unsaved};
 use crate::screens::cv::{self, Left};
 use crate::screens::{settings, term_input, term_texts};
-use crate::shell::{Nav, Route, db, remember_pane};
+use crate::shell::{Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
 use terms::Filled;
@@ -37,6 +40,9 @@ pub struct Setup {
     /// The terms shown that Bagel already has, by row, and the year they belong to.
     ids: Vec<i64>,
     ids_year: String,
+    /// The year has another name now: the rows show the dates of the year after this one, not
+    /// those of `ids`.
+    after: Option<String>,
     scale: usize,
     /// Files organised in a University folder (this one), or linked where they are.
     organise: bool,
@@ -49,6 +55,7 @@ pub struct Setup {
     unsaved: Unsaved,
     /// The rows and the grading system as `unsaved` has them: only a change to them is saved.
     opened: (Vec<Vec<String>>, usize),
+    _year_typed: Subscription,
 }
 
 impl EventEmitter<Nav> for Setup {}
@@ -56,6 +63,13 @@ impl EventEmitter<Nav> for Setup {}
 impl Setup {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let year = cx.new(|cx| InputState::new(window, cx).default_value("Year 1"));
+        let typed = cx.subscribe_in(&year, window, |s, _, e: &InputEvent, window, cx| {
+            if matches!(e, InputEvent::Change) {
+                s.turn_year(window, cx);
+            }
+        });
+        // Enter and Escape count from the start
+        year.update(cx, |i, cx| i.focus(window, cx));
         let rows = (0..MAX_TERMS)
             .map(|_| {
                 ["Name", "YYYY-MM-DD", "YYYY-MM-DD", "optional", "optional"]
@@ -69,6 +83,7 @@ impl Setup {
             filled: vec![Filled::default(); MAX_TERMS],
             ids: Vec::new(),
             ids_year: String::new(),
+            after: None,
             scale: 0,
             organise: false,
             folder: None,
@@ -78,6 +93,7 @@ impl Setup {
             again: false,
             unsaved: Unsaved::default(),
             opened: Default::default(),
+            _year_typed: typed,
         };
         s.fill(false, window, cx);
         s.settle(cx);
@@ -112,10 +128,12 @@ impl Setup {
         s.ids_year.clone_from(&year);
         s.year
             .update(cx, |i, cx| i.set_value(year.clone(), window, cx));
-        for (row, t) in s.rows.iter().zip(&these) {
+        for ((row, filled), t) in s.rows.iter().zip(&mut s.filled).zip(&these) {
             for (input, v) in row.iter().zip(term_texts(t).into_iter().skip(1)) {
                 input.update(cx, |i, cx| i.set_value(v, window, cx));
             }
+            // these are Bagel's now, not the first run's defaults
+            *filled = Filled::default();
         }
         // the rows after them, for a term more
         s.fill(false, window, cx);
@@ -138,6 +156,15 @@ impl Setup {
         self.unsaved = Unsaved::opened(self.answers(cx));
         let rows = self.rows.iter().map(|r| form::values(r, cx)).collect();
         self.opened = (rows, self.scale);
+        self.after = None;
+    }
+
+    /// Escape: back to Settings, which asks first when something isn't saved. The first run has no
+    /// way back.
+    fn escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.again {
+            cx.emit(Nav::Go(Route::Settings));
+        }
     }
 
     /// Before another page replaces this one.
@@ -187,16 +214,31 @@ impl Setup {
         .detach();
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    /// Whether to go on to the import: there is something in the folder, and it isn't the one
+    /// Bagel has already.
+    fn to_import(&self, cx: &App) -> bool {
+        let Some(f) = self.folder.as_ref().filter(|_| self.organise) else {
+            return false;
+        };
+        let had = saved::get(&db(cx), saved::BASE_FOLDER).ok().flatten();
+        let same = had.is_some_and(|b| std::path::Path::new(&b) == f);
+        !(self.again && same) && files::adopt::worth_reading(f)
+    }
+
+    fn start(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let year = self.year.read(cx).value().trim().to_string();
         let folder = match (self.organise, &self.folder) {
             (false, _) => Ok(None),
-            (true, Some(f)) => Ok(Some(f.clone())),
+            // before anything is saved
+            (true, Some(f)) => files::reached(f).map(|()| Some(f.clone())),
             (true, None) => Err(Error::Rule(
                 "Choose the University folder, or keep files linked where they are.".into(),
             )),
         };
         let terms = courses::terms(&db(cx)).unwrap_or_default();
+        // asked before Bagel makes folders of its own in there
+        let import = self.to_import(cx);
+        let mut terms_saved = false;
         let result = folder.and_then(|folder| {
             self.rows[..self.terms()]
                 .iter()
@@ -219,6 +261,7 @@ impl Setup {
                 })
                 .collect::<bagel_core::Result<Vec<_>>>()
                 .and_then(|terms| self.save_terms(terms, cx))
+                .inspect(|()| terms_saved = true)
                 .and_then(|()| match &folder {
                     Some(f) => {
                         let subs = files::subfolders(&db(cx))?;
@@ -232,12 +275,12 @@ impl Setup {
         let go = |route, note: Option<String>| {
             note.map_or(Nav::Go(route), |n| Nav::GoSay(route, n.into()))
         };
-        if result.is_ok() {
+        if terms_saved {
             self.settle(cx);
         }
         match result {
-            // a folder that already has Y1T1-style terms: offer to read it next
-            Ok((Some(f), note)) if files::adopt::has_terms(&f) => {
+            // a folder that already has work in Y1T1-style terms: offer to read it next
+            Ok((Some(_), note)) if import => {
                 cx.emit(Nav::Changed);
                 cx.emit(go(Route::ImportFolder, note));
             }
@@ -247,80 +290,17 @@ impl Setup {
             }
             Ok((_, note)) => cx.emit(go(Route::Today, note)),
             Err(e) => {
-                self.problem = Some(e.into());
+                let mut p = Problem::from(e);
+                if terms_saved {
+                    cx.emit(Nav::Changed);
+                    for text in [&mut p.plain, &mut p.original] {
+                        *text = format!("Your terms are saved. {text}").into();
+                    }
+                }
+                self.problem = Some(p);
                 cx.notify();
             }
         }
-    }
-
-    /// For someone who has Bagel elsewhere: nothing below needs answering then.
-    fn returning(t: &BagelTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let open = |id, icon, label, pane| {
-            ui::button(id, Some(icon), label, t).on_click(cx.listener(move |_, _, _, cx| {
-                remember_pane(settings::pane(pane), cx);
-                cx.emit(Nav::Go(Route::Settings));
-            }))
-        };
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(10.))
-            .bg(t.subtle)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(200.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("I already use Bagel"),
-                    )
-                    .child(ui::muted("Bring your courses and grades here instead.", t)),
-            )
-            .child(open(
-                "first-restore",
-                "folder",
-                "Restore a backup",
-                "Backup",
-            ))
-            .child(open("first-join", "sync", "Join my other computer", "Sync"))
-    }
-
-    fn files_field(&self, t: &BagelTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let me = cx.entity();
-        div().flex().flex_col().gap(px(8.)).child(ui::field(
-                "Your files",
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(ui::seg("organise", &["Linked where they are", "Organised in a University folder"], usize::from(self.organise), t, move |i, _, cx| me.update(cx, |s, cx| { s.organise = i == 1; cx.notify(); })))
-                    .when(self.organise, |d| {
-                        d.child(
-                            ui::ghost("uni-folder", Some("folder"), "Choose folder", t)
-                                .on_click(cx.listener(|_, _, w, cx| Self::choose_folder(w, cx))),
-                        )
-                        .child(ui::muted(
-                            self.folder.as_deref().map_or_else(
-                                || "Pick a folder inside OneDrive or another sync drive.".to_owned(),
-                                crate::screens::files::short_path,
-                            ),
-                            t,
-                        ))
-                    }),
-                t,
-            ))
-            .when(self.organise, |c| {
-                c.child(ui::muted(
-                    "Bagel makes a folder per term and course (Y1T2 › COMP1080ABC › Lectures, Tutorials, Assignments, Labs). Plain files any computer can open; your grades stay in Bagel's encrypted data. If the folder already has term folders like Y1T1, Bagel offers to import them next.",
-                    t,
-                ))
-            })
     }
 
     fn term_rows(&self, t: &BagelTheme) -> gpui_kit::Div {
@@ -344,15 +324,25 @@ impl Setup {
                     cell(l, i)
                 }),
         );
-        div().flex().flex_col().gap(px(6.)).child(head).children(
-            self.rows[..self.terms()].iter().map(|row| {
+        let note = self.after.as_ref().map(|year| {
+            let text = format!(
+                "Another year: its dates are 52 weeks after those of {year}, without exam dates. Change what differs."
+            );
+            ui::muted(text, t)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(note)
+            .child(head)
+            .children(self.rows[..self.terms()].iter().map(|row| {
                 div().flex().gap(px(6.)).children(
                     row.iter()
                         .enumerate()
                         .map(|(i, input)| cell(div().child(Input::new(input)), i)),
                 )
-            }),
-        )
+            }))
     }
 }
 
@@ -423,6 +413,7 @@ impl Render for Setup {
                     .when(self.kind == 2, |c| c.child(ui::field("How many", count, &t)))
                     .child(ui::field("This year is called", div().w(px(140.)).child(Input::new(&self.year)), &t)),
             )
+
             .child(self.term_rows(&t))
             .child(
                 div()
@@ -461,9 +452,10 @@ impl Render for Setup {
                         })))
                     })
                     .child(
-                        ui::button("start", Some("check"), if self.again { "Save" } else { "Start" }, &t).on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                        ui::button("start", Some("check"), if self.again { "Save" } else { "Start" }, &t).on_click(cx.listener(|this, _, w, cx| this.start(w, cx))),
                     ),
             );
+        let card = form::keys(card, Self::start, Self::escape, cx);
         let page = div().id("setup").size_full().overflow_y_scroll().child(
             div()
                 .min_h_full()

@@ -56,6 +56,8 @@ pub struct Palette {
     /// `courses` is the one open on screen, so adding to it shows before anything is typed.
     here: bool,
     items: Vec<Item>,
+    /// Something the search found, or the search itself, could not be read.
+    unread: bool,
     selected: usize,
     scroll: ScrollHandle,
     /// The card's: Tab stays inside it.
@@ -89,6 +91,7 @@ impl Palette {
             courses,
             here,
             items: Vec::new(),
+            unread: false,
             selected: 0,
             scroll: ScrollHandle::new(),
             trap: cx.focus_handle(),
@@ -159,17 +162,20 @@ impl Palette {
         all
     }
 
+    #[cfg(test)]
+    pub fn unread(&self) -> bool {
+        self.unread
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let q = self.input.read(cx).value().trim().to_lowercase();
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);
-        let names = courses::names(&conn).unwrap_or_default();
+        let found = courses::names(&conn).and_then(|n| Ok((n, search::search(&conn, &q)?)));
+        self.unread = found.is_err();
+        let (names, hits) = found.unwrap_or_default();
         let name = |course: i64| names.get(&course).cloned().unwrap_or_default();
-        for hit in search::search(&conn, &q)
-            .unwrap_or_default()
-            .into_iter()
-            .take(HITS)
-        {
+        for hit in hits.into_iter().take(HITS) {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
                     icon: crate::assets::course_icon(c.icon_or_default()),
@@ -224,6 +230,8 @@ impl Palette {
                 }),
                 area => cv_item(&conn, area, hit.row_id, &mut items),
             };
+            // found, so it is there
+            self.unread |= item.is_none();
             items.extend(item);
         }
         // search ranked them by title already; the titles shown here can differ ("Open ...")
@@ -389,7 +397,12 @@ impl Render for Palette {
                     .child(ui::muted("Esc to close", &t)),
             )
             .child(list)
-            .when(n == 0, |c| {
+            .when(self.unread, |c| {
+                let words = "Bagel can't read some of its data, so results are missing.";
+                let words = ui::muted(words, &t).text_color(t.hue(crate::theme::Hue::Red).0);
+                c.child(div().p(px(12.)).child(words))
+            })
+            .when(n == 0 && !self.unread, |c| {
                 c.child(div().p(px(12.)).child(ui::muted(
                     "Nothing matches. Try part of a title or a course code.",
                     &t,

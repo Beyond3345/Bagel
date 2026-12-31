@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn the_time_shows_unless_it_is_the_end_of_the_day() {
         let d = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
-        assert_eq!(due_text(d("2026-12-09T23:59")), "Wed 9 Dec");
-        assert_eq!(due_text(d("2026-12-09T17:00")), "Wed 9 Dec 17:00");
+        assert_eq!(due_text(d("2020-12-09T23:59")), "Wed 9 Dec 2020");
+        assert_eq!(due_text(d("2020-12-09T17:00")), "Wed 9 Dec 2020 17:00");
     }
 }

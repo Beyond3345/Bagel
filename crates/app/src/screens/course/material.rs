@@ -21,7 +21,10 @@ const SHOWN: usize = 12;
 
 impl CoursePage {
     pub(super) fn open_library_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.all_library = bagel_core::library::items(&db(cx)).unwrap_or_default();
+        self.all_library = match bagel_core::library::items(&db(cx)) {
+            Ok(all) => all,
+            Err(e) => return self.fail(e, cx),
+        };
         self.lib_search
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.tab = super::Tab::Library;

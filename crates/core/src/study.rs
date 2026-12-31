@@ -99,6 +99,18 @@ pub fn run_again(
         courses::update_term(&tx, id, t)?;
         ids.push(id);
     }
+    // a new year with the old one's dates: Today couldn't tell which of the two is running
+    let now = courses::terms(&tx)?;
+    let new = |id| ids.contains(&id) && !existing.iter().any(|e| e.id == id);
+    for t in now.iter().filter(|t| new(t.id) && t.starts.is_some()) {
+        let same = |o: &&courses::Term| o.id != t.id && (o.starts, o.ends) == (t.starts, t.ends);
+        if let Some(o) = now.iter().find(same) {
+            return Err(Error::Rule(format!(
+                "{} · {} has the same dates as {} · {}. Give it its own.",
+                t.year, t.name, o.year, o.name
+            )));
+        }
+    }
     tx.commit()?;
     Ok(ids)
 }
@@ -314,6 +326,18 @@ mod tests {
         ];
         run_again(&conn, Scale::Four, &taken).unwrap();
         assert_eq!(names(), year("Year 1", &["Fall", "Summer", "Winter"]));
+
+        // a new year needs dates of its own
+        let day = |m, d| chrono::NaiveDate::from_ymd_opt(2026, m, d);
+        let dated = |y: &str, m| TermInput {
+            starts: day(m, 1),
+            ends: day(m + 3, 20),
+            ..term(y, "Autumn")
+        };
+        let had = dated("Year 1", 9);
+        run_again(&conn, Scale::Four, &[(Some(ids[0]), had)]).unwrap();
+        assert!(run_again(&conn, Scale::Four, &[(None, dated("Year 2", 9))]).is_err());
+        run_again(&conn, Scale::Four, &[(None, dated("Year 2", 2))]).unwrap();
     }
 
     #[test]

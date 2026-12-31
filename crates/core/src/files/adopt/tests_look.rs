@@ -342,3 +342,26 @@ fn a_renamed_folder_is_followed() {
     p.terms[0].courses[0].code = "PROG".into();
     assert_eq!(import(&c, &p).unwrap().courses, 0);
 }
+
+#[test]
+fn a_folder_is_worth_reading_before_bagel_makes_its_own() {
+    let empty = temp("worth-empty", &["Photos", "Y1T1"]);
+    assert!(!worth_reading(&empty));
+    write(&empty, SETUP_FILE, "");
+    assert!(worth_reading(&empty));
+    assert!(worth_reading(&temp("worth", &["Y1T1/COMP1080"])));
+}
+
+#[test]
+fn organising_again_leaves_course_folders_as_they_are() {
+    let root = temp("again", &["Y1T1/ELEC 1010SEF/Slides"]);
+    let c = db::open_in_memory().unwrap();
+    let mut p = plan(&root, "Y1T1", &["ELEC 1010SEF"], true);
+    p.subfolders.clear();
+    import(&c, &p).unwrap();
+    turn_on(&c, &root, &subfolders(&c).unwrap()).unwrap();
+    assert_eq!(dirs(&root.join("Y1T1/ELEC 1010SEF")), ["Slides"]);
+    // choosing the subfolders is another matter
+    crate::files::fill_all(&c).unwrap();
+    assert_eq!(dirs(&root.join("Y1T1/ELEC 1010SEF")).len(), 5);
+}

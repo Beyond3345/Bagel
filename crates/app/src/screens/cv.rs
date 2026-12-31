@@ -285,7 +285,9 @@ impl CvPage {
             None
         } else {
             let conn = db(cx);
-            search::search(&conn, &q).ok().map(|hits| {
+            let hits = search::search(&conn, &q);
+            let hits = hits.map_err(|e| self.problem = Some(e.into())).ok();
+            hits.map(|hits| {
                 hits.into_iter()
                     .filter_map(|h| match h.area.as_str() {
                         "cv_entry" => {
