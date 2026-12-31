@@ -136,7 +136,7 @@ pub fn check_weight(existing: &[f64], new: f64) -> Result<()> {
 /// A weight as typed: `15`, `15%`, `12.5 %` or `12,5`.
 pub fn parse_weight(input: &str) -> Result<f64> {
     let s = input.trim();
-    parse_decimal(s.strip_suffix('%').unwrap_or(s))
+    parse_decimal(s.strip_suffix(['%', '\u{ff05}']).unwrap_or(s))
         .filter(|w| (0.0..=100.0).contains(w))
         .ok_or_else(|| {
             Error::Rule(

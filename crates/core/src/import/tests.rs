@@ -1,5 +1,10 @@
 use super::*;
+use crate::courses::CourseInput;
 use crate::db;
+
+fn parse_row(line: &str, year: Year) -> Option<PastedRow> {
+    parse_table(line, year).pop()
+}
 
 #[test]
 fn kinds_from_titles() {
@@ -12,7 +17,7 @@ fn kinds_from_titles() {
 
 #[test]
 fn imports_the_python_files() {
-    let dir = std::env::temp_dir().join(format!("bagel-import-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bagel-old-app-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("courses.json"),
@@ -219,7 +224,7 @@ fn cells_a_row_did_not_use_are_named() {
         [
             "\u{201c}Exam\u{201d}: \u{201c}1730\u{201d}",
             "\u{201c}Report\u{201d}: \u{201c}Week 5\u{201d}, \u{201c}1 Oct 2026\u{201d}, \
-             \u{201c}noon\u{201d}",
+             \u{201c}noon\u{201d} (the due date is 2026-10-09)",
         ]
     );
 }

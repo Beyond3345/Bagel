@@ -230,16 +230,17 @@ are refused and listed as a problem.
 
   | Word in the title | Kind |
   |---|---|
-  | quiz | quiz |
-  | exam, examination | exam |
-  | lab, laboratory | lab |
-  | project | project |
-  | presentation | presentation |
-  | test, midterm | test |
+  | quiz, 小測 | quiz |
+  | exam, examination, 考試, 期末考 | exam |
+  | lab, laboratory, 實驗 | lab |
+  | project, 專題 | project |
+  | presentation, 匯報 | presentation |
+  | test, midterm, mid-term, 測驗, 期中考 | test |
+  | final, as the last word | exam |
   | anything else | assignment |
 
-  The first match from the top wins. "Quizzes", "Mid-term" and a bare "Final" are not recognised, so
-  write "Quiz", "Midterm" and "Final exam".
+  The first match from the top wins, and an English word before a Chinese one. Plurals count
+  ("Quizzes"), and so do the simplified forms of the Chinese words. A "final" essay or report is an assignment.
 - **Weight:** required, a number with `%`: `15%`, `12.5%`. Use `0%` for work that doesn't count. A row
   that would take the course past 100% is skipped, so bonus work goes in as `0%`; tell the user.
   "Best 3 of 4 quizzes" has no form here: ask how the user wants it entered.
@@ -383,7 +384,7 @@ What Bagel does with it:
 - Dates a term already has in Bagel are never changed. A difference is listed.
 
 Still by hand: the **timetable**, after the import (classes are linked to courses by the code in their
-title, written as in Bagel: `COMP1080`, not `COMP-1080`), and **deadlines** of projects, societies and
+title, or else in their description or place; `COMP-1080` and `COMP1080A` find COMP1080), and **deadlines** of projects, societies and
 competitions, which have an importance of Low, Normal, High or Critical.
 
 ---
@@ -516,7 +517,8 @@ the section too.
 
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
-  are listed, and credits can be given for any folder answered Course.
+  are listed, and credits can be given for any folder answered Course. More words give an assessment's
+  kind (section 4), and classes find their course in more ways (section 6).
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

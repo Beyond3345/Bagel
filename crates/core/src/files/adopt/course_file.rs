@@ -239,7 +239,7 @@ fn add_places(
 }
 
 /// UTF-8, or UTF-16 with its mark, as Notepad saves "Unicode" text.
-fn decode(bytes: &[u8]) -> Option<String> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<String> {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let (pairs, odd) = rest.as_chunks::<2>();
         let units: Vec<u16> = pairs.iter().map(|p| unit(*p)).collect();

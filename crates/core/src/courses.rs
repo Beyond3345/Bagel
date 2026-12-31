@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
-use crate::{Error, Result, dates, library, search};
+use crate::{Error, Result, dates, library, search, timetable};
 
 mod final_grade;
 mod projects;
@@ -203,11 +203,14 @@ pub fn add_course(conn: &Connection, term_id: i64, c: &CourseInput) -> Result<i6
     })?;
     let id = new_id;
     search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
+    // its classes may have been imported before it
+    timetable::relink(conn)?;
     Ok(id)
 }
 
 pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> {
-    if course(conn, id)?.is_project() {
+    let old = course(conn, id)?;
+    if old.is_project() {
         return update_project(conn, id, c);
     }
     let code = check_course(c)?;
@@ -217,6 +220,9 @@ pub fn update_course(conn: &Connection, id: i64, c: &CourseInput) -> Result<()> 
     )
     .map_err(|e| unique(e, &format!("Course '{code}' already exists in this term.")))?;
     search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
+    if code != old.code {
+        timetable::relink(conn)?;
+    }
     library::reindex_users(conn, Owner::Course(id))
 }
 

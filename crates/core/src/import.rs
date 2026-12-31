@@ -1,56 +1,27 @@
 //! Bringing data in: the Python uniToolkit's `data/*.json`, and an assessment table pasted from
 //! a course outline. Both report what they skipped instead of failing the whole import.
 
-use std::path::Path;
-
 use rusqlite::Connection;
-use serde::Deserialize;
 
-use crate::courses::{self, AssessmentInput, CourseInput};
+use crate::courses::{self, AssessmentInput};
 use crate::dates::Year;
 use crate::{Error, Result, dates, grades};
 
-#[derive(Deserialize)]
-struct File<T> {
-    records: Vec<T>,
-}
-
-#[derive(Deserialize)]
-struct OldCourse {
-    id: String,
-    name: String,
-    credits: f64,
-    target: Option<u32>,
-}
-
-#[derive(Deserialize)]
-struct OldAssignment {
-    course_id: String,
-    title: String,
-    weight: f64,
-    due: String,
-    score: Option<f64>,
-    max_score: Option<f64>,
-    status: Option<String>,
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Report {
-    pub courses: usize,
-    pub assessments: usize,
-    /// One plain sentence per record left out.
-    pub skipped: Vec<String>,
-}
+mod columns;
+mod legacy;
+use columns::{Columns, split_at_weight};
+pub use legacy::{Report, legacy};
 
 /// Guesses the kind from a title: "Quiz 1" is a quiz, "Group Project" a project.
 pub fn kind_from_title(title: &str) -> &'static str {
     let t = title.to_lowercase();
-    let has = |w: &str| {
-        t.split(|c: char| !c.is_alphanumeric())
-            .any(|x| x == w || x == format!("{w}s"))
-    };
+    let words: Vec<&str> = (t.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |w: &str| words.iter().any(|x| *x == w || *x == format!("{w}s"));
     for (word, kind) in [
         ("quiz", "quiz"),
+        ("quizze", "quiz"),
         ("exam", "exam"),
         ("examination", "exam"),
         ("lab", "lab"),
@@ -64,95 +35,91 @@ pub fn kind_from_title(title: &str) -> &'static str {
             return kind;
         }
     }
+    // Chinese has no spaces between words
+    for (word, kind) in [
+        ("小測", "quiz"),
+        ("小测", "quiz"),
+        ("考試", "exam"),
+        ("考试", "exam"),
+        ("期末考", "exam"),
+        ("測驗", "test"),
+        ("测验", "test"),
+        ("期中考", "test"),
+        ("實驗", "lab"),
+        ("实验", "lab"),
+        ("專題", "project"),
+        ("专题", "project"),
+        ("匯報", "presentation"),
+        ("汇报", "presentation"),
+    ] {
+        if t.contains(word) {
+            return kind;
+        }
+    }
+    if words.windows(2).any(|w| w == ["mid", "term"]) {
+        return "test";
+    }
+    // "Take-home final", but not "Final report"
+    let last = words.last().copied().unwrap_or_default();
+    if matches!(last, "final" | "finals") && !has("report") && !has("essay") {
+        return "exam";
+    }
     "assignment"
-}
-
-/// Imports `courses.json` and `assignments.json` from `dir` into `term_id`, in one transaction.
-pub fn legacy(conn: &Connection, dir: &Path, term_id: i64) -> Result<Report> {
-    let read = |name: &str| std::fs::read_to_string(dir.join(name));
-    let old_courses: File<OldCourse> = serde_json::from_str(&read("courses.json")?)?;
-    let old_tasks: File<OldAssignment> = match read("assignments.json") {
-        Ok(text) => serde_json::from_str(&text)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => File {
-            records: Vec::new(),
-        },
-        Err(e) => return Err(e.into()),
-    };
-    let tx = conn.unchecked_transaction()?;
-    let mut report = Report::default();
-    let mut ids = std::collections::HashMap::new();
-    for c in old_courses.records {
-        let input = CourseInput {
-            code: c.id.clone(),
-            name: c.name,
-            credits: c.credits,
-            target: c.target,
-            ..CourseInput::default()
-        };
-        match courses::add_course(&tx, term_id, &input) {
-            Ok(id) => {
-                ids.insert(courses::normalise_code(&c.id), id);
-                report.courses += 1;
-            }
-            Err(e) => report.skipped.push(format!("Course {}: {e}", c.id)),
-        }
-    }
-    for a in old_tasks.records {
-        let Some(&course_id) = ids.get(&courses::normalise_code(&a.course_id)) else {
-            report.skipped.push(format!(
-                "\u{201c}{}\u{201d}: its course {} was not imported.",
-                a.title, a.course_id
-            ));
-            continue;
-        };
-        let due = dates::parse_due(&a.due).or_else(|_| dates::fix_legacy(&a.due));
-        let input = AssessmentInput {
-            kind: kind_from_title(&a.title).into(),
-            title: a.title.clone(),
-            weight: a.weight,
-            due: due.unwrap_or_else(|_| a.due.clone()).replace('T', " "),
-            max_score: a.max_score,
-        };
-        let added = courses::add_assessment(&tx, course_id, &input).and_then(|id| {
-            if a.score.is_some() {
-                courses::set_score(&tx, id, a.score)?;
-            } else if let Some(status) = a.status.as_deref().filter(|s| *s == "submitted") {
-                courses::set_status(&tx, id, status)?;
-            }
-            Ok(())
-        });
-        match added {
-            Ok(()) => report.assessments += 1,
-            Err(e) => report
-                .skipped
-                .push(format!("\u{201c}{}\u{201d}: {e}", a.title)),
-        }
-    }
-    tx.commit()?;
-    Ok(report)
 }
 
 /// One pasted row, ready to confirm: the assessment, or why the row could not be read.
 pub type PastedRow = std::result::Result<AssessmentInput, String>;
 
 /// Reads an assessment table pasted from a course outline: one row per line, cells split by tabs,
-/// `|` or two or more spaces. A cell with `%` is the weight, a cell that is a date is the due
-/// date (any form `dates` reads), a cell that is only a time goes with it, and the first other
-/// cell is the title. Empty lines, the header and the row with the total are dropped.
+/// `|` or two or more spaces, or around the only percentage in the line. Under a header that names
+/// the columns each cell is what its column says. Otherwise a cell with `%` is the weight, a cell
+/// that is a date is the due date (any form `dates` reads), a cell that is only a time goes with
+/// it, and the first other cell is the title. Empty lines, the header and the row with the total
+/// are dropped.
 pub fn parse_table(text: &str, year: Year) -> Vec<PastedRow> {
-    text.lines().filter_map(|l| parse_row(l, year)).collect()
+    rows(text, year).into_iter().map(|(row, _)| row).collect()
 }
 
-pub(crate) fn parse_row(line: &str, year: Year) -> Option<PastedRow> {
-    // blank, or a Markdown table's `|---|---|`
-    if !line.chars().any(char::is_alphanumeric) {
-        return None;
+/// The rows of `parse_table`, each with the cells it didn't use.
+fn rows(text: &str, year: Year) -> Vec<(PastedRow, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut columns: Option<Columns> = None;
+    for line in line_ends(text).lines() {
+        // blank, or a Markdown table's `|---|---|`
+        if !line.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        // a line without columns is only a header above all rows
+        let header = Columns::of(line).filter(|c| !c.is_one_cell() || out.is_empty());
+        if header.is_some() {
+            columns = header;
+            continue;
+        }
+        let mut cells = split_cells(line, year);
+        if let ([_], Some(split)) = (cells.as_slice(), split_at_weight(line, year)) {
+            cells = split.to_vec();
+        }
+        let read = (columns.as_ref())
+            .and_then(|c| c.read(line, year))
+            .unwrap_or_else(|| read(&cells, year));
+        let unused = read.unused.iter().map(|c| (*c).to_owned()).collect();
+        out.extend(checked(read, &cells, year).map(|row| (row, unused)));
     }
-    parse_cells(&split_cells(line, year), year)
+    out
+}
+
+/// Every line end as `\n`: some programs still write `\r` alone.
+pub(crate) fn line_ends(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// One row, already split. `None` for a header or a total.
 pub(crate) fn parse_cells(cells: &[&str], year: Year) -> Option<PastedRow> {
+    checked(read(cells, year), cells, year)
+}
+
+/// What was read of `cells`, as an assessment. `None` for a header or a total.
+fn checked(read: Read, cells: &[&str], year: Year) -> Option<PastedRow> {
     if cells.is_empty() {
         return None;
     }
@@ -162,7 +129,7 @@ pub(crate) fn parse_cells(cells: &[&str], year: Year) -> Option<PastedRow> {
         due,
         time,
         ..
-    } = read(cells, year);
+    } = read;
     let Some(title) = title.map(str::to_owned) else {
         return Some(Err(format!(
             "\u{201c}{}\u{201d} has no title.",
@@ -177,8 +144,11 @@ pub(crate) fn parse_cells(cells: &[&str], year: Year) -> Option<PastedRow> {
         && due.is_none()
         && cells.iter().any(|c| {
             // "Assessment weight", "Weights (%)"; a title may have the word in it
-            let named = c.to_lowercase().contains("weight");
-            named && (*c != title || is(c, &["weight", "weights", "weighting", "weightage"]))
+            let c = &c.to_lowercase();
+            let named = c.contains("weight") && !unknown_yet(c);
+            named
+                && (*c != title.to_lowercase()
+                    || is(c, &["weight", "weights", "weighting", "weightage"]))
         });
     // "Grand total 100%": the sum, not a piece of work
     let words = title.to_lowercase();
@@ -216,6 +186,11 @@ pub(crate) fn parse_cells(cells: &[&str], year: Year) -> Option<PastedRow> {
         due,
         max_score: None,
     }))
+}
+
+/// "Weight TBA" is a row's, not a header's (in lower case).
+fn unknown_yet(cell: &str) -> bool {
+    ["tba", "tbc", "tbd"].iter().any(|w| cell.contains(w))
 }
 
 /// What each cell of a row was read as. Of two weights, dates or times the last counts.
@@ -264,7 +239,7 @@ fn is_week(cell: &str) -> bool {
 }
 
 pub(crate) fn weight_cell(cell: &str) -> Option<Result<f64>> {
-    let number = cell.strip_suffix('%')?.trim();
+    let number = cell.strip_suffix(columns::is_percent)?.trim();
     // words before the sign ("top 20%") make it a title
     number.replace(',', ".").parse::<f64>().ok()?;
     Some(grades::parse_weight(number))
@@ -310,18 +285,23 @@ pub(crate) fn split_cells(line: &str, year: Year) -> Vec<&str> {
         .filter(|c| !c.is_empty())
         .collect();
     if let [number, rest @ ..] = cells.as_slice() {
-        let digits = number.trim_matches(['#', '.', '(', ')']);
         // in any column: `No | Date | Task` and `No | Weight | Task` are common too
         let title_follows = rest.iter().any(|c| {
             c.chars().any(char::is_alphabetic)
                 && parse_date(c, year).is_none()
                 && time_cell(c).is_none()
         });
-        if title_follows && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        if title_follows && is_row_number(number) {
             cells.remove(0);
         }
     }
     cells
+}
+
+/// `1`, `2.` or `(3)`.
+fn is_row_number(cell: &str) -> bool {
+    let digits = cell.trim_matches(['#', '.', '(', ')']);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// A cell that is a date, as `YYYY-MM-DD`, with ` HH:MM` when it says a time.
@@ -348,20 +328,15 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added>
     let year = courses::without_year(conn, course_id)?.unwrap_or_else(Year::nearest);
     let tx = conn.unchecked_transaction()?;
     let (mut count, mut unused, mut wrong) = (0, Vec::new(), Vec::new());
-    for line in text.lines() {
-        let quoted = || -> Vec<String> {
-            let cells = read(&split_cells(line, year), year).unused;
-            cells
-                .iter()
-                .map(|c| format!("\u{201c}{c}\u{201d}"))
-                .collect()
-        };
-        match parse_row(line, year) {
-            None => {}
-            Some(Err(e)) => wrong.push(e),
-            Some(Ok(row)) if row.due.is_empty() => {
+    for (row, cells) in rows(text, year) {
+        let quoted: Vec<String> = (cells.iter())
+            .map(|c| format!("\u{201c}{c}\u{201d}"))
+            .collect();
+        match row {
+            Err(e) => wrong.push(e),
+            Ok(row) if row.due.is_empty() => {
                 // what stands where the date should be: "TBA", "Week 5", "5/10/2026"
-                wrong.push(match quoted().as_slice() {
+                wrong.push(match quoted.as_slice() {
                     [] => format!("\u{201c}{}\u{201d} has no due date.", row.title),
                     [one] => format!(
                         "\u{201c}{}\u{201d}: {one} isn't a date Bagel can read.",
@@ -374,15 +349,27 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added>
                     ),
                 });
             }
-            Some(Ok(row)) => match courses::add_assessment(&tx, course_id, &row) {
+            Ok(row) => match courses::add_assessment(&tx, course_id, &row) {
                 Ok(_) => {
                     count += 1;
-                    let cells = quoted();
-                    if !cells.is_empty() {
+                    if !quoted.is_empty() {
+                        // of two dates or percentages, the one that counts
+                        let mut used = Vec::new();
+                        if cells.iter().any(|c| parse_date(c, year).is_some()) {
+                            used.push(format!("the due date is {}", &row.due[..10]));
+                        }
+                        if cells.iter().any(|c| weight_cell(c).is_some()) {
+                            used.push(format!("the weight is {}%", row.weight));
+                        }
+                        let used = if used.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", used.join(", "))
+                        };
                         unused.push(format!(
-                            "\u{201c}{}\u{201d}: {}",
+                            "\u{201c}{}\u{201d}: {}{used}",
                             row.title,
-                            cells.join(", ")
+                            quoted.join(", ")
                         ));
                     }
                 }
@@ -392,6 +379,14 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added>
                 Err(e) => return Err(e),
             },
         }
+    }
+    let one_cell = |l: &str| split_cells(l, year).len() < 2;
+    if count == 0 && text.contains(columns::is_percent) && line_ends(text).lines().all(one_cell) {
+        return Err(Error::Rule(
+            "Nothing was added yet. Bagel can't see where one column ends and the next begins. \
+             Write each assessment on one line, like: Quiz 1 | 10% | 11 Dec 2026"
+                .into(),
+        ));
     }
     if !wrong.is_empty() {
         return Err(Error::Rule(format!(
@@ -418,3 +413,5 @@ pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added>
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_columns;

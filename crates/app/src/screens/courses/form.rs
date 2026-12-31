@@ -199,13 +199,20 @@ impl CoursesPage {
                 match import::legacy(&db(cx), &dir, term) {
                     Ok(r) => {
                         let text = format!(
-                            "Imported {} and {}; skipped {}.",
+                            "Imported {} and {}.",
                             count(r.courses, "course"),
                             count(r.assessments, "assessment"),
-                            r.skipped.len()
                         );
-                        cx.emit(Nav::Say(text.into()));
+                        cx.emit(Nav::Say(text.clone().into()));
                         this.load(cx);
+                        // on the page: each line is something to put right by hand
+                        if !r.skipped.is_empty() {
+                            let e = Error::Rule(format!(
+                                "{text} Check these:\n{}",
+                                r.skipped.join("\n")
+                            ));
+                            this.fail(e, cx);
+                        }
                         cx.emit(Nav::Changed);
                     }
                     Err(e) => this.fail(e, cx),
@@ -234,23 +241,12 @@ impl CoursesPage {
             };
             this.update(cx, |this, cx| {
                 let today = chrono::Local::now().date_naive();
-                let r = std::fs::read_to_string(&file)
+                let r = std::fs::read(&file)
                     .map_err(Error::from)
-                    .and_then(|text| timetable::import(&db(cx), &text, today));
+                    .and_then(|bytes| timetable::import(&db(cx), bytes, today));
                 match r {
-                    Ok((n, skipped)) => {
-                        let more = if skipped > 0 {
-                            format!("; left out {}", count(skipped, "other event"))
-                        } else {
-                            String::new()
-                        };
-                        cx.emit(Nav::Say(
-                            format!(
-                                "Imported {n} class{}{more}.",
-                                if n == 1 { "" } else { "es" }
-                            )
-                            .into(),
-                        ));
+                    Ok(did) => {
+                        cx.emit(Nav::Say(timetable_said(did).into()));
                         cx.emit(Nav::Changed);
                     }
                     Err(e) => this.fail(e, cx),
@@ -369,6 +365,23 @@ impl CoursesPage {
             .children(self.unsaved.question(t, Self::discard, keep, cx))
             .children(self.remove_term_row(t, cx))
     }
+}
+
+/// "Imported 180 classes; left out 2 other events. 12 of them name no course in Bagel."
+fn timetable_said(did: timetable::Imported) -> String {
+    let n = did.classes;
+    let classes = if n == 1 { "class" } else { "classes" };
+    let left_out = match did.skipped {
+        0 => String::new(),
+        some => format!("; left out {}", count(some, "other event")),
+    };
+    let no_course = match did.without_course {
+        0 => String::new(),
+        none if none == n => " None of them names a course in Bagel.".into(),
+        1 => " 1 of them names no course in Bagel.".into(),
+        some => format!(" {some} of them name no course in Bagel."),
+    };
+    format!("Imported {n} {classes}{left_out}.{no_course}")
 }
 
 fn course_input(
