@@ -201,7 +201,7 @@ starting with `#` is a comment, which Bagel ignores.
 |---|---|
 | `name:` | The course's full name. Without it, the code is used. |
 | `credits:` | A number above 0, such as `3` or `7.5`. Without it, 3. |
-| `target:` | What the user aims for: `85%`, a letter such as `A-`, or a GPA such as `3.7`. |
+| `target:` | What the user aims for: `85%` (a part of a percent counts as the next whole one), a letter such as `A-`, or a GPA such as `3.7`. |
 | `grade:` | The final grade of a **finished** course: a letter (`B+`), its grade points (`3.3`), the mark on WAM (`78`), or `Pass`, `Fail`, `Withdrawn`. Leave it out while the course runs. |
 | `icon:` | The course's icon, by its name in section 7. |
 | `colour:` | One of the twelve colours in section 7. Without it, the icon's usual colour. |
@@ -281,7 +281,7 @@ computer. Bring outside files into the course folder if the user agrees.
 | What is on disk | What Bagel does with it |
 |---|---|
 | A course folder | Becomes the course's folder, or is linked to the course |
-| A folder **directly inside** a course folder whose name contains `lect`, `講義` or `讲义` | Its files fill the **Lectures** tab |
+| A folder **directly inside** a course folder whose name has a word starting with `lect`, or `講義` or `讲义` | Its files fill the **Lectures** tab |
 | The same, with `tut`, `習題` or `习题` | Its files fill the **Tutorials** tab |
 | A path after `guide:`, `notes:`, `lectures:` or `tutorials:` | Linked to that place on the course page |
 | A path in the **Files** cell of an assessment | Linked to that assessment, shown as its working files |
@@ -298,8 +298,7 @@ list shows linked folders and files by when they last changed.
 - Every file in it is listed, newest first. Bagel shows the newest 200 and reads at most 5,000 entries.
 - Files in folders named `build`, `dist`, `target`, `node_modules` or `__pycache__`, or starting with
   `.` or `_minted`, are not listed. Don't keep slides there.
-- The match is on part of the name, so a folder called `Reflections`, `Electronics` or `Statutes` would
-  land on these tabs too. Suggest another name for it, such as `Reflective journal`.
+- `Lecture notes`, `01_Lectures` and `Week 1 tut` match. `Slides`, `MyLectures` and `Reflections` don't.
 - If slides are somewhere else in the course folder, list that folder after `lectures:`, or offer to
   gather them into `Lectures`. Slides on a website have no file: ask the user to download them, or put
   the addresses in a `#` comment.
@@ -520,7 +519,9 @@ the section too.
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. More words give an assessment's
   kind (section 4), and classes find their course in more ways (section 6). A
-  term without an end date is current until the next one starts.
+  term without an end date is current until the next one starts. A folder lands on the Lectures or
+  Tutorials tab by a word that starts with `lect` or `tut`, no longer by any part of its name, and a
+  target may have decimals (`80.5%`, `3,7`).
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

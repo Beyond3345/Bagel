@@ -70,6 +70,8 @@ pub struct SettingsPage {
     bands_due: bool,
     /// A grading system picked but not yet confirmed.
     scale_pending: Option<Scale>,
+    /// Subfolder names picked but not yet confirmed: 1 is Chinese.
+    subs_pending: Option<usize>,
     safety: safety::Safety,
     sync: syncing::SyncFields,
     /// A University folder chosen while the old one still exists: asking whether it moved.
@@ -109,6 +111,7 @@ impl SettingsPage {
             bands: Vec::new(),
             bands_due: false,
             scale_pending: None,
+            subs_pending: None,
             safety: safety::Safety::default(),
             sync,
             new_base: None,
@@ -268,12 +271,18 @@ impl SettingsPage {
             )
     }
 
-    fn options(&self, pane: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+    fn options(
+        &self,
+        pane: usize,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Opt> {
         match pane {
             0 => Self::appearance(t, cx),
             1 => self.grades(t, cx),
             2 => self.folders(t, cx),
-            3 => self.syncing(t, cx),
+            3 => self.syncing(t, window, cx),
             4 => Self::spectrum(t),
             5 => {
                 let mut opts = Self::security(t, cx);
@@ -371,12 +380,12 @@ impl Render for SettingsPage {
             }));
         let mut cards = Vec::new();
         if q.is_empty() {
-            let opts = self.options(self.pane, &t, cx);
+            let opts = self.options(self.pane, &t, window, cx);
             cards.push(card(PANES[self.pane].0, opts, narrow, &t));
         } else {
             for (i, (name, _)) in PANES.iter().enumerate() {
                 let hits: Vec<Opt> = self
-                    .options(i, &t, cx)
+                    .options(i, &t, window, cx)
                     .into_iter()
                     .filter(|o| {
                         name.to_lowercase().contains(&q)

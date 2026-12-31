@@ -316,12 +316,20 @@ impl LibraryPage {
                     move |this, _, w, cx| {
                         let conn = db(cx);
                         let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
-                            let saved = set_file(&conn, id, &dest);
                             // keep the file where Bagel's record says it is
-                            saved.map_err(|e| files::undo_place(&conn, e, &file, &dest, true))
+                            match set_file(&conn, id, &dest) {
+                                Ok(()) => Ok(dest),
+                                Err(e) => Err(files::undo_place(&conn, e, &file, &dest, true)),
+                            }
                         });
                         match r {
-                            Ok(()) => this.select(id, w, cx),
+                            Ok(dest) => {
+                                let from = file.clone();
+                                crate::undo::offer("File moved", cx, move |conn| {
+                                    files::move_back(conn, &from, &dest).map(|()| None)
+                                });
+                                this.select(id, w, cx);
+                            }
                             Err(e) => {
                                 this.problem = Some(e.into());
                                 cx.notify();

@@ -90,11 +90,11 @@ pub fn total(values: impl IntoIterator<Item = f64>) -> f64 {
 }
 
 /// A number as typed, with a point or a comma (`7.5`, `7,5`), to two decimals.
-fn parse_decimal(s: &str) -> Option<f64> {
+pub fn parse_decimal(s: &str) -> Option<f64> {
     parse_number(s).map(round2)
 }
 
-pub(crate) fn parse_number(s: &str) -> Option<f64> {
+pub fn parse_number(s: &str) -> Option<f64> {
     let v: f64 = s.trim().replace(',', ".").parse().ok()?;
     v.is_finite().then_some(v)
 }
@@ -197,9 +197,31 @@ impl Band {
     }
 }
 
-/// The band a percentage falls in; `scale` is ordered from the highest band down.
+/// The band a percentage falls in; `scale` is ordered from the highest band down. A mark below
+/// every band earns the lowest: "F from 40" must not leave a 30% out of the average.
 fn band_at(scale: &[Band], percent: f64) -> Option<&Band> {
-    scale.iter().find(|b| percent + EDGE >= b.from)
+    scale
+        .iter()
+        .find(|b| percent + EDGE >= b.from)
+        .or(scale.last())
+}
+
+/// Why bands, highest first, can't be right: a lower mark with more points, or marks without a grade.
+pub fn wrong_order(bands: &[Band]) -> Option<String> {
+    let falls = bands
+        .array_windows()
+        .find(|[high, low]| high.from > low.from && high.points < low.points);
+    if let Some([high, low]) = falls {
+        return Some(format!(
+            "{} from {}% has more points than {} from {}%",
+            low.grade, low.from, high.grade, high.from
+        ));
+    }
+    let last = bands.last().filter(|b| b.from > 0.0)?;
+    Some(format!(
+        "the lowest grade, {}, starts at {}% and not at 0%",
+        last.grade, last.from
+    ))
 }
 
 /// A course in a GPA sum: its credits and either its final grade or a projected percentage.
@@ -360,46 +382,53 @@ pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
     })
 }
 
-/// Parses a course target entered as a percentage (`80`, `80%`), a target GPA (`4.0`, `3.7`),
-/// or a grade letter (`A`, `B+`) into the stored percentage (`0..=100`).
+/// Points as a handbook prints them, to two decimals: "4.0", "3.67".
+pub fn points(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.strip_suffix('0').unwrap_or(&s).to_owned()
+}
+
+/// Reads a course target entered as a percentage (`80`, `80.5%`), a target GPA (`4.0`, `3,7`),
+/// or a grade letter (`A`, `B+`) into the stored percentage (`0..=100`). Part of a percent
+/// counts as the next whole one.
 pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
     let s = input.trim();
     if s.is_empty() {
         return Ok(None);
     }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // checked: 0..=100
+    let whole = |v: f64| {
+        (0.0..=100.0)
+            .contains(&v)
+            .then(|| (v - EDGE).ceil().max(0.0) as u32)
+    };
     if let Some(pct) = s.strip_suffix('%') {
-        return pct
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|t| *t <= 100)
-            .map(Some)
-            .ok_or_else(|| {
-                Error::Rule("The target is a percentage from 0 to 100, or leave it empty.".into())
-            });
+        return parse_number(pct).and_then(whole).map(Some).ok_or_else(|| {
+            Error::Rule("The target is a percentage from 0 to 100, or leave it empty.".into())
+        });
     }
     if let Some(b) = bands.iter().find(|b| b.grade.eq_ignore_ascii_case(s)) {
         return Ok(Some(b.target()));
     }
+    let number = parse_number(s).filter(|v| *v >= 0.0);
     if !bands.is_empty()
-        && let Ok(v) = s.parse::<f64>()
-        && v.is_finite()
-        && v >= 0.0
+        && let Some(v) = number
     {
         let max_pts = bands.iter().map(|b| b.points).fold(0.0_f64, f64::max);
-        let looks_like_gpa = s.contains('.') || (v > 0.0 && v <= max_pts);
-        if looks_like_gpa {
-            if v > max_pts + 1e-6 {
-                return Err(Error::Rule(format!(
-                    "Target GPA {s} is above this scale's highest grade ({max_pts:.1}). Enter a GPA up to {max_pts:.1} or add % for a percentage."
-                )));
-            }
-            if let Some(b) = bands.iter().rev().find(|b| b.points + 1e-6 >= v) {
-                return Ok(Some(b.target()));
-            }
+        // "4.5" is a GPA, if too high a one; no scale here reaches "75.5"
+        let decimal = s.contains(['.', ',']) && v <= 10.0;
+        if decimal || (v > 0.0 && v <= max_pts) {
+            // a handbook's 3.67 is often written 3.7, as `parse_final` allows too
+            let band = bands.iter().rev().find(|b| b.points + 0.05 > v);
+            return band.map(|b| Some(b.target())).ok_or_else(|| {
+                let max = points(max_pts);
+                Error::Rule(format!(
+                    "Target GPA {s} is above this scale's highest grade ({max}). Enter a GPA up to {max} or add % for a percentage."
+                ))
+            });
         }
     }
-    s.parse::<u32>().ok().filter(|t| *t <= 100).map(Some).ok_or_else(|| {
+    number.and_then(whole).map(Some).ok_or_else(|| {
         Error::Rule(if bands.is_empty() {
             "The target is a percentage from 0 to 100, or leave it empty.".into()
         } else {
@@ -411,7 +440,7 @@ pub fn parse_target(input: &str, bands: &[Band]) -> Result<Option<u32>> {
 /// Formats a stored target percentage alongside its matching grade and GPA when a scale is active.
 pub fn target_label(target: u32, bands: &[Band]) -> String {
     if let Some(b) = band_at(bands, f64::from(target)) {
-        format!("{target}% ({} · {:.1})", b.grade, b.points)
+        format!("{target}% ({} · {})", b.grade, points(b.points))
     } else {
         format!("{target}%")
     }

@@ -31,7 +31,7 @@ impl CoursesPage {
                 ui::row(t, last)
                     .py(px(6.))
                     .child(ui::badge(
-                        c.icon.as_deref().unwrap_or("book"),
+                        c.icon_or_default(),
                         hue_of(c.hue.as_deref()),
                         24.,
                         t,

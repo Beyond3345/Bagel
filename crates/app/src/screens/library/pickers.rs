@@ -121,7 +121,7 @@ impl LibraryPage {
                         .hover(|s| s.bg(t.subtle))
                 })
                 .child(ui::icon(
-                    crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
+                    crate::assets::course_icon(c.icon_or_default()),
                     12.,
                     if on { k } else { t.mute },
                 ))

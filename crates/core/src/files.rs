@@ -455,7 +455,7 @@ mod place;
 mod relocate;
 pub(crate) use bin::Trashed;
 pub use clean::*;
-pub use place::{place, undo_place};
+pub use place::{move_back, place, undo_place};
 pub use relocate::move_course;
 use relocate::relocate;
 

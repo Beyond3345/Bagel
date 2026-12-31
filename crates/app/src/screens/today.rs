@@ -248,9 +248,7 @@ impl Today {
             |c| {
                 (
                     c.short().to_owned(),
-                    c.icon
-                        .clone()
-                        .unwrap_or_else(|| if c.is_project() { "flag" } else { "book" }.into()),
+                    c.icon_or_default().to_owned(),
                     hue_of(c.hue.as_deref()),
                 )
             },

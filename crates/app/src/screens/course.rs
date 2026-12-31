@@ -291,9 +291,7 @@ impl Render for CoursePage {
             .map(|d| ui::press(d, "Change the icon and colour", &t))
             .cursor_pointer()
             .child(ui::badge(
-                c.icon
-                    .as_deref()
-                    .unwrap_or(if c.is_project() { "flag" } else { "book" }),
+                c.icon_or_default(),
                 hue_of(c.hue.as_deref()),
                 36.,
                 &t,

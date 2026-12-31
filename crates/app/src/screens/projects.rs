@@ -173,7 +173,7 @@ impl Render for ProjectsPage {
                     .child(
                         ui::row(&t, i + 1 == n)
                             .child(ui::icon(
-                                crate::assets::course_icon(p.icon.as_deref().unwrap_or("flag")),
+                                crate::assets::course_icon(p.icon_or_default()),
                                 16.,
                                 k,
                             ))

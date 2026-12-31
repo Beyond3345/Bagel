@@ -2,6 +2,7 @@
 //! (owner request, 10 December 2026). A tab shows the files in the organised subfolder of that
 //! name and in every folder or file linked with its tag; a slot shows the links with its tag.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -27,22 +28,16 @@ pub struct Shelf {
     pub files: Vec<(PathBuf, SystemTime)>,
 }
 
-/// Whether an organised subfolder's name means this tab.
-fn means(tag: &str, name: &str) -> bool {
-    let n = name.to_lowercase();
-    if tag == links::LECTURES {
-        n.contains("lect") || n.contains("講義") || n.contains("讲义")
-    } else {
-        n.contains("tut") || n.contains("習題") || n.contains("习题")
-    }
-}
-
 /// The tab's folders: the organised subfolder, then everything linked with the tag.
 pub fn shelves(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) -> Vec<Shelf> {
     let mut dirs = Vec::new();
     if let Ok(Some(dir)) = bagel_core::files::course_dir(conn, course_id) {
         let subs = bagel_core::files::subfolders(conn).unwrap_or_default();
-        dirs.extend(subs.iter().filter(|s| means(tag, s)).map(|s| dir.join(s)));
+        dirs.extend(
+            subs.iter()
+                .filter(|s| links::means(tag, s))
+                .map(|s| dir.join(s)),
+        );
     }
     dirs.extend(
         linked
@@ -50,9 +45,10 @@ pub fn shelves(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) ->
             .filter(|l| !l.missing && l.tags.iter().any(|t| t == tag))
             .map(|l| l.path.clone()),
     );
-    dirs.dedup();
+    // one can be both, or linked twice
+    let mut seen = HashSet::new();
     dirs.into_iter()
-        .filter(|p| p.exists())
+        .filter(|p| p.exists() && seen.insert(p.clone()))
         .map(|path| {
             let mut files: Vec<_> = if path.is_file() {
                 std::fs::metadata(&path)

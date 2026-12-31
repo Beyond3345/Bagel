@@ -172,7 +172,7 @@ impl Palette {
         {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
-                    icon: crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
+                    icon: crate::assets::course_icon(c.icon_or_default()),
                     title: if c.is_project() {
                         c.name.clone()
                     } else {

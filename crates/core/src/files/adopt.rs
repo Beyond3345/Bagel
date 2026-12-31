@@ -230,14 +230,9 @@ impl Added {
 /// Subfolders whose name means lectures or tutorials, linked with that tag so the course page's
 /// Lectures and Tutorials tabs find them.
 fn tag_for(name: &str) -> Option<&'static str> {
-    let n = name.to_lowercase();
-    if n.contains("lect") || n.contains("講義") || n.contains("讲义") {
-        Some(links::LECTURES)
-    } else if n.contains("tut") || n.contains("習題") || n.contains("习题") {
-        Some(links::TUTORIALS)
-    } else {
-        None
-    }
+    [links::LECTURES, links::TUTORIALS]
+        .into_iter()
+        .find(|tag| links::means(tag, name))
 }
 
 fn link_folder(conn: &Connection, owner: Owner, path: &Path, tag: Option<&str>) -> Result<()> {

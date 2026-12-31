@@ -243,6 +243,12 @@ impl Course {
         self.term_id.is_none()
     }
 
+    /// The icon chosen, else a book, or a flag for a project.
+    pub fn icon_or_default(&self) -> &str {
+        let usual = if self.is_project() { "flag" } else { "book" };
+        self.icon.as_deref().unwrap_or(usual)
+    }
+
     /// The short name the sidebar and lists show: the code, or a project's name.
     pub fn short(&self) -> &str {
         if self.is_project() {

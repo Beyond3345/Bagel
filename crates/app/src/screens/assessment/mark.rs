@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use super::{AssessmentPage, percent, trim};
+use crate::screens::needed_percent;
 use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -69,11 +70,13 @@ impl AssessmentPage {
             grades::standing(&marks, c.target)
         };
         let on_the_rest = |need: Need, before: &str, after: &str| match need {
-            Need::Percent(n) => format!(" {before} {} {after}", percent(n)),
+            Need::Percent(n) => format!(" {before} {} {after}", needed_percent(n)),
             Need::Reached => " That already reaches the target.".into(),
             Need::OutOfReach => " Full marks on the rest can't reach the target.".into(),
         };
-        let (title, detail) = match (a.score, self.typed_score(cx)) {
+        // the field keeps a saved score: that one is no trial
+        let trial = self.typed_score(cx).filter(|_| self.score_unsaved(cx));
+        let (title, detail) = match (a.score, trial) {
             (_, Some(Ok(v))) => {
                 let s = standing(Some(v));
                 (

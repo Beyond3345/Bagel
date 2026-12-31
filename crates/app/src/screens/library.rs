@@ -288,11 +288,7 @@ impl LibraryPage {
                 .child(ui::ui_icon(if open { "chd" } else { "chr" }, 13., t.faint))
                 .when_some(course, |d, c| {
                     let (k, _) = t.hue(hue_of(c.hue.as_deref()));
-                    d.child(ui::icon(
-                        assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-                        13.,
-                        k,
-                    ))
+                    d.child(ui::icon(assets::course_icon(c.icon_or_default()), 13., k))
                 })
                 .child(
                     div()
@@ -392,11 +388,7 @@ pub fn course_chip(c: &Course, name: String, t: &BagelTheme) -> Div {
         .text_color(k)
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(ui::icon(
-            assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-            12.,
-            k,
-        ))
+        .child(ui::icon(assets::course_icon(c.icon_or_default()), 12., k))
         .child(name)
 }
 

@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 use super::{Opt, SettingsPage, opt};
+use crate::screens::cv::ask_first;
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
@@ -93,7 +94,12 @@ impl SettingsPage {
         self.sync_start(Some(code), window, cx);
     }
 
-    pub(super) fn syncing(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+    pub(super) fn syncing(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Opt> {
         let conn = db(cx);
         if !sync::is_on(&conn).unwrap_or(false) {
             return self.sync_off(t, cx);
@@ -176,7 +182,7 @@ impl SettingsPage {
             "Each device's sync files are deleted once every device here has read them. Remove a device you no longer use, so it stops holding them back; it can join again later.",
             self.devices(t, cx),
         ));
-        out.extend(Self::history(t, cx));
+        out.extend(Self::history(t, window, cx));
         out
     }
 
@@ -270,7 +276,7 @@ impl SettingsPage {
         list
     }
 
-    fn history(t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Opt> {
+    fn history(t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Opt> {
         let conn = db(cx);
         let conflicts = sync::conflicts(&conn).unwrap_or_default();
         let removed = sync::removed(&conn).unwrap_or_default();
@@ -290,14 +296,23 @@ impl SettingsPage {
                     t,
                 ));
             }
-            list = list.child(div().flex().child(
-                ui::ghost("clear-conflicts", None, "Clear the list", t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let r = sync::clear_conflicts(&db(cx));
-                        this.done(r, cx);
-                    },
-                )),
-            ));
+            let clear = cx.listener(|this, _, _, cx| {
+                let r = sync::clear_conflicts(&db(cx));
+                this.done(r, cx);
+            });
+            list = list.child(div().flex().child(ask_first(
+                "clear-conflicts",
+                "Clear the list",
+                format!(
+                    "Clear all {}? The replaced values aren't kept anywhere else.",
+                    conflicts.len()
+                ),
+                "Clear",
+                t,
+                window,
+                cx,
+                clear,
+            )));
             out.push(stacked(
                 "Conflicts",
                 "The same field was changed on two computers before they synced. The later change was kept on both; the other is listed here.",

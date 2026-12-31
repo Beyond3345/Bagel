@@ -167,6 +167,11 @@ pub fn credits(n: f64) -> String {
     )
 }
 
+/// A mark that is needed: up to the next tenth, so that reaching it is enough.
+pub fn needed_percent(v: f64) -> String {
+    percent((v * 10.0 - 1e-6).ceil() / 10.0)
+}
+
 /// "75.7%" or "74%".
 pub fn percent(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
@@ -212,6 +217,10 @@ mod tests {
         assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
+        assert_eq!(
+            [82.31, 82.3, 99.97, 74.0].map(needed_percent),
+            ["82.4%", "82.3%", "100%", "74%"]
+        );
         assert_eq!(
             [0, 1, 2].map(|n| count(n, "course")),
             ["0 courses", "1 course", "2 courses"]

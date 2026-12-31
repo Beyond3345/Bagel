@@ -244,7 +244,7 @@ impl CoursePage {
     /// The calendar button beside the due date, with its popover when open.
     fn due_cal_button(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let due_text = self.add[2].read(cx).value().to_string();
-        let selected_day = calendar::parse_date_prefix(&due_text);
+        let selected_day = courses::due_day(&db(cx), self.id(), &due_text);
         let cal_shift = cx.entity();
         let cal_pick = cx.entity();
         let open = self.due_cal.is_some();
@@ -258,7 +258,7 @@ impl CoursePage {
                         None
                     } else {
                         let text = this.add[2].read(cx).value().to_string();
-                        Some(CalendarState::for_text(&text))
+                        Some(CalendarState::for_due(&db(cx), this.id(), &text))
                     };
                     cx.notify();
                 }),
