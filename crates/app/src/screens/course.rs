@@ -149,8 +149,13 @@ impl CoursePage {
                     .default_value(forms::DUE_TIME)
             }),
         ];
-        let edit =
-            ["Code", "Name", "Credits", "80 or 4.0", "Final grade"].map(|ph| input(ph, window, cx));
+        let wam = bagel_core::study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam);
+        let (target, last) = if wam {
+            ("80", "Final mark")
+        } else {
+            ("80 or 4.0", "Final grade")
+        };
+        let edit = ["Code", "Name", "Credits", target, last].map(|ph| input(ph, window, cx));
         let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
         let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify())];

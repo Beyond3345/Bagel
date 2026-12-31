@@ -20,7 +20,8 @@ use gpui_kit::{
 };
 
 use super::files::registry;
-use super::main_column;
+use super::{cv, main_column};
+use crate::form::Unsaved;
 use crate::hand_browser;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
@@ -78,6 +79,8 @@ pub struct SettingsPage {
     new_base: Option<folders::NewBase>,
     problem: Option<Problem>,
     original: bool,
+    /// Asks before a grade band Bagel refused is left behind.
+    unsaved: Unsaved,
     subs: Vec<Subscription>,
 }
 
@@ -117,9 +120,11 @@ impl SettingsPage {
             new_base: None,
             problem: None,
             original: false,
+            unsaved: Unsaved::default(),
             subs,
         };
         me.load_bands(window, cx);
+        cv::guard(cx, Self::leaving);
         me
     }
 
@@ -418,16 +423,16 @@ impl Render for SettingsPage {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .when_some(self.problem.as_ref(), |m, p| {
-                m.child(ui::error_box("settings-err", p, self.original, &t, toggle))
-            })
             .children(cards);
+        // outside what scrolls: the field or button it is about may be anywhere on the page
+        let problem = self.problem.as_ref().map(|p| {
+            let error = ui::error_box("settings-err", p, self.original, &t, toggle);
+            div().flex_none().px(px(20.)).pt(px(12.)).child(error)
+        });
         let sheet = self.safety_sheet(&t, cx);
         let set_up = matches!(bagel_core::study::scale(&db(cx)), Ok(Some(_)));
-        div()
-            .size_full()
-            .relative()
-            .child(
+        let page = div().size_full().flex().flex_col().children(problem).child(
+            div().flex_1().min_h_0().child(
                 main_column()
                     .id("settings")
                     .overflow_y_scrollbar()
@@ -447,7 +452,13 @@ impl Render for SettingsPage {
                             .child(panes)
                             .child(body),
                     ),
-            )
+            ),
+        );
+        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
+        div()
+            .size_full()
+            .relative()
+            .child(self.unsaved.above(page, &t, Self::discard_bands, keep, cx))
             .children(sheet)
     }
 }

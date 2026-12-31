@@ -27,9 +27,13 @@ impl Setup {
             .0
             .unwrap_or_else(|| default_start(chrono::Local::now().date_naive()));
         // terms the first run stored itself, before a later step failed, still hold its defaults
-        let had = if self.again { self.ids.len() } else { 0 };
+        let had = if self.again && self.after.is_none() {
+            self.ids.len()
+        } else {
+            0
+        };
         // a year that has "Semester 1" goes on with "Semester 2"
-        let word = if had == 0 {
+        let word = if !self.again || self.ids.is_empty() {
             ["Semester", "Trimester", "Term"][self.kind]
         } else {
             match shown[0][0].trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ') {
@@ -47,6 +51,30 @@ impl Setup {
             }
         }
         cx.notify();
+    }
+
+    /// The year's name was changed: to another year's, whose rows are the same terms a year later,
+    /// or back. Fields the user has typed in stay.
+    pub(super) fn turn_year(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let year = self.year.read(cx).value().to_string();
+        let new = self.again && !self.ids.is_empty() && self.known(&year).is_empty();
+        if new == self.after.is_some() {
+            return cx.notify();
+        }
+        self.after = new.then(|| self.ids_year.clone());
+        let had = self.opened.0.iter().take(self.ids.len());
+        for ((old, row), filled) in had.zip(&self.rows).zip(&mut self.filled) {
+            let next = next_year(old);
+            let (from, to) = if new { (old, &next) } else { (&next, old) };
+            for (c, input) in row.iter().enumerate() {
+                let v = input.read(cx).value().to_string();
+                if v == from[c] || (!v.is_empty() && filled.get(c) == Some(&v)) {
+                    input.update(cx, |i, cx| i.set_value(to[c].clone(), window, cx));
+                }
+            }
+            *filled = Filled::default();
+        }
+        self.fill(false, window, cx);
     }
 
     /// Stores the terms. The ones `known` are changed in place, the others added.
@@ -97,6 +125,19 @@ fn dates(starts: &str, ends: &str) -> (Option<NaiveDate>, Option<NaiveDate>) {
     (start, term_dates(starts, ends).map_or(None, |d| d.1))
 }
 
+/// A term's row for the year after: 52 weeks later, on the same weekdays. Exam periods move too
+/// much to guess.
+fn next_year(row: &[String]) -> Vec<String> {
+    let mut next = row.to_vec();
+    for v in &mut next[1..3] {
+        if let Ok(d) = v.parse::<NaiveDate>() {
+            *v = ymd(d + chrono::Duration::weeks(52));
+        }
+    }
+    next[3..].fill(String::new());
+    next
+}
+
 /// The shown rows with defaults in every field that is empty or still holds one (`filled`). The
 /// first `had` rows are terms Bagel has: only `space_out` changes those, and only their dates.
 fn fill_rows(
@@ -142,11 +183,12 @@ fn fill_rows(
     out
 }
 
-/// The first row's start before the user types one: the latest 1 February or 1 September.
+/// The first row's start before the user types one: the latest 1 February or 1 September, or in
+/// July and August, when the year ahead is what matters, the coming one.
 fn default_start(today: NaiveDate) -> NaiveDate {
     let (y, m) = match today.month() {
-        9.. => (today.year(), 9),
-        2..=8 => (today.year(), 2),
+        7.. => (today.year(), 9),
+        2..=6 => (today.year(), 2),
         _ => (today.year() - 1, 9),
     };
     NaiveDate::from_ymd_opt(y, m, 1).unwrap_or(today)
@@ -212,5 +254,6 @@ mod tests {
         let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
         assert_eq!(default_start(d(2027, 1, 5)), d(2026, 9, 1));
         assert_eq!(default_start(d(2027, 3, 5)), d(2027, 2, 1));
+        assert_eq!(default_start(d(2027, 8, 25)), d(2027, 9, 1));
     }
 }

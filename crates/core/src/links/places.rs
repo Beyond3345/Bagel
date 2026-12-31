@@ -5,7 +5,7 @@ use super::{LECTURES, TUTORIALS};
 /// Whether a subfolder's name means this tab: a word that starts with "lect" or "tut" ("Lecture
 /// notes", "01 Lectures", not "Selected readings"), or the Chinese one.
 pub fn means(tag: &str, name: &str) -> bool {
-    let name = name.to_lowercase();
+    let name = super::nfc(name).to_lowercase();
     let (start, chinese) = match tag {
         LECTURES => ("lect", ["講義", "讲义"]),
         TUTORIALS => ("tut", ["習題", "习题"]),

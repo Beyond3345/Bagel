@@ -85,8 +85,7 @@ impl CoursesPage {
     /// The course form for the current term ("Add course" in the palette).
     pub fn new_course(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(term) = self.current else { return };
-        let ph = ["CIVL2101", "Structural Analysis", "3", "80 or 4.0", "", ""];
-        self.open_form(Form::Course(term), ph, window, cx);
+        self.add_course(term, window, cx);
     }
 
     /// The term form, filled with the term's current values.

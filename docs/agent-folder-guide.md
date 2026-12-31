@@ -304,6 +304,8 @@ list shows linked folders and files by when they last changed.
 - Files in folders named `build`, `dist`, `target`, `node_modules` or `__pycache__`, or starting with
   `.` or `_minted`, are not listed. Don't keep slides there.
 - `Lecture notes`, `01_Lectures` and `Week 1 tut` match. `Slides`, `MyLectures` and `Reflections` don't.
+- In a folder Bagel organises, one made after the import shows too, whatever the subfolders in Settings
+  are called. In a folder that is only linked, link it on the course page.
 - If slides are somewhere else in the course folder, list that folder after `lectures:`, or offer to
   gather them into `Lectures`. Slides on a website have no file: ask the user to download them, or put
   the addresses in a `#` comment.
@@ -370,9 +372,9 @@ band: A 86 4.0
 - **The table** has these seven columns in this order. Leave a cell empty when it isn't known, but keep
   its `|`. A term without a line is still imported, without dates.
 - **Folder** is the term's folder name. Year and Name are what Bagel will call the term. If Bagel already
-  has the term, use its exact year and name, or the user can get it twice. A number standing alone in
-  either must be 1 to 10 or a full calendar year: `Fall 2025` and `Semester 1`, not `Fall 25` or
-  `Term 2510`, which stop the import.
+  has the term, use its exact year and name, or the user can get it twice. One that is only a number
+  must be 1 to 10 or a full calendar year; `Fall 26` and `Term 2510` are fine, `26` alone stops the
+  import, and so does a number below 0 or of more than four digits.
 - **Dates** are `YYYY-MM-DD`, always with the year. **Ends must include the exams:** Bagel refuses an
   exam period outside its term. Exams need both a first and a last day.
   A term without Ends counts as the current one until the next term starts.
@@ -562,7 +564,8 @@ clicks the icon beside its name.
 10. **Tell the user what to do in Bagel, in this order:**
     1. Back up first if Bagel already holds data (**Settings › Backup**).
     2. With Bagel's sync on, import on **one computer only**; the others get it through sync.
-       Import: first-run setup leads to it, or use **Settings › Files › Import a folder**. In first-run
+       Import: first-run setup leads to it when the chosen folder has term folders with something in them
+       or a `bagel-setup.txt`, or use **Settings › Files › Import a folder**. In first-run
        setup, use the same grading system, and the same year and term names as in `bagel-setup.txt`.
     3. On the Terms step, check the dates and choose the folder's grading system. On the Courses step,
        check what Bagel read, and the credits. If a line can't be used, stop, fix the file and choose the
@@ -578,7 +581,7 @@ clicks the icon beside its name.
 
 - [ ] Every term folder is only `Y<year>T<term>`, and every course is directly inside one.
 - [ ] Every course folder has a `bagel-course.txt` in UTF-8 with only the field names of section 4.
-- [ ] No year or term name has a number such as `25` or `2510` in it (section 6).
+- [ ] No year or term name is only a number such as `25` or `2510` (section 6).
 - [ ] `bagel-setup.txt` has a line for every term, with exams inside the term, and only the lines of
   section 6. Icon and colour names are spelled as in section 8.
 - [ ] Every row has a title, a weight with `%` and a full date. Titles in a course are all different.
@@ -637,8 +640,9 @@ the section too.
   are listed, and credits can be given for any folder answered Course. More words give an assessment's
   kind (section 4), and classes find their course in more ways (section 6). A
   term without an end date is current until the next one starts. A folder lands on the Lectures or
-  Tutorials tab by a word that starts with `lect` or `tut`, no longer by any part of its name, and a
-  target may have decimals (`80.5%`, `3,7`).
+  Tutorials tab by a word that starts with `lect` or `tut`, no longer by any part of its name, also when
+  it is made after the import, and a target may have decimals (`80.5%`, `3,7`). A term may be called
+  `Fall 26` or `Term 2510`, and first-run setup leads to the import only when there is something to read.
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

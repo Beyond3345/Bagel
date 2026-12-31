@@ -135,18 +135,25 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 }
 
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
-/// folders of every term and course there. Returns what `links::set_base` left behind.
+/// folders of every term and course there that has none yet: one the user has keeps the subfolders
+/// it has. Returns what `links::set_base` left behind.
 pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<usize> {
-    if !folder.is_dir() {
-        return Err(Error::Rule(format!(
-            "The folder {} can't be reached. Connect its drive, or choose another folder.",
-            folder.display()
-        )));
-    }
+    reached(folder)?;
     let left = use_folder(conn, folder)?;
     set_subfolders(conn, subfolders)?;
-    fill_all(conn)?;
+    ensure_all(conn)?;
     Ok(left)
+}
+
+/// Refuses a folder that isn't there now.
+pub fn reached(folder: &Path) -> Result<()> {
+    if folder.is_dir() {
+        return Ok(());
+    }
+    Err(Error::Rule(format!(
+        "The folder {} can't be reached. Connect its drive, or choose another folder.",
+        folder.display()
+    )))
 }
 
 /// `folder` is the University folder from now on, organised by Bagel.

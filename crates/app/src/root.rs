@@ -21,7 +21,7 @@ use crate::ui::OpenSheet;
 mod data;
 mod open_error;
 #[cfg(test)]
-mod quit_tests;
+pub(crate) mod quit_tests;
 #[cfg(test)]
 mod term_tests;
 mod told;

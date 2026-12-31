@@ -203,6 +203,11 @@ impl Shell {
         courses::default_term(&self.terms, chrono::Local::now().date_naive())
     }
 
+    #[cfg(test)]
+    pub fn route(&self) -> Option<Route> {
+        self.route
+    }
+
     pub fn term(&self) -> Option<&Term> {
         self.term
             .and_then(|id| self.terms.iter().find(|t| t.id == id))
