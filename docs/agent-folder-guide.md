@@ -6,7 +6,7 @@ job is to rework it so that Bagel imports it with every course, assessment, mark
 link in place.
 
 **This file is all you need.** You don't need Bagel's source code or any other document. It
-describes Bagel 1.0.0-beta.3 and what was added after it (guide last changed 27 December 2026; see
+describes Bagel 1.0.0-beta.3 and what was added after it (guide last changed 31 December 2026; see
 "Keeping this guide current"). The released 1.0.0-beta.3 doesn't read `bagel-setup.txt`, or the `icon`,
 `colour`, `guide`, `notes`, `lectures` and `tutorials` lines: it lists those lines as unknown and
 imports the rest. If the user has that version, tell them to enter these by hand or update first.
@@ -133,10 +133,14 @@ folders (starting with `.`) and loose files are ignored.
 ### Term folders
 
 - Name them `Y<year>T<term>`: `Y1T1`, `Y2T3`. `y1 t1`, `Y1-T1` and `Y1_T1` work too.
-- Put **nothing else in the name**. `Y1T1 2025-26` is misread as a different term.
+- Numbers may follow after a space (`Y1T1 2025-26`), words may not: `Y1T1 old` is not a term. `Y1T1 (2)` is
+  a second term at the same place; it can't have a line in `bagel-setup.txt`, so prefer `Y1T2`.
+- Two folders must not end up with the same year and name: the import stops and asks for another name.
 - The year is the year of study (1, 2, 3), not the calendar year. The term is its place in that year.
 - Bagel suggests a name for each: `Year 1` with `Semester 1` when no year has more than two terms,
-  `Trimester 1` with three, and `Term 1` with more. The user can change it during the import.
+  `Trimester 1` with three, and `Term 1` with more; when Bagel already has terms, it uses their word. The
+  user can change it during the import. When Bagel already has the term at that place in the year, it
+  suggests that one, and the user can say it is **A different term**.
 
 ### Course folders
 
@@ -147,8 +151,9 @@ folders (starting with `.`) and loose files are ignored.
   - Not recognised: `ENGL`, `Kickstart`, `CTF`, `Notes`, `ELEC 1010 Digital Electronics`.
 - Put the name in `bagel-course.txt`, not in the folder name. Suggest renaming `English` to its code.
 - If the university's codes have another shape, keep the user's names. During the import the user can
-  answer **Course** for any folder **inside a term folder**. Its name becomes the code, and its
-  `bagel-course.txt` is read like any other, so give the credits there; without them Bagel uses 3.
+  answer **Course** for any folder **inside a term folder**. Its name is offered as the code, and its
+  `bagel-course.txt` is read like any other. Code, name and credits can be changed there; without
+  credits in the file Bagel offers 3.
 - One folder per course in a term. If two folders spell one code (`ELEC1010`, `ELEC 1010`), Bagel makes
   one course and links the second folder to it. Offer to merge them first.
 - A course taken again in a later term gets its own folder in that term.
@@ -241,9 +246,10 @@ are refused and listed as a problem.
 - **Due:** required, `YYYY-MM-DD`, with the time after it when known: `2025-10-20 17:00`. Without a
   time Bagel uses 23:59. Always write the year. If the outline says only "Week 7", work the date out from
   the term's start, mark it in a `#` comment and ask the user to confirm it. If there is no date at all,
-  ask; a row without one is not imported.
-- **Score:** `score/out of`, such as `8/10` or `52.5/60`, with a decimal **point**. The score can't be
-  above the maximum. Leave it empty when the work isn't marked or the mark was never released.
+  ask; a row without one is not imported. One row has one weight, one date and one time: the first of each
+  counts, and a second is listed as a problem.
+- **Score:** `score/out of`, such as `8/10` or `52.5/60`. A score above the maximum is listed as a problem
+  and left out. Leave it empty when the work isn't marked or the mark was never released.
 - **Files:** section 5.
 
 ### Marks, final grades and GPA
@@ -353,11 +359,13 @@ band: A 86 4.0
 
 - **`grading:`** is `4.0`, `4.3`, `7-point` or `WAM`. **`band:`** changes one grade of that system: the
   grade, its lowest mark and its points. Write only the bands that differ from section 7. A grade that
-  isn't in the system can't be added; tell the user.
+  isn't in the system can't be added; tell the user. A lower mark must not have more points than a
+  higher one, the lowest grade starts at 0, and each grade has one line at most; otherwise the problem is
+  listed, and for the first two the usual bands are used.
 - **The table** has these seven columns in this order. Leave a cell empty when it isn't known, but keep
   its `|`. A term without a line is still imported, without dates.
 - **Folder** is the term's folder name. Year and Name are what Bagel will call the term. If Bagel already
-  has the term, use its exact year and name, or the user gets it twice. A number standing alone in
+  has the term, use its exact year and name, or the user can get it twice. A number standing alone in
   either must be 1 to 10 or a full calendar year: `Fall 2025` and `Semester 1`, not `Fall 25` or
   `Term 2510`, which stop the import.
 - **Dates** are `YYYY-MM-DD`, always with the year. **Ends must include the exams:** Bagel refuses an
@@ -439,12 +447,15 @@ clicks the icon beside its name.
    Project, Society, Competition or Skip, and everything still missing.
 10. **Tell the user what to do in Bagel, in this order:**
     1. Back up first if Bagel already holds data (**Settings › Backup**).
-    2. Import: first-run setup leads to it, or use **Settings › Files › Import a folder**. In first-run
+    2. With Bagel's sync on, import on **one computer only**; the others get it through sync.
+       Import: first-run setup leads to it, or use **Settings › Files › Import a folder**. In first-run
        setup, use the same grading system, and the same year and term names as in `bagel-setup.txt`.
     3. On the Terms step, check the dates and choose the folder's grading system. On the Courses step,
-       check what Bagel read. If a line can't be used, stop, fix the file and choose the folder again.
+       check what Bagel read, and the credits. If a line can't be used, stop, fix the file and choose the
+       folder again. What the steps show is exactly what the import will do.
     4. Choose whether Bagel organises the folder from now on. "Yes" means new courses get their folders
-       here. Either way existing files stay where they are.
+       here. If Bagel already organises another folder, keep that one unless the user wants to move over.
+       Either way existing files stay where they are.
     5. Do what `bagel-setup.txt` lists by hand, the timetable included.
     6. Compare the counts and the GPA with the figures in it.
 
@@ -457,7 +468,7 @@ clicks the icon beside its name.
   section 6. Icon and colour names are spelled as in section 7.
 - [ ] Every row has a title, a weight with `%` and a full date. Titles in a course are all different.
 - [ ] Each course's weights add up to 100%, or the user has confirmed why not.
-- [ ] Every score is `number/number` with a decimal point and isn't above its maximum.
+- [ ] Every score is `number/number` and isn't above its maximum.
 - [ ] Every path in a Files cell or after `guide:`, `notes:`, `lectures:` or `tutorials:` exists, stays inside the course folder and has no `|`, `;` or `..`.
 - [ ] Lectures and Tutorials folders are directly inside their course folder.
 - [ ] Every value has a source, and nothing was guessed.
@@ -472,7 +483,9 @@ weight, date, mark, grade, icon or colour already in Bagel; correct those in Bag
 added in Bagel by hand usually has an icon already. **Read bagel-course.txt** doesn't read
 `bagel-setup.txt`; importing the folder again does.
 
-Keep titles and course codes the same as in Bagel, or the assessment or course is added a second time.
+Keep titles the same as in Bagel, or the assessment is added a second time. A course is known by its folder,
+else by its code in that term, so its code may have been changed in Bagel. If two assessments have one
+title, the mark goes to the one due the same day.
 Once everything is in Bagel, the user can delete the `bagel-course.txt` files and `bagel-setup.txt`.
 
 ---
@@ -501,6 +514,9 @@ the section too.
 
 ### History
 
+- **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
+  Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
+  are listed, and credits can be given for any folder answered Course.
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

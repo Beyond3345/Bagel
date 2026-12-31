@@ -148,14 +148,21 @@ pub(crate) fn parse_row(line: &str, year: Year) -> Option<PastedRow> {
     if !line.chars().any(char::is_alphanumeric) {
         return None;
     }
-    let cells = split_cells(line, year);
+    parse_cells(&split_cells(line, year), year)
+}
+
+/// One row, already split. `None` for a header or a total.
+pub(crate) fn parse_cells(cells: &[&str], year: Year) -> Option<PastedRow> {
+    if cells.is_empty() {
+        return None;
+    }
     let Read {
         title,
         weight,
         due,
         time,
         ..
-    } = read(&cells, year);
+    } = read(cells, year);
     let Some(title) = title.map(str::to_owned) else {
         return Some(Err(format!(
             "\u{201c}{}\u{201d} has no title.",
@@ -256,7 +263,7 @@ fn is_week(cell: &str) -> bool {
     })
 }
 
-fn weight_cell(cell: &str) -> Option<Result<f64>> {
+pub(crate) fn weight_cell(cell: &str) -> Option<Result<f64>> {
     let number = cell.strip_suffix('%')?.trim();
     // words before the sign ("top 20%") make it a title
     number.replace(',', ".").parse::<f64>().ok()?;

@@ -24,16 +24,17 @@ pub fn scale_question(scale: Scale, cx: &App) -> String {
         "The bands go back to the common ones for this system."
     };
     let same = format!("{bands} Every average is worked out again. Marks are not changed.");
-    let changed = match grades::scale_change(&db(cx), scale) {
-        Ok(c) if c.is_empty() => return same,
-        Ok(c) => c,
-        Err(e) => {
-            return format!("{same} Bagel couldn't check your final grades: {e}");
-        }
-    };
+    match grades::scale_change(&db(cx), &scale.preset_bands()) {
+        Ok(c) => same + &grade_changes(&c),
+        Err(e) => format!("{same} Bagel couldn't check your final grades: {e}"),
+    }
+}
+
+/// What another grading system does to final grades, one course a line; empty for nothing.
+pub fn grade_changes(changed: &[Changed]) -> String {
     let points = |p: Option<f64>| p.map_or("nothing".to_owned(), |p| format!("{p:.1}"));
     let (out, moved): (Vec<&Changed>, Vec<&Changed>) = changed.iter().partition(|c| c.to.is_none());
-    let mut text = same;
+    let mut text = String::new();
     if !out.is_empty() {
         text += "\nLeft out of the average until you enter a grade from the new system:";
         for c in out {

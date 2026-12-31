@@ -1,32 +1,29 @@
 //! Turning a University folder into the import's questions.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use bagel_core::Error;
 use bagel_core::courses::{self, PROJECT_KINDS};
 use bagel_core::dates::Year;
-use bagel_core::files::adopt;
+use bagel_core::files::{self, adopt};
 use bagel_core::grades::Band;
 use bagel_core::rusqlite::Connection;
 use bagel_core::study;
+use bagel_core::{Error, grades};
 use gpui_kit::component::input::InputState;
-use gpui_kit::{AppContext as _, Context, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Window};
 
-use super::{CourseQ, GradingQ, ImportFolder, OtherQ, Place, Source, TermQ};
+use super::{CourseQ, GradingQ, ImportFolder, OtherQ, Place, TermQ};
 use crate::shell::db;
 
 impl ImportFolder {
-    /// Reads the folder and makes one question per term, course folder and other folder.
+    /// Makes one question per term, course folder and other folder that was found.
     pub(super) fn read(
         &mut self,
+        root: &Path,
+        scan: adopt::Scan,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bagel_core::Result<()> {
-        let root = self
-            .root
-            .clone()
-            .ok_or_else(|| Error::Rule("Choose the folder first.".into()))?;
-        let scan = adopt::scan(&root);
         if scan.terms.is_empty() {
             return Err(Error::Rule(
                 "No term folders here. Bagel looks for folders named like Y1T1 or Y2T1 (year, then term).".into(),
@@ -37,16 +34,13 @@ impl ImportFolder {
         let setup = scan.setup.clone().unwrap_or_default();
         self.grading = grading_question(&conn, setup.grading.clone())?;
         self.setup_problems = setup_problems(&setup, &scan);
-        let known_terms = courses::terms(&conn)?;
-        let folders: Vec<(i64, Option<String>)> = {
-            let mut st = conn.prepare("SELECT id, folder FROM terms")?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<bagel_core::rusqlite::Result<_>>()?
-        };
-        let per_year = scan.terms.iter().map(|t| t.term).max().unwrap_or(2);
-        let input = |v: String, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).default_value(v))
-        };
+        self.stands = adopt::root_is(&conn, root)?;
+        self.home = files::root(&conn)?;
+        // organising goes on where it is; another folder doesn't take over unasked
+        self.organise = self.home.is_some() && self.stands != adopt::Root::Other;
+        let terms = courses::terms(&conn)?;
+        let word = term_word(&terms, &scan);
+        self.have = (terms.into_iter()).map(|t| (t.year, t.name)).collect();
         let projects = courses::projects(&conn)?;
         let other = |name: &str, place: Place, others: &mut Vec<OtherQ>| {
             let answer = projects
@@ -63,71 +57,37 @@ impl ImportFolder {
                 }),
             }
         };
-        for (ti, mut ft) in scan.terms.into_iter().enumerate() {
-            let known = folders
-                .iter()
-                .find(|(_, f)| f.as_deref() == Some(ft.folder.as_str()))
-                .and_then(|(id, _)| known_terms.iter().find(|t| t.id == *id));
-            let from_file = setup.term(&ft.folder).cloned().unwrap_or_default();
-            let (year, name) = term_names(known, &from_file, per_year, &ft);
-            // the term the import will use, so a course already in it can be compared
-            let term = known.or_else(|| {
-                known_terms
-                    .iter()
-                    .find(|t| t.year == year && t.name == name)
-            });
-            read_again(&root, &mut ft, term, from_file.dates);
-            let have = term.map_or(Ok(Vec::new()), |t| courses::courses(&conn, t.id))?;
+        for (ti, ft) in scan.terms.into_iter().enumerate() {
+            let file = setup.term(&ft.folder).cloned().unwrap_or_default();
+            let named = file.year.is_some() || file.name.is_some();
+            let known = adopt::known_term(&conn, root, &ft, named)?;
             for f in &ft.inside {
                 let path = format!("{}/{}", ft.folder, f.folder);
-                let dir = root.join(&ft.folder).join(&f.folder);
-                if let Some(why) = f.file.as_ref().and_then(|f| f.unreadable.as_ref()) {
+                if let Some(Err(why)) = &f.file {
                     self.unread
                         .push(format!("{path}/{}: {why}.", adopt::COURSE_FILE));
                 }
-                let Some(code) = &f.code else {
-                    // "Course" makes its name the code
-                    let code = courses::normalise_code(&f.folder);
-                    let course = have.iter().find(|c| c.code == code);
+                let q = course_question(ti, f, window, cx);
+                if f.code.is_some() {
+                    self.courses.push(q);
+                } else {
                     let place = Place {
                         term: Some(ti),
                         path,
-                        source: Some(Source::new(course, dir, f.file.clone())),
+                        course: Some(q),
                     };
                     other(&f.folder, place, &mut self.others);
-                    continue;
-                };
-                let file = f.file.as_ref();
-                let course = have.iter().find(|c| c.code == *code);
-                let name = course
-                    .map(|c| c.name.clone())
-                    .or_else(|| file?.name.clone())
-                    .unwrap_or_default();
-                let credits = course
-                    .map(|c| c.credits)
-                    .or_else(|| file?.credits)
-                    .unwrap_or(3.0);
-                self.courses.push(CourseQ {
-                    term: ti,
-                    folder: f.folder.clone(),
-                    add: true,
-                    code: input(code.clone(), window, cx),
-                    name: cx.new(|cx| {
-                        InputState::new(window, cx)
-                            .placeholder("Course name (optional)")
-                            .default_value(name)
-                    }),
-                    credits: input(credits.to_string(), window, cx),
-                    source: Source::new(course, dir, f.file.clone()),
-                });
+                }
             }
-            let dates_text = dates_text(&conn, term, &ft.folder, from_file.dates)?;
+            let year = file.year.unwrap_or_else(|| format!("Year {}", ft.year));
+            let name = file.name.unwrap_or_else(|| format!("{word} {}", ft.term));
             self.terms.push(TermQ {
-                dates_text,
-                known: known.map(|t| format!("{} · {}", t.year, t.name)),
+                known,
+                other: false,
                 year: input(year, window, cx),
                 name: input(name, window, cx),
-                dates: from_file.dates,
+                dates: file.dates,
+                dates_text: Vec::new(),
                 found: ft,
             });
         }
@@ -135,43 +95,208 @@ impl ImportFolder {
             let place = Place {
                 term: None,
                 path: name.clone(),
-                source: None,
+                course: None,
             };
             other(&name, place, &mut self.others);
         }
         drop(conn);
-        self.read_notes(cx)
+        self.look(0, cx)
     }
 
-    /// What each course file adds, with the grading system chosen on the Terms step.
-    pub(super) fn read_notes(&mut self, cx: &mut Context<Self>) -> bagel_core::Result<()> {
-        let conn = db(cx);
-        let grading = (self.grading.as_ref())
-            .filter(|g| g.take)
-            .map(|g| g.file.clone());
+    /// The answers so far. One of a step after `step` may still be wrong: a default stands in for it.
+    pub(super) fn plan(&self, step: usize, cx: &App) -> bagel_core::Result<adopt::Plan> {
+        let value = |i: &Entity<InputState>| i.read(cx).value().trim().to_owned();
+        let root = self
+            .root
+            .clone()
+            .ok_or_else(|| Error::Rule("Choose the folder first.".into()))?;
+        let mut terms: Vec<adopt::PlanTerm> = self
+            .terms
+            .iter()
+            .map(|t| adopt::PlanTerm {
+                folder: t.found.folder.clone(),
+                term: match &t.known {
+                    Some(k) if !t.other => adopt::Which::Is(k.id),
+                    _ => adopt::Which::Named,
+                },
+                year: value(&t.year),
+                name: value(&t.name),
+                dates: t.dates,
+                courses: Vec::new(),
+            })
+            .collect();
+        let course = |c: &CourseQ, sure: bool| {
+            let code = Some(value(&c.code))
+                .filter(|v| !v.is_empty() || sure)
+                .unwrap_or_else(|| c.folder.clone());
+            let name = Some(value(&c.name))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| code.clone());
+            // not asked for a course Bagel has
+            let credits = match grades::parse_credits(&value(&c.credits)) {
+                Ok(n) => n,
+                Err(_) if !sure || c.known.is_some() => 3.0,
+                Err(_) => {
+                    return Err(Error::Rule(format!(
+                        "Give {} its credits as a number above 0, for example 3 or 7.5.",
+                        c.folder
+                    )));
+                }
+            };
+            Ok(adopt::PlanCourse {
+                folder: c.folder.clone(),
+                code,
+                name,
+                credits,
+                file: c.file.clone(),
+            })
+        };
+        for c in self.courses.iter().filter(|c| c.add) {
+            terms[c.term].courses.push(course(c, step >= 2)?);
+        }
+        let mut projects = Vec::new();
+        for o in &self.others {
+            match o.answer {
+                0 => {}
+                1 => {
+                    for c in o.places.iter().filter_map(|p| p.course.as_ref()) {
+                        terms[c.term].courses.push(course(c, step >= 3)?);
+                    }
+                }
+                k => projects.push(adopt::PlanProject {
+                    kind: PROJECT_KINDS[k - 2].into(),
+                    name: o.name.clone(),
+                    folders: o.places.iter().map(|p| p.path.clone()).collect(),
+                }),
+            }
+        }
+        terms.retain(|t| {
+            !t.courses.is_empty() || self.organise || t.dates != adopt::TermDates::default()
+        });
+        let mut subfolders = files::subfolders(&db(cx))?;
+        subfolders.truncate([usize::MAX, 2, 0][self.subs]);
+        Ok(adopt::Plan {
+            root,
+            organise: self.organise,
+            subfolders,
+            grading: (self.grading.as_ref())
+                .filter(|g| g.take)
+                .map(|g| g.file.clone()),
+            terms,
+            projects,
+        })
+    }
+
+    /// Tries the import with the answers of the steps up to `step`, and notes what each term and
+    /// course gets.
+    pub(super) fn look(&mut self, step: usize, cx: &App) -> bagel_core::Result<()> {
+        let plan = self.plan(step, cx)?;
+        let (added, seen) = adopt::preview(&db(cx), &plan)?;
+        self.shown = added;
+        let term =
+            |i: usize, terms: &[TermQ]| (seen.iter()).find(|s| s.folder == terms[i].found.folder);
+        for i in 0..self.terms.len() {
+            let text = term(i, &self.terms)
+                .filter(|_| self.terms[i].dates != adopt::TermDates::default())
+                .map(|s| {
+                    let line = super::steps::dates_line(&s.dates).into_iter();
+                    line.chain(s.problems.iter().cloned()).collect()
+                });
+            self.terms[i].dates_text = text.unwrap_or_default();
+        }
         let places = self.others.iter_mut().flat_map(|o| &mut o.places);
-        let sources = (self.courses.iter_mut().map(|c| &mut c.source))
-            .chain(places.filter_map(|p| p.source.as_mut()));
-        for s in sources {
-            s.notes = notes(&conn, s, grading.as_ref())?;
+        let all = (self.courses.iter_mut()).chain(places.filter_map(|p| p.course.as_mut()));
+        for q in all {
+            let seen = term(q.term, &self.terms)
+                .and_then(|t| t.courses.iter().find(|c| c.folder == q.folder));
+            q.known = seen.and_then(|s| s.known.clone());
+            q.notes = seen.map_or_else(Vec::new, |s| notes(s, q.file.as_ref()));
         }
         Ok(())
     }
+
+    /// After an answer that changes what is shown on the same step.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        // the steps before this one are right, this one may not be finished
+        self.problem = self
+            .look(self.step.saturating_sub(1), cx)
+            .err()
+            .map(Into::into);
+        cx.notify();
+    }
 }
 
-impl Source {
-    fn new(
-        course: Option<&courses::Course>,
-        dir: PathBuf,
-        file: Option<adopt::CourseFile>,
-    ) -> Self {
-        Self {
-            course: course.map(|c| c.id),
-            dir,
-            file,
-            notes: Vec::new(),
-        }
+fn input(v: String, window: &mut Window, cx: &mut Context<ImportFolder>) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).default_value(v))
+}
+
+/// The fields of a folder that is a course or can be answered as one, as its file says.
+fn course_question(
+    term: usize,
+    f: &adopt::Found,
+    window: &mut Window,
+    cx: &mut Context<ImportFolder>,
+) -> CourseQ {
+    let file = f.file.as_ref();
+    let file = file.map(|t| adopt::course_file(t, Year::nearest()));
+    let (name, credits) = file.map_or((None, None), |f| (f.name, f.credits));
+    // "Course" makes a folder's name the code
+    let code = (f.code.clone()).unwrap_or_else(|| courses::normalise_code(&f.folder));
+    CourseQ {
+        term,
+        folder: f.folder.clone(),
+        add: true,
+        code: input(code, window, cx),
+        name: cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Course name (optional)")
+                .default_value(name.unwrap_or_default())
+        }),
+        credits: input(credits.unwrap_or(3.0).to_string(), window, cx),
+        file: f.file.clone(),
+        known: None,
+        notes: Vec::new(),
     }
+}
+
+/// What a term is called when the folder doesn't say: as the ones in Bagel (`Semester 1`), else by
+/// how many a year has.
+fn term_word(have: &[courses::Term], scan: &adopt::Scan) -> String {
+    let own = have.iter().find_map(|t| {
+        let (word, n) = t.name.trim().rsplit_once(' ')?;
+        (n.parse::<u8>().is_ok() && word.chars().all(char::is_alphabetic)).then(|| word.to_owned())
+    });
+    own.unwrap_or_else(|| {
+        let word = match scan.terms.iter().map(|t| t.term).max() {
+            None | Some(1 | 2) => "Semester",
+            Some(3) => "Trimester",
+            _ => "Term",
+        };
+        word.to_owned()
+    })
+}
+
+/// "New in bagel-course.txt: Quiz 1 (10%, 2025-10-01, 8/10), target 80%", then what can't be used.
+fn notes(s: &adopt::CourseSeen, file: Option<&adopt::FileText>) -> Vec<String> {
+    let name = adopt::COURSE_FILE;
+    let news = s.news.join(", ");
+    let had = if s.known.is_some() {
+        "Already in Bagel. "
+    } else {
+        ""
+    };
+    let mut out = Vec::new();
+    match file {
+        Some(Ok(_)) if news.is_empty() => out.push(format!("{had}Nothing new in {name}.")),
+        Some(Ok(_)) => out.push(format!("{had}New in {name}: {news}.")),
+        // one that can't be read is named above the list
+        Some(Err(_)) | None if had.is_empty() => {}
+        Some(Err(_)) | None => out.push(had.trim_end().to_owned()),
+    }
+    if !s.problems.is_empty() && !matches!(file, Some(Err(_))) {
+        out.push(format!("Can't use: {}", s.problems.join(" · ")));
+    }
+    out
 }
 
 /// The lines of bagel-setup.txt that can't be used, a term without a folder included.
@@ -188,45 +313,6 @@ fn setup_problems(setup: &adopt::SetupFile, scan: &adopt::Scan) -> Vec<String> {
     out
 }
 
-/// The dates a term will have, then which of the file's are kept out and why.
-fn dates_text(
-    conn: &Connection,
-    term: Option<&courses::Term>,
-    folder: &str,
-    dates: adopt::TermDates,
-) -> bagel_core::Result<Vec<String>> {
-    if dates == adopt::TermDates::default() {
-        return Ok(Vec::new());
-    }
-    let (will, problems) = adopt::look_dates(conn, term.map(|t| t.id), folder, dates)?;
-    Ok(super::steps::dates_line(&will)
-        .into_iter()
-        .chain(problems)
-        .collect())
-}
-
-/// What a term is called: as in Bagel, else as in bagel-setup.txt, else after its folder.
-fn term_names(
-    known: Option<&courses::Term>,
-    file: &adopt::SetupTerm,
-    per_year: u32,
-    ft: &adopt::FoundTerm,
-) -> (String, String) {
-    if let Some(t) = known {
-        return (t.year.clone(), t.name.clone());
-    }
-    let word = match per_year {
-        1 | 2 => "Semester",
-        3 => "Trimester",
-        _ => "Term",
-    };
-    let (year, name) = (file.year.clone(), file.name.clone());
-    (
-        year.unwrap_or_else(|| format!("Year {}", ft.year)),
-        name.unwrap_or_else(|| format!("{word} {}", ft.term)),
-    )
-}
-
 /// Asked when the folder's grading system or bands aren't the ones Bagel has.
 fn grading_question(
     conn: &Connection,
@@ -240,21 +326,22 @@ fn grading_question(
     let graded = finals(conn)?;
     let now = study::scale(conn)?;
     let bands = if now == Some(file.scale) {
-        band_changes(&study::bands(conn)?, &file.bands)
+        band_changes(&study::bands(conn)?, &file.bands, "now")
     } else {
-        Vec::new()
+        band_changes(&file.scale.preset_bands(), &file.bands, "usually")
     };
+    let changed = bagel_core::grades::scale_change(conn, &file.bands)?;
     Ok(Some(GradingQ {
         now: now.map(|s| s.name().to_owned()),
         bands,
-        graded,
+        changes: crate::screens::settings::grade_changes(&changed),
         take: graded == 0,
         file,
     }))
 }
 
 /// "A+ from 92% and 4.3 points (now 90% and 4.3)".
-fn band_changes(now: &[Band], new: &[Band]) -> Vec<String> {
+fn band_changes(now: &[Band], new: &[Band], when: &str) -> Vec<String> {
     #[allow(clippy::float_cmp)] // as typed, not worked out
     let same = |a: &Band, b: &Band| a.from == b.from && a.points == b.points;
     new.iter()
@@ -262,7 +349,7 @@ fn band_changes(now: &[Band], new: &[Band]) -> Vec<String> {
             let old = now.iter().find(|o| o.grade == b.grade)?;
             (!same(old, b)).then(|| {
                 format!(
-                    "{} from {}% and {} points (now {}% and {})",
+                    "{} from {}% and {} points ({when} {}% and {})",
                     b.grade, b.from, b.points, old.from, old.points
                 )
             })
@@ -279,86 +366,4 @@ fn finals(conn: &Connection) -> bagel_core::Result<usize> {
             .count();
     }
     Ok(n)
-}
-
-/// Dates without a year are read by the dates of the term Bagel has, as the import does.
-fn read_again(
-    root: &Path,
-    ft: &mut adopt::FoundTerm,
-    term: Option<&courses::Term>,
-    dates: adopt::TermDates,
-) {
-    let from_file = || {
-        let from = dates.starts.or(dates.ends)?;
-        Some(Year::Around(from, dates.ends.unwrap_or(from)))
-    };
-    let Some(year) = term
-        .and_then(courses::Term::without_year)
-        .or_else(from_file)
-    else {
-        return;
-    };
-    for f in ft.inside.iter_mut().filter(|f| f.file.is_some()) {
-        f.file = adopt::read_course_file(&root.join(&ft.folder).join(&f.folder), year);
-    }
-}
-
-/// What a folder's bagel-course.txt adds, and the lines in it that can't be read.
-fn notes(
-    conn: &Connection,
-    s: &Source,
-    grading: Option<&adopt::Grading>,
-) -> bagel_core::Result<Vec<String>> {
-    let Some(file) = &s.file else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    if file.unreadable.is_none() {
-        out.push(preview(conn, s, file, grading)?);
-    }
-    let mut problems = file.problems.clone();
-    let places = file.places.iter().map(|(tag, f)| (*tag, f));
-    let files =
-        (file.rows.iter()).flat_map(|r| r.files.iter().map(|f| (r.assessment.title.as_str(), f)));
-    for (what, f) in places.chain(files) {
-        if let Err(why) = adopt::listed(&s.dir, f) {
-            problems.push(format!("{what}: {why}"));
-        }
-    }
-    if !problems.is_empty() {
-        out.push(format!("Can't use: {}", problems.join(" · ")));
-    }
-    Ok(out)
-}
-
-/// "3 assessments in bagel-course.txt: Quiz 1 (10%, 2025-10-01, 8/10), …"; for a course already in
-/// Bagel, only what is new.
-fn preview(
-    conn: &Connection,
-    s: &Source,
-    file: &adopt::CourseFile,
-    grading: Option<&adopt::Grading>,
-) -> bagel_core::Result<String> {
-    let name = adopt::COURSE_FILE;
-    if let Some(id) = s.course {
-        let news = adopt::look(conn, id, &s.dir, file, grading)?.news;
-        return Ok(if news.is_empty() {
-            format!("Already in Bagel. Nothing new in {name}.")
-        } else {
-            format!("Already in Bagel. New in {name}: {}", news.join(", "))
-        });
-    }
-    let rows: Vec<String> = file.rows.iter().map(ToString::to_string).collect();
-    let mut out = vec![match rows.len() {
-        0 => format!("No assessments in {name}."),
-        1 => format!("1 assessment in {name}: {}.", rows[0]),
-        n => format!("{n} assessments in {name}: {}.", rows.join(", ")),
-    }];
-    out.extend(file.target.iter().map(|t| format!("Target: {t}.")));
-    out.extend(file.grade.iter().map(|g| format!("Final grade: {g}.")));
-    let look = adopt::look_words(file.icon.as_deref(), file.hue.as_deref());
-    out.extend((!look.is_empty()).then(|| format!("Look: {look}.")));
-    let there = (file.places.iter()).filter(|(_, f)| adopt::listed(&s.dir, f).is_ok());
-    out.extend(there.map(|(tag, f)| format!("{f} as {tag}.")));
-    Ok(out.join(" "))
 }

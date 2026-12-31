@@ -237,7 +237,7 @@ impl Setup {
         }
         match result {
             // a folder that already has Y1T1-style terms: offer to read it next
-            Ok((Some(f), note)) if !files::adopt::scan(&f).terms.is_empty() => {
+            Ok((Some(f), note)) if files::adopt::has_terms(&f) => {
                 cx.emit(Nav::Changed);
                 cx.emit(go(Route::ImportFolder, note));
             }

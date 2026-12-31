@@ -163,41 +163,75 @@ pub fn turn_off(conn: &Connection) -> Result<()> {
     settings::set(conn, settings::ORGANISE, None)
 }
 
-/// The term's folder name, chosen and stored the first time: `Y<year>T<term>`, where the year is
-/// the number in the year's name (else its position) and the term its place in the year by date.
-pub fn term_folder(conn: &Connection, term_id: i64) -> Result<String> {
-    let (year, stored): (String, Option<String>) = conn.query_row(
-        "SELECT year, folder FROM terms WHERE id = ?1",
+/// `第二學期`, `大二`, `一年級` → the number.
+fn chinese_number(name: &str) -> Option<u32> {
+    let c: Vec<char> = name.chars().collect();
+    let n = |c: char| "一二三四五六七八".chars().position(|x| x == c);
+    (0..c.len()).find_map(|i| {
+        let marked = i > 0 && "第大".contains(c[i - 1])
+            || c.get(i + 1).is_some_and(|c| "學学年期".contains(*c));
+        n(c[i])
+            .filter(|_| marked)
+            .and_then(|n| u32::try_from(n + 1).ok())
+    })
+}
+
+/// Which year and which term of it, as in `Y2T1`: the number in the year's name, else its position;
+/// the number in the term's name (`Semester 2`), else its place in the year by date.
+pub(crate) fn term_place(conn: &Connection, term_id: i64) -> Result<(u32, u32)> {
+    let (year, name): (String, String) = conn.query_row(
+        "SELECT year, name FROM terms WHERE id = ?1",
         [term_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    if let Some(f) = stored {
-        return Ok(f);
-    }
-    let years: Vec<String> = {
-        let mut st = conn.prepare("SELECT year FROM terms GROUP BY year ORDER BY min(starts IS NULL), min(starts), min(id)")?;
-        st.query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?
+    let numbers = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|d| !d.is_empty())
+            .map(str::to_owned)
+            .collect()
     };
-    let y = year
-        .split(|c: char| !c.is_ascii_digit())
-        .find(|d| !d.is_empty())
-        .map_or_else(
-            || years.iter().position(|x| *x == year).unwrap_or(0) + 1,
-            |d| d.parse().unwrap_or(1),
-        );
-    let t: i64 = conn.query_row(
+    let y = if let Some(d) = numbers(&year).first() {
+        d.parse().unwrap_or(1)
+    } else {
+        let years = names(
+            conn,
+            "SELECT year FROM terms GROUP BY year ORDER BY min(starts IS NULL), min(starts), min(id)",
+            [],
+        )?;
+        let at = years.iter().position(|x| *x == year).unwrap_or(0);
+        chinese_number(&year).unwrap_or_else(|| u32::try_from(at + 1).unwrap_or(1))
+    };
+    let own = (numbers(&name).iter())
+        .find_map(|d| d.parse().ok().filter(|n| (1..=9).contains(n)))
+        .or_else(|| chinese_number(&name));
+    if let Some(t) = own {
+        return Ok((y, t));
+    }
+    let before: u32 = conn.query_row(
         "SELECT count(*) FROM terms WHERE year = ?1 AND (starts < (SELECT starts FROM terms WHERE id = ?2)
            OR (starts IS (SELECT starts FROM terms WHERE id = ?2) AND id < ?2))",
         params![year, term_id],
         |r| r.get(0),
     )?;
+    Ok((y, before + 1))
+}
+
+/// The term's folder name, chosen and stored the first time: `Y<year>T<term>` by its `term_place`.
+pub fn term_folder(conn: &Connection, term_id: i64) -> Result<String> {
+    let stored: Option<String> =
+        conn.query_row("SELECT folder FROM terms WHERE id = ?1", [term_id], |r| {
+            r.get(0)
+        })?;
+    if let Some(f) = stored {
+        return Ok(f);
+    }
+    let (y, t) = term_place(conn, term_id)?;
     let taken = names(
         conn,
         "SELECT folder FROM terms WHERE folder IS NOT NULL",
         [],
     )?;
-    let name = unique(&folder_name(&format!("Y{y}T{}", t + 1)), &taken);
+    let name = unique(&folder_name(&format!("Y{y}T{t}")), &taken);
     conn.execute(
         "UPDATE terms SET folder = ?2 WHERE id = ?1",
         params![term_id, name],

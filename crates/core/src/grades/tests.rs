@@ -380,7 +380,7 @@ fn final_grades_across_a_change_of_scale() {
     };
     assert_eq!(credits(&conn, &all()).unwrap(), (12.0, true));
 
-    let changed = scale_change(&conn, Scale::Seven).unwrap();
+    let changed = scale_change(&conn, &Scale::Seven.preset_bands()).unwrap();
     let of = |code: &str, grade: &str| {
         let c = changed.iter().find(|c| c.code == code && c.grade == grade);
         c.map(|c| (c.from, c.to))

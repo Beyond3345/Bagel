@@ -142,7 +142,7 @@ pub fn set_band(conn: &Connection, grade: &str, from: f64, points: f64) -> Resul
 /// The bands, highest first. Empty for WAM.
 pub fn bands(conn: &Connection) -> Result<Vec<Band>> {
     let mut st = conn.prepare(
-        "SELECT grade, from_percent, points FROM grade_bands ORDER BY from_percent DESC",
+        "SELECT grade, from_percent, points FROM grade_bands ORDER BY from_percent DESC, points DESC, grade",
     )?;
     Ok(st
         .query_map([], |r| {

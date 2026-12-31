@@ -25,7 +25,7 @@ use crate::hand_browser;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
 use crate::ui::{self, Problem};
-pub use grades::scale_question;
+pub use grades::{grade_changes, scale_question};
 
 pub const PANES: [(&str, &str); 8] = [
     ("Appearance", "sun"),

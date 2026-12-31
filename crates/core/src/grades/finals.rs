@@ -90,17 +90,17 @@ pub struct Changed {
     pub to: Option<f64>,
 }
 
-/// The courses whose final grade changing to `new` would leave out or give another value.
-pub fn scale_change(conn: &Connection, new: Scale) -> Result<Vec<Changed>> {
+/// The courses whose final grade another system's bands would leave out or give another value.
+pub fn scale_change(conn: &Connection, then: &[Band]) -> Result<Vec<Changed>> {
     if study::scale(conn)?.is_none() {
         return Ok(Vec::new());
     }
-    let (now, then) = (study::bands(conn)?, new.preset_bands());
+    let now = study::bands(conn)?;
     let mut out = Vec::new();
     for t in courses::terms(conn)? {
         for c in courses::courses(conn, t.id)? {
             let Some(grade) = c.grade else { continue };
-            let (from, to) = (worth(&grade, &now), worth(&grade, &then));
+            let (from, to) = (worth(&grade, &now), worth(&grade, then));
             if from != to || (to.is_none() && !ungraded(&grade)) {
                 out.push(Changed {
                     code: c.code,

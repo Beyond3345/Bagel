@@ -6,7 +6,7 @@ use std::path::Path;
 use chrono::NaiveDate;
 use rusqlite::Connection;
 
-use super::{Added, course_file, term_name};
+use super::{Added, course_file, is_second, term_name};
 use crate::courses::{self, TermInput};
 use crate::grades::{Band, Scale, parse_number};
 use crate::{Error, Result, study};
@@ -52,7 +52,7 @@ pub struct TermDates {
 impl SetupFile {
     /// The line for a term's folder (`Y2T1`, `y2 t1`).
     pub fn term(&self, folder: &str) -> Option<&SetupTerm> {
-        let term = term_name(folder)?;
+        let term = term_name(folder).filter(|_| !is_second(folder))?;
         self.terms.iter().find(|t| t.term == term)
     }
 }
@@ -126,6 +126,7 @@ pub fn parse_setup_file(text: &str) -> SetupFile {
         }
     }
     // after every line, so the order of the two doesn't matter
+    let mut named: Vec<String> = Vec::new();
     for value in bands {
         match (band(value), f.grading.as_mut()) {
             (_, None) => f.problems.push(format!(
@@ -134,7 +135,12 @@ pub fn parse_setup_file(text: &str) -> SetupFile {
             (None, _) => f.problems.push(format!(
                 "band: {value} is not a grade, its lowest mark and its points, such as A+ 90 4.3"
             )),
+            (Some(b), Some(_)) if named.contains(&b.grade.to_lowercase()) => {
+                f.problems
+                    .push(format!("band: {value} is a second line for {}", b.grade));
+            }
             (Some(b), Some(g)) => {
+                named.push(b.grade.to_lowercase());
                 match g
                     .bands
                     .iter_mut()
@@ -154,8 +160,29 @@ pub fn parse_setup_file(text: &str) -> SetupFile {
     }
     if let Some(g) = &mut f.grading {
         g.bands.sort_by(|a, b| b.from.total_cmp(&a.from));
+        if let Some(why) = wrong_order(&g.bands) {
+            f.problems.push(format!(
+                "band: {why}, so the usual bands are used instead of these"
+            ));
+            (g.bands, g.own_bands) = (g.scale.preset_bands(), false);
+        }
     }
     f
+}
+
+/// Why bands, highest first, can't be right: a lower mark with more points, or marks without a grade.
+fn wrong_order(bands: &[Band]) -> Option<String> {
+    let falls = bands
+        .array_windows()
+        .find(|[high, low]| high.from > low.from && high.points < low.points);
+    if let Some([high, low]) = falls {
+        return Some(format!(
+            "{} from {}% has more points than {} from {}%",
+            low.grade, low.from, high.grade, high.from
+        ));
+    }
+    let last = bands.last().filter(|b| b.from > 0.0)?;
+    Some(format!("marks below {}% have no grade", last.from))
 }
 
 /// `| Y1T1 | Year 1 | Semester 1 | starts | ends | exams from | exams to |`; `None` for the header.
@@ -168,7 +195,7 @@ fn term_row(line: &str) -> Option<std::result::Result<(SetupTerm, Vec<String>), 
     if folder.eq_ignore_ascii_case("folder") || folder.eq_ignore_ascii_case("term") {
         return None;
     }
-    let Some(term) = term_name(folder) else {
+    let Some(term) = term_name(folder).filter(|_| !is_second(folder)) else {
         return Some(Err(format!("{folder} is not a term folder such as Y1T1")));
     };
     let mut text = || cells.next().filter(|c| !c.is_empty()).map(str::to_owned);
@@ -295,29 +322,14 @@ pub(super) fn add_dates(
     Ok(())
 }
 
-/// The dates a term will have after the import, and what is wrong or kept: done for real, then taken
-/// back. `term`: the one in Bagel, if any.
-pub fn look_dates(
-    conn: &Connection,
-    term: Option<i64>,
-    folder: &str,
-    d: TermDates,
-) -> Result<(TermDates, Vec<String>)> {
-    course_file::undone(conn, || {
-        let id = match term {
-            Some(id) => id,
-            None => courses::add_term(conn, "bagel_look", folder, None, None)?,
-        };
-        let mut added = Added::default();
-        add_dates(conn, id, folder, d, &mut added)?;
-        let t = courses::terms(conn)?.into_iter().find(|t| t.id == id);
-        let dates = t.map_or_else(TermDates::default, |t| TermDates {
-            starts: t.starts,
-            ends: t.ends,
-            exams: t.exams,
-        });
-        Ok((dates, added.problems))
-    })
+/// The dates a term has now.
+pub(super) fn dates_of(conn: &Connection, term: i64) -> Result<TermDates> {
+    let t = courses::terms(conn)?.into_iter().find(|t| t.id == term);
+    Ok(t.map_or_else(TermDates::default, |t| TermDates {
+        starts: t.starts,
+        ends: t.ends,
+        exams: t.exams,
+    }))
 }
 
 /// Whether using `g` would change anything: another grading system, or bands of its own that differ.

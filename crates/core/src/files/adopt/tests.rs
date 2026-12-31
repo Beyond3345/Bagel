@@ -1,5 +1,6 @@
 use super::setup_file::add_dates;
 use super::*;
+use crate::dates::Year;
 use crate::db;
 use crate::files::{course_dir, subfolders, turn_on};
 
@@ -63,11 +64,13 @@ fn import_an_existing_university_folder() {
             year: "Year 1".into(),
             name: "Semester 1".into(),
             dates: TermDates::default(),
+            term: Which::Find,
             courses: vec![PlanCourse {
                 folder: "ELEC 1010SEF".into(),
                 code: "ELEC1010SEF".into(),
                 name: "Electronics".into(),
                 credits: 3.0,
+                file: None,
             }],
         }],
         projects: vec![PlanProject {
@@ -139,7 +142,7 @@ fn import_an_existing_university_folder() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-fn temp(name: &str, folders: &[&str]) -> PathBuf {
+pub(super) fn temp(name: &str, folders: &[&str]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-adopt-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for f in folders {
@@ -149,7 +152,7 @@ fn temp(name: &str, folders: &[&str]) -> PathBuf {
 }
 
 /// Year 1 Term 1 in `folder`, with one course per folder name, its code read from the name.
-fn plan(root: &Path, folder: &str, courses: &[&str], organise: bool) -> Plan {
+pub(super) fn plan(root: &Path, folder: &str, courses: &[&str], organise: bool) -> Plan {
     Plan {
         root: root.to_path_buf(),
         organise,
@@ -160,6 +163,7 @@ fn plan(root: &Path, folder: &str, courses: &[&str], organise: bool) -> Plan {
             year: "Year 1".into(),
             name: "Term 1".into(),
             dates: TermDates::default(),
+            term: Which::Find,
             courses: courses
                 .iter()
                 .map(|c| PlanCourse {
@@ -167,6 +171,7 @@ fn plan(root: &Path, folder: &str, courses: &[&str], organise: bool) -> Plan {
                     code: course_code(c).unwrap(),
                     name: "Course".into(),
                     credits: 3.0,
+                    file: None,
                 })
                 .collect(),
         }],
@@ -438,7 +443,7 @@ fn everything_a_course_file_adds_is_listed_first() {
     )
     .unwrap();
     let (dir, file) = file_of(&c, course).unwrap();
-    let seen = look(&c, course, &dir, &file, None).unwrap();
+    let seen = look(&c, course, &dir, &file).unwrap();
     assert_eq!(
         seen.news,
         [
@@ -459,7 +464,7 @@ fn everything_a_course_file_adds_is_listed_first() {
         added.from_files(),
         "1 linked file, 1 target and 1 final grade"
     );
-    let again = look(&c, course, &dir, &file, None).unwrap();
+    let again = look(&c, course, &dir, &file).unwrap();
     assert!(again.news.is_empty() && again.from_files().is_empty());
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -552,7 +557,7 @@ fn a_course_file_cannot_reach_outside_its_course() {
     }
 }
 
-fn day(s: &str) -> chrono::NaiveDate {
+pub(super) fn day(s: &str) -> chrono::NaiveDate {
     s.parse().unwrap()
 }
 
@@ -608,9 +613,9 @@ fn a_setup_file_gives_terms_their_dates_and_the_grading() {
         [terms[0].id],
     )
     .unwrap();
-    let (will, notes) = look_dates(&c, Some(terms[0].id), "Y1T1", p.terms[0].dates).unwrap();
-    assert_eq!(will.starts, Some(day("2025-09-08")));
-    assert!(notes[0].contains("keeps the dates"), "{notes:?}");
+    let seen = &preview(&c, &p).unwrap().1[0];
+    assert_eq!(seen.dates.starts, Some(day("2025-09-08")));
+    assert!(seen.problems[0].contains("keeps the dates"), "{seen:?}");
     let again = import(&c, &p).unwrap();
     assert_eq!((again.dated, again.grading), (0, false));
     assert_eq!(
@@ -631,11 +636,6 @@ fn impossible_term_dates_are_named_before_the_import() {
     let f = row("2025-09-01 | 2025-12-20 | 2025-12-20 | 2025-12-09");
     assert_eq!((f.problems.len(), f.terms[0].dates.exams), (1, None));
     assert!(f.terms[0].dates.ends.is_some());
-    // looking adds nothing
-    let c = db::open_in_memory().unwrap();
-    let d = row("2025-09-01 | 2025-12-20 | | ").terms[0].dates;
-    assert_eq!(look_dates(&c, None, "Y1T1", d).unwrap(), (d, vec![]));
-    assert_eq!(courses::terms(&c).unwrap().len(), 0);
 }
 
 #[test]
@@ -696,10 +696,12 @@ fn looking_at_a_course_uses_the_grading_the_import_will() {
     crate::study::use_grading(&c, seven.scale, &seven.bands).unwrap();
     let file = parse_course_file("target: A-\ngrade: B+\n", Year::nearest());
     let dir = root.join("Y1T1/COMP1080");
-    let before = look(&c, id, &dir, &file, None).unwrap();
+    let before = look(&c, id, &dir, &file).unwrap();
     assert_eq!(before.news.len(), 0, "{:?}", before.news);
-    let new = g("grading: 4.3");
-    let news = look(&c, id, &dir, &file, Some(&new)).unwrap().news;
+    let mut p = plan(&root, "Y1T1", &["COMP1080"], true);
+    p.grading = Some(g("grading: 4.3"));
+    p.terms[0].courses[0].file = Some(Ok("target: A-\ngrade: B+\n".into()));
+    let news = &preview(&c, &p).unwrap().1[0].courses[0].news;
     assert_eq!(news.len(), 2, "{news:?}");
     assert_eq!(crate::study::scale(&c).unwrap(), Some(seven.scale));
 }

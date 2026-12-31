@@ -8,14 +8,17 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use crate::courses::{self, CourseInput};
-use crate::dates::Year;
 use crate::links::{self, Owner, nfc};
 use crate::{Result, settings};
 
 mod course_file;
 pub use course_file::*;
+mod row;
+pub use row::FileRow;
 mod setup_file;
 pub use setup_file::*;
+mod terms;
+pub use terms::*;
 
 /// What Bagel found in one folder.
 #[derive(Clone, Debug)]
@@ -23,8 +26,8 @@ pub struct Found {
     pub folder: String,
     /// The course code, when the name looks like one (`ELEC 1010SEF` → `ELEC1010SEF`).
     pub code: Option<String>,
-    /// The folder's `bagel-course.txt`, when it has one.
-    pub file: Option<CourseFile>,
+    /// The text of the folder's `bagel-course.txt`, when it has one.
+    pub file: Option<FileText>,
 }
 
 /// A `Y<year>T<term>` folder and what is inside it.
@@ -36,6 +39,15 @@ pub struct FoundTerm {
     pub inside: Vec<Found>,
 }
 
+impl FoundTerm {
+    /// `Y1T1` and `Y1-T1`: one term, written twice. `Y1T1 (2)` is another.
+    pub fn same_term(&self, o: &Self) -> bool {
+        (self.year, self.term) == (o.year, o.term)
+            && !is_second(&self.folder)
+            && !is_second(&o.folder)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Scan {
     pub terms: Vec<FoundTerm>,
@@ -43,18 +55,6 @@ pub struct Scan {
     pub others: Vec<String>,
     /// The folder's `bagel-setup.txt`, when it has one.
     pub setup: Option<SetupFile>,
-}
-
-/// `Y2T1` → (2, 1); case and a space or dash between the parts are allowed.
-pub fn term_name(name: &str) -> Option<(u32, u32)> {
-    let s: String = name
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '-' | '_'))
-        .collect::<String>()
-        .to_uppercase();
-    let rest = s.strip_prefix('Y')?;
-    let (y, t) = rest.split_once('T')?;
-    Some((y.parse().ok()?, t.parse().ok()?))
 }
 
 /// `ELEC 1010SEF`, `LC E007F`, `GEN1025`, `MATH10560`: 2–6 letters, 3–4 digits, then up to 4
@@ -87,7 +87,12 @@ fn dirs(path: &Path) -> Vec<String> {
     out
 }
 
-/// Reads the folder's first two levels. Files are ignored, except Bagel's own two.
+/// Whether the folder has any term folders, without reading what is in them.
+pub fn has_terms(root: &Path) -> bool {
+    dirs(root).iter().any(|n| term_name(n).is_some())
+}
+
+/// Reads the folder's first two levels, which can take a while on a cloud drive. Files are ignored, except Bagel's own two.
 pub fn scan(root: &Path) -> Scan {
     let mut scan = Scan {
         setup: read_setup_file(root),
@@ -100,7 +105,7 @@ pub fn scan(root: &Path) -> Scan {
                     .into_iter()
                     .map(|folder| Found {
                         code: course_code(&folder),
-                        file: read_course_file(&root.join(&name).join(&folder), Year::nearest()),
+                        file: read_text(&root.join(&name).join(&folder).join(COURSE_FILE)),
                         folder,
                     })
                     .collect();
@@ -136,6 +141,7 @@ pub struct Plan {
 #[derive(Clone, Debug, Default)]
 pub struct PlanTerm {
     pub folder: String,
+    pub term: Which,
     pub year: String,
     pub name: String,
     /// Its dates from `bagel-setup.txt`; ones Bagel has already stay.
@@ -150,6 +156,8 @@ pub struct PlanCourse {
     pub code: String,
     pub name: String,
     pub credits: f64,
+    /// The text of its `bagel-course.txt` as it was shown; read from the disk without one.
+    pub file: Option<FileText>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -251,70 +259,66 @@ fn same_name(a: &str, b: &str) -> bool {
     nfc(a).to_lowercase() == nfc(b).to_lowercase()
 }
 
-/// Records `found` as the folder of a term or course. A name Bagel had already chosen gives way
-/// when nothing is in that folder, or it isn't there: the user's own folder is the real one.
-/// Returns the replaced folder and the real one, for what was linked inside.
-fn adopt_folder(
-    conn: &Connection,
-    table: &str,
+/// What the import does with one planned course.
+#[derive(Clone, Debug)]
+pub struct CourseSeen {
     id: i64,
-    parent: &Path,
-    found: &str,
-    ours: bool,
-) -> Result<Option<(PathBuf, PathBuf)>> {
-    let stored: Option<String> = conn.query_row(
-        &format!("SELECT folder FROM {table} WHERE id = ?1"),
-        [id],
-        |r| r.get(0),
-    )?;
-    let old = stored.as_ref().map(|s| parent.join(s));
-    if let (Some(s), Some(old)) = (&stored, &old)
-        && (same_name(s, found) || !ours || super::has_files(old))
-    {
-        return Ok(None);
-    }
-    conn.execute(
-        &format!("UPDATE {table} SET folder = ?2 WHERE id = ?1"),
-        rusqlite::params![id, found],
-    )?;
-    Ok(old.map(|old| (old, parent.join(found))))
+    dir: PathBuf,
+    pub folder: String,
+    /// The course Bagel has for it.
+    pub known: Option<Known>,
+    /// What its `bagel-course.txt` adds, and what of it can't be used.
+    pub news: Vec<String>,
+    pub problems: Vec<String>,
 }
 
-/// The term a planned one means: the one with its folder, else the same year and name, else new.
-fn term_for(conn: &Connection, t: &PlanTerm, added: &mut Added) -> Result<i64> {
-    let mut st = conn.prepare("SELECT id, folder FROM terms WHERE folder IS NOT NULL")?;
-    let folders: Vec<(i64, String)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    if let Some((id, _)) = folders.iter().find(|(_, f)| same_name(f, &t.folder)) {
-        return Ok(*id);
-    }
-    if let Some(e) = courses::terms(conn)?
-        .iter()
-        .find(|e| e.year.trim() == t.year.trim() && e.name.trim() == t.name.trim())
-    {
-        return Ok(e.id);
-    }
-    added.terms += 1;
-    courses::add_term(conn, &t.year, &t.name, None, None).map_err(|e| match e {
-        crate::Error::Rule(why) => crate::Error::Rule(format!("{}: {why}", t.folder)),
-        e => e,
-    })
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub code: String,
+    pub name: String,
+    pub credits: f64,
+    /// Known by its folder, so the code in the plan says nothing.
+    pub by_folder: bool,
 }
 
-/// Adds one planned term with its courses; returns each course with the folder it was found in.
-/// `ours`: the plan's root is the University folder now. `follow`: it was before too, perhaps in
-/// another place, so links go along when a folder in it turns out to have another name.
+/// What the import does with one planned term.
+#[derive(Clone, Debug)]
+pub struct TermSeen {
+    pub folder: String,
+    pub known: bool,
+    /// The dates it will have, and which of `bagel-setup.txt` are kept out.
+    pub dates: TermDates,
+    pub problems: Vec<String>,
+    pub courses: Vec<CourseSeen>,
+}
+
+/// Adds one planned term with its courses.
 fn add_term(
     conn: &Connection,
     plan: &Plan,
     t: &PlanTerm,
-    (ours, follow): (bool, bool),
+    root: Root,
     added: &mut Added,
-) -> Result<Vec<(i64, PathBuf)>> {
-    let term = term_for(conn, t, added)?;
+) -> Result<TermSeen> {
+    let ours = plan.organise || root == Root::Same;
+    // perhaps in another place, so links go along when a folder in it has another name
+    let follow = root != Root::Other;
+    let (term, had) = term_for(conn, t, root)?;
+    added.terms += usize::from(!had);
+    if plan.organise && !follow {
+        // that name was for a folder in the University folder left behind
+        clear_folder(conn, &t.folder, term)?;
+    }
+    let before = added.problems.len();
     // before its courses: their dates without a year follow it
     add_dates(conn, term, &t.folder, t.dates, added)?;
+    let mut seen = TermSeen {
+        folder: t.folder.clone(),
+        known: had,
+        dates: dates_of(conn, term)?,
+        problems: added.problems[before..].to_vec(),
+        courses: Vec::new(),
+    };
     let mut moves = Vec::new();
     moves.extend(adopt_folder(
         conn, "terms", term, &plan.root, &t.folder, ours,
@@ -325,15 +329,31 @@ fn add_term(
     // a term that keeps another folder keeps its courses' folders in there too
     let ours = ours && same_name(&super::term_folder(conn, term)?, &t.folder);
     let parent = plan.root.join(&t.folder);
-    let mut have: Vec<(String, i64)> = courses::courses(conn, term)?
-        .into_iter()
-        .map(|c| (c.code, c.id))
-        .collect();
-    let mut out: Vec<(i64, PathBuf)> = Vec::new();
+    let homes = homes(conn, &plan.root)?;
     for c in &t.courses {
         let code = courses::normalise_code(&c.code);
         let dir = parent.join(&c.folder);
-        let known = have.iter().find(|(h, _)| *h == code).map(|(_, id)| *id);
+        let by_folder = if ours {
+            course_with(conn, term, &c.folder)?
+        } else {
+            None
+        };
+        let by_code = || -> Result<Option<i64>> {
+            let have = courses::courses(conn, term)?;
+            Ok(have.into_iter().find(|h| h.code == code).map(|h| h.id))
+        };
+        let by_link = || {
+            let at = homes.iter().find(|(_, home)| {
+                links::strip_base(home, &dir).is_some_and(|rest| rest.is_empty())
+            });
+            at.map(|(id, _)| *id)
+        };
+        let (known, by_folder) = match (by_folder, by_code()?) {
+            (Some(id), _) => (Some(id), true),
+            (None, Some(id)) => (Some(id), false),
+            (None, None) => (by_link(), true),
+        };
+        let was = known.map(|id| courses::course(conn, id)).transpose()?;
         let id = if let Some(id) = known {
             id
         } else {
@@ -344,90 +364,115 @@ fn add_term(
                 credits: c.credits,
                 ..CourseInput::default()
             };
-            let id = courses::add_course(conn, term, &input)?;
-            have.push((code.clone(), id));
-            id
+            courses::add_course(conn, term, &input).map_err(|e| in_folder(&c.folder, e))?
         };
-        if let Some((_, first)) = out.iter().find(|(o, _)| *o == id) {
+        let code = was.as_ref().map_or(&code, |w| &w.code).clone();
+        let (news, problems) = (added.news.len(), added.problems.len());
+        if let Some(first) = seen.courses.iter().find(|o| o.id == id) {
             added.problems.push(format!(
                 "{code}: {} and {} are the same course, so the second folder is linked to it",
-                first.file_name().unwrap_or_default().to_string_lossy(),
-                c.folder
+                first.folder, c.folder
             ));
         } else {
             added.matched += usize::from(known.is_some());
-            if let Some(m) = adopt_folder(conn, "courses", id, &parent, &c.folder, ours)? {
+            let here = was.as_ref().is_none_or(|w| w.term_id == Some(term));
+            if here && let Some(m) = adopt_folder(conn, "courses", id, &parent, &c.folder, ours)? {
                 moves.push(m);
                 if follow {
                     links::repoint(conn, &moves)?;
                 }
             }
         }
-        if let Some(file) = read_course_file(&dir, course_file::years(conn, id)?) {
+        if let Some(text) = c.file.clone().or_else(|| read_text(&dir.join(COURSE_FILE))) {
+            let file = course_file(&text, course_file::years(conn, id)?);
             add_from_file(conn, id, &dir, &file, added)?;
         }
-        out.push((id, dir));
+        let named = format!("{code}: ");
+        seen.courses.push(CourseSeen {
+            id,
+            dir,
+            folder: c.folder.clone(),
+            known: was.map(|w| Known {
+                code: w.code,
+                name: w.name,
+                credits: w.credits,
+                by_folder,
+            }),
+            news: added.news[news..].to_vec(),
+            problems: added.problems[problems..]
+                .iter()
+                .map(|p| p.strip_prefix(&named).unwrap_or(p).to_owned())
+                .collect(),
+        });
     }
-    Ok(out)
+    Ok(seen)
 }
 
 /// Adds what the plan says, in one transaction. Terms, courses and projects already in Bagel
-/// (same year and name, same code, same project name) are used, not repeated; a course already
-/// there gets what is new in its `bagel-course.txt`.
+/// (same folder, same year and name, same code, same project name) are used, not repeated; a course
+/// already there gets what is new in its `bagel-course.txt`.
 pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
     let tx = conn.unchecked_transaction()?;
+    let (added, _) = add_all(&tx, plan, true)?;
+    tx.commit()?;
+    Ok(added)
+}
+
+/// What `import` would do with this plan: done for real, except on the disk, then taken back, so
+/// the two can't differ.
+pub fn preview(conn: &Connection, plan: &Plan) -> Result<(Added, Vec<TermSeen>)> {
+    undone(conn, || add_all(conn, plan, false))
+}
+
+/// `disk`: make the folders and subfolders of an organised folder too.
+fn add_all(conn: &Connection, plan: &Plan, disk: bool) -> Result<(Added, Vec<TermSeen>)> {
     let mut added = Added::default();
     // first, so links inside the folder are stored relative to it and survive a move or sync
-    let base = settings::get(&tx, settings::BASE_FOLDER)?.map(PathBuf::from);
-    let same = base
-        .as_ref()
-        .is_none_or(|b| links::strip_base(b, &plan.root).is_some_and(|rest| rest.is_empty()));
-    // gone counts as moved here, as in `use_folder`; a different folder leaves the links to the
-    // old one alone: other computers may still use it
-    let follow = same || base.as_ref().is_some_and(|b| !b.is_dir());
+    let root = root_is(conn, &plan.root)?;
+    let no_base = settings::get(conn, settings::BASE_FOLDER)?.is_none();
     if plan.organise {
-        let left = super::use_folder(&tx, &plan.root)?;
+        let left = super::use_folder(conn, &plan.root)?;
         added.problems.extend(links::left_behind(left));
-    } else if base.is_none() {
-        links::set_base(&tx, &plan.root, true)?;
+    } else if no_base {
+        links::set_base(conn, &plan.root, true)?;
     }
-    let ours = plan.organise || same;
     if let Some(g) = &plan.grading
-        && grading_differs(&tx, g)?
+        && grading_differs(conn, g)?
     {
-        crate::study::use_grading(&tx, g.scale, &g.bands)?;
+        crate::study::use_grading(conn, g.scale, &g.bands)?;
         added.grading = true;
     }
-    let mut found = Vec::new();
+    let mut seen = Vec::new();
     for t in &plan.terms {
-        found.extend(add_term(&tx, plan, t, (ours, follow), &mut added)?);
+        seen.push(add_term(conn, plan, t, root, &mut added)?);
     }
-    if plan.organise {
-        for (id, _) in &found {
-            if let Some(dir) = super::course_dir(&tx, *id)? {
+    let found = || seen.iter().flat_map(|t| &t.courses);
+    if plan.organise && disk {
+        for c in found() {
+            if let Some(dir) = super::course_dir(conn, c.id)? {
                 super::make_subfolders(&dir, &plan.subfolders)?;
             }
         }
-        super::ensure_all(&tx)?;
+        super::ensure_all(conn)?;
     }
-    let subfolders = super::subfolders(&tx)?;
-    for (id, dir) in &found {
-        let home = super::course_dir(&tx, *id)?;
+    let subfolders = super::subfolders(conn)?;
+    for CourseSeen { id, dir, .. } in found() {
+        let home = super::course_dir(conn, *id)?;
         let organised =
             home.is_some_and(|h| links::strip_base(&h, dir).is_some_and(|rest| rest.is_empty()));
         if !organised {
-            link_folder(&tx, Owner::Course(*id), dir, None)?;
+            link_folder(conn, Owner::Course(*id), dir, None)?;
         }
         // lecture and tutorial folders the organised subfolders don't already cover
         for sub in dirs(dir) {
             if let Some(tag) = tag_for(&sub)
                 && !(organised && subfolders.iter().any(|o| same_name(o, &sub)))
             {
-                link_folder(&tx, Owner::Course(*id), &dir.join(&sub), Some(tag))?;
+                link_folder(conn, Owner::Course(*id), &dir.join(&sub), Some(tag))?;
             }
         }
     }
-    let have = courses::projects(&tx)?;
+    let have = courses::projects(conn)?;
     for p in &plan.projects {
         let id = if let Some(h) = have
             .iter()
@@ -437,15 +482,16 @@ pub fn import(conn: &Connection, plan: &Plan) -> Result<Added> {
             h.id
         } else {
             added.projects += 1;
-            courses::add_project(&tx, &p.kind, &p.name, None, None)?
+            courses::add_project(conn, &p.kind, &p.name, None, None)?
         };
         for f in &p.folders {
-            link_folder(&tx, Owner::Course(id), &plan.root.join(f), None)?;
+            link_folder(conn, Owner::Course(id), &plan.root.join(f), None)?;
         }
     }
-    tx.commit()?;
-    Ok(added)
+    Ok((added, seen))
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_look;

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use super::Added;
-use crate::courses::{self, Assessment, AssessmentInput};
+use super::row::{FileRow, row};
+use crate::courses::{self, Assessment};
 use crate::dates::Year;
 use crate::links::{self, Owner};
 use crate::{Error, Result};
@@ -47,35 +48,6 @@ pub fn look_words(icon: Option<&str>, hue: Option<&str>) -> String {
     words.join(", ")
 }
 
-/// One assessment line of a course file.
-#[derive(Clone, Debug)]
-pub struct FileRow {
-    pub assessment: AssessmentInput,
-    /// Score and maximum (`8/10`), when marked.
-    pub score: Option<(f64, f64)>,
-    /// Its working files, relative to the course folder (`Assignments/A1; report.tex`).
-    pub files: Vec<String>,
-}
-
-/// "Quiz 1 (10%, 2025-10-01, 8/10)".
-impl std::fmt::Display for FileRow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let a = &self.assessment;
-        write!(f, "{} ({}%, {}", a.title, a.weight, a.due)?;
-        if let Some((s, m)) = self.score {
-            write!(f, ", {s}/{m}")?;
-        }
-        write!(f, ")")
-    }
-}
-
-/// `8/10` → (8, 10).
-fn score_cell(cell: &str) -> Option<(f64, f64)> {
-    let (s, m) = cell.split_once('/')?;
-    let (s, m) = (s.trim().parse::<f64>().ok()?, m.trim().parse::<f64>().ok()?);
-    (m > 0.0 && (0.0..=m).contains(&s)).then_some((s, m))
-}
-
 /// `Course Outline.pdf; Extra.pdf`, each for the same place.
 fn places(tag: &'static str, value: &str) -> Vec<(&'static str, String)> {
     let paths = value.split(';').map(str::trim).filter(|p| !p.is_empty());
@@ -93,7 +65,7 @@ pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
         }
         if !line.contains('|')
             && !line.contains('\t')
-            && let Some((key, value)) = line.split_once(':')
+            && let Some((key, value)) = line.split_once([':', '\u{ff1a}'])
         {
             let value = value.trim().to_owned();
             match key.trim().to_lowercase().as_str() {
@@ -132,38 +104,8 @@ pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
             }
             continue;
         }
-        match crate::import::parse_row(line, year) {
-            Some(Ok(mut a)) => {
-                if a.due.is_empty() {
-                    f.problems
-                        .push(format!("{}: no due date (YYYY-MM-DD)", a.title));
-                    continue;
-                }
-                let cells = crate::import::split_cells(line, year);
-                let score = cells.iter().copied().find_map(score_cell);
-                a.max_score = score.map(|(_, m)| m);
-                // after the title, a cell that isn't a weight, date, time or score lists files
-                // (one may have the title's own name)
-                let files = cells
-                    .into_iter()
-                    .skip_while(|c| *c != a.title)
-                    .skip(1)
-                    .filter(|c| {
-                        !c.ends_with('%')
-                            && crate::import::parse_date(c, year).is_none()
-                            && crate::import::time_cell(c).is_none()
-                            && score_cell(c).is_none()
-                    })
-                    .flat_map(|c| c.split(';'))
-                    .map(|p| p.trim().to_owned())
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                f.rows.push(FileRow {
-                    assessment: a,
-                    score,
-                    files,
-                });
-            }
+        match row(line, year, &mut f.problems) {
+            Some(Ok(r)) => f.rows.push(r),
             Some(Err(e)) => f.problems.push(e),
             None => {}
         }
@@ -174,19 +116,26 @@ pub fn parse_course_file(text: &str, year: Year) -> CourseFile {
 /// The folder's `bagel-course.txt`, or `None` when it has none. One that is there but can't be
 /// read says why: skipping it silently would lose the course's marks.
 pub fn read_course_file(dir: &Path, year: Year) -> Option<CourseFile> {
-    let why = match read_text(&dir.join(COURSE_FILE))? {
-        Ok(text) => return Some(parse_course_file(&text, year)),
-        Err(why) => why,
-    };
-    Some(CourseFile {
-        problems: vec![format!("{COURSE_FILE}: {why}")],
-        unreadable: Some(why),
-        ..CourseFile::default()
-    })
+    read_text(&dir.join(COURSE_FILE)).map(|text| course_file(&text, year))
 }
 
+/// What a file's text says, or why it can't be read.
+pub fn course_file(text: &FileText, year: Year) -> CourseFile {
+    match text {
+        Ok(text) => parse_course_file(text, year),
+        Err(why) => CourseFile {
+            problems: vec![format!("{COURSE_FILE}: {why}")],
+            unreadable: Some(why.clone()),
+            ..CourseFile::default()
+        },
+    }
+}
+
+/// A file's text, or why it can't be read.
+pub type FileText = std::result::Result<String, String>;
+
 /// A text file someone wrote for Bagel: `None` when it isn't there, or why it can't be read.
-pub(super) fn read_text(file: &Path) -> Option<std::result::Result<String, String>> {
+pub(super) fn read_text(file: &Path) -> Option<FileText> {
     match std::fs::read(file) {
         Ok(bytes) => Some(
             decode(&bytes).ok_or_else(|| "it isn't UTF-8 text. Save it again as UTF-8".to_owned()),
@@ -310,15 +259,18 @@ fn matched_rows(
     course_id: i64,
     file: &CourseFile,
 ) -> Result<Vec<Option<Assessment>>> {
-    let key = |s: &str| s.trim().to_lowercase();
+    let key = |s: &str| links::nfc(s.trim()).to_lowercase();
+    let day = |d: &str| d.get(..10).map(str::to_owned);
     let mut have = courses::assessments(conn, course_id)?;
     Ok(file
         .rows
         .iter()
         .map(|r| {
-            let i = have
-                .iter()
-                .position(|a| key(&a.title) == key(&r.assessment.title))?;
+            let named = |a: &Assessment| key(&a.title) == key(&r.assessment.title);
+            // of several with one title, the one due the same day
+            let i = (have.iter())
+                .position(|a| named(a) && day(&a.due) == day(&r.assessment.due))
+                .or_else(|| have.iter().position(named))?;
             // taken out, so a second "Quiz" in the file meets the second one here
             Some(have.remove(i))
         })
@@ -468,19 +420,10 @@ pub fn file_of(conn: &Connection, course_id: i64) -> Result<(PathBuf, CourseFile
 }
 
 /// What `file` would add to a course: added for real, then taken back, so it can't differ from
-/// what `import` and `reread` do. `grading`: the system the import would switch to first.
-pub fn look(
-    conn: &Connection,
-    course_id: i64,
-    dir: &Path,
-    file: &CourseFile,
-    grading: Option<&super::Grading>,
-) -> Result<Added> {
+/// what `reread` does.
+pub fn look(conn: &Connection, course_id: i64, dir: &Path, file: &CourseFile) -> Result<Added> {
     let mut added = Added::default();
     undone(conn, || {
-        if let Some(g) = grading {
-            crate::study::use_grading(conn, g.scale, &g.bands)?;
-        }
         add_from_file(conn, course_id, dir, file, &mut added)
     })?;
     Ok(added)
