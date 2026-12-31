@@ -761,6 +761,24 @@ fn the_agent_guide_matches_bagel() {
     assert!(f.problems.is_empty(), "{:?}", f.problems);
     assert!(f.name.is_some() && f.credits.is_some() && f.target.is_some() && f.grade.is_some());
     assert!(f.icon.is_some() && f.hue.is_some() && f.places.len() == 4);
+    let cv = crate::cv::parse_text(&block("cv example"));
+    let read: Vec<_> = (cv.iter())
+        .map(|s| (s.title.as_str(), s.records.len()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("Education", 1),
+            ("Experience", 1),
+            ("Awards", 1),
+            ("Technical skills", 2),
+            ("Languages", 2),
+        ]
+    );
+    let job = &cv[1].records[0];
+    assert_eq!(job.title, "Engineering Intern, Example Consultants");
+    assert_eq!(job.ends.as_deref(), Some("2026-08"));
+    assert_eq!(job.lines.len(), 2);
     let a = crate::cv::parse_applications(&block("applications example"));
     let seen = crate::cv::preview_applications(&c, &a).unwrap();
     assert!(a.problems.is_empty() && seen.len() == 2);

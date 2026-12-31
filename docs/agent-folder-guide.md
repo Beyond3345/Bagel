@@ -21,7 +21,8 @@ You produce:
 2. **A `bagel-course.txt` in every course folder** (section 4): name, credits, target, final grade,
    icon, colour, course guide and lecture links, and each assessment with its weight, due date, score
    and files.
-3. **If the user has applications, one `bagel-applications.txt`** beside them (section 7).
+3. **If the user wants their CV and applications in Bagel, a clean `bagel-cv.md` and one
+   `bagel-applications.txt`** (section 7).
 4. **One `bagel-setup.txt` at the top of the folder** (section 6): the grading system, and each term's
    name, dates and exam period.
 
@@ -167,7 +168,8 @@ folders (starting with `.`) and loose files are ignored.
   all of those folders.
 - **Applications** (jobs, internships, scholarships): list them in `bagel-applications.txt` (section 7).
   The user answers Skip for their folder here; they have an import of their own.
-- **Personal folders, CV and apps:** leave them. The user answers Skip.
+- **The CV:** see section 7. The user answers Skip for its folder here.
+- **Personal folders and apps:** leave them. The user answers Skip.
 
 ---
 
@@ -391,11 +393,64 @@ competitions, which have an importance of Low, Normal, High or Critical.
 
 ---
 
-## 7. `bagel-applications.txt`
+## 7. The CV and applications
 
-Jobs, internships, scholarships and study programmes the user applied for or plans to. Ask whether they
-want them in Bagel; without any, leave this file out. Put it in the folder that holds the applications,
-for example `Applications/`, as UTF-8 text with exactly this name.
+These don't come in with the folder. Bagel's **CV** page has its own two imports. Ask the user whether
+they want their CV and applications in Bagel; without them, skip this section.
+
+### The CV: `bagel-cv.md`
+
+Bagel keeps a CV as sections with records and skills, not as a file. **Import a CV file** reads `.docx`,
+`.md` and `.txt`, but no PDF. Most ordinary CVs in Word read well. Write a clean `bagel-cv.md` when the
+CV is a PDF, is laid out in columns, tables or text boxes, or is spread over several versions. Keep the
+user's own words, and leave the original where it is.
+
+<!-- checked by Bagel's tests: cv example -->
+```
+# Education
+Bachelor of Engineering, Example University, Sep 2024 – Present
+- Year 2, GPA 3.45/4.0
+
+# Experience
+Engineering Intern, Example Consultants, Jun 2026 – Aug 2026
+- Checked the drawings of two footbridges
+- Wrote a script that reads survey data
+
+# Awards
+Dean's List, Jul 2025
+
+# Technical skills
+- Python: data analysis
+- AutoCAD
+
+# Languages
+- English: IELTS 8
+- Cantonese: native
+```
+
+- **`#` starts a section.** Its name is kept. If Bagel has a section of that name, the records go there.
+- **One line starts a record:** its title, place and months, separated by commas. Use one job, degree or
+  award for each. The place stays in the title until the user moves it to its own field.
+- **`- ` starts a line of the record above it.**
+- **Months:** `Sep 2025 – Jun 2026`, `Sep 2025 – Present`, or one month. A record with only years
+  (`2024 – 2026`) keeps them in its title and has no dates: ask for the months.
+- **Skills and languages:** under a heading with the word skills or languages, each line is one skill, with
+  a note after `:`. The rating out of ten is entered in Bagel.
+- **Leave out** the name, contact lines and photo. They belong in the CV's profile, which the user fills
+  in by hand; at the top of the file they would become records. List them for the user.
+- **Older versions of the CV:** put every record that is in any version into the one file, once. The user
+  ticks the ones each application uses. If versions disagree on a date, ask.
+- **To import:** open **CV** and choose **Import a CV file**. Bagel shows every record first. Ones it has
+  already are not added again; ones that differ from it say so and start unticked.
+
+Reference letters, certificates and transcripts are attached by hand afterwards: a certificate to its
+record, a letter under **Letters**. List which file belongs where.
+
+### Applications: `bagel-applications.txt`
+
+Jobs, internships, scholarships and study programmes the user applied for or plans to. Without any, leave
+this file out. Put it in the folder that holds the applications, for example `Applications/`, as UTF-8
+text with exactly this name.
 
 <!-- checked by Bagel's tests: applications example -->
 ```
@@ -499,7 +554,7 @@ clicks the icon beside its name.
 4. **Propose the layout** as a table: current path, new path, reason. Wait for the yes.
 5. **Make the moves** and log each one.
 6. **For each course:** draft `bagel-course.txt`, match the files, show the user, correct it, write it.
-7. **Write `bagel-setup.txt`**, and `bagel-applications.txt` if the user has applications.
+7. **Write `bagel-setup.txt`**, and `bagel-cv.md` and `bagel-applications.txt` if the user wants them.
 8. **Check your work** with the list below and fix what fails.
 9. **Report:** terms and courses ready, assessments and linked files per course, folders to answer
    Project, Society, Competition or Skip, and everything still missing.
@@ -514,7 +569,7 @@ clicks the icon beside its name.
     4. Choose whether Bagel organises the folder from now on. "Yes" means new courses get their folders
        here. If Bagel already organises another folder, keep that one unless the user wants to move over.
        Either way existing files stay where they are.
-    5. Import `bagel-applications.txt`, if there is one: **CV**, applications, **Import applications**.
+    5. Import the CV, then `bagel-applications.txt`, if there are any, on the **CV** page (section 7).
     6. Do what `bagel-setup.txt` lists by hand, the timetable included.
     7. Compare the counts and the GPA with the figures in it.
 
@@ -564,7 +619,7 @@ history. Everything a preparing agent needs must stay in this one file.
 | Links, tags, Lectures and Tutorials (`core/src/links.rs`, `app/src/screens/course/shelf.rs`) | 5 |
 | The import learns to read something it didn't | Take it out of the "by hand" lists in 5 and 6 |
 | Grading systems, colours, icons (`core/src/grades.rs`, `app/src/theme.rs`, `assets/icons/course`) | 8 |
-| Fields of `bagel-applications.txt` (`core/src/cv/app_file.rs`) | 7 |
+| The CV import (`core/src/cv/import.rs`) and the fields of `bagel-applications.txt` (`core/src/cv/app_file.rs`) | 7 |
 | Names of screens, buttons and steps | 6, 7 and 9 |
 | A new kind of information in Bagel | 2, and 4, 6 or 7 |
 
@@ -574,8 +629,8 @@ the section too.
 
 ### History
 
-- **31 December 2026 (after 1.0.0-beta.3):** applications can be imported from `bagel-applications.txt`
-  (new section 7).
+- **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
+  the import of applications from `bagel-applications.txt`.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course.
