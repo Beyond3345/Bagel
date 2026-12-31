@@ -1,6 +1,8 @@
 //! Records: one role, project, award or course of study, with earlier roles at the same place
 //! stacked under the newest. Dates are `YYYY-MM`; `ends` may be `present`.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::months::{is_present, parse_month};
@@ -276,6 +278,18 @@ pub fn roles(conn: &Connection, parent_id: i64) -> Result<Vec<Entry>> {
     ))?;
     Ok(st
         .query_map([parent_id], entry_row)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// How many more roles and how many files each record has; one with neither isn't there.
+pub fn counts(conn: &Connection) -> Result<HashMap<i64, (u32, u32)>> {
+    let mut st = conn.prepare(
+        "SELECT id, sum(role), sum(1 - role) FROM (
+           SELECT parent_id AS id, 1 AS role FROM cv_entries WHERE parent_id IS NOT NULL
+           UNION ALL SELECT entry_id, 0 FROM attachments WHERE entry_id IS NOT NULL) GROUP BY id",
+    )?;
+    Ok(st
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
         .collect::<rusqlite::Result<_>>()?)
 }
 

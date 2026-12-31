@@ -19,7 +19,9 @@ pub use bib::{Pasted, add_reference_to_project, paste_bibtex, save_item, set_bib
 pub(crate) use doubles::{hand_over, join_uses};
 pub(crate) use file::{own_file, set_own_file};
 pub use follow::{Synced, forget_bib_reads, sync_project_bib};
-pub use view::{CourseGroup, Filter, Reference, by_course, matching, reference_count, references};
+pub use view::{
+    CourseGroup, Filter, Reference, by_course, matching, of_course, reference_count, references,
+};
 
 /// Stored as written here; the UI shows `past_paper` as "past paper".
 pub const KINDS: [&str; 8] = [

@@ -38,7 +38,7 @@ pub use edit::{
     edit_section, edit_skill,
 };
 pub use entries::{
-    Entry, EntryInput, EntryLink, add_entry, add_role, alike, entries, entry, move_entry,
+    Entry, EntryInput, EntryLink, add_entry, add_role, alike, counts, entries, entry, move_entry,
     remove_entry, roles, save_assessment, shift_entry,
 };
 pub use export::{

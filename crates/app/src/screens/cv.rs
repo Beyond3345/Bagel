@@ -23,8 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bagel_core::cv::{
-    self, Application, Attachment, Contact, Entry, FileOwner, Letter, Person, Profile, Section,
-    Skill,
+    self, Application, Attachment, Contact, Entry, Letter, Person, Profile, Section, Skill,
 };
 use bagel_core::search;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -57,8 +56,8 @@ use crate::ui::{self, Problem};
 /// A record in the list: how many earlier roles and files it has.
 struct Listed {
     entry: Entry,
-    roles: usize,
-    files: usize,
+    roles: u32,
+    files: u32,
 }
 
 /// The chosen record with what the detail shows.
@@ -287,6 +286,7 @@ impl CvPage {
             self.sections = cv::sections(&conn)?;
             self.records.clear();
             self.skills.clear();
+            let counts = cv::counts(&conn)?;
             for s in &self.sections {
                 if s.kind == "skills" {
                     self.skills.insert(s.id, cv::skills(&conn, s.id)?);
@@ -294,9 +294,10 @@ impl CvPage {
                 }
                 let mut list = Vec::new();
                 for entry in cv::entries(&conn, s.id)? {
+                    let (roles, files) = counts.get(&entry.id).copied().unwrap_or_default();
                     list.push(Listed {
-                        roles: cv::roles(&conn, entry.id)?.len(),
-                        files: cv::attachments(&conn, FileOwner::Entry(entry.id))?.len(),
+                        roles,
+                        files,
                         entry,
                     });
                 }

@@ -243,10 +243,7 @@ impl CoursePage {
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
             self.read_shelves(id, cx);
-            self.material = bagel_core::library::by_course(&conn)?
-                .into_iter()
-                .find(|g| g.course_id == Some(id))
-                .map_or_default(|g| g.items);
+            self.material = bagel_core::library::of_course(&conn, id)?;
             Ok(())
         })();
         if let Err(e) = r {

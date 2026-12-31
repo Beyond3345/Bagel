@@ -225,6 +225,14 @@ fn library_screens_group_filter_and_search() {
     assert!(add_use(&c, paper, Owner::Course(soils), None).is_err());
 
     let groups = by_course(&c).unwrap();
+    for g in &groups {
+        let Some(id) = g.course_id else { continue };
+        assert_eq!(
+            of_course(&c, id).unwrap(),
+            g.items,
+            "the same without the others"
+        );
+    }
     let names: Vec<(Option<&str>, Vec<i64>)> = groups
         .iter()
         .map(|g| (g.code.as_deref(), g.items.iter().map(|i| i.id).collect()))

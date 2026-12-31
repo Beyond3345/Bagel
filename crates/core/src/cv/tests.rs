@@ -316,6 +316,10 @@ fn files_kept_inside_the_database() {
     std::fs::remove_file(&file).unwrap(); // the copy inside Bagel survives
     let list = attachments(&c, FileOwner::Entry(award)).unwrap();
     assert_eq!(
+        counts(&c).unwrap().get(&award),
+        Some(&(0, u32::try_from(list.len()).unwrap()))
+    );
+    assert_eq!(
         (list[0].name.as_str(), list[0].size),
         ("Certificate.pdf", 15)
     );

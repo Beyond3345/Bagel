@@ -59,6 +59,15 @@ pub fn by_course(conn: &Connection) -> Result<Vec<CourseGroup>> {
     Ok(groups)
 }
 
+/// One course's items, by title: its group of `by_course` without reading the others'.
+pub fn of_course(conn: &Connection, id: i64) -> Result<Vec<Item>> {
+    let ids = super::users(conn, super::Owner::Course(id))?;
+    let items: Result<Vec<Item>> = ids.into_iter().map(|i| super::item(conn, i)).collect();
+    let mut items = items?;
+    items.sort_by_key(|i| i.title.to_lowercase());
+    Ok(items)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
     All,
