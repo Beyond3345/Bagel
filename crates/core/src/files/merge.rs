@@ -215,7 +215,7 @@ mod tests {
         conn.execute(sql, params![c, "BB100 (2)"]).unwrap();
         quiz(&conn, a, "Quiz 1");
         quiz(&conn, b, "Quiz 2");
-        let dir = std::env::temp_dir().join(format!("bagel-twins-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bagel-merge-course-{}", std::process::id()));
         for (id, name) in [(a, "both"), (b, "both"), (b, "second")] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
             links::add_link(&conn, Owner::Course(id), "folder", &dir.join(name), None).unwrap();
