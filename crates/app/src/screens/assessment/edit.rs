@@ -117,8 +117,11 @@ impl AssessmentPage {
     }
 
     /// Escape answers the innermost thing open.
-    fn escape_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn escape_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let calendar = self.edit_cal.take().is_some();
+        if let (true, Some(edit)) = (calendar, &self.edit) {
+            edit[2].update(cx, |s, cx| s.focus(window, cx));
+        }
         if !calendar && !std::mem::take(&mut self.confirm_remove) {
             self.close_edit(cx);
         }
@@ -407,6 +410,8 @@ impl AssessmentPage {
                                                             window,
                                                             cx,
                                                         );
+                                                        // the calendar had the keyboard, and goes
+                                                        s.focus(window, cx);
                                                     });
                                                 }
                                                 this.edit_cal = None;

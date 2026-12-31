@@ -1,7 +1,7 @@
 //! Today in a whole headless window.
 
 use bagel_core::courses::{self, AssessmentInput};
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, Window, point, px, size};
 
 use crate::root::quit_tests::{bagel, click, go, opened};
 use crate::shell::{Route, db};
@@ -76,4 +76,38 @@ fn an_exam_sat_is_done_and_a_long_list_is_folded(cx: &mut TestAppContext) {
     let status = window.update(|_, cx| courses::assessment(&db(cx), exam).unwrap().status);
     assert_eq!(status, "submitted");
     assert!(work(window, course).contains(&("Lab report".into(), "pending".into())));
+}
+
+#[gpui_kit::test]
+fn a_due_date_is_picked_with_the_arrow_keys(cx: &mut TestAppContext) {
+    let (root, mut window, id) = bagel(cx, "today-calendar");
+    let window = &mut window;
+    let course = window.update(|_, cx| courses::assessment(&db(cx), id).unwrap().course_id);
+    go(&root, Route::Today, window);
+    click("Add assessment", window);
+    opened(window);
+    for text in ["Quiz 1", "5", "2099-01-05"] {
+        window.simulate_input(text);
+        window.update(Window::focus_next);
+    }
+    // the calendar button, by its place: the time's field is between it and Add
+    let add = window.debug_bounds("Add").unwrap();
+    let button = add.origin + point(px(-98.), add.size.height / 2.);
+    window.simulate_click(button, Modifiers::default());
+    window.run_until_parked();
+    // the days have the keyboard, in one Tab stop
+    window.simulate_keystrokes("pagedown down right");
+    window.run_until_parked();
+    let on = window.debug_bounds("13 February 2099, arrow keys move");
+    assert!(on.is_some());
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    // the keyboard is back in the field, so Return adds it
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let due = window.update(|_, cx| {
+        let list = courses::assessments(&db(cx), course).unwrap();
+        list.into_iter().find(|a| a.title == "Quiz 1").unwrap().due
+    });
+    assert_eq!(due, "2099-02-13T23:59");
 }

@@ -175,8 +175,10 @@ impl AddRow {
         cx.notify();
     }
 
-    fn escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.calendar.take().is_none() {
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar.take().is_some() {
+            self.inputs[2].update(cx, |s, cx| s.focus(window, cx));
+        } else {
             cx.emit(Added::Escape);
         }
         cx.notify();
@@ -306,6 +308,8 @@ impl AddRow {
                             cal_pick.update(cx, |this, cx| {
                                 this.inputs[2].update(cx, |s, cx| {
                                     s.set_value(date.format("%Y-%m-%d").to_string(), window, cx);
+                                    // the calendar goes, with the keyboard if it had it
+                                    s.focus(window, cx);
                                 });
                                 this.calendar = None;
                                 cx.notify();
