@@ -261,7 +261,7 @@ impl AssessmentPage {
 mod tests {
     #[test]
     fn a_stored_time_reads_as_a_date() {
-        assert_eq!(super::when("2026-12-03T14:05"), "3 Dec at 14:05");
+        assert_eq!(super::when("2020-12-03T14:05"), "3 Dec 2020 at 14:05");
         assert_eq!(super::when("soon"), "soon");
     }
 }
