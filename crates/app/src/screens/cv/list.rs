@@ -76,6 +76,7 @@ impl CvPage {
                 .map(|s| s.entry.parent_id.unwrap_or(id)),
             _ => None,
         };
+        let mut drawn = false;
         for s in &self.sections {
             let records: Vec<_> = self
                 .records
@@ -99,6 +100,7 @@ impl CvPage {
             if self.hits.is_some() && n == 0 {
                 continue;
             }
+            drawn = true;
             let id = s.id;
             let open = self.hits.is_some() || self.open.contains(&id);
             let on = self.new.is_none() && self.at == CvAt::Section(id);
@@ -203,11 +205,7 @@ impl CvPage {
                 col.child(p)
             };
         }
-        if self
-            .hits
-            .as_ref()
-            .is_some_and(std::collections::HashSet::is_empty)
-        {
+        if self.hits.is_some() && !drawn {
             col = col.child(ui::muted("No record or skill matches that search.", t));
         } else if self.sections.is_empty() {
             col = col.child(ui::muted(

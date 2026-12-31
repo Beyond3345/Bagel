@@ -256,21 +256,25 @@ impl Render for ApplicationPage {
             .items_center()
             .gap(px(8.))
             .when_some(due, |d, due| {
-                d.child(ui::tag(due.format("%a %-d %b %Y").to_string(), None, &t))
-                    .when(open && due >= now, |d| {
-                        d.child(ui::tag(
-                            match days_left(due, now).as_str() {
-                                "Today" => "Due today".to_owned(),
-                                "Tomorrow" => "Due tomorrow".to_owned(),
-                                n => format!("{n} left"),
-                            },
-                            None,
-                            &t,
-                        ))
-                    })
-                    .when(open && due < now, |d| {
-                        d.child(ui::tag("Past the deadline", Some(Hue::Red), &t))
-                    })
+                d.child(ui::tag(
+                    due.format("%a %-d %b %Y").to_string() + &super::at_time(due),
+                    None,
+                    &t,
+                ))
+                .when(open && due >= now, |d| {
+                    d.child(ui::tag(
+                        match days_left(due, now).as_str() {
+                            "Today" => "Due today".to_owned(),
+                            "Tomorrow" => "Due tomorrow".to_owned(),
+                            n => format!("{n} left"),
+                        },
+                        None,
+                        &t,
+                    ))
+                })
+                .when(open && due < now, |d| {
+                    d.child(ui::tag("Past the deadline", Some(Hue::Red), &t))
+                })
             })
             .when(due.is_none(), |d| d.child(ui::tag("No deadline", None, &t)))
             .child(ui::tag(word, hue, &t))

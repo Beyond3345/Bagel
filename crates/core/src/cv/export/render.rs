@@ -31,10 +31,48 @@ fn guarded(s: &str) -> String {
 fn escape_url(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if matches!(c, '%' | '#' | '{' | '}' | '\\') {
-            out.push('\\');
+        match c {
+            // an address has no such characters: they are written as numbers there
+            '{' => out.push_str(r"\%7B"),
+            '}' => out.push_str(r"\%7D"),
+            '\\' => out.push_str(r"\%5C"),
+            '%' | '#' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => {}
+            _ => out.push(c),
         }
-        out.push(c);
+    }
+    out
+}
+
+/// Whether the plain LaTeX style's fonts, Latin Modern and a Chinese one, have this character.
+fn latex_prints(c: char) -> bool {
+    matches!(c,
+        '\0'..='\u{24f}'
+        | '\u{300}'..='\u{332}'
+        | '\u{391}'..='\u{3a9}'
+        | '\u{1e00}'..='\u{1eff}'
+        | '\u{2010}'..='\u{2011}' | '–' | '—' | '‘'..='‚' | '“'..='„' | '†'..='•' | '…' | '‰' | '‹' | '›'
+        | '€' | '℃' | '№' | '™' | '←'..='↓' | '−' | '√' | '∞'
+        // Chinese and Japanese
+        | '\u{2e80}'..='\u{312f}'
+        | '\u{31a0}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe30}'..='\u{fe4f}'
+        | '\u{ff00}'..='\u{ffef}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
+/// The letters and symbols the plain LaTeX style would leave out without a word: Korean, Cyrillic,
+/// Arabic, ✓. Each once, the first few.
+pub fn missing_letters(doc: &Document) -> String {
+    let mut out = String::new();
+    for c in latex(doc, None).chars() {
+        if !latex_prints(c) && !out.contains(c) && out.chars().count() < 6 {
+            out.push(c);
+        }
     }
     out
 }

@@ -11,14 +11,17 @@ use sha2::{Digest as _, Sha256};
 
 use super::{
     Contact, Entry, Profile, Section, Skill, applications, contacts, entries, photo,
-    photo_extension, profile, roles, sections, skills,
+    photo_extension, printed_photo, profile, roles, sections, skills,
 };
 use crate::{Error, Result};
+use style::copy_style;
 
 mod folder;
 mod render;
+mod style;
 
-pub use folder::suggest_folder;
+pub use folder::{new_folder, suggest_folder};
+pub use render::missing_letters;
 
 pub const DATA_LATEX: &str = "cv-data.tex";
 pub const DATA_TYPST: &str = "cv.json";
@@ -43,11 +46,19 @@ impl Format {
             Self::Typst => "letter-body.typ",
         }
     }
+
+    /// The file of Bagel's own style that the others read.
+    fn style_file(self) -> &'static str {
+        match self {
+            Self::Latex => "style.tex",
+            Self::Typst => "style.typ",
+        }
+    }
 }
 
 /// What an export adds to its style, and what Spectrum builds from it. A style folder may be an
 /// earlier export, or hold a sample: another company's letter or another person's photo must not
-/// come along with the style.
+/// come along with the style. At the folder's top level only.
 const NOT_STYLE: [&str; 9] = [
     DATA_LATEX,
     DATA_TYPST,
@@ -59,6 +70,9 @@ const NOT_STYLE: [&str; 9] = [
     "letter.pdf",
     "letter-cv.pdf",
 ];
+
+/// The photo's two names.
+const PHOTOS: [&str; 2] = ["photo.jpg", "photo.png"];
 
 /// Bagel's plain one-column style, one per format: `cv`, `letter` and `letter-cv` main files
 /// that share `style`.
@@ -180,7 +194,8 @@ pub fn document(conn: &Connection, application: Option<i64>, today: NaiveDate) -
 pub struct Export<'a> {
     pub folder: &'a Path,
     pub format: Format,
-    /// A Spectrum template folder in the "cv" category; `None` is Bagel's plain style.
+    /// A folder of the user's own whose files read the data file; `None` is Bagel's plain style.
+    /// Spectrum's own templates don't read it: they hold a sample CV.
     pub style: Option<&'a Path>,
     /// Set for an application's CV or cover letter; the folder is then linked to it.
     pub application: Option<i64>,
@@ -212,19 +227,24 @@ fn write(conn: &Connection, e: &Export, doc: &Document) -> Result<PathBuf> {
     let data = e.folder.join(e.format.data_file());
     if !data.exists() {
         if let Some(style) = e.style {
-            copy_new(style, e.folder, &e.folder.canonicalize()?, &NOT_STYLE)?;
+            copy_style(style, e)?;
         } else {
-            let files = match e.format {
-                Format::Latex => &BUILT_IN_LATEX,
-                Format::Typst => &BUILT_IN_TYPST,
-            };
-            for (name, text) in files {
-                write_new(&e.folder.join(name), text.as_bytes())?;
-            }
+            write_built_in(e, |name| !name.starts_with("letter"))?;
         }
     }
+    // The letters need its text, which only an application has. A folder of the full CV may get
+    // its first application later.
+    let style = e.folder.join(e.format.style_file());
+    if e.application.is_some()
+        && e.style.is_none()
+        && style.exists()
+        && !e.folder.join(e.format.body_file()).exists()
+    {
+        write_built_in(e, |name| name.starts_with("letter"))?;
+    }
+    remove_old_photo(e, doc.photo.as_deref());
     let mut photo_sha = None;
-    if let (Some(name), Some(bytes)) = (&doc.photo, photo(conn)?) {
+    if let (Some(name), Some(bytes)) = (&doc.photo, printed_photo(conn)?) {
         write_photo(e.folder, name, &bytes)?;
         photo_sha = Some(sha(&bytes));
     }
@@ -263,12 +283,35 @@ fn photo_name(bytes: &[u8]) -> Option<String> {
 /// Whether an exported folder has another photo than the profile: `export` keeps one it can't tell
 /// is its own.
 pub fn own_photo(conn: &Connection, folder: &Path) -> Result<Option<String>> {
-    let Some(bytes) = photo(conn)? else {
+    let Some(bytes) = printed_photo(conn)? else {
         return Ok(None);
     };
     let name = photo_name(&bytes);
     let there = name.as_ref().map(|n| std::fs::read(folder.join(n)));
     Ok(name.filter(|_| matches!(there, Some(Ok(t)) if t != bytes)))
+}
+
+/// Whether the data file `data` names this file's hash: Bagel wrote it.
+fn names(folder: &Path, data: &str, sha: &str) -> bool {
+    std::fs::read_to_string(folder.join(data)).is_ok_and(|text| text.contains(sha))
+}
+
+/// Takes away the copy of a photo that the profile no longer has, or has in the other format. One
+/// that Bagel didn't write stays, and so does one the other format's data file still prints.
+fn remove_old_photo(e: &Export, now: Option<&str>) {
+    let other = match e.format {
+        Format::Latex => DATA_TYPST,
+        Format::Typst => DATA_LATEX,
+    };
+    for name in PHOTOS.iter().filter(|n| Some(**n) != now) {
+        let path = e.folder.join(name);
+        if let Ok(there) = std::fs::read(&path).map(|b| sha(&b))
+            && names(e.folder, e.format.data_file(), &there)
+            && !names(e.folder, other, &there)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Writes the photo when it is missing, or when the file there is byte for byte the copy Bagel
@@ -279,8 +322,7 @@ fn write_photo(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
         let there = sha(&std::fs::read(&path)?);
         let ours = [DATA_LATEX, DATA_TYPST]
             .iter()
-            .filter_map(|f| std::fs::read_to_string(folder.join(f)).ok())
-            .any(|data| data.contains(&there));
+            .any(|data| names(folder, data, &there));
         if !ours || there == sha(bytes) {
             return Ok(());
         }
@@ -297,36 +339,14 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Copies a style folder into `to`, keeping every file already there. `out` is the export's own
-/// folder: it may be inside the style's, and so may earlier exports; neither is part of the style.
-/// Nor are the names in `skip`, at the top level.
-fn copy_new(from: &Path, to: &Path, out: &Path, skip: &[&str]) -> Result<()> {
-    let list = std::fs::read_dir(from).map_err(|_| {
-        Error::Rule(format!(
-            "The style folder {} was not found. Choose the style again.",
-            from.display()
-        ))
-    })?;
-    // read whole first: the copies may land in the folder being listed
-    for item in list.collect::<std::io::Result<Vec<_>>>()? {
-        let target = to.join(item.file_name());
-        let path = item.path();
-        if item.file_type()?.is_dir() {
-            if path.canonicalize()? == out
-                || path.join(DATA_LATEX).exists()
-                || path.join(DATA_TYPST).exists()
-            {
-                continue;
-            }
-            std::fs::create_dir_all(&target)?;
-            copy_new(&path, &target, out, &[])?;
-        } else if !target.exists()
-            && !skip
-                .iter()
-                .any(|s| item.file_name().eq_ignore_ascii_case(s))
-        {
-            std::fs::copy(path, &target)?;
-        }
+/// Writes the files of Bagel's own style whose names `wanted` picks, and none that is there.
+fn write_built_in(e: &Export, wanted: fn(&str) -> bool) -> Result<()> {
+    let files = match e.format {
+        Format::Latex => &BUILT_IN_LATEX,
+        Format::Typst => &BUILT_IN_TYPST,
+    };
+    for (name, text) in files.iter().filter(|(name, _)| wanted(name)) {
+        write_new(&e.folder.join(name), text.as_bytes())?;
     }
     Ok(())
 }
@@ -335,3 +355,5 @@ fn copy_new(from: &Path, to: &Path, out: &Path, skip: &[&str]) -> Result<()> {
 mod tests;
 #[cfg(test)]
 mod tests_folder;
+#[cfg(test)]
+mod tests_style;

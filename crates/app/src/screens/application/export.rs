@@ -30,6 +30,10 @@ pub struct ExportSheet {
     format: Format,
     style: Option<PathBuf>,
     folder: Option<PathBuf>,
+    /// The folder is a new one inside the folder that was picked, which holds other files.
+    inside: bool,
+    /// Letters and symbols of the CV that the plain LaTeX style can't print.
+    missing: String,
     /// "3 records · 6 skills · 3 languages", or why nothing can be exported yet.
     counts: Result<String, Problem>,
     problem: Option<Problem>,
@@ -49,10 +53,23 @@ fn folder(id: Option<i64>, conn: &Connection) -> Option<PathBuf> {
     {
         return Some(f.into());
     }
-    let docs = std::env::home_dir()?.join("Documents");
-    let spectrum = docs.join("Spectrum");
-    let parent = if spectrum.is_dir() { spectrum } else { docs };
+    let one_drive = std::env::var_os("OneDrive").filter(|_| cfg!(windows));
+    let parent = parent(&std::env::home_dir()?, one_drive.map(PathBuf::from));
     cv::suggest_folder(conn, id, &parent).ok()
+}
+
+/// Spectrum's folder of projects, else the documents. Spectrum keeps its folder in the home folder
+/// when the documents are in iCloud or `OneDrive`.
+fn parent(home: &Path, one_drive: Option<PathBuf>) -> PathBuf {
+    let docs = home.join("Documents");
+    let synced = one_drive.map(|d| d.join("Documents"));
+    let places = || synced.iter().chain([&docs]);
+    places()
+        .map(|d| d.join("Spectrum"))
+        .chain([home.join("Spectrum")])
+        .find(|d| d.is_dir())
+        .or_else(|| places().find(|d| d.is_dir()).cloned())
+        .unwrap_or_else(|| docs.clone())
 }
 
 impl ExportSheet {
@@ -61,7 +78,11 @@ impl ExportSheet {
         focus.focus(window, cx);
         let conn = db(cx);
         let today = chrono::Local::now().date_naive();
-        let counts = cv::document(&conn, id, today)
+        let document = cv::document(&conn, id, today);
+        let missing = document
+            .as_ref()
+            .map_or_else(|_| String::new(), cv::missing_letters);
+        let counts = document
             .map(|d| {
                 let (records, skills, languages) = d.counts();
                 joined([
@@ -84,6 +105,8 @@ impl ExportSheet {
             format,
             style: None,
             folder,
+            inside: false,
+            missing,
             counts,
             problem: None,
             original: false,
@@ -107,8 +130,16 @@ impl ExportSheet {
             this.update(cx, |this, cx| {
                 if style {
                     this.style = Some(path);
+                    this.problem = None;
                 } else {
-                    this.folder = Some(path);
+                    match cv::new_folder(&db(cx), this.id, &path) {
+                        Ok(folder) => {
+                            this.inside = folder != path;
+                            this.folder = Some(folder);
+                            this.problem = None;
+                        }
+                        Err(e) => this.problem = Some(e.into()),
+                    }
                 }
                 cx.notify();
             })
@@ -243,7 +274,7 @@ impl Render for ExportSheet {
                         |n| n.to_string_lossy().into_owned(),
                     ),
                     self.style.as_deref().map_or_else(
-                        || "A Spectrum template folder that reads the data file".to_owned(),
+                        || format!("A folder of yours whose files read {data}"),
                         short_path,
                     ),
                 )
@@ -258,6 +289,14 @@ impl Render for ExportSheet {
             Err(p) => p.plain.to_string(),
         };
         let can = self.counts.is_ok() && self.folder.is_some();
+        let note = |text: String| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(6.))
+                .child(ui::ui_icon("info", 13., t.faint))
+                .child(ui::muted(text, &t).min_w_0())
+        };
         let body = div()
             .id("export-body")
             .flex_shrink(1.)
@@ -308,23 +347,23 @@ impl Render for ExportSheet {
                             .on_click(cx.listener(|_, _, w, cx| Self::pick(false, w, cx))),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(6.))
-                    .child(ui::ui_icon("info", 13., t.faint))
-                    .child(ui::muted(
-                        if first {
-                            format!(
-                                "The style is copied once and is yours to edit. Only {data} is rewritten when you export again, and the photo while it is still Bagel's copy. {holds}"
-                            )
-                        } else {
-                            format!("This folder was exported before: only {data} is rewritten, and the photo while it is still Bagel's copy. Your edits in Spectrum stay.")
-                        },
-                        &t,
-                    )),
-            )
+            .when(self.inside, |d| {
+                d.child(note("The folder you chose holds other files, so the export gets a new folder inside it.".into()))
+            })
+            .child(note(if first {
+                format!(
+                    "The style is copied once and is yours to edit. Only {data} is rewritten when you export again, and the photo while it is still Bagel's copy. {holds}"
+                )
+            } else {
+                format!("This folder was exported before: only {data} is rewritten, and the photo while it is still Bagel's copy. Your edits in Spectrum stay.")
+            }))
+            .when(self.format == Format::Latex && self.style.is_none() && !self.missing.is_empty(), |d| {
+                let letters: Vec<String> = self.missing.chars().map(String::from).collect();
+                d.child(note(format!(
+                    "The plain LaTeX style can't print these, and would leave them out: {}. Choose Typst, which prints them.",
+                    letters.join(" ")
+                )))
+            })
             .when_some(self.problem.as_ref(), |d, p| d.child(ui::error_box("ex-err", p, self.original, &t, toggle)));
         let card = ui::panel(&t)
             .w(px(520.))
@@ -389,5 +428,26 @@ impl Render for ExportSheet {
                     .flex()
                     .child(card),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_go_beside_spectrums_projects() {
+        let home = std::env::temp_dir().join(format!("bagel-home-{}", std::process::id()));
+        let (docs, cloud) = (home.join("Documents"), home.join("OneDrive"));
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(cloud.join("Documents")).unwrap();
+        assert_eq!(parent(&home, None), docs);
+        let synced = cloud.join("Documents");
+        assert_eq!(parent(&home, Some(cloud.clone())), synced);
+        std::fs::create_dir(home.join("Spectrum")).unwrap();
+        assert_eq!(parent(&home, None), home.join("Spectrum"));
+        std::fs::create_dir(docs.join("Spectrum")).unwrap();
+        assert_eq!(parent(&home, None), docs.join("Spectrum"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

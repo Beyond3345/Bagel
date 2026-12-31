@@ -14,7 +14,7 @@ use super::show::month;
 use super::{
     CvPage, New, Shown, ask_first, count, files_panel, fill, fill_area, joined, span, uid,
 };
-use crate::screens::day_month;
+use crate::screens::{at_time, day_month};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -39,19 +39,28 @@ fn input(v: &Values) -> EntryInput {
             ends.clone()
         }),
         bullets: split(bullets),
-        links: split(links)
-            .into_iter()
-            .map(|l| match l.rsplit_once(' ') {
-                Some((label, url)) => EntryLink {
-                    label: label.into(),
-                    url: url.into(),
-                },
-                None => EntryLink {
-                    label: String::new(),
-                    url: l,
-                },
-            })
-            .collect(),
+        links: split(links).into_iter().map(|l| link(&l)).collect(),
+    }
+}
+
+/// Whether a word can be a web address: "example.com/me", "mailto:me@example.com".
+fn is_address(word: &str) -> bool {
+    let inside = word.trim_matches(['.', ':']);
+    !word.contains(' ') && inside.contains(['.', ':'])
+}
+
+/// A line of the links field: a name and an address, in either order, or an address alone.
+fn link(line: &str) -> EntryLink {
+    let (label, url) = match (line.split_once(' '), line.rsplit_once(' ')) {
+        (Some((first, rest)), Some((_, last))) if !is_address(last) && is_address(first) => {
+            (rest, first)
+        }
+        (_, Some((rest, last))) => (rest, last),
+        _ => ("", line),
+    };
+    EntryLink {
+        label: label.trim().into(),
+        url: url.into(),
     }
 }
 
@@ -146,7 +155,15 @@ impl CvPage {
     }
 
     pub(super) fn write_record(&self, cx: &App) -> bagel_core::Result<i64> {
-        let now = input(&self.now(cx));
+        let typed = self.now(cx);
+        let now = input(&typed);
+        // only when the links were changed: an old wrong one must not stop the rest being saved
+        if typed.text[7] != self.clean.text[7] && now.links.iter().any(|l| !is_address(&l.url)) {
+            return Err(bagel_core::Error::Rule(
+                "Write each link as a name and its address, for example Code https://example.com."
+                    .into(),
+            ));
+        }
         let conn = db(cx);
         match (self.new, self.at) {
             (Some(New::Record(section)), _) => cv::add_entry(&conn, section, &now),
@@ -185,6 +202,11 @@ impl CvPage {
                 yes,
             )
         });
+        let role = match (self.new, &self.record) {
+            (Some(new), _) => matches!(new, New::Role(_)),
+            (None, Some(s)) => s.entry.parent_id.is_some() && s.entry.place.is_none(),
+            _ => false,
+        };
         let heading = match self.new {
             Some(New::Role(_)) => Some("New earlier role at the same place"),
             Some(New::Record(_)) => Some("New record"),
@@ -202,7 +224,8 @@ impl CvPage {
                         .child(h),
                 )
             })
-            .child(ui::field("Place", Input::new(place), t))
+            // no style prints a place of its own for an earlier role: it is the newest one's
+            .when(!role, |d| d.child(ui::field("Place", Input::new(place), t)))
             .child(
                 div()
                     .flex()
@@ -392,8 +415,8 @@ impl CvPage {
         for (i, a) in s.used.iter().enumerate() {
             let aid = a.id;
             let due = a
-                .due_date()
-                .map_or_default(|d| format!(" · due {}", day_month(d)));
+                .due_at()
+                .map_or_default(|d| format!(" · due {}{}", day_month(d.date()), at_time(d)));
             used = used.child(
                 ui::row(t, i + 1 == s.used.len())
                     .id(("used", i))
@@ -450,5 +473,30 @@ impl CvPage {
                         .child(used),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link;
+
+    #[test]
+    fn a_link_is_read_in_either_order() {
+        let read = |line: &str| {
+            let l = link(line);
+            (l.label, l.url)
+        };
+        let is = |label: &str, url: &str| (label.to_owned(), url.to_owned());
+        assert_eq!(
+            read("My code example.com/me"),
+            is("My code", "example.com/me")
+        );
+        assert_eq!(
+            read("https://example.com My code"),
+            is("My code", "https://example.com")
+        );
+        assert_eq!(read("example.com Site:"), is("Site:", "example.com"));
+        assert_eq!(read("example.com"), is("", "example.com"));
+        assert_eq!(read("My code"), is("My", "code"));
     }
 }

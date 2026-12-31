@@ -781,6 +781,7 @@ dependencies = [
  "chrono",
  "ed25519-dalek",
  "getrandom 0.3.4",
+ "image",
  "miniz_oxide 0.8.9",
  "objc2-foundation 0.3.2",
  "rusqlite",

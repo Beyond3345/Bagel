@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::found;
@@ -64,6 +64,11 @@ impl Application {
         self.due
             .as_deref()
             .and_then(|d| NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok())
+    }
+
+    pub fn due_at(&self) -> Option<NaiveDateTime> {
+        let due = self.due.as_deref()?;
+        NaiveDateTime::parse_from_str(due, "%Y-%m-%dT%H:%M").ok()
     }
 }
 
