@@ -81,6 +81,7 @@ impl AssessmentPage {
         self.confirm_remove = false;
         self.importance = bagel_core::next::importance(a.weight);
         self.kind = kind(&a);
+        self.counts.open(&a, window, cx);
         let values = texts(&a);
         let edit = values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v)));
         edit[0].update(cx, |s, cx| s.focus(window, cx));
@@ -94,6 +95,7 @@ impl AssessmentPage {
     fn in_edit(&self, cx: &Context<Self>) -> Vec<String> {
         let mut v = (self.edit.as_ref()).map_or_default(|edit| form::values(edit, cx));
         v.extend([self.importance.to_string(), self.kind.to_string()]);
+        v.extend(self.counts.texts(cx));
         v
     }
 
@@ -115,8 +117,11 @@ impl AssessmentPage {
     }
 
     /// Escape answers the innermost thing open.
-    fn escape_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn escape_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let calendar = self.edit_cal.take().is_some();
+        if let (true, Some(edit)) = (calendar, &self.edit) {
+            edit[2].update(cx, |s, cx| s.focus(window, cx));
+        }
         if !calendar && !std::mem::take(&mut self.confirm_remove) {
             self.close_edit(cx);
         }
@@ -182,9 +187,21 @@ impl AssessmentPage {
         let mut fresh = texts(&a).to_vec();
         fresh.push(bagel_core::next::importance(a.weight).to_string());
         fresh.push(kind(&a).to_string());
+        fresh.extend(super::counts::texts(&a, cx));
         let v = self.unsaved.over(&self.in_edit(cx), fresh);
-        let [title, weight, date, time, max, importance, kind] =
-            std::array::from_fn(|i| v.get(i).map_or_default(|v| v.trim().to_owned()));
+        let [
+            title,
+            weight,
+            date,
+            time,
+            max,
+            importance,
+            kind,
+            how,
+            group,
+            keep,
+            with,
+        ] = std::array::from_fn(|i| v.get(i).map_or_default(|v| v.trim().to_owned()));
         let at = |s: &str| s.parse::<usize>().unwrap_or_default();
         let project = self
             .course
@@ -203,7 +220,8 @@ impl AssessmentPage {
                         "The maximum score must be a number above 0, for example 100.".into(),
                     )
                 })?;
-            courses::update_assessment(
+            let counts = super::counts::read(&how, group, &keep, &with)?;
+            courses::save_assessment(
                 &db(cx),
                 a.id,
                 &AssessmentInput {
@@ -217,6 +235,7 @@ impl AssessmentPage {
                     due: courses::due(&db(cx), a.course_id, &date, &time)?,
                     max_score: Some(max),
                 },
+                &counts,
             )
         })();
         if r.is_ok() {
@@ -393,6 +412,8 @@ impl AssessmentPage {
                                                             window,
                                                             cx,
                                                         );
+                                                        // the calendar had the keyboard, and goes
+                                                        s.focus(window, cx);
                                                     });
                                                 }
                                                 this.edit_cal = None;
@@ -422,6 +443,7 @@ impl AssessmentPage {
                         )
                     }),
             )
+            .when(!project, |p| p.child(self.counts_view(t, cx)))
             .child(
                 div()
                     .flex()

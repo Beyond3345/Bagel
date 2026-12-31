@@ -65,12 +65,16 @@ impl CoursePage {
                 t,
             )));
         }
+        let counted = bagel_core::courses::counted(&self.list);
         for (i, a) in self.list.iter().enumerate() {
             let id = a.id;
             let (status, hue) = match a.status.as_str() {
                 "graded" => ("Graded", Some(Hue::Emerald)),
                 "submitted" if project => ("Done", Some(Hue::Emerald)),
+                "submitted" if a.takes_place() => ("Done", Some(Hue::Purple)),
                 "submitted" => ("Submitted", Some(Hue::Purple)),
+                // an exam sat isn't late
+                _ if a.takes_place() && a.due_at().is_some_and(|d| d < now) => ("Past", None),
                 _ if a.due_at().is_some_and(|d| d < now) => ("Overdue", Some(Hue::Red)),
                 _ if a.due_at().is_some_and(|d| (d - now).num_days() < 7) => {
                     ("Pending", Some(Hue::Blue))
@@ -181,7 +185,15 @@ impl CoursePage {
                                         div()
                                             .w(px(62.))
                                             .flex_none()
-                                            .child(format!("{}%", a.weight)),
+                                            // a mark its group leaves out
+                                            .when(a.score.is_some() && !counted[i], |d| {
+                                                d.text_color(t.faint).line_through()
+                                            })
+                                            .child(format!(
+                                                "{}{}%",
+                                                if a.bonus { "+" } else { "" },
+                                                a.weight
+                                            )),
                                     )
                                 }
                             })

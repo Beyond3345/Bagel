@@ -335,7 +335,6 @@ impl Render for ApplicationPage {
                 .when(open && due >= now, |d| {
                     d.child(ui::tag(
                         match days_left(due, now).as_str() {
-                            "Today" => "Due today".to_owned(),
                             "Tomorrow" => "Due tomorrow".to_owned(),
                             n => format!("{n} left"),
                         },

@@ -215,6 +215,11 @@ mod tests {
         conn.execute(sql, params![c, "BB100 (2)"]).unwrap();
         quiz(&conn, a, "Quiz 1");
         quiz(&conn, b, "Quiz 2");
+        let best = "UPDATE assessments SET best_group = 'Quizzes', keep_best = 1, bonus = 0";
+        conn.execute(best, []).unwrap();
+        quiz(&conn, b, "Extra");
+        conn.execute("UPDATE assessments SET bonus = 1 WHERE title = 'Extra'", [])
+            .unwrap();
         let dir = std::env::temp_dir().join(format!("bagel-merge-course-{}", std::process::id()));
         for (id, name) in [(a, "both"), (b, "both"), (b, "second")] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
@@ -231,12 +236,16 @@ mod tests {
         assert_eq!(note, None);
         assert!(courses::course(&conn, b).is_err());
         assert_eq!(courses::course(&conn, a).unwrap().target, Some(80));
-        assert_eq!(courses::assessments(&conn, a).unwrap().len(), 2);
+        // a group both had is one group now, and the bonus work is still that
+        let list = courses::assessments(&conn, a).unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list.iter().filter(|a| a.keep_best == Some(1)).count(), 2);
+        assert!((courses::weights(&list) - 10.0).abs() < 1e-9);
         assert_eq!(links::links(&conn, Owner::Course(a)).unwrap().len(), 2);
 
         back.run(&conn).unwrap();
         assert_eq!(courses::course(&conn, a).unwrap().target, None);
-        assert_eq!(courses::assessments(&conn, b).unwrap().len(), 1);
+        assert_eq!(courses::assessments(&conn, b).unwrap().len(), 2);
         assert_eq!(links::links(&conn, Owner::Course(b)).unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -73,15 +73,11 @@ impl Palette {
     pub fn new(
         courses: Vec<(i64, String)>,
         here: bool,
-        typed: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or run a command"));
-        input.update(cx, |s, cx| {
-            s.set_value(typed.to_owned(), window, cx);
-            s.focus(window, cx);
-        });
+        input.update(cx, |s, cx| s.focus(window, cx));
         let sub = cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
             InputEvent::PressEnter { .. } => this.choose(this.selected, cx),
             InputEvent::Change => {

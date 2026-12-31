@@ -7,9 +7,10 @@ use bagel_core::rusqlite::Connection;
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnchoredPositionMode, App, Bounds, ClickEvent, Div, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, size,
+    Anchor, AnchoredPositionMode, App, Bounds, BoxShadow, ClickEvent, Div, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, Role,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
+    px, size,
 };
 
 use crate::theme::{BagelTheme, Hue};
@@ -33,8 +34,31 @@ const MONTHS: [&str; 12] = [
 
 #[derive(Clone, Copy, Debug)]
 pub struct CalendarState {
-    pub year: i32,
-    pub month: u32,
+    /// The day the arrow keys are on; its month shows.
+    at: NaiveDate,
+    /// The keyboard has moved it, so it is marked.
+    keys: bool,
+}
+
+/// Where a calendar goes: another month by its buttons, or as far as a key takes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Go {
+    Months(i32),
+    Key { months: i32, days: i64 },
+}
+
+/// What a key does in the days: arrows a day or a week, Page Up and Down a month.
+fn key(name: &str) -> Option<Go> {
+    let (months, days) = match name {
+        "left" => (0, -1),
+        "right" => (0, 1),
+        "up" => (0, -7),
+        "down" => (0, 7),
+        "pageup" => (-1, 0),
+        "pagedown" => (1, 0),
+        _ => return None,
+    };
+    Some(Go::Key { months, days })
 }
 
 impl CalendarState {
@@ -55,15 +79,33 @@ impl CalendarState {
                 .unwrap_or(today)
         });
         Self {
-            year: base.year(),
-            month: base.month(),
+            at: base,
+            keys: false,
         }
     }
 
-    pub fn shift(&mut self, delta: i32) {
-        let total = self.year * 12 + i32::try_from(self.month - 1).unwrap_or(0) + delta;
-        self.year = total.div_euclid(12);
-        self.month = u32::try_from(total.rem_euclid(12)).unwrap_or(0) + 1;
+    #[cfg(test)]
+    pub fn month(self) -> NaiveDate {
+        self.at.with_day(1).unwrap()
+    }
+
+    pub fn shift(&mut self, go: Go) {
+        let (months, days) = match go {
+            Go::Months(n) => (n, 0),
+            Go::Key { months, days } => {
+                self.keys = true;
+                (months, days)
+            }
+        };
+        let by = chrono::Months::new(months.unsigned_abs());
+        // 31 January and a month is 28 February
+        let month = if months < 0 {
+            self.at.checked_sub_months(by)
+        } else {
+            self.at.checked_add_months(by)
+        };
+        let to = month.and_then(|d| d.checked_add_signed(chrono::Duration::days(days)));
+        self.at = to.unwrap_or(self.at);
     }
 }
 
@@ -122,38 +164,48 @@ pub fn popover(cal: Div, on_close: impl Fn(&mut Window, &mut App) + 'static) -> 
     .with_priority(1)
 }
 
-/// Renders a compact month calendar card.
-pub fn view(
+/// The days, which take the keyboard as the calendar opens: it is drawn over the page, so Tab
+/// would come to it after everything else.
+#[derive(IntoElement)]
+struct Days(&'static str, Stateful<Div>);
+
+impl RenderOnce for Days {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window.use_keyed_state((self.0, 1000_u64), cx, |window, cx| {
+            let focus = cx.focus_handle().tab_index(0).tab_stop(true);
+            focus.focus(window, cx);
+            focus
+        });
+        self.1.track_focus(focus.read(cx))
+    }
+}
+
+/// The month's name between its two buttons, and Today.
+fn header(
     id_prefix: &'static str,
-    state: CalendarState,
-    selected: Option<NaiveDate>,
+    at: NaiveDate,
     t: &BagelTheme,
-    on_shift: impl Fn(i32, &mut Window, &mut App) + 'static + Clone,
-    on_pick: impl Fn(NaiveDate, &mut Window, &mut App) + 'static + Clone,
+    on_shift: impl Fn(Go, &mut Window, &mut App) + 'static + Clone,
+    on_pick: impl Fn(NaiveDate, &mut Window, &mut App) + 'static,
 ) -> Div {
     let today = Local::now().date_naive();
-    let (blue, blue_fill) = t.hue(Hue::Blue);
-    let first = NaiveDate::from_ymd_opt(state.year, state.month, 1).unwrap_or(today);
-    let offset = first.weekday().num_days_from_monday();
-    let total_days = days_in_month(state.year, state.month);
-
     let prev = on_shift.clone();
     let next = on_shift;
-    let pick_today = on_pick.clone();
+    let pick_today = on_pick;
     let month_label = format!(
         "{} {}",
-        MONTHS[usize::try_from(state.month - 1).unwrap_or(0)],
-        state.year
+        MONTHS[usize::try_from(at.month() - 1).unwrap_or(0)],
+        at.year()
     );
 
-    let header = div()
+    div()
         .flex()
         .items_center()
         .gap(px(4.))
         .child(
             ui::ghost((id_prefix, 1001_u64), None, "‹", t)
                 .px(px(7.))
-                .on_click(move |_, w, cx| prev(-1, w, cx)),
+                .on_click(move |_, w, cx| prev(Go::Months(-1), w, cx)),
         )
         .child(
             div()
@@ -166,13 +218,33 @@ pub fn view(
         .child(
             ui::ghost((id_prefix, 1002_u64), None, "›", t)
                 .px(px(7.))
-                .on_click(move |_, w, cx| next(1, w, cx)),
+                .on_click(move |_, w, cx| next(Go::Months(1), w, cx)),
         )
         .child(
             ui::ghost((id_prefix, 1003_u64), None, "Today", t)
                 .px(px(7.))
                 .on_click(move |_, w, cx| pick_today(today, w, cx)),
-        );
+        )
+}
+
+/// Renders a compact month calendar card.
+pub fn view(
+    id_prefix: &'static str,
+    state: CalendarState,
+    selected: Option<NaiveDate>,
+    t: &BagelTheme,
+    on_shift: impl Fn(Go, &mut Window, &mut App) + 'static + Clone,
+    on_pick: impl Fn(NaiveDate, &mut Window, &mut App) + 'static + Clone,
+) -> Div {
+    let today = Local::now().date_naive();
+    let (blue, blue_fill) = t.hue(Hue::Blue);
+    let (at, year, month) = (state.at, state.at.year(), state.at.month());
+    let first = at.with_day(1).unwrap_or(at);
+    let offset = first.weekday().num_days_from_monday();
+    let total_days = days_in_month(year, month);
+
+    let header = header(id_prefix, at, t, on_shift.clone(), on_pick.clone());
+    let choose = on_pick.clone();
 
     let weekday_row = div().flex().gap(px(2.)).children(WEEKDAYS.iter().map(|d| {
         div()
@@ -183,7 +255,30 @@ pub fn view(
             .child(*d)
     }));
 
-    let mut weeks = div().flex().flex_col().gap(px(2.));
+    // one Tab stop for all days
+    let name = format!("{}, arrow keys move", at.format("%-d %B %Y"));
+    let mut weeks = ui::control(div().id((id_prefix, 1000_u64)), Role::Grid, name, t)
+        .rounded(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .on_key_down(move |e, w, cx| {
+            let stroke = &e.keystroke;
+            if stroke.modifiers.modified() {
+                return;
+            }
+            if let Some(go) = key(&stroke.key) {
+                on_shift(go, w, cx);
+            } else if matches!(stroke.key.as_str(), "enter" | "space") {
+                choose(at, w, cx);
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+        });
+    let ring = BoxShadow::new(px(0.), px(0.), t.accent)
+        .spread_radius(px(1.5))
+        .inset();
     let cells = offset + total_days;
     let rows = cells.div_ceil(7);
     for r in 0..rows {
@@ -195,16 +290,20 @@ pub fn view(
                 continue;
             }
             let day = idx - offset + 1;
-            let Some(date) = NaiveDate::from_ymd_opt(state.year, state.month, day) else {
+            let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
                 continue;
             };
             let is_selected = selected == Some(date);
             let is_today = date == today;
+            let is_at = state.keys && date == at;
+            let name = date.format("%-d %B %Y").to_string();
             let pick = on_pick.clone();
             row = row.child(
                 div()
                     .id((id_prefix, u64::from(day)))
-                    .map(|d| ui::press(d, date.format("%-d %B %Y").to_string(), t))
+                    .debug_selector(|| name.clone())
+                    .role(Role::GridCell)
+                    .aria_label(name)
                     .w(px(30.))
                     .h(px(28.))
                     .flex()
@@ -220,6 +319,7 @@ pub fn view(
                             .text_color(blue)
                             .font_weight(FontWeight::SEMIBOLD)
                     })
+                    .when(is_at, |d| d.shadow(vec![ring.clone()]))
                     .when(!is_selected && is_today, |d| {
                         d.border_color(t.line_strong)
                             .text_color(t.text)
@@ -244,7 +344,7 @@ pub fn view(
         .gap(px(6.))
         .child(header)
         .child(weekday_row)
-        .child(weeks)
+        .child(Days(id_prefix, weeks))
 }
 
 #[cfg(test)]
@@ -265,11 +365,33 @@ mod tests {
         let id = courses::add_course(&conn, term, &input).unwrap();
         let opens = |text| {
             let c = CalendarState::for_due(&conn, id, text);
-            (c.year, c.month)
+            (c.at.year(), c.at.month())
         };
         assert_eq!(opens("2 Oct"), (2020, 10));
         assert_eq!(courses::due_day(&conn, id, "2 Oct"), day(10, 2));
         assert_eq!(opens("2021-03-04"), (2021, 3));
         assert_eq!(opens(""), (2020, 12), "the term is over");
+    }
+
+    #[test]
+    fn keys_move_by_day_week_and_month() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let mut c = CalendarState {
+            at: day(2026, 12, 31),
+            keys: false,
+        };
+        for (name, to) in [
+            ("right", day(2027, 1, 1)),
+            ("up", day(2026, 12, 25)),
+            ("down", day(2027, 1, 1)),
+            ("left", day(2026, 12, 31)),
+            ("pagedown", day(2027, 1, 31)),
+            ("pagedown", day(2027, 2, 28)),
+            ("pageup", day(2027, 1, 28)),
+        ] {
+            c.shift(key(name).unwrap());
+            assert_eq!(c.at, to, "{name}");
+        }
+        assert!(key("a").is_none());
     }
 }

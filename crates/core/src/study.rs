@@ -3,9 +3,14 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::courses::{self, Course, TermInput};
-use crate::grades::{self, Band, Gpa, GpaCourse, Scale};
+use crate::courses::{self, TermInput};
+use crate::grades::{Band, Scale};
 use crate::{Error, Result};
+
+mod average;
+mod band;
+pub use average::{Before, Retakes, before, cumulative, gpa, retakes, set_before, set_retakes};
+pub use band::{add_band, remove_band, rename_band, set_band};
 
 /// The grading system, or `None` before the first run.
 pub fn scale(conn: &Connection) -> Result<Option<Scale>> {
@@ -141,28 +146,6 @@ pub fn put_back_scale(conn: &Connection, scale: Scale, bands: &[Band]) -> Result
     Ok(())
 }
 
-/// Settings: one band edited to the university's handbook (its lowest percentage and points).
-pub fn set_band(conn: &Connection, grade: &str, from: f64, points: f64) -> Result<()> {
-    if !(0.0..=100.0).contains(&from) {
-        return Err(Error::Rule(format!(
-            "{grade}'s lowest mark must be between 0 and 100."
-        )));
-    }
-    if !points.is_finite() || points < 0.0 {
-        return Err(Error::Rule(format!("{grade}'s points must be 0 or more.")));
-    }
-    if conn.execute(
-        "UPDATE grade_bands SET from_percent = ?2, points = ?3 WHERE grade = ?1",
-        params![grade, from, points],
-    )? == 0
-    {
-        return Err(Error::Rule(format!(
-            "There is no grade called {grade} in this scale."
-        )));
-    }
-    Ok(())
-}
-
 /// The bands, highest first. Empty for WAM.
 pub fn bands(conn: &Connection) -> Result<Vec<Band>> {
     let mut st = conn.prepare(
@@ -177,33 +160,6 @@ pub fn bands(conn: &Connection) -> Result<Vec<Band>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
-}
-
-/// GPA (or WAM) over `list`: final grades where entered, otherwise the mark so far, which
-/// makes the result "projected". `None` before anything is marked or set up.
-pub fn gpa(conn: &Connection, list: &[Course]) -> Result<Option<(Scale, Gpa)>> {
-    let Some(scale) = scale(conn)? else {
-        return Ok(None);
-    };
-    let mut so_far = Vec::with_capacity(list.len());
-    for c in list {
-        so_far.push(courses::standing(conn, c.id)?.so_far);
-    }
-    let input: Vec<GpaCourse> = list
-        .iter()
-        .zip(&so_far)
-        .map(|(c, p)| GpaCourse {
-            credits: c.credits,
-            final_grade: c.grade.as_deref(),
-            projected: *p,
-        })
-        .collect();
-    let g = if scale == Scale::Wam {
-        grades::wam(&input)
-    } else {
-        grades::gpa(&input, &bands(conn)?)
-    };
-    Ok(g.map(|g| (scale, g)))
 }
 
 #[cfg(test)]
@@ -422,6 +378,6 @@ mod tests {
         assert!(set_band(&conn, "Z", 50.0, 1.0).is_err());
         assert!(set_band(&conn, &top.grade, 101.0, 7.0).is_err());
         set_scale(&conn, Scale::Wam).unwrap();
-        assert!(bands(&conn).unwrap().is_empty());
+        assert_eq!(bands(&conn).unwrap(), []);
     }
 }

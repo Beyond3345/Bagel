@@ -1,7 +1,7 @@
 //! Tables as outlines, spreadsheets, PDF files and Chinese course pages give them.
 
 use super::*;
-use crate::courses::CourseInput;
+use crate::courses::{self, CourseInput};
 use crate::db;
 
 type Row = (String, f64, String);
@@ -18,7 +18,7 @@ fn added(text: &str) -> Result<(Vec<Row>, Vec<String>)> {
         ..CourseInput::default()
     };
     let id = courses::add_course(&c, term, &input)?;
-    let unused = add_table(&c, id, text)?.unused;
+    let unused = add_table(&c, id, text, None)?.unused;
     let rows = courses::assessments(&c, id)?;
     let rows = rows.into_iter().map(|a| (a.title, a.weight, a.due));
     Ok((rows.collect(), unused))
@@ -97,11 +97,14 @@ fn headers_in_other_words_are_known() {
         ));
     }
     // points, and Excel's 0.1 for 10%, are not percentages
-    for (header, weight) in [("Value", "10"), ("Weight", "0.1")] {
+    for (header, weight, why) in [
+        ("Value", "10", "has no weight"),
+        ("Weight", "0.1", "can mean 0.1% or 10%"),
+    ] {
         let e = refused(&format!(
             "Task | {header} | Due\nQuiz | {weight} | 2 Oct 2026"
         ));
-        assert!(e.contains("has no weight"), "{e}");
+        assert!(e.contains(why), "{e}");
     }
     // a first row is never taken for the header
     for row in ["Essay | TBA | TBA", "Essay | weight TBA | due date TBA"] {

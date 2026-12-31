@@ -96,9 +96,13 @@ pub fn busy(cx: &mut App) {
 pub enum Start {
     NewCourse,
     ImportTimetable,
+    /// The final grades of this term.
+    FinalGrades(i64),
     NewAssessment,
     /// Setup with the terms of the year after the latest.
     NewYear,
+    /// The panel for a table from the course outline.
+    PasteTable,
     BackUp,
     /// Shows this term from then on.
     Term(i64),
@@ -113,8 +117,6 @@ pub enum Nav {
     At(Route),
     /// `Go`, with something started there.
     Start(Route, Start),
-    /// The palette, with this typed in it.
-    Search(&'static str),
     /// It is another day: perhaps in another term.
     NewDay,
     /// Data changed: reload the sidebar and status bar.
@@ -282,7 +284,6 @@ impl Shell {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
             Nav::Start(route, start) => this.go_and(*route, Some(*start), window, cx),
-            Nav::Search(typed) => this.open_palette_with(typed, window, cx),
             Nav::NewDay => {
                 let before = this.term;
                 this.reload(cx);
@@ -454,15 +455,18 @@ impl Shell {
                 v.update(cx, |v, cx| match start {
                     Some(Start::NewCourse) => v.new_course(window, cx),
                     Some(Start::ImportTimetable) => CoursesPage::import_timetable(window, cx),
+                    Some(Start::FinalGrades(term)) => v.enter_grades(term, window, cx),
                     _ => {}
                 });
                 self.show(&v, window, cx);
             }
             Route::Course(id) => {
                 let v = cx.new(|cx| CoursePage::new(id, window, cx));
-                if start == Some(Start::NewAssessment) {
-                    v.update(cx, |v, cx| v.new_assessment(window, cx));
-                }
+                v.update(cx, |v, cx| match start {
+                    Some(Start::NewAssessment) => v.new_assessment(window, cx),
+                    Some(Start::PasteTable) => v.open_paste(window, cx),
+                    _ => {}
+                });
                 self.show(&v, window, cx);
             }
             Route::Assessment(id) => {

@@ -7,16 +7,22 @@ use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
 use crate::{Error, Result, dates, library, search, timetable};
 
+mod attempts;
+mod counting;
 mod final_grade;
 mod names;
 mod projects;
 mod terms;
+mod to_do;
+pub use attempts::{attempts, take_again};
+pub use counting::{Counts, counted, save_assessment, standing_of, weights};
 pub(crate) use final_grade::is_note;
 use final_grade::{decided, submitted_by_grade};
-pub use final_grade::{save_course, set_final_grade};
+pub use final_grade::{save_course, set_final_grade, set_final_grades, without_grade};
 pub use names::names;
 pub use projects::*;
 pub use terms::*;
+pub use to_do::{term_assessments, to_do};
 
 pub const KINDS: [&str; 7] = [
     "assignment",
@@ -66,6 +72,10 @@ pub struct Assessment {
     pub score: Option<f64>,
     pub max_score: f64,
     pub status: String,
+    /// See `Counts`.
+    pub bonus: bool,
+    pub best_group: Option<String>,
+    pub keep_best: Option<u32>,
 }
 
 impl Assessment {
@@ -73,11 +83,18 @@ impl Assessment {
         NaiveDateTime::parse_from_str(&self.due, "%Y-%m-%dT%H:%M").ok()
     }
 
+    /// An exam, a test or a presentation takes place at its time: after it there is nothing late to
+    /// hand in. Quizzes are often online work with a deadline.
+    pub fn takes_place(&self) -> bool {
+        ["exam", "test", "presentation"].contains(&self.kind.as_str())
+    }
+
     pub fn mark(&self) -> Mark {
         Mark {
             weight: self.weight,
             score: self.score,
             max_score: self.max_score,
+            bonus: self.bonus,
         }
     }
 }
@@ -134,12 +151,15 @@ fn assessment_row(r: &Row) -> rusqlite::Result<Assessment> {
         score: r.get(6)?,
         max_score: r.get(7)?,
         status: r.get(8)?,
+        bonus: r.get(9)?,
+        best_group: r.get(10)?,
+        keep_best: r.get(11)?,
     })
 }
 
 pub(crate) const COURSE_COLS: &str =
     "id, term_id, code, name, credits, target, grade, icon, hue, kind, archived";
-const ASSESSMENT_COLS: &str = "id, course_id, kind, title, weight, due, score, max_score, status";
+const ASSESSMENT_COLS: &str = "id, course_id, kind, title, weight, due, score, max_score, status, bonus, best_group, keep_best";
 
 /// Maps a UNIQUE failure to the plain message; other errors pass through.
 pub(crate) fn unique(e: rusqlite::Error, message: &str) -> Error {
@@ -347,19 +367,11 @@ fn check_assessment(a: &AssessmentInput) -> Result<String> {
     dates::parse_due(&a.due)
 }
 
-fn other_weights(conn: &Connection, course_id: i64, except: Option<i64>) -> Result<Vec<f64>> {
-    let mut st =
-        conn.prepare("SELECT weight FROM assessments WHERE course_id = ?1 AND id IS NOT ?2")?;
-    Ok(st
-        .query_map(params![course_id, except], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) -> Result<i64> {
     let course = course(conn, course_id)?;
     let due = check_assessment(a)?;
     if !course.is_project() {
-        grades::check_weight(&other_weights(conn, course_id, None)?, a.weight)?;
+        grades::check_weight(&[weights(&assessments(conn, course_id)?)], a.weight)?;
     }
     let new_id = crate::db::new_id();
     conn.execute(
@@ -384,12 +396,20 @@ pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) ->
 }
 
 pub fn update_assessment(conn: &Connection, id: i64, a: &AssessmentInput) -> Result<()> {
+    let course = assessment(conn, id)?.course_id;
+    let before = assessments(conn, course)?;
+    let mut after = before.clone();
+    if let Some(now) = after.iter_mut().find(|x| x.id == id) {
+        now.weight = a.weight;
+    }
+    check_assessment(a)?;
+    counting::check(conn, &before, &after, id)?;
+    write_assessment(conn, id, a)
+}
+
+fn write_assessment(conn: &Connection, id: i64, a: &AssessmentInput) -> Result<()> {
     let old = assessment(conn, id)?;
     let due = check_assessment(a)?;
-    // two devices can add up to more than 100%: a change that doesn't add weight is always fine
-    if a.weight > old.weight && !course(conn, old.course_id)?.is_project() {
-        grades::check_weight(&other_weights(conn, old.course_id, Some(id))?, a.weight)?;
-    }
     let max = a.max_score.unwrap_or(old.max_score);
     if old.score.is_some_and(|s| s > max) {
         return Err(Error::Rule(
@@ -464,21 +484,6 @@ pub fn assessments(conn: &Connection, course_id: i64) -> Result<Vec<Assessment>>
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The term's assessments and the deadlines of every project not archived, which belong to no term.
-pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessment>> {
-    let cols = ASSESSMENT_COLS
-        .split(", ")
-        .map(|c| format!("a.{c}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut st = conn.prepare(&format!(
-        "SELECT {cols} FROM assessments a JOIN courses c ON c.id = a.course_id WHERE c.term_id = ?1 OR (c.term_id IS NULL AND c.archived = 0) ORDER BY a.due, a.id"
-    ))?;
-    Ok(st
-        .query_map([term_id], assessment_row)?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 pub fn remove_assessment(conn: &Connection, id: i64) -> Result<()> {
     let items = library::users(conn, Owner::Assessment(id))?;
     if conn.execute("DELETE FROM assessments WHERE id = ?1", [id])? == 0 {
@@ -494,11 +499,7 @@ pub fn remove_assessment(conn: &Connection, id: i64) -> Result<()> {
 /// Where a course stands against its target.
 pub fn standing(conn: &Connection, course_id: i64) -> Result<Standing> {
     let c = course(conn, course_id)?;
-    let marks: Vec<Mark> = assessments(conn, course_id)?
-        .iter()
-        .map(Assessment::mark)
-        .collect();
-    Ok(grades::standing(&marks, c.target))
+    Ok(standing_of(&assessments(conn, course_id)?, c.target))
 }
 
 #[cfg(test)]

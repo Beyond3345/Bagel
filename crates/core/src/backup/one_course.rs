@@ -266,6 +266,8 @@ mod tests {
         };
         let work = courses::add_assessment(&conn, a, &quiz).unwrap();
         courses::set_score(&conn, work, Some(81.5)).unwrap();
+        let best = "UPDATE assessments SET best_group = 'Quizzes', keep_best = 2, bonus = 1";
+        conn.execute(best, []).unwrap();
         steps::add_step(&conn, work, "Revise").unwrap();
         links::add_link(&conn, Owner::Course(a), "folder", &dir, None).unwrap();
         let file = backup::backup(&conn, &path, &backup::default_folder(&dir), None).unwrap();
@@ -283,7 +285,12 @@ mod tests {
         assert!(list[0].name == "AA100 Structures" && list[0].assessments == 1 && !list[0].here);
         assert_eq!(old.take(&conn, a).unwrap(), 4);
         assert_eq!(courses::course(&conn, a).unwrap().term_id, Some(term));
-        assert_eq!(courses::assessments(&conn, a).unwrap()[0].score, Some(81.5));
+        let back = &courses::assessments(&conn, a).unwrap()[0];
+        assert_eq!(
+            (back.score, back.bonus, back.keep_best),
+            (Some(81.5), true, Some(2))
+        );
+        assert_eq!(back.best_group.as_deref(), Some("Quizzes"));
         assert_eq!(steps::steps(&conn, work).unwrap().len(), 1);
         assert!(courses::course(&conn, b).is_err());
         assert_eq!(courses::terms(&conn).unwrap().len(), 2);

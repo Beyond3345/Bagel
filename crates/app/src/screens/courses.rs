@@ -1,10 +1,14 @@
 //! Courses, by year and term: GPA tiles, the newest year open, older years one row per term.
 
+mod finals;
 mod form;
 mod list;
+#[cfg(test)]
+mod tests;
 mod timetable;
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use bagel_core::courses::{self, Course, Term};
 use bagel_core::{grades, study};
@@ -27,6 +31,8 @@ enum Form {
     Course(i64),
     Term,
     EditTerm(i64),
+    /// The final grades of a term.
+    Grades(i64),
 }
 
 pub struct CoursesPage {
@@ -38,6 +44,10 @@ pub struct CoursesPage {
     open: HashSet<i64>,
     form: Form,
     inputs: [Entity<InputState>; 6],
+    /// The courses in the final-grades form, each with its field.
+    finals: Vec<(Course, Entity<InputState>)>,
+    /// The course the open form added last.
+    added: Option<(i64, String)>,
     problem: Option<Problem>,
     scroll: ScrollHandle,
     original: bool,
@@ -68,6 +78,8 @@ impl CoursesPage {
             open: HashSet::new(),
             form: Form::None,
             inputs,
+            finals: Vec::new(),
+            added: None,
             problem: None,
             scroll: ScrollHandle::new(),
             original: false,
@@ -142,20 +154,30 @@ impl CoursesPage {
         let show = |g: Option<(grades::Scale, grades::Gpa)>| {
             g.map_or("–".to_owned(), |(s, g)| average(s, &g))
         };
-        let cumulative = study::gpa(&conn, &all)?;
+        let cumulative = study::cumulative(&conn, &all)?;
         let projected = cumulative.as_ref().is_some_and(|(_, g)| g.projected);
         let this_term = study::gpa(&conn, &current)?;
         let estimate = this_term.as_ref().is_none_or(|(_, g)| g.projected);
         let word = study::scale(&conn)?.map_or("GPA", grades::Scale::word);
-        let from = if projected {
+        let mut from = if projected {
             "includes marks so far"
         } else {
             "from final grades"
-        };
+        }
+        .to_owned();
+        if let Some(b) = study::before(&conn)? {
+            let word = if b.counts { "with" } else { "without" };
+            let _ = write!(from, ", {word} {} before Bagel", super::credits(b.credits));
+        }
+        match study::retakes(&conn)? {
+            study::Retakes::All => {}
+            study::Retakes::Latest => from += ", the latest attempt at a repeated course",
+            study::Retakes::Best => from += ", the best attempt at a repeated course",
+        }
         // a grade entered under another grading system: say so, or the average is silently wrong
         let left_out = grades::left_out(&conn, &all)?;
         let from = match left_out.as_slice() {
-            [] => from.to_owned(),
+            [] => from,
             [one] => format!("{from}, without {one}: its final grade isn't in this scale"),
             [one, two] => {
                 format!("{from}, without {one} and {two}: their final grades aren't in this scale")

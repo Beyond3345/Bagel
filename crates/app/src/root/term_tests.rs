@@ -76,7 +76,7 @@ fn today_opens_the_forms_it_names(cx: &mut TestAppContext) {
     click("Discard changes", window);
     window.run_until_parked();
 
-    // with two courses, the palette asks which
+    // with two courses, chips ask which
     window.update(|_, cx| {
         for code in ["AA100", "BB200"] {
             let input = courses::CourseInput {
@@ -90,9 +90,6 @@ fn today_opens_the_forms_it_names(cx: &mut TestAppContext) {
     });
     go(&root, Route::Today, window);
     click("Add assessment", window);
-    window.run_until_parked();
-    // "Add assessment to AA100" is the first
-    window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.simulate_input("Quiz 7");
     // it was typed in the add row, which asks before the page goes

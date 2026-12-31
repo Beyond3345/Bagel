@@ -8,15 +8,6 @@ use crate::palette::{Act, Chosen, Palette};
 
 impl Shell {
     pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with("", window, cx);
-    }
-
-    pub(super) fn open_palette_with(
-        &mut self,
-        typed: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         if self.route.is_none() {
             return;
         }
@@ -36,7 +27,7 @@ impl Shell {
                 .collect(),
         };
         let before = window.focused(cx);
-        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), typed, window, cx));
+        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), window, cx));
         let sub = cx.subscribe_in(
             &palette,
             window,

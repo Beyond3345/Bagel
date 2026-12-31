@@ -1,12 +1,15 @@
 //! One assessment: its course and due date, steps, mark, and (from Phase 2) working files and
 //! references.
 
+mod counts;
 mod edit;
 pub mod handin;
 mod mark;
 mod ref_sheet;
 mod refs;
 mod steps_card;
+#[cfg(test)]
+mod tests;
 
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
@@ -48,6 +51,7 @@ pub struct AssessmentPage {
     importance: usize,
     /// The kind chosen while editing, an index into `courses::KINDS`.
     kind: usize,
+    counts: counts::Counting,
     handin: handin::State,
     /// Remove was clicked: asking before it goes.
     confirm_remove: bool,
@@ -140,6 +144,7 @@ impl AssessmentPage {
             pulse_step: None,
             importance: 1,
             kind: 0,
+            counts: counts::Counting::new(window, cx),
             handin: handin::State::default(),
             confirm_remove: false,
             problem: None,
@@ -260,7 +265,7 @@ impl Render for AssessmentPage {
         };
         let hue = hue_of(c.hue.as_deref());
         let now = chrono::Local::now().naive_local();
-        let (done_word, undo) = if c.is_project() {
+        let (done_word, undo) = if c.is_project() || a.takes_place() {
             ("Mark done", "Mark not done")
         } else {
             ("Mark submitted", "Mark not submitted")
@@ -332,6 +337,7 @@ impl Render for AssessmentPage {
             .child(action);
         let (status, status_hue) = match a.status.as_str() {
             "graded" => ("Graded", Some(Hue::Emerald)),
+            "submitted" if a.takes_place() => ("Done", Some(Hue::Purple)),
             "submitted" => ("Submitted", Some(Hue::Purple)),
             _ => ("Pending", Some(Hue::Blue)),
         };
@@ -365,7 +371,6 @@ impl Render for AssessmentPage {
                 |d, due| {
                     d.child(ui::tag(
                         format!("{} left", days_left(due, now))
-                            .replace("Today left", "Due today")
                             .replace("Tomorrow left", "Due tomorrow"),
                         None,
                         &t,
@@ -373,7 +378,11 @@ impl Render for AssessmentPage {
                 },
             )
             .when(due.is_some_and(|d| d < now) && a.status == "pending", |d| {
-                d.child(ui::tag("Overdue", Some(Hue::Red), &t))
+                d.child(if a.takes_place() {
+                    ui::tag("Past", None, &t)
+                } else {
+                    ui::tag("Overdue", Some(Hue::Red), &t)
+                })
             })
             .child(ui::tag(status, status_hue, &t));
         let done = self.steps.iter().filter(|s| s.done).count();

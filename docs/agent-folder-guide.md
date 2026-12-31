@@ -250,9 +250,13 @@ are refused and listed as a problem.
 
   The first match from the top wins, and an English word before a Chinese one. Plurals count
   ("Quizzes"), and so do the simplified forms of the Chinese words. A "final" essay or report is an assignment.
-- **Weight:** required, a number with `%`: `15%`, `12.5%`. Use `0%` for work that doesn't count. A row
-  that would take the course past 100% is skipped, so bonus work goes in as `0%`; tell the user.
-  "Best 3 of 4 quizzes" has no form here: ask how the user wants it entered.
+- **Weight:** required, a number with `%`: `15%`, `12.5%`. `2 x 5%` counts as 10%; `5% each` is refused. Use `0%` for work that doesn't count. A row
+  that would take the course past 100% is skipped.
+  - **Bonus work** goes in as `0%`. Tell the user to open it in Bagel after the import, click Edit, choose
+    "As a bonus" and enter its weight.
+  - **"Best 3 of 4 quizzes":** give three of them the weight that one counts and the fourth `0%`. Tell the
+    user to edit one of the three after the import, choose "If among the best", enter 3 and check that all
+    four are ticked. Bagel then gives the fourth the same weight and leaves out the lowest mark.
 - **Due:** required, `YYYY-MM-DD`, with the time after it when known: `2025-10-20 17:00`. Without a
   time Bagel uses 23:59. Always write the year. If the outline says only "Week 7", work the date out from
   the term's start, mark it in a `#` comment and ask the user to confirm it. If there is no date at all,
@@ -268,11 +272,16 @@ are refused and listed as a problem.
 - With `grade:` set, assessments without a score count as handed in instead of overdue.
 - Many universities release only a final grade. Then write `grade:` and leave the scores empty. Never
   work backwards from a grade to invent marks, or guess a grade from marks.
-- **Bagel calculates the GPA itself** from each course's grade and credits. It can't store a term or
-  cumulative GPA. If the user knows theirs, write it in `bagel-setup.txt` as a `#` comment so they can
-  compare it with Bagel's figure after the import. A difference usually means a wrong credit value, a missing course or
-  different grade bands. If only a term GPA is known, with no grade for each course, tell the user it
-  can't be imported.
+- **Bagel calculates the GPA itself** from each course's grade and credits. If the user knows
+  theirs, write it in `bagel-setup.txt` as a `#` comment so they can compare it with Bagel's figure
+  after the import. A difference usually means a wrong credit value, a missing course, different grade
+  bands or a repeated course.
+- **A course taken twice** is two courses with the same code, one in each term. Both count in the
+  cumulative GPA, unless the user picks the latest or the best attempt in **Settings › Courses and
+  grades › Repeated courses**.
+- **Earlier results without a grade for each course** can't be imported, but the user can type their
+  credits and GPA in **Settings › Courses and grades › Before Bagel**. Tell them the two numbers, and to
+  leave out every course that has a folder.
 
 ---
 
@@ -371,7 +380,8 @@ band: A 86 4.0
 
 - **`grading:`** is `4.0`, `4.3`, `7-point` or `WAM`. **`band:`** changes one grade of that system: the
   grade, its lowest mark and its points. Write only the bands that differ from section 8. A grade that
-  isn't in the system can't be added; tell the user. A lower mark must not have more points than a
+  isn't in the system can't be added here; tell the user to add it in **Settings › Courses and grades**
+  after the import, before they enter that grade. A lower mark must not have more points than a
   higher one, the lowest grade starts at 0, and each grade has one line at most; otherwise the problem is
   listed, and for the first two the usual bands are used.
 - **The table** has these seven columns in this order. Leave a cell empty when it isn't known, but keep
@@ -522,8 +532,8 @@ status: planning
 
 ### Grading systems and their usual bands
 
-The user picks one in setup or **Settings › Courses and grades** and can edit the bands to match their
-university. Each entry is the grade, the lowest mark for it, and its points.
+The user picks one in setup or **Settings › Courses and grades** and can edit, rename,
+add and remove the bands to match their university. Each entry is the grade, the lowest mark for it, and its points.
 
 | System | Bands |
 |---|---|
@@ -653,7 +663,10 @@ the section too.
   course folders in no term are read; the Terms step has fields for dates; an import again shows what is
   new. The user can choose their own course subfolders. Classes that repeat every day are read in full.
 - **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
-  the import of applications from `bagel-applications.txt`, with their link and notes.
+  the import of applications from `bagel-applications.txt`, with their link and notes. A weight may be
+  written `2 x 5%`. Results from before Bagel, which attempt at a repeated course counts, and grades of
+  the user's own are now in Settings (sections 4 and 8). Bonus work and "best 3 of 4" are chosen in
+  Bagel after the import (section 4).
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. With sync on, each computer can

@@ -194,6 +194,22 @@ fn every_change_ends_the_same_on_both_computers() {
     step("archive", &|c| {
         courses::set_archived(c, x.project, true).unwrap();
     });
+    step("best of a group", &|c| {
+        let best = courses::Counts::Best {
+            name: "Quizzes".into(),
+            keep: 1,
+            with: vec![],
+        };
+        let a = courses::assessment(c, x.quiz).unwrap();
+        let same = courses::AssessmentInput {
+            kind: a.kind,
+            title: a.title,
+            weight: a.weight,
+            due: a.due.replace('T', " "),
+            max_score: Some(a.max_score),
+        };
+        courses::save_assessment(c, x.quiz, &same, &best).unwrap();
+    });
     step("notes", &|c| {
         library::set_notes(c, x.item, "", "a note on shear").unwrap();
     });

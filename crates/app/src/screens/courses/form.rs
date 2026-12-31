@@ -14,12 +14,12 @@ use crate::form::{self, Unsaved};
 use crate::screens::count;
 use crate::screens::cv::Left;
 use crate::screens::{term_input, term_texts};
-use crate::shell::{Nav, db};
+use crate::shell::{Nav, Route, Start, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
 impl CoursesPage {
-    fn on_wam(cx: &Context<Self>) -> bool {
+    pub(super) fn on_wam(cx: &Context<Self>) -> bool {
         study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam)
     }
 
@@ -40,6 +40,7 @@ impl CoursesPage {
             return false;
         }
         self.form = form;
+        self.added = None;
         // it opens under the header, perhaps far above the term it was opened from
         self.scroll.scroll_to_item(0);
         for (input, ph) in self.inputs.iter().zip(placeholders) {
@@ -48,15 +49,24 @@ impl CoursesPage {
                 s.set_placeholder(ph, window, cx);
             });
         }
-        self.unsaved = Unsaved::opened(form::values(&self.inputs, cx));
+        self.unsaved = Unsaved::opened(self.typed(cx));
         self.inputs[0].update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
         true
     }
 
+    /// What the open form holds.
+    pub(super) fn typed(&self, cx: &Context<Self>) -> Vec<String> {
+        if matches!(self.form, Form::Grades(_)) {
+            let fields: Vec<_> = self.finals.iter().map(|(_, i)| i.clone()).collect();
+            return form::values(&fields, cx);
+        }
+        form::values(&self.inputs, cx)
+    }
+
     /// Closes the form, or asks when something in it isn't saved. `false` means it asks.
     fn close(&mut self, cx: &mut Context<Self>) -> bool {
-        let now = form::values(&self.inputs, cx);
+        let now = self.typed(cx);
         let closes = self.form == Form::None || self.unsaved.may_close(&now);
         if closes {
             self.form = Form::None;
@@ -68,10 +78,14 @@ impl CoursesPage {
         closes
     }
 
-    fn discard(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn discard(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.form = Form::None;
         self.problem = None;
         cx.notify();
+    }
+
+    pub(super) fn escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.close(cx);
     }
 
     /// Before another page replaces this one.
@@ -118,11 +132,12 @@ impl CoursesPage {
             .map(|i| i.read(cx).value().trim().to_owned())
     }
 
-    fn save(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let conn = db(cx);
         let v = self.values(cx);
         let result = match self.form {
             Form::None => return,
+            Form::Grades(_) => return self.save_grades(cx),
             Form::Course(term) => {
                 let bands = study::bands(&conn).unwrap_or_default();
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
@@ -158,8 +173,20 @@ impl CoursesPage {
         } else {
             "term"
         };
-        self.form = Form::None;
         self.problem = None;
+        if let (Form::Course(_), Some(Folder::Course(id))) = (self.form, new) {
+            // it stays open for the next course
+            let code = courses::normalise_code(&v[0]);
+            cx.emit(Nav::Say(format!("{code} added").into()));
+            self.added = Some((id, code));
+            for input in &self.inputs {
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+            self.unsaved = Unsaved::opened(self.typed(cx));
+            self.inputs[0].update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.form = Form::None;
+        }
         self.load(cx);
         // The organised folder gets the new term's or course's folders (no-op when not
         // organising). It is saved by now, so a failure is told without keeping the form open:
@@ -309,6 +336,7 @@ impl CoursesPage {
         let course_names = ["Code", "Name", "Credits", target];
         let (title, names): (String, &[&str]) = match self.form {
             Form::None => return div(),
+            Form::Grades(term) => return self.grades_view(term, t, cx),
             Form::Course(term) => {
                 let name = self
                     .terms
@@ -332,10 +360,7 @@ impl CoursesPage {
             _ => [100., 0., 110., 110., 110., 110.],
         };
         let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
-        let escape = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            this.close(cx);
-        };
-        form::keys(ui::panel(t), Self::save, escape, cx)
+        form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(12.))
             .gap(px(10.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
@@ -368,11 +393,31 @@ impl CoursesPage {
                         )
                         .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
                     )
-                    .child(
+                    .child(if self.added.is_some() {
+                        // what is typed by now isn't added yet, so it asks
+                        ui::ghost("done", None, "Done", t)
+                            .on_click(cx.listener(|this, _, w, cx| this.escape(w, cx)))
+                    } else {
                         ui::ghost("cancel", None, "Cancel", t)
-                            .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
-                    ),
+                            .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx)))
+                    }),
             )
+            .children(self.added.as_ref().map(|(id, code)| {
+                let to = Route::Course(*id);
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(ui::muted(format!("{code} added. Type the next one, or"), t))
+                    .child(
+                        ui::ghost("paste-into", Some("clip"), "Paste its assessments", t).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(Nav::Start(to, Start::PasteTable));
+                            }),
+                        ),
+                    )
+            }))
             .children(self.unsaved.question(t, Self::discard, keep, cx))
             .children(self.merge_term_row(t, window, cx))
             .children(self.remove_term_row(t, cx))

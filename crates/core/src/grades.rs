@@ -11,13 +11,15 @@ pub struct Mark {
     pub weight: f64,
     pub score: Option<f64>,
     pub max_score: f64,
+    /// Adds to the marks, and is no part of the 100%.
+    pub bonus: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct Standing {
     /// Average of marked work, in percent. `None` while nothing is marked.
     pub so_far: Option<f64>,
-    /// Marks secured out of 100: the sum of score / max × weight.
+    /// Marks secured out of 100: the sum of score / max × weight, bonus included.
     pub banked: f64,
     /// Weight not yet marked, in percent.
     pub remaining: f64,
@@ -100,17 +102,32 @@ pub fn parse_number(s: &str) -> Option<f64> {
 }
 
 pub fn standing(marks: &[Mark], target: Option<u32>) -> Standing {
-    let (mut banked, mut marked) = (0.0, 0.0);
+    let (mut earned, mut marked, mut bonus) = (0.0, 0.0, 0.0);
     for m in marks {
         if let Some(score) = m.score {
-            banked += score / m.max_score * m.weight;
-            marked += m.weight;
+            let got = score / m.max_score * m.weight;
+            if m.bonus {
+                bonus += got;
+            } else {
+                earned += got;
+                marked += m.weight;
+            }
         }
     }
+    let banked = earned + bonus;
+    // a bonus is points of the whole course, not of the part marked so far
+    let average = || {
+        let average = earned / marked * 100.0;
+        if bonus > 0.0 {
+            (average + bonus).min(100.0)
+        } else {
+            average
+        }
+    };
     let left = round2(100.0 - marked);
     let remaining = if left > ROUNDED { left } else { 0.0 };
     Standing {
-        so_far: (marked > 0.0).then(|| banked / marked * 100.0),
+        so_far: (marked > 0.0).then(average),
         banked,
         remaining,
         needed: target
@@ -180,7 +197,7 @@ pub fn parse_credits(input: &str) -> Result<f64> {
 }
 
 /// One band of a GPA scale, kept in Settings › Courses and grades.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Band {
     pub grade: String,
     /// Lowest percentage that earns this grade, for projecting a grade before the final one.
@@ -238,28 +255,58 @@ pub struct Gpa {
     pub projected: bool,
 }
 
+/// Results on the way to an average: points (or marks) times credits, and the credits.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sum {
+    points: f64,
+    credits: f64,
+    projected: bool,
+}
+
+impl Sum {
+    /// The courses that have a final or projected result; the others count for nothing.
+    pub(crate) fn of(courses: &[GpaCourse], scale: Scale, bands: &[Band]) -> Self {
+        let mut sum = Self::default();
+        for c in courses {
+            sum.projected |= c.final_grade.is_none() && c.projected.is_some();
+            if let Some(worth) = c.worth(scale, bands) {
+                sum.add(worth, c.credits);
+            }
+        }
+        sum
+    }
+
+    pub(crate) fn add(&mut self, worth: f64, credits: f64) {
+        self.points += worth * credits;
+        self.credits += credits;
+    }
+
+    pub(crate) fn average(self) -> Option<Gpa> {
+        (self.credits > 0.0).then(|| Gpa {
+            value: self.points / self.credits,
+            projected: self.projected,
+        })
+    }
+}
+
+impl GpaCourse<'_> {
+    /// Its final result's points (the mark on WAM), else the projected ones. A final grade that
+    /// isn't in the scale (one from an earlier grading system) has none.
+    pub(crate) fn worth(&self, scale: Scale, bands: &[Band]) -> Option<f64> {
+        let wam = scale == Scale::Wam;
+        match (self.final_grade, self.projected) {
+            (Some(g), _) => finals::worth(g, if wam { &[] } else { bands }),
+            (None, Some(p)) if wam => Some(p),
+            (None, Some(p)) => band_at(bands, p).map(|b| b.points),
+            (None, None) => None,
+        }
+    }
+}
+
 /// Credit-weighted GPA over the courses that have a final or projected grade.
 /// `scale` is ordered from the highest band down.
 pub fn gpa(courses: &[GpaCourse], scale: &[Band]) -> Option<Gpa> {
-    let (mut points, mut credits, mut projected) = (0.0, 0.0, false);
-    for c in courses {
-        let worth = match (c.final_grade, c.projected) {
-            (Some(g), _) => finals::worth(g, scale),
-            (None, Some(p)) => {
-                projected = true;
-                band_at(scale, p).map(|b| b.points)
-            }
-            (None, None) => None,
-        };
-        if let Some(p) = worth {
-            points += p * c.credits;
-            credits += c.credits;
-        }
-    }
-    (credits > 0.0).then(|| Gpa {
-        value: points / credits,
-        projected,
-    })
+    Sum::of(courses, Scale::Four, scale).average()
 }
 
 /// The grading systems Bagel knows. The points scales start from common bands the user edits to
@@ -362,24 +409,7 @@ impl Scale {
 /// "78") or else a projected percentage. A final grade that isn't a mark (a letter from an earlier
 /// grading system) leaves its course out, as `gpa` does.
 pub fn wam(courses: &[GpaCourse]) -> Option<Gpa> {
-    let (mut sum, mut credits, mut projected) = (0.0, 0.0, false);
-    for c in courses {
-        let mark = match (c.final_grade, c.projected) {
-            (Some(g), _) => finals::worth(g, &[]),
-            (None, Some(p)) => {
-                projected = true;
-                Some(p)
-            }
-            (None, None) => None,
-        };
-        let Some(mark) = mark else { continue };
-        sum += mark * c.credits;
-        credits += c.credits;
-    }
-    (credits > 0.0).then(|| Gpa {
-        value: sum / credits,
-        projected,
-    })
+    Sum::of(courses, Scale::Wam, &[]).average()
 }
 
 /// Points as a handbook prints them, to two decimals: "4.0", "3.67".

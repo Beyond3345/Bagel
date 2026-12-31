@@ -1,5 +1,5 @@
 use super::*;
-use crate::courses::CourseInput;
+use crate::courses::{self, CourseInput};
 use crate::db;
 
 fn parse_row(line: &str, year: Year) -> Option<PastedRow> {
@@ -89,7 +89,7 @@ fn pasted_tables() {
         },
     )
     .unwrap();
-    let refused = add_table(&c, id, text).unwrap_err().to_string();
+    let refused = add_table(&c, id, text, None).unwrap_err().to_string();
     assert!(refused.contains("these 2 rows"), "{refused}");
     assert!(refused.contains("\u{201c}Final examination\u{201d} has no due date."));
     assert!(refused.contains("\u{201c}Participation\u{201d} has no weight"));
@@ -100,8 +100,8 @@ fn pasted_tables() {
     let fixed = text
         .replace("60%", "60%  14 Dec 2026")
         .replace("Participation\n", "");
-    let added = add_table(&c, id, &fixed).unwrap();
-    assert_eq!((added.count, added.unused.len()), (3, 0));
+    let added = add_table(&c, id, &fixed, None).unwrap();
+    assert_eq!((added.rows.len(), added.unused.len()), (3, 0));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn pasted_rows_are_read_or_reported() {
         ..Default::default()
     };
     let id = courses::add_course(&c, term, &input).unwrap();
-    let refused = |text: &str| add_table(&c, id, text).unwrap_err().to_string();
+    let refused = |text: &str| add_table(&c, id, text, None).unwrap_err().to_string();
     assert!(refused("Exam | 50% | TBA").contains("\u{201c}TBA\u{201d} isn't a date"));
     assert!(
         refused("Exam | 50% | TBA | Hall 3 | 17:00")
@@ -174,7 +174,7 @@ fn pasted_rows_are_read_or_reported() {
     assert!(refused("Weight training log | TBA").contains("has no weight"));
     let over = refused("A | 60% | 2026-10-01\nB | 60% | 2026-10-02");
     assert!(over.contains("\u{201c}B\u{201d}: The weights would add up to 120%"));
-    assert!(refused("Total | 100%").starts_with("No assessments found"));
+    assert!(refused("Total | 100%").contains("No assessments found"));
     assert_eq!(courses::assessments(&c, id).unwrap(), Vec::new());
 }
 
@@ -216,15 +216,15 @@ fn cells_a_row_did_not_use_are_named() {
     let id = courses::add_course(&c, term, &input).unwrap();
     let text = "1 | Quiz | 10% | 5 Oct 2026 | 17:00\n\
                 2 | Exam | 50% | 14 Dec 2026 | 1730\n\
-                Week 5 | Report | 20% | 1 Oct 2026 | 9 Oct 2026 | noon";
-    let added = add_table(&c, id, text).unwrap();
-    assert_eq!(added.count, 3);
+                Week 5 | Report | 20% | 1 Oct 2026 | 9 Oct 2026 | evening";
+    let added = add_table(&c, id, text, None).unwrap();
+    assert_eq!(added.rows.len(), 3);
     assert_eq!(
         added.unused,
         [
             "\u{201c}Exam\u{201d}: \u{201c}1730\u{201d}",
             "\u{201c}Report\u{201d}: \u{201c}Week 5\u{201d}, \u{201c}1 Oct 2026\u{201d}, \
-             \u{201c}noon\u{201d} (the due date is 2026-10-09)",
+             \u{201c}evening\u{201d} (the due date is 2026-10-09)",
         ]
     );
 }
@@ -247,7 +247,7 @@ fn a_late_paste_lands_in_the_term_and_the_total_is_left_out() {
     )
     .unwrap();
     let text = "Quiz 1 | 10% | 5 Oct\nExam | 90% | 15 Dec\nGrand total | 100%";
-    assert_eq!(add_table(&c, id, text).unwrap().count, 2);
+    assert_eq!(add_table(&c, id, text, None).unwrap().rows.len(), 2);
     let due: Vec<_> = courses::assessments(&c, id)
         .unwrap()
         .into_iter()
@@ -255,5 +255,5 @@ fn a_late_paste_lands_in_the_term_and_the_total_is_left_out() {
         .collect();
     assert_eq!(due, ["2020-10-05", "2020-12-15"]);
     // a real piece of work with the word in it still needs its date
-    assert!(add_table(&c, id, "Total station survey | 100%").is_err());
+    assert!(add_table(&c, id, "Total station survey | 100%", None).is_err());
 }

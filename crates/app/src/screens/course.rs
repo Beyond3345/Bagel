@@ -5,19 +5,22 @@ mod folder;
 mod forms;
 mod gone;
 mod material;
+mod paste;
 mod picker;
 mod place;
 mod remove;
 mod shelf;
 mod standing;
 mod table;
+#[cfg(test)]
+mod tests;
 mod unsaved;
 
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
 use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -26,6 +29,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
+use super::add_row::AddRow;
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{cv, final_words, main_column};
 use crate::form::{self, Unsaved};
@@ -69,11 +73,11 @@ pub struct CoursePage {
     course: Option<Course>,
     list: Vec<Assessment>,
     standing: Option<Standing>,
-    kind: Option<usize>,
-    add: [Entity<InputState>; 4],
-    due_cal: Option<crate::calendar::CalendarState>,
+    add: Entity<AddRow>,
     edit: [Entity<InputState>; 5],
     paste: Entity<TextareaState>,
+    /// What the text in `paste` becomes.
+    pasted: paste::Shown,
     panel: Panel,
     /// Pretend scores being tried on "not yet" rows, by assessment; never saved.
     trials: Vec<(i64, Entity<InputState>)>,
@@ -99,18 +103,15 @@ pub struct CoursePage {
     original: bool,
     /// Remove was clicked: asking first.
     confirm_remove: Option<remove::Removing>,
-    /// The terms to move the course to are shown in the edit panel.
-    moving: bool,
+    /// The terms to move the course to, or to take it again in, are shown in the edit panel.
+    placing: Option<place::Place>,
     /// The row just acted on (marked done, added): its icon pops once.
     pulse: Option<i64>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
     project_kind: usize,
-    /// The importance picked for a new project deadline, an index into `next::IMPORTANCE`.
-    importance: usize,
     subs: Vec<gpui_kit::Subscription>,
-    /// The open panel's fields as they were, and the same for the add row.
+    /// The open panel's fields as they were.
     unsaved: Unsaved,
-    adding: Unsaved,
 }
 
 impl EventEmitter<Nav> for CoursePage {}
@@ -147,25 +148,8 @@ impl CoursePage {
         let input = |ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph))
         };
-        let project = courses::course(&db(cx), id).is_ok_and(|c| c.is_project());
-        let add = [
-            input(
-                if project {
-                    "Deadline, e.g. Round 1 submission"
-                } else {
-                    "Title, e.g. Quiz 3"
-                },
-                window,
-                cx,
-            ),
-            input("Weight %", window, cx),
-            input("Due, e.g. 11 Dec", window, cx),
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(forms::DUE_TIME)
-                    .default_value(forms::DUE_TIME)
-            }),
-        ];
+        let course = courses::course(&db(cx), id).ok();
+        let add = cx.new(|cx| AddRow::new(course, Vec::new(), window, cx));
         let wam = bagel_core::study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam);
         let (target, last) = if wam {
             ("80", "Final mark")
@@ -179,16 +163,23 @@ impl CoursePage {
             cx,
         );
         let lib_search = input("Search the Library to add", window, cx);
-        let subs = vec![cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify())];
+        let subs = vec![
+            cx.subscribe(&add, |this, _, added, cx| this.on_added(added, cx)),
+            cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&paste, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.read_paste(cx);
+                }
+            }),
+        ];
         let mut me = Self {
             course: None,
             list: Vec::new(),
             standing: None,
-            kind: None,
             add,
-            due_cal: None,
             edit,
             paste,
+            pasted: paste::Shown::default(),
             panel: Panel::None,
             trials: Vec::new(),
             picker: None,
@@ -209,15 +200,12 @@ impl CoursePage {
             scroll: ScrollHandle::new(),
             original: false,
             confirm_remove: None,
-            moving: false,
+            placing: None,
             pulse: None,
             project_kind: 0,
-            importance: 1,
             subs,
             unsaved: Unsaved::default(),
-            adding: Unsaved::default(),
         };
-        me.adding = Unsaved::opened(form::values(&me.add, cx));
         me.load(id, cx);
         cv::guard(cx, Self::leaving);
         me
@@ -296,7 +284,6 @@ impl Render for CoursePage {
             || self.pending_read.is_some()
             || self.confirm_remove.is_some()
             || !self.trials.is_empty()
-            || self.adding.changed(&form::values(&self.add, cx))
         {
             crate::shell::busy(cx);
         }
@@ -365,14 +352,8 @@ impl Render for CoursePage {
             )
             .when(!c.is_project(), |h| {
                 h.child(
-                    ui::ghost("paste", Some("clip"), "Paste a table", &t).on_click(cx.listener(
-                        |this, _, w, cx| {
-                            let open = this.panel == Panel::Paste;
-                            if this.close(cx) && !open {
-                                this.show(Panel::Paste, w, cx);
-                            }
-                        },
-                    )),
+                    ui::ghost("paste", Some("clip"), "Paste a table", &t)
+                        .on_click(cx.listener(|this, _, w, cx| this.open_paste(w, cx))),
                 )
             })
             .child(
@@ -412,23 +393,6 @@ impl Render for CoursePage {
         ));
         tabs.push((Tab::Library, format!("Library · {}", self.material.len())));
         let tab_kinds: Vec<Tab> = tabs.iter().map(|(k, _)| *k).collect();
-        let paste = ui::panel(&t)
-            .p(px(12.))
-            .gap(px(8.))
-            .child(div().h(px(120.)).child(Textarea::new(&self.paste).h_full()))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        ui::button("paste-add", Some("plus"), "Add these", &t)
-                            .on_click(cx.listener(|this, _, w, cx| this.import_paste(w, cx))),
-                    )
-                    .child(ui::muted(
-                        "The header and the Total row are skipped. The kind is guessed from each title.",
-                        &t,
-                    )),
-            );
         let problem = self
             .problem
             .as_ref()
@@ -451,10 +415,12 @@ impl Render for CoursePage {
                 m.child(self.panel(panel, &t, cx))
             })
             .when(self.panel == Panel::Paste, |m| {
-                let panel = crate::motion::reveal("paste-reveal", paste, window, cx);
+                let panel = self.paste_panel(&t, cx);
+                let panel = crate::motion::reveal("paste-reveal", panel, window, cx);
                 m.child(self.panel(panel, &t, cx))
             })
             .children(at_top)
+            .children(Self::attempts_line(&c, &t, cx))
             .child(self.tiles(&t, cx))
             .when(!c.is_project(), |m| m.child(self.slots(&t, cx)))
             .child(div().flex().child(ui::tabs(
@@ -474,7 +440,7 @@ impl Render for CoursePage {
             .when(self.tab == Tab::Assessments, |m| {
                 m.child(self.table(narrow, &t, cx))
                     .children(self.trying(&t, cx))
-                    .child(self.add_row(&t, cx))
+                    .child(self.add.clone())
                     .children(self.each_grade(&bands, &t, cx))
             })
             .when(self.tab == Tab::Lectures, |m| {

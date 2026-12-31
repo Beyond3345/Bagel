@@ -15,6 +15,11 @@ ALTER TABLE cv_entries ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
 -- Notes on an assessment.
 ALTER TABLE assessments ADD COLUMN notes TEXT;
 
+-- Bonus work, which adds to the marks without being part of the 100%; and work of which only the
+-- best few count: the group's name, the same on each of its assessments, and how many.
+ALTER TABLE assessments ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0 CHECK (bonus IN (0, 1));
+ALTER TABLE assessments ADD COLUMN best_group TEXT;
+ALTER TABLE assessments ADD COLUMN keep_best INTEGER CHECK (keep_best > 0);
 -- What was removed on this computer, kept 30 days to put back: the rows as JSON, as Undo has them.
 CREATE TABLE recently_removed (id INTEGER PRIMARY KEY, what TEXT NOT NULL, name TEXT NOT NULL,
   at TEXT NOT NULL, data TEXT NOT NULL);

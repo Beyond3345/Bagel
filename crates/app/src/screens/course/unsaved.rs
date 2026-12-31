@@ -2,8 +2,9 @@
 
 use gpui_kit::{Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
-use super::{CoursePage, Panel, forms::DUE_TIME};
+use super::{CoursePage, Panel};
 use crate::form::{self, Unsaved};
+use crate::screens::add_row::AddRow;
 use crate::screens::cv::Left;
 use crate::screens::files::HasFiles as _;
 use crate::theme::BagelTheme;
@@ -81,17 +82,6 @@ impl CoursePage {
             .children(self.unsaved.question(t, Self::discard, keep, cx))
     }
 
-    /// Empties the add row.
-    pub(super) fn clear_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.kind = None;
-        self.importance = 1;
-        self.due_cal = None;
-        self.adding.keep();
-        for (input, empty) in self.add.iter().zip(["", "", "", DUE_TIME]) {
-            input.update(cx, |s, cx| s.set_value(empty, window, cx));
-        }
-    }
-
     /// Before another page replaces this one.
     pub(super) fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
         // removed: there is nothing left to save into
@@ -106,8 +96,7 @@ impl CoursePage {
         if !self.close(cx) {
             return Left::Stay;
         }
-        let row = form::values(&self.add, cx);
-        if self.adding.may_close(&row) {
+        if self.add.update(cx, AddRow::may_close) {
             return Left::Unchanged;
         }
         self.tab = super::Tab::Assessments;

@@ -296,9 +296,9 @@ impl CvPage {
                 for entry in cv::entries(&conn, s.id)? {
                     let (roles, files) = counts.get(&entry.id).copied().unwrap_or_default();
                     list.push(Listed {
+                        entry,
                         roles,
                         files,
-                        entry,
                     });
                 }
                 self.records.insert(s.id, list);

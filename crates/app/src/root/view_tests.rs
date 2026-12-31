@@ -183,8 +183,7 @@ fn the_calendar_leaves_its_button_free(cx: &mut TestAppContext) {
         let conn = db(cx);
         let course = (bagel_core::courses::assessment(&conn, id).unwrap()).course_id;
         // it opens on the course's term, not always on this month
-        let open = crate::calendar::CalendarState::for_due(&conn, course, "");
-        let first = chrono::NaiveDate::from_ymd_opt(open.year, open.month, 1).unwrap();
+        let first = crate::calendar::CalendarState::for_due(&conn, course, "").month();
         let last = (first + chrono::Months::new(1)).pred_opt().unwrap();
         (course, last.format("%-d %B %Y").to_string())
     });

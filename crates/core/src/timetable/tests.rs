@@ -51,6 +51,8 @@ fn import_links_courses_and_replaces() {
     assert_eq!(monday[0].course_id, Some(civl));
     let tuesday = classes_on(&conn, NaiveDate::from_ymd_opt(2027, 3, 2).unwrap()).unwrap();
     assert_eq!(tuesday[0].course_id, None);
+    let next = |d| next_classes(&conn, NaiveDate::from_ymd_opt(2027, 3, d).unwrap()).unwrap();
+    assert_eq!((next(1), next(31)), (tuesday, vec![]));
     assert_eq!(
         import(&conn, ICS, today).unwrap().classes,
         4,
