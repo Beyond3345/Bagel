@@ -18,3 +18,7 @@ ALTER TABLE assessments ADD COLUMN notes TEXT;
 -- What was removed on this computer, kept 30 days to put back: the rows as JSON, as Undo has them.
 CREATE TABLE recently_removed (id INTEGER PRIMARY KEY, what TEXT NOT NULL, name TEXT NOT NULL,
   at TEXT NOT NULL, data TEXT NOT NULL);
+
+-- A hand-in of several files: all of them, the first included, as JSON pairs of name and SHA-256.
+-- The columns of 010 keep the first.
+ALTER TABLE assessments ADD COLUMN handed_files TEXT;

@@ -1,5 +1,6 @@
 //! `WebKit` asks the app which files a page's "choose file" button returns. The answer here is
-//! always the one file. File drops and file pastes, the other ways in, are refused.
+//! always the files chosen in Bagel: all of them when the page takes several, else the one the
+//! student picks from them. File drops and file pastes, the other ways in, are refused.
 
 // AppKit and WebKit are Objective-C. Everything runs on the main thread, which the types enforce
 // (`MainThreadMarker`, `MainThreadOnly`); each block says what else it relies on.
@@ -9,7 +10,7 @@ mod guide;
 mod page;
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use block2::RcBlock;
 use objc2::MainThreadMarker;
@@ -42,11 +43,13 @@ const REFUSE_FILES: &str = "for (const kind of ['paste', 'drop'])
 thread_local! {
     /// The open window. Closing takes it out first, so nothing is borrowed while `AppKit` runs.
     static OPEN: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
+    /// The files the page asked for and got. Kept after the window closes, for the panel's ticks.
+    static TAKEN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Opens `url` in the hand-in window, replacing the one before. The page can only ever be given
-/// `file`. `false` when the window can't open; the caller then uses the system browser.
-pub fn open(url: &str, file: &Path, title: &str) -> bool {
+/// `files`. `false` when the window can't open; the caller then uses the system browser.
+pub fn open(url: &str, files: &[PathBuf], title: &str) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
@@ -54,12 +57,13 @@ pub fn open(url: &str, file: &Path, title: &str) -> bool {
     else {
         return false;
     };
-    if !file.is_file() {
+    if files.is_empty() || !files.iter().all(|f| f.is_file()) {
         return false;
     }
     close();
+    TAKEN.take();
 
-    let guide = Guide::new(mtm, file, &home);
+    let guide = Guide::new(mtm, files, &home);
     let frame = NSRect::new(NSPoint::ZERO, NSSize::new(1040., 740.));
     // SAFETY: plain setters and initialisers with valid arguments. The configuration keeps the
     // default data store, so a sign-in lasts.
@@ -118,6 +122,12 @@ pub fn close() {
         window.endSheet_returnCode(&sheet, NSModalResponseAbort);
     }
     window.close();
+}
+
+/// Whether the last page opened here asked for this file and got it. That it arrived whole, only the
+/// page can say.
+pub fn taken(file: &Path) -> bool {
+    TAKEN.with_borrow(|t| t.iter().any(|f| f == file))
 }
 
 /// Signs out of every page the hand-in window has shown: its cookies, storage and caches go. The

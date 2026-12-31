@@ -183,14 +183,18 @@ fn a_hand_in_reaches_the_other_device() {
     crate::handin::set_url(&a, id, "https://moodle.example.edu/1").unwrap();
     let root = std::env::temp_dir().join(format!("bagel-sync-handin-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("quiz.pdf"), "quiz").unwrap();
-    let staged = crate::handin::stage(&root, id, &root.join("quiz.pdf")).unwrap();
+    let files = ["quiz.pdf", "code.py"].map(|n| root.join(n));
+    for f in &files {
+        std::fs::write(f, f.to_string_lossy().as_bytes()).unwrap();
+    }
+    let staged = crate::handin::stage(&root, id, &files).unwrap();
     crate::handin::record(&a, &root, id, &staged).unwrap();
     std::fs::remove_dir_all(root).unwrap();
     send(&a, "aaaa", &b, "bbbb", 2_000);
     let there = crate::handin::get(&b, id).unwrap();
     assert_eq!(there, crate::handin::get(&a, id).unwrap());
     assert_eq!(there.handed.unwrap().0, "quiz.pdf");
+    assert_eq!(there.files[1].0, "code.py");
 }
 
 /// Whichever device's edit is stamped later, clearing the grade keeps what the user submitted.

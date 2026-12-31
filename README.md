@@ -17,9 +17,9 @@ Feedback is welcome in Issues.
   exams and today's classes from an imported `.ics` timetable.
 - **Files.** Link files and folders to courses and assessments, or let Bagel keep an organised
   University folder (`Y1T1/COMP1080/Lectures…`, in English or 中文).
-- **Hand in.** Pick the file, see warnings when it looks like the wrong one, and open the hand-in
-  page in a window that can only attach that file (macOS). Elsewhere, your browser opens beside a
-  folder holding just that file. Bagel keeps a copy of what you handed in.
+- **Hand in.** Pick the files, see warnings when one looks like the wrong one, and open the hand-in
+  page in a window that can only attach those files (macOS). Elsewhere, your browser opens beside a
+  folder holding just those files. Bagel keeps a copy of what you handed in.
 - **Library.** References and reading, with BibTeX paste and a project `.bib` that stays in step.
   A reference removed from a `.bib` is never removed from Bagel.
 - **CV.** Records, applications and letters, exported through LaTeX or Typst styles.

@@ -1,8 +1,8 @@
-//! How the hand-in panel looks: the file, its warnings, the link, and the check at the end.
+//! How the hand-in panel looks: the files, their warnings, the link, and the check at the end.
 
 use std::path::PathBuf;
 
-use bagel_core::handin::Check;
+use bagel_core::handin::{self, Check, Out};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -10,10 +10,13 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::{AssessmentPage, Out, Panel, forget};
+use super::{AssessmentPage, Panel, forget};
+use crate::hand_browser;
+use crate::root::DataDir;
 use crate::screens::cv::show::size;
 use crate::screens::day_month;
 use crate::screens::files::{add_row, ago, short_path};
+use crate::shell::db;
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
@@ -41,13 +44,20 @@ fn caution(text: String, t: &BagelTheme) -> Div {
 }
 
 impl AssessmentPage {
-    /// "Handed in report.pdf on 23 Dec at 14:05", once something was.
+    /// "Handed in report.pdf, code.zip on 23 Dec at 14:05", once something was.
     pub(in super::super) fn handed_line(
         &self,
         t: &BagelTheme,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let (name, at) = self.handin.info.handed.as_ref()?;
+        let (first, at) = self.handin.info.handed.as_ref()?;
+        let files = &self.handin.info.files;
+        let names = if files.is_empty() {
+            first.clone()
+        } else {
+            let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+            names.join(", ")
+        };
         let pending = self.a.as_ref().is_some_and(|a| a.status == "pending");
         let verb = if pending {
             "Last handed in"
@@ -57,17 +67,25 @@ impl AssessmentPage {
         Some(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(12.))
-                .child(ui::muted(format!("{verb} {name} on {}", when(at)), t))
-                .when_some(self.handin.kept.clone(), |d, copy| {
-                    d.child(
-                        ui::text_action("show-copy", "Show the copy", t)
-                            .flex_none()
-                            .text_size(px(11.5))
-                            .on_click(move |_, _, cx| cx.reveal_path(&copy)),
-                    )
-                })
+                .child(ui::muted(format!("{verb} {names} on {}", when(at)), t))
+                .children(self.handin.kept.iter().enumerate().map(|(i, copy)| {
+                    let name = copy
+                        .file_name()
+                        .map_or_default(|n| n.to_string_lossy().into_owned());
+                    let word = if files.len() > 1 {
+                        format!("Show {name}")
+                    } else {
+                        "Show the copy".into()
+                    };
+                    let copy = copy.clone();
+                    ui::text_action(("show-copy", i), word, t)
+                        .flex_none()
+                        .text_size(px(11.5))
+                        .on_click(move |_, _, cx| cx.reveal_path(&copy))
+                }))
                 // while pending, the page's own Hand in button does this
                 .when(!pending && self.handin.panel.is_none(), |d| {
                     d.child(
@@ -88,13 +106,8 @@ impl AssessmentPage {
         t: &BagelTheme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let id = self.a.as_ref().map_or(0, |a| a.id);
-        let staged = cx
-            .try_global::<Out>()
-            .and_then(|o| o.staged.get(&id))
-            .map(|(s, _)| s.name.clone());
         let open = if panel.copying {
-            "Copying the file…"
+            "Copying…"
         } else {
             "Open hand-in page"
         };
@@ -102,9 +115,29 @@ impl AssessmentPage {
             .p(px(12.))
             .gap(px(10.))
             .children(problem)
-            .child(match &panel.chosen {
-                Some(c) => Self::chosen_file(c, t, cx),
-                None => Self::file_list(&panel.files, panel.more, t, cx),
+            .children(
+                (panel.chosen.iter().enumerate())
+                    .map(|(i, c)| Self::chosen_file(i, c, &panel.chosen, t, cx)),
+            )
+            .when(panel.chosen.is_empty() || panel.adding, |p| {
+                p.child(Self::file_list(panel, t, cx))
+            })
+            .when(!panel.chosen.is_empty(), |p| {
+                let word = if panel.adding {
+                    "Don't add another"
+                } else {
+                    "Add another file"
+                };
+                p.child(div().flex().child(
+                    ui::ghost("add-another", (!panel.adding).then_some("plus"), word, t).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(p) = this.handin.panel.as_mut() {
+                                p.adding = !p.adding;
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                ))
             })
             .child(ui::field("Hand-in page", Input::new(&panel.link), t))
             .when_some(panel.same.as_ref(), |p, other| {
@@ -133,39 +166,98 @@ impl AssessmentPage {
                             .on_click(cx.listener(|this, _, w, cx| this.toggle_handin(w, cx))),
                     ),
             )
-            .when_some(staged, |p, name| {
-                p.child(
-                    div()
-                        .pt(px(10.))
-                        .border_t_1()
-                        .border_color(t.line)
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(220.))
-                                .text_size(px(12.))
-                                .child(format!("Check that the page shows {name} as submitted.")),
-                        )
-                        .child(ui::button("handed", Some("check"), done_word, t).on_click(
-                            cx.listener(|this, _, _, cx| this.set_status("submitted", cx)),
-                        ))
-                        .child(
-                            ui::ghost("not-handed", None, "I didn't hand it in", t).on_click(
-                                cx.listener(move |_, _, _, cx| {
-                                    forget(id, cx);
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
+            .when_some(self.handin.out.as_ref(), |p, out| {
+                p.child(Self::check_row(out, done_word, t, cx))
             })
     }
 
-    fn file_list(files: &[PathBuf], more: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    /// The end of a hand-in: what the page should show by now, and whether it did.
+    fn check_row(
+        out: &Out,
+        done_word: &'static str,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (green, _) = t.hue(Hue::Emerald);
+        let taken: Vec<bool> = (out.files.iter())
+            .map(|f| hand_browser::taken(&f.path))
+            .collect();
+        let what = match out.files.as_slice() {
+            [one] => one.name.clone(),
+            several => format!("these {} files", several.len()),
+        };
+        let text = format!(
+            "Check that the page shows {what} as submitted. Copied on {}.",
+            when(&out.at)
+        );
+        let list = (out.files.len() > 1 || taken[0]).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(out.files.iter().zip(&taken).map(|(f, taken)| {
+                    let (icon, hue, says) = if *taken {
+                        ("check", green, format!("{} · the page got it", f.name))
+                    } else {
+                        ("file", t.faint, f.name.clone())
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(ui::ui_icon(icon, 14., hue))
+                        .child(div().min_w_0().text_size(px(12.)).child(says))
+                }))
+        });
+        div()
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(t.line)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(list)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .text_size(px(12.))
+                            .child(text),
+                    )
+                    .child(
+                        ui::button("handed", Some("check"), done_word, t).on_click(
+                            cx.listener(|this, _, _, cx| this.set_status("submitted", cx)),
+                        ),
+                    )
+                    .child(
+                        ui::ghost("not-handed", None, "I didn't hand it in", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.not_handed_in(cx))),
+                    ),
+            )
+    }
+
+    /// "I didn't hand it in": the copies that were out go.
+    fn not_handed_in(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.a.as_ref().map(|a| a.id) else {
+            return;
+        };
+        forget(id, cx);
+        let dir = cx.global::<DataDir>().0.clone();
+        let r = handin::drop_out(&db(cx), &dir, id);
+        self.done(r, cx);
+    }
+
+    fn file_list(panel: &Panel, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let (more, chosen) = (panel.more, &panel.chosen);
+        let files: Vec<&PathBuf> = (panel.files.iter())
+            .filter(|f| chosen.iter().all(|c| c.path != **f))
+            .collect();
         let mut list = ui::panel(t);
         for (i, path) in files.iter().enumerate() {
             let name = path
@@ -178,14 +270,16 @@ impl AssessmentPage {
                     |_| "not found".to_owned(),
                     |m| format!("changed {}", ago(m)),
                 );
-            let pick = path.clone();
+            let pick = PathBuf::clone(path);
             list = list.child(
                 div()
                     .id(("hand-file", i))
                     .map(|d| ui::press(d, name.clone(), t))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.subtle))
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(&pick, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose(&pick, cx);
+                    }))
                     .child(
                         ui::row(t, false)
                             .child(ui::ui_icon("file", 15., t.faint))
@@ -202,7 +296,14 @@ impl AssessmentPage {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(ui::label("Which file are you handing in?", t))
+            .child(ui::label(
+                if chosen.is_empty() {
+                    "Which file are you handing in?"
+                } else {
+                    "Which file goes in with it?"
+                },
+                t,
+            ))
             .child(list.child(
                 add_row(other, t).on_click(cx.listener(|_, _, w, cx| Self::choose_other(w, cx))),
             ))
@@ -213,9 +314,16 @@ impl AssessmentPage {
             })
     }
 
-    fn chosen_file(c: &Check, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn chosen_file(
+        i: usize,
+        c: &Check,
+        all: &[Check],
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let away = if all.len() > 1 { "Remove" } else { "Change" };
         let folder = c.path.parent().map_or_default(short_path);
-        let open = c.path.clone();
+        let (open, path) = (c.path.clone(), c.path.clone());
         let bytes = size(i64::try_from(c.size).unwrap_or(i64::MAX));
         div()
             .flex()
@@ -244,21 +352,21 @@ impl AssessmentPage {
                             )),
                     )
                     .child(
-                        ui::button("check-file", None, "Open and check", t)
+                        ui::button(("check-file", i), None, "Open and check", t)
                             .on_click(move |_, _, cx| cx.open_with_system(&open)),
                     )
                     .child(
-                        ui::ghost("change-file", None, "Change", t).on_click(cx.listener(
-                            |this, _, _, cx| {
+                        ui::ghost(("change-file", i), None, away, t).on_click(cx.listener(
+                            move |this, _, _, cx| {
                                 if let Some(p) = this.handin.panel.as_mut() {
-                                    p.chosen = None;
+                                    p.chosen.retain(|c| c.path != path);
                                 }
                                 cx.notify();
                             },
                         )),
                     ),
             )
-            .children(c.warnings.iter().map(|w| caution(w.clone(), t)))
+            .children(c.warnings_among(all).iter().map(|w| caution(w.clone(), t)))
     }
 }
 

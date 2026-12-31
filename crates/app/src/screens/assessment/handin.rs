@@ -1,13 +1,12 @@
-//! Hand in: choose the file, see what looks wrong with it, then open the hand-in page in a window
-//! that can only give that file. Nothing is recorded until the student marks it submitted.
+//! Hand in: choose the files, see what looks wrong with them, then open the hand-in page in a window
+//! that can only give those files. Nothing is recorded until the student marks it submitted.
 
 mod view;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bagel_core::courses;
-use bagel_core::handin::{self, Check, HandIn, Staged};
+use bagel_core::handin::{self, Check, HandIn};
 use bagel_core::{Error, Result};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
@@ -15,51 +14,57 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 use super::AssessmentPage;
 use crate::hand_browser;
 use crate::root::{DataDir, is_locked};
-use crate::shell::db;
+use crate::shell::{Db, db};
 
-/// Copies given to a hand-in page and not yet marked submitted, by assessment. Global, because the
-/// hand-in window stays open while Bagel moves to another screen.
+/// The assessment the hand-in window was opened for. Global, because that window stays open while
+/// Bagel moves to another screen.
 #[derive(Default)]
-struct Out {
-    /// With the file each copy was made from.
-    staged: HashMap<i64, (Staged, PathBuf)>,
-    /// The assessment the hand-in window was opened for.
-    window: Option<i64>,
-}
-impl gpui_kit::Global for Out {}
+struct OpenFor(Option<i64>);
+impl gpui_kit::Global for OpenFor {}
 
 /// Closes the hand-in window (Bagel is locking, or its file went in).
 pub fn close_window(cx: &mut App) {
-    cx.default_global::<Out>().window = None;
+    cx.default_global::<OpenFor>().0 = None;
     // in a task: AppKit may call back into GPUI, which must not be in the middle of an update
     cx.spawn(async |_| hand_browser::close()).detach();
 }
 
-/// Forgets the copy that is out for this assessment.
+/// Forgets the copies that are out for this assessment.
 pub(super) fn forget(id: i64, cx: &mut App) {
-    let out = cx.default_global::<Out>();
-    out.staged.remove(&id);
-    if out.window == Some(id) {
+    if cx.default_global::<OpenFor>().0 == Some(id) {
         close_window(cx);
+    }
+    if let Err(e) = handin::forget_out(&db(cx), id) {
+        tracing::error!(
+            original = e.original(),
+            "the copies that are out aren't forgotten"
+        );
     }
 }
 
-/// Every "Mark submitted" goes through here, so a copy that is out is always recorded with it.
+/// Every "Mark submitted" goes through here, so copies that are out are always recorded with
+/// it.
 pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
     let project = courses::assessment(&db(cx), id)
         .and_then(|a| courses::course(&db(cx), a.course_id))?
         .is_project();
+    let dir = cx.global::<DataDir>().0.clone();
+    let out = match status {
+        "submitted" => handin::out(&db(cx), &dir, id)?,
+        _ => None,
+    };
     let what = match (status, project) {
         ("pending", true) => "Marked not done",
         ("pending", false) => "Marked not submitted",
+        // they may have been out since another day, and this may be Today
+        (_, true) if out.is_some() => "Marked done, with a copy of what went in",
+        (_, false) if out.is_some() => "Marked submitted, with a copy of what went in",
         (_, true) => "Marked done",
         (_, false) => "Marked submitted",
     };
-    let staged = cx.default_global::<Out>().staged.get(&id).cloned();
-    match staged.filter(|_| status == "submitted") {
-        Some((staged, _)) => {
-            let dir = cx.global::<DataDir>().0.clone();
-            crate::undo::record(what, cx, |c| handin::record(c, &dir, id, &staged))?;
+    match out {
+        Some(out) => {
+            crate::undo::record(what, cx, |c| handin::record(c, &dir, id, &out.files))?;
             forget(id, cx);
             Ok(())
         }
@@ -71,16 +76,21 @@ pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) info: HandIn,
-    kept: Option<PathBuf>,
+    kept: Vec<PathBuf>,
+    /// The copies a page was given and that aren't marked submitted yet, also from before Bagel
+    /// was last closed.
+    out: Option<handin::Out>,
     pub panel: Option<Panel>,
 }
 
 impl State {
     pub fn load(&mut self, id: i64, cx: &App) -> Result<()> {
+        let dir = &cx.global::<DataDir>().0;
         let info = handin::get(&db(cx), id)?;
-        // finding the kept copy reads the whole file, so only when the record changed
+        self.out = handin::out(&db(cx), dir, id)?;
+        // finding the kept copies reads them whole, so only when the record changed
         if info != self.info {
-            self.kept = handin::kept(&cx.global::<DataDir>().0, id, &info);
+            self.kept = handin::kept(dir, id, &info);
             self.info = info;
         }
         Ok(())
@@ -91,7 +101,9 @@ pub(super) struct Panel {
     files: Vec<PathBuf>,
     /// Files found and not listed.
     more: usize,
-    chosen: Option<Check>,
+    chosen: Vec<Check>,
+    /// The list of files is open to add one more to the chosen ones.
+    adding: bool,
     link: Entity<InputState>,
     /// Another assessment handed in on the page in `link`.
     same: Option<String>,
@@ -99,22 +111,40 @@ pub(super) struct Panel {
     _sub: Subscription,
 }
 
+impl Panel {
+    fn paths(&self) -> Vec<PathBuf> {
+        self.chosen.iter().map(|c| c.path.clone()).collect()
+    }
+
+    fn add(&mut self, check: Check) {
+        if !self.files.contains(&check.path) {
+            self.files.push(check.path.clone());
+        }
+        self.chosen.push(check);
+        self.adding = false;
+    }
+}
+
 impl AssessmentPage {
-    /// Opens the panel again when a copy is still out, after coming back to this page.
+    /// Opens the panel again when copies are still out, after coming back to this page or starting
+    /// Bagel again.
     pub(super) fn resume_handin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.a.as_ref().map(|a| a.id) else {
+        let (Some(a), Some(out)) = (&self.a, self.handin.out.clone()) else {
             return;
         };
-        let out = cx.default_global::<Out>().staged.get(&id);
-        let Some(from) = out.map(|(_, from)| from.clone()) else {
-            return;
-        };
+        let id = a.id;
         self.toggle_handin(window, cx);
         if self.handin.panel.is_some() {
-            // nobody asked for a file yet: one that is gone just leaves the list
+            // nobody asked for a file yet: when one is gone, the list shows what there is
             self.problem = None;
-            if let Ok(check) = handin::check(&db(cx), id, &from) {
-                self.set_chosen(check);
+            let files: Result<Vec<Check>> = (out.files.iter())
+                .map(|f| handin::check(&db(cx), id, &f.from))
+                .collect();
+            if let (Ok(files), Some(panel)) = (files, self.handin.panel.as_mut()) {
+                panel.chosen.clear();
+                for c in files {
+                    panel.add(c);
+                }
             }
         }
     }
@@ -155,7 +185,8 @@ impl AssessmentPage {
         self.handin.panel = Some(Panel {
             files,
             more,
-            chosen: None,
+            chosen: Vec::new(),
+            adding: false,
             link,
             same: None,
             copying: false,
@@ -169,31 +200,41 @@ impl AssessmentPage {
 
     // ponytail: hashes on the main thread, a blink for a report. Move it to the background (it
     // needs the database) if people hand in files of several hundred MB.
-    fn choose(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(id) = self.a.as_ref().map(|a| a.id) else {
-            return;
+    /// Adds the file to the chosen ones. Returns whether it could.
+    fn choose(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let (Some(a), Some(panel)) = (&self.a, self.handin.panel.as_mut()) else {
+            return false;
         };
-        match handin::check(&db(cx), id, path) {
-            Ok(check) => self.set_chosen(check),
-            Err(e) => self.fail(e, cx),
+        if panel.chosen.iter().any(|c| c.path == path) {
+            panel.adding = false;
+            cx.notify();
+            return true;
         }
+        let mut all = panel.paths();
+        all.push(path.to_path_buf());
+        let r = handin::same_name(&all).and_then(|()| handin::check(&db(cx), a.id, path));
         cx.notify();
-    }
-
-    fn set_chosen(&mut self, check: Check) {
-        let Some(panel) = self.handin.panel.as_mut() else {
-            return;
-        };
-        if !panel.files.contains(&check.path) {
-            panel.files.push(check.path.clone());
+        match r {
+            Ok(check) => {
+                panel.add(check);
+                self.problem = None;
+                true
+            }
+            Err(e) => {
+                self.fail(e, cx);
+                false
+            }
         }
-        panel.chosen = Some(check);
-        self.problem = None;
     }
 
     fn choose_other(window: &Window, cx: &mut Context<Self>) {
-        crate::pick::here(true, "Choose", window, cx, |this, p, _, cx| {
-            this.choose(&p, cx);
+        let me = cx.weak_entity();
+        crate::pick::many(true, "Choose", window, cx, move |paths, window, cx| {
+            // up to the first that can't go in, which the page then explains
+            let chosen = me.update(cx, |this, cx| paths.iter().all(|p| this.choose(p, cx)));
+            if chosen.is_err() {
+                crate::pick::unused(window, cx);
+            }
         });
     }
 
@@ -233,32 +274,33 @@ impl AssessmentPage {
         Ok(url)
     }
 
-    /// Copies the chosen file alone, then opens the hand-in page: in Bagel's window, or in the
-    /// system browser with the copy's folder beside it.
+    /// Copies the chosen files alone, then opens the hand-in page: in Bagel's window, or in the
+    /// system browser with the copies' folder beside it.
     fn open_page(&mut self, own_browser: bool, cx: &mut Context<Self>) {
         let Some(a) = self.a.clone() else { return };
         if self.handin.panel.as_ref().is_none_or(|p| p.copying) {
             return;
         }
+        let files = self.handin.panel.as_ref().map_or_default(Panel::paths);
         let r = (|| {
-            let chosen = self.handin.panel.as_ref().and_then(|p| p.chosen.as_ref());
-            let Some(file) = chosen.map(|c| c.path.clone()) else {
+            if files.is_empty() {
                 return Err(Error::Rule("Choose the file to hand in first.".into()));
-            };
+            }
             let url = self.save_link(cx)?;
             handin::parse_url(&url)?; // an empty box
-            // again: it may have changed since it was chosen
-            Ok((url, handin::check(&db(cx), a.id, &file)?))
+            // again: they may have changed since they were chosen
+            let check = |f: &PathBuf| handin::check(&db(cx), a.id, f);
+            Ok((url, files.iter().map(check).collect::<Result<Vec<_>>>()?))
         })();
-        let (url, file) = match r {
-            Ok((url, check)) => {
-                let file = check.path.clone();
+        let url = match r {
+            Ok((url, checks)) => {
                 if let Some(p) = self.handin.panel.as_mut() {
-                    p.chosen = Some(check);
+                    p.chosen = checks;
+                    p.adding = false;
                     p.copying = true;
                 }
                 self.problem = None;
-                (url, file)
+                url
             }
             Err(e) => return self.fail(e, cx),
         };
@@ -266,35 +308,53 @@ impl AssessmentPage {
         let dir = cx.global::<DataDir>().0.clone();
         let id = a.id;
         cx.spawn(async move |this, cx| {
-            // it may still offer the copy that is about to be replaced
+            // it may still offer the copies that are about to be replaced
             hand_browser::close();
             let staged = cx
-                .background_spawn(async move { handin::stage(&dir, id, &file).map(|s| (s, file)) })
+                .background_spawn(async move { handin::stage(&dir, id, &files) })
                 .await;
-            let problem = match staged {
-                Ok((staged, from)) => {
-                    let locked = cx.update(|cx| is_locked(cx));
-                    let title = format!("Hand in {} · {}", staged.name, a.title);
-                    let opened =
-                        !own_browser && !locked && hand_browser::open(&url, &staged.path, &title);
-                    cx.update(|cx| {
-                        if !opened && !locked {
-                            cx.open_url(&url);
-                            cx.reveal_path(&staged.path);
-                        }
-                        let out = cx.default_global::<Out>();
-                        out.window = opened.then_some(id);
-                        out.staged.insert(id, (staged, from));
-                    });
-                    None
+            let noted = staged.and_then(|staged| {
+                cx.update(|cx| {
+                    // locked meanwhile: no page is given anything, so nothing is out
+                    let open = !is_locked(cx) && cx.has_global::<Db>();
+                    if open {
+                        handin::note_out(&db(cx), id, &staged)?;
+                    }
+                    Ok((staged, open))
+                })
+            });
+            // outside an update, as `close_window` is
+            let done = noted.map(|(staged, open)| {
+                if !open {
+                    return;
                 }
-                Err(e) => Some(e),
-            };
+                let copies: Vec<PathBuf> = staged.iter().map(|s| s.path.clone()).collect();
+                let what = match staged.as_slice() {
+                    [one] => one.name.clone(),
+                    several => format!("{} files", several.len()),
+                };
+                let title = format!("Hand in {what} · {}", a.title);
+                let opened = !own_browser && hand_browser::open(&url, &copies, &title);
+                cx.update(|cx| {
+                    if !opened {
+                        cx.open_url(&url);
+                        cx.reveal_path(&copies[0]);
+                    }
+                    cx.default_global::<OpenFor>().0 = opened.then_some(id);
+                });
+            });
             this.update(cx, |this, cx| {
                 if let Some(p) = this.handin.panel.as_mut() {
                     p.copying = false;
                 }
-                if let Some(e) = problem {
+                let shown = done.and_then(|()| {
+                    if cx.has_global::<Db>() {
+                        this.handin.load(id, cx)
+                    } else {
+                        Ok(())
+                    }
+                });
+                if let Err(e) = shown {
                     this.fail(e, cx);
                 }
                 cx.notify();
