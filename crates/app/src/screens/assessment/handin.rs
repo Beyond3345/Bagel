@@ -180,7 +180,7 @@ impl AssessmentPage {
             InputEvent::Blur => drop(this.save_link(cx)),
             InputEvent::Focus => {}
         });
-        // choosing is deliberate unless there is nothing to choose between
+        // choosing is deliberate unless there is nothing to choose between, and nothing wrong with it
         let only = files.first().filter(|_| files.len() == 1).cloned();
         self.handin.panel = Some(Panel {
             files,
@@ -193,8 +193,11 @@ impl AssessmentPage {
             _sub: sub,
         });
         self.check_link(cx);
-        if let Some(only) = only {
-            self.choose(&only, cx);
+        let check = only.map(|only| handin::check(&db(cx), id, &only));
+        match (check, self.handin.panel.as_mut()) {
+            (Some(Ok(check)), Some(panel)) if check.warnings.is_empty() => panel.add(check),
+            (Some(Err(e)), _) => self.fail(e, cx),
+            _ => {}
         }
     }
 

@@ -18,6 +18,12 @@ const CODE: [&str; 25] = [
     "py", "java", "c", "cpp", "cc", "h", "hpp", "m", "r", "rmd", "sql", "js", "jsx", "ts", "tsx",
     "html", "css", "cs", "go", "rs", "kt", "swift", "php", "rb", "sh",
 ];
+/// After those: older documents, plain text, pictures, recordings and drawings.
+const OTHER: [&str; 36] = [
+    "doc", "ppt", "xls", "odt", "odp", "ods", "rtf", "txt", "md", "csv", "rar", "png", "jpg",
+    "jpeg", "heic", "gif", "tif", "tiff", "svg", "psd", "ai", "mp4", "mov", "m4v", "avi", "mp3",
+    "m4a", "wav", "dwg", "dxf", "step", "stp", "stl", "f3d", "skp", "blend",
+];
 /// Apple's own documents. Some are saved as a folder that only looks like a file, which a web
 /// page can't take; and few markers can open them.
 const APPLE: [(&str, &str); 3] = [
@@ -26,6 +32,22 @@ const APPLE: [(&str, &str); 3] = [
     ("numbers", "Numbers"),
 ];
 const MOST: usize = 6;
+/// Words in the names of files that are about the work, not the work.
+const ABOUT: [&str; 9] = [
+    "brief",
+    "instruction",
+    "instructions",
+    "rubric",
+    "rubrics",
+    "marking",
+    "template",
+    "draft",
+    "drafts",
+];
+/// The same in Chinese, which puts no spaces between words.
+const ABOUT_ZH: [&str; 3] = ["題目", "题目", "要求"];
+/// What stands before an assignment's number in a file name.
+const NUMBERED: [&str; 7] = ["a", "hw", "lab", "assign", "assignment", "homework", "quiz"];
 
 /// A chosen file and what looks wrong with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,15 +85,12 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<(Vec<PathBuf>, usize)> {
                 links::walk(&l.path)
                     .into_iter()
                     .map(|(p, m)| (outermost(&l.path, p), m))
-                    .filter(|(p, _)| {
-                        let x = ext(p);
-                        (TYPES.contains(&x.as_str()) || CODE.contains(&x.as_str()))
-                            && !scratch(&file_name(p))
-                    }),
+                    .filter(|(p, _)| group(p).is_some() && !scratch(&file_name(p))),
             );
         }
     }
-    found.sort_by_key(|(p, m)| (CODE.contains(&ext(p).as_str()), std::cmp::Reverse(*m)));
+    found.sort_by_key(|(p, m)| (group(p), std::cmp::Reverse(*m)));
+    let linked = out.len();
     // a set: a data set or a large code project can hold thousands
     let mut seen: HashSet<_> = out.iter().cloned().collect();
     out.extend(
@@ -80,9 +99,24 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<(Vec<PathBuf>, usize)> {
             .map(|(p, _)| p)
             .filter(|p| seen.insert(p.clone())),
     );
-    let more = out.len().saturating_sub(MOST);
+    // linked files that fill the list don't hide the newest document of a linked folder
+    let newest = out
+        .get(linked)
+        .filter(|p| linked >= MOST && group(p) == Some(0));
+    let newest = newest.cloned();
+    let all = out.len();
     out.truncate(MOST);
+    out.extend(newest);
+    let more = all - out.len();
     Ok((out, more))
+}
+
+/// Which of the lists above has this kind of file, the likeliest first.
+fn group(p: &Path) -> Option<usize> {
+    let x = ext(p);
+    [&TYPES[..], &CODE, &OTHER]
+        .iter()
+        .position(|kinds| kinds.contains(&x.as_str()))
 }
 
 /// The Apple document saved as a folder that `file` is a part of, or `file` itself.
@@ -142,6 +176,70 @@ fn names(file: &str, title: &str) -> usize {
     }
 }
 
+/// The words and numbers of a name in lower case, apart where letters meet digits or a capital
+/// follows a small letter, each with whether it touches the one before: "HW1_finalBrief" is hw,
+/// 1 (touching), final, brief (touching).
+fn words(s: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut last = None::<char>;
+    for c in links::nfc(s).chars() {
+        if !c.is_alphanumeric() {
+            last = None;
+            continue;
+        }
+        let new = last.is_none_or(|l| {
+            l.is_ascii_digit() != c.is_ascii_digit() || (l.is_lowercase() && c.is_uppercase())
+        });
+        if new {
+            out.push((String::new(), last.is_some()));
+        }
+        if let Some((word, _)) = out.last_mut() {
+            word.extend(c.to_lowercase());
+        }
+        last = Some(c);
+    }
+    out
+}
+
+/// The word in a file's name that says it is about the work ("Assignment 1 brief"), unless the
+/// title has it too.
+fn about(stem: &str, title: &str) -> Option<&'static str> {
+    let (stem_words, title_words) = (words(stem), words(title));
+    let has = |all: &[(String, bool)], w: &str| all.iter().any(|(x, _)| x == w);
+    let latin = ABOUT.iter();
+    let latin = latin.filter(|w| has(&stem_words, w) && !has(&title_words, w));
+    let chinese = ABOUT_ZH.iter();
+    let chinese = chinese.filter(|w| links::nfc(stem).contains(**w) && !title.contains(**w));
+    latin.chain(chinese).next().copied()
+}
+
+/// "A1" or "lab 03" in a file's name, when the title's only number is another one.
+fn other_number(stem: &str, title: &str) -> Option<String> {
+    let number = |w: &str| w.parse::<u32>().ok().filter(|n| *n < 1000); // not a year or a code
+    let title = words(title);
+    let mut numbers = title.iter().filter_map(|(w, _)| number(w));
+    let (Some(own), None) = (numbers.next(), numbers.next()) else {
+        return None;
+    };
+    let quiz = title.iter().any(|(w, _)| w == "quiz");
+    let stem = words(stem);
+    let found: Vec<(u32, String)> = (stem.windows(2))
+        .filter_map(|pair| {
+            let ((before, _), (n, touches)) = (&pair[0], &pair[1]);
+            // "q1" is a question of an assignment, but a quiz's own number
+            let named = NUMBERED.contains(&before.as_str()) || (quiz && before == "q");
+            let one_letter = before.len() == 1; // "a 4 page essay"
+            (named && (*touches || !one_letter)).then_some(())?;
+            let gap = if *touches { "" } else { " " };
+            Some((number(n)?, format!("{before}{gap}{n}")))
+        })
+        .collect();
+    let other = found
+        .first()
+        .filter(|_| found.iter().all(|(n, _)| *n != own));
+    other.map(|(_, text)| text.to_uppercase())
+}
+
 /// A course code without its section letters: `COMP1080ABC` → `COMP1080`.
 fn base_code(code: &str) -> &str {
     let base = code.trim_end_matches(char::is_alphabetic);
@@ -189,11 +287,10 @@ pub fn check(conn: &Connection, id: i64, path: &Path) -> Result<Check> {
 
     let a = courses::assessment(conn, id)?;
     let course = courses::course(conn, a.course_id)?;
-    let stem = plain(
-        &path
-            .file_stem()
-            .map_or_default(|s| s.to_string_lossy().into_owned()),
-    );
+    let typed = path
+        .file_stem()
+        .map_or_default(|s| s.to_string_lossy().into_owned());
+    let stem = plain(&typed);
     let own = names(&stem, &a.title);
     // the longest title wins: "Report draft.pdf" is for "Report draft", not "Report"
     if let Some(other) = courses::assessments(conn, a.course_id)?
@@ -204,6 +301,15 @@ pub fn check(conn: &Connection, id: i64, path: &Path) -> Result<Check> {
         warnings.push(format!(
             "The name matches {}, not {}.",
             other.title, a.title
+        ));
+    } else if own == 0
+        && let Some(number) = other_number(&typed, &a.title)
+    {
+        warnings.push(format!("The name says {number}, and this is {}.", a.title));
+    }
+    if let Some(word) = about(&typed, &a.title) {
+        warnings.push(format!(
+            "The name says \u{201c}{word}\u{201d}. Check that this is your own finished work."
         ));
     }
     if course.is_project() || names(&stem, base_code(&course.code)) == 0 {

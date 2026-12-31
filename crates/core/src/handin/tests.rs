@@ -110,6 +110,18 @@ fn code_is_offered_after_documents_and_apple_folders_whole() {
     }
     let (listed, more) = candidates(&c, one).unwrap();
     assert_eq!((listed.len(), more), (6, 2), "says how many it left out");
+    // pictures and recordings come last
+    let photo = file(&work.join("sketch.HEIC"), "h", 0);
+    file(&work.join("app.exe"), "x", 0);
+    let ends = |c: &Connection| candidates(c, one).unwrap();
+    assert_eq!((ends(&c).0.contains(&photo), ends(&c).1), (false, 3));
+    // six linked files don't hide the newest document of the folder
+    for i in 0..6 {
+        let p = file(&root.join(format!("linked {i}.txt")), "l", 0);
+        links::add_link(&c, Owner::Assessment(one), "file", &p, None).unwrap();
+    }
+    let (listed, more) = ends(&c);
+    assert_eq!((listed.len(), &listed[6], more), (7, &essay, 8));
     let e = check(&c, one, &essay).unwrap_err().to_string();
     assert!(e.contains("In Pages, choose File › Export To › PDF"), "{e}");
 
@@ -142,6 +154,41 @@ fn check_catches_the_wrong_file() {
     assert_eq!(
         warn(one, "math2150 assignment 1.pdf"),
         ["The name mentions MATH2150ABC, not CIVL2101ABC."]
+    );
+    // files about the work, and another number behind a short word
+    for (name, word) in [
+        ("Assignment 1 brief.pdf", "brief"),
+        ("CIVL2101-A1_MarkingRubric.pdf", "rubric"),
+        ("report_draft3.docx", "draft"),
+        ("功課一題目.pdf", "題目"),
+    ] {
+        let says = format!("The name says “{word}”. Check that this is your own finished work.");
+        assert_eq!(warn(one, name), [says], "{name}");
+    }
+    for (name, says) in [
+        ("A1.pdf", "A1"),
+        ("hw01_final.pdf", "HW01"),
+        ("Lab 3 report.pdf", "LAB 3"),
+    ] {
+        let says = format!("The name says {says}, and this is Assignment 2.");
+        assert_eq!(warn(two, name), [says], "{name}");
+    }
+    for fine in [
+        "A2.pdf",
+        "A2 lab 1.pdf",
+        "Q1.pdf",
+        "a 4 page essay.pdf",
+        "debriefing.pdf",
+        "essay 2026.pdf",
+        "data12.csv",
+    ] {
+        assert_eq!(warn(two, fine), NONE, "{fine}");
+    }
+    let quiz = task(&c, civl, "Quiz 2 draft");
+    assert_eq!(warn(quiz, "my draft.pdf"), NONE, "the title says it too");
+    assert_eq!(
+        warn(quiz, "q1.pdf"),
+        ["The name says Q1, and this is Quiz 2 draft."]
     );
     task(&c, civl, "Assignment 1 code");
     assert_eq!(
