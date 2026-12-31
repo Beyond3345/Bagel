@@ -31,6 +31,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/013_more.sql"),
 ];
 
+/// Why data from a newer Bagel isn't opened.
+pub const NEWER: &str = "This database was made by a newer Bagel. Update Bagel to open it.";
+
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
 pub fn open(path: &Path, key: Option<&Key>) -> Result<Connection> {
     let conn = Connection::open(path)?;
@@ -226,9 +229,7 @@ pub(crate) fn make_old(path: &Path, key: Option<&Key>, version: usize, rows: &st
 fn migrate(conn: &Connection) -> Result<()> {
     let version = user_version(conn)?;
     if version > MIGRATIONS.len() {
-        return Err(Error::Rule(
-            "This database was made by a newer Bagel. Update Bagel to open it.".into(),
-        ));
+        return Err(Error::Rule(NEWER.into()));
     }
     if version == MIGRATIONS.len() {
         return Ok(());

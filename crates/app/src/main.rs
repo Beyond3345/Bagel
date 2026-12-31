@@ -15,6 +15,7 @@ mod fingerprint;
 mod form;
 mod hand_browser;
 mod lock_screen;
+mod log;
 mod menu;
 mod motion;
 mod palette;
@@ -112,17 +113,16 @@ fn say(text: &str) {
 }
 
 fn main() {
-    tracing_subscriber::fmt().with_env_filter("info").init();
     let dir = match data_dir() {
         Ok(d) => d,
         Err(err) => {
-            tracing::error!(%err, "can't find Bagel's data folder");
             say(&format!(
                 "Bagel can't make the folder for its data.\n\n{err:#}"
             ));
             std::process::exit(1);
         }
     };
+    log::start(&dir);
     // held until the end, and taken before anything in the folder is read or cleared up
     let Ok(_claim) = claim_soon(&dir) else {
         tracing::error!("another Bagel is open on this data");

@@ -469,3 +469,32 @@ fn records_of_one_month_keep_your_order() {
     shift_entry(&c, old, true).unwrap();
     assert_eq!(shown(), [june[0], june[2], june[1], old]);
 }
+
+#[test]
+fn a_successful_application_becomes_a_record() {
+    let c = db::open_in_memory().unwrap();
+    let awards = add_section(&c, "\u{734e}\u{9805}", "entries", false).unwrap();
+    let mut input = ApplicationInput {
+        kind: "scholarship".into(),
+        title: "Faculty Scholarship".into(),
+        organisation: Some("Example University".into()),
+        due: Some("2025-10-01 17:00".into()),
+        status: "submitted".into(),
+        ..ApplicationInput::default()
+    };
+    let id = add_application(&c, &input).unwrap();
+    assert!(save_application(&c, id).is_err(), "not won yet");
+    set_application_status(&c, id, "successful").unwrap();
+    save_application(&c, id).unwrap();
+    assert!(save_application(&c, id).is_err(), "once is enough");
+    let won = entries(&c, awards).unwrap();
+    assert_eq!(won[0].starts.as_deref(), Some("2025-10"));
+    assert_eq!(won[0].place.as_deref(), Some("Example University"));
+    // no section for jobs yet: it gets one, and the start is left to you
+    (input.kind, input.status) = ("job".into(), "successful".into());
+    let job = add_application(&c, &input).unwrap();
+    save_application(&c, job).unwrap();
+    let all = sections(&c).unwrap();
+    let work = all.iter().find(|s| s.title == "Experience").unwrap();
+    assert!(entries(&c, work.id).unwrap()[0].starts.is_none());
+}

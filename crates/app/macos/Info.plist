@@ -10,4 +10,10 @@
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSFaceIDUsageDescription</key><string>Bagel uses Touch ID to unlock.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Bagel opens the course files you link and keeps your University folder.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Bagel opens the course files you link and keeps your University folder.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Bagel opens the course files you link and keeps your University folder.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Bagel opens the course files you link and keeps your University folder.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>Bagel opens the course files you link and keeps your University folder.</string>
+<key>NSFileProviderDomainUsageDescription</key><string>Bagel opens the course files you link and keeps your University folder.</string>
 </dict></plist>

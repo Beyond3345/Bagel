@@ -278,6 +278,18 @@ impl Shell {
                 )
             })
             .child(div().ml_auto())
+            .when(update.read(cx).updated, |s| {
+                let text = format!("Updated to {} · What's new", bagel_core::update::CURRENT);
+                let update = update.clone();
+                s.child(
+                    link("updated", "check", text.into(), t).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            update.update(cx, |u, _| (u.updated, u.show_notes) = (false, true));
+                            this.open_settings("About", window, cx);
+                        },
+                    )),
+                )
+            })
             .when_some(update.read(cx).notice(), |s, notice| {
                 s.child(
                     link("update", "sync", notice, t)

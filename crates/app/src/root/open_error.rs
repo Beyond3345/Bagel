@@ -19,13 +19,17 @@ pub struct OpenError {
     dir: PathBuf,
     problem: Problem,
     original: bool,
+    /// The data is from a newer Bagel: only an update helps.
+    newer: bool,
     restore: Option<(Entity<RestoreSheet>, Subscription)>,
 }
 
 impl EventEmitter<TryAgain> for OpenError {}
 
 impl OpenError {
-    pub fn new(dir: PathBuf, e: &Error, _: &mut Window, _: &mut Context<Self>) -> Self {
+    pub fn new(dir: PathBuf, e: &Error, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&crate::update::updates(cx), |_, _, cx| cx.notify())
+            .detach();
         Self {
             dir,
             problem: Problem {
@@ -33,6 +37,7 @@ impl OpenError {
                 original: e.original().into(),
             },
             original: false,
+            newer: e.to_string() == bagel_core::db::NEWER,
             restore: None,
         }
     }
@@ -59,6 +64,21 @@ impl Render for OpenError {
             });
         };
         let dir = self.dir.clone();
+        let update = crate::update::updates(cx);
+        let notice = update.read(cx).notice();
+        let update = ui::button(
+            "open-update",
+            Some("sync"),
+            notice.as_deref().unwrap_or("Get the new Bagel"),
+            &t,
+        )
+        .on_click(move |_, _, cx| {
+            if update.read(cx).release().is_some() {
+                update.update(cx, crate::update::Updates::act);
+            } else {
+                cx.open_url(bagel_core::update::RELEASES);
+            }
+        });
         let card = div()
             .w(px(460.))
             .max_w_full()
@@ -80,7 +100,11 @@ impl Render for OpenError {
             )
             .child(ui::error_box("open-err", &self.problem, self.original, &t, toggle))
             .child(ui::muted(
-                "Nothing was changed. A restore keeps the data file you have now, so it can still be repaired later.",
+                if self.newer {
+                    "Nothing was changed. Your data is whole and opens again once Bagel is updated."
+                } else {
+                    "Nothing was changed. A restore keeps the data file you have now, so it can still be repaired later."
+                },
                 &t,
             ))
             .child(
@@ -92,10 +116,12 @@ impl Render for OpenError {
                         ui::button("open-again", None, "Try again", &t)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(TryAgain))),
                     )
-                    .child(
+                    .child(if self.newer {
+                        update
+                    } else {
                         ui::button("open-restore", Some("sync"), "Restore a backup", &t)
-                            .on_click(cx.listener(|this, _, w, cx| this.restore(w, cx))),
-                    )
+                            .on_click(cx.listener(|this, _, w, cx| this.restore(w, cx)))
+                    })
                     .child(
                         ui::ghost("open-folder", Some("folder"), "Show data folder", &t)
                             .on_click(move |_, _, cx| cx.reveal_path(&dir)),

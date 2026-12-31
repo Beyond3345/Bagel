@@ -166,6 +166,7 @@ impl Shell {
         window.focus(&shell.focus, cx);
         if matches!(study::scale(&db(cx)), Ok(Some(_))) {
             shell.reload(cx);
+            crate::update::greet(cx);
             shell.go(chrome::start_route(), window, cx);
             if std::env::var("BAGEL_OPEN").is_ok_and(|v| v == "palette") {
                 shell.open_palette(window, cx);
