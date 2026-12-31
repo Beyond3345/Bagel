@@ -80,6 +80,16 @@ pub fn day_month(d: NaiveDate) -> String {
     d.format(form).to_string()
 }
 
+/// " 12:00" after a deadline's day; nothing when it is the end of the day.
+pub fn at_time(due: NaiveDateTime) -> String {
+    let time = due.format(" %H:%M").to_string();
+    if time == " 23:59" {
+        String::new()
+    } else {
+        time
+    }
+}
+
 /// "Tomorrow", "3 days", "Today", or "5 h" when due within the day.
 pub fn days_left(due: NaiveDateTime, now: NaiveDateTime) -> String {
     match (due.date() - now.date()).num_days() {

@@ -3,11 +3,13 @@
 
 use super::tests::{temp, today};
 use super::*;
+use crate::cv::photo::picture;
 use crate::cv::{
     ApplicationInput, EntryInput, EntryLink, add_application, add_contact, add_entry, add_section,
     add_skill, set_photo, set_profile,
 };
 use crate::db;
+use image::ImageFormat::Jpeg;
 
 fn named(c: &Connection) {
     set_profile(
@@ -38,14 +40,14 @@ fn a_photo_added_after_the_first_export_is_written() {
     let out = dir.join("out");
     export(&c, &plain(&out, None)).unwrap();
     let file = dir.join("me.jpg");
-    std::fs::write(&file, b"\xFF\xD8\xFF one").unwrap();
+    std::fs::write(&file, picture(Jpeg, 1)).unwrap();
     set_photo(&c, Some(&file)).unwrap();
     let data = std::fs::read_to_string(export(&c, &plain(&out, None)).unwrap()).unwrap();
     assert!(data.contains(r"\newcommand{\cvphoto}{photo.jpg}"));
     assert!(out.join("photo.jpg").is_file());
 
     // the other format in the same folder still knows the photo as Bagel's own
-    std::fs::write(&file, b"\xFF\xD8\xFF two").unwrap();
+    std::fs::write(&file, picture(Jpeg, 2)).unwrap();
     set_photo(&c, Some(&file)).unwrap();
     let typst = Export {
         format: Format::Typst,
@@ -54,12 +56,12 @@ fn a_photo_added_after_the_first_export_is_written() {
     export(&c, &typst).unwrap();
     assert_eq!(
         std::fs::read(out.join("photo.jpg")).unwrap(),
-        b"\xFF\xD8\xFF two"
+        picture(Jpeg, 2)
     );
 
     // one Bagel didn't write is kept, and said
     assert_eq!(own_photo(&c, &out).unwrap(), None);
-    std::fs::write(out.join("photo.jpg"), b"\xFF\xD8\xFF mine").unwrap();
+    std::fs::write(out.join("photo.jpg"), picture(Jpeg, 3)).unwrap();
     export(&c, &plain(&out, None)).unwrap();
     assert_eq!(own_photo(&c, &out).unwrap().as_deref(), Some("photo.jpg"));
     std::fs::File::options()
@@ -141,7 +143,7 @@ fn exporting_inside_the_style_folder_copies_only_the_style() {
     named(&c);
     let style = temp("inside");
     std::fs::create_dir_all(style.join("parts")).unwrap();
-    std::fs::write(style.join("cv.tex"), "cv").unwrap();
+    std::fs::write(style.join("cv.tex"), "\\input{cv-data}").unwrap();
     std::fs::write(style.join("parts/a.tex"), "a").unwrap();
     for out in [style.join("one"), style.join("parts/two"), style.clone()] {
         let job = Export {
@@ -226,7 +228,7 @@ fn an_earlier_export_as_the_style_brings_only_its_style() {
     let (a, b) = (add("Company A"), add("Company B"));
     let (first, second) = (dir.join("a"), dir.join("b"));
     export(&c, &plain(&first, Some(a))).unwrap();
-    std::fs::write(first.join("cv.tex"), "% my style").unwrap();
+    std::fs::write(first.join("cv.tex"), "% my style, cv-data").unwrap();
     for (name, text) in [
         ("letter-body.tex", "Dear Company A"),
         ("letter-body.typ", "Dear Company A"),
@@ -240,20 +242,20 @@ fn an_earlier_export_as_the_style_brings_only_its_style() {
         style: Some(&first),
         ..plain(&second, Some(b))
     };
-    let mut photo = b"\xFF\xD8\xFF one".to_vec();
+    let mut photo = picture(Jpeg, 1);
     let file = dir.join("me.jpg");
     std::fs::write(&file, &photo).unwrap();
     set_photo(&c, Some(&file)).unwrap();
     export(&c, &job).unwrap();
     let read = |name: &str| std::fs::read(second.join(name)).unwrap();
-    assert_eq!(read("cv.tex"), b"% my style");
+    assert_eq!(read("cv.tex"), b"% my style, cv-data");
     assert_eq!(read("letter-body.tex"), render::LATEX_BODY.as_bytes());
     for name in ["letter-body.typ", "letter.pdf", "cv.json"] {
         assert!(!second.join(name).exists(), "{name}");
     }
     // the photo is the profile's, not the sample's, and goes on following the profile
     assert_eq!(read("photo.jpg"), photo);
-    photo.extend(b" two");
+    photo = picture(Jpeg, 2);
     std::fs::write(&file, &photo).unwrap();
     set_photo(&c, Some(&file)).unwrap();
     export(&c, &job).unwrap();

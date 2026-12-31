@@ -12,8 +12,8 @@ use gpui_kit::{
 use super::leave::Values;
 use super::{CvPage, New, ask_first, count, fill, fill_area, text, uid};
 use crate::assets;
-use crate::screens::day_month;
 use crate::screens::files::add_row;
+use crate::screens::{at_time, day_month};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -288,8 +288,8 @@ impl CvPage {
             let detail = [
                 Some(ui::kind_word(&a.kind)),
                 a.organisation.clone(),
-                a.due_date()
-                    .map(|d| format!("due {}", d.format("%a %-d %b %Y"))),
+                a.due_at()
+                    .map(|d| format!("due {}{}", d.format("%a %-d %b %Y"), at_time(d))),
             ]
             .into_iter()
             .flatten()

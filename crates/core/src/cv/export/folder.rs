@@ -45,11 +45,37 @@ pub fn suggest_folder(
     application: Option<i64>,
     parent: &Path,
 ) -> Result<PathBuf> {
+    if let Some(id) = application
+        && let Some(f) = application_folder(conn, id)?
+    {
+        return Ok(f);
+    }
+    free_folder(conn, application, parent)
+}
+
+/// The folder to export to when the user picked `chosen`. One that holds other things gets a new
+/// folder inside it: the export would lie loose among them, and a `cv.tex` there would win.
+pub fn new_folder(conn: &Connection, application: Option<i64>, chosen: &Path) -> Result<PathBuf> {
+    let exported = [DATA_LATEX, DATA_TYPST]
+        .iter()
+        .any(|d| chosen.join(d).exists());
+    let hidden = |n: &std::ffi::OsStr| {
+        // the system's own notes about a folder
+        n.to_string_lossy().starts_with('.') || n.eq_ignore_ascii_case("desktop.ini")
+    };
+    let used = std::fs::read_dir(chosen)
+        .is_ok_and(|list| list.flatten().any(|item| !hidden(&item.file_name())));
+    if used && !exported {
+        free_folder(conn, application, chosen)
+    } else {
+        Ok(chosen.to_path_buf())
+    }
+}
+
+/// A folder in `parent` that is free, or holds the full CV already.
+fn free_folder(conn: &Connection, application: Option<i64>, parent: &Path) -> Result<PathBuf> {
     let name = match application {
         Some(id) => {
-            if let Some(f) = application_folder(conn, id)? {
-                return Ok(f);
-            }
             let a = super::applications::application(conn, id)?;
             let words = format!("{} {}", a.title, a.organisation.unwrap_or_default());
             slug(&words, "application")

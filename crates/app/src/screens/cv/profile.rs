@@ -174,7 +174,16 @@ impl CvPage {
         self.keep(r, cx);
     }
 
-    fn pick_photo(window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // the photo is kept with the name, which may be typed and not saved yet
+        if !self.leave(window, cx) {
+            return;
+        }
+        if self.profile.is_none() {
+            let r = cv::set_photo(&db(cx), None);
+            self.keep(r, cx);
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -369,7 +378,7 @@ impl CvPage {
                             if has_photo { "Change" } else { "Choose photo" },
                             t,
                         )
-                        .on_click(cx.listener(|_, _, w, cx| Self::pick_photo(w, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.pick_photo(w, cx))),
                     )
                     .when(has_photo, |r| {
                         r.child(

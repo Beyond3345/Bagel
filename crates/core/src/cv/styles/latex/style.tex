@@ -19,21 +19,27 @@
 \newcommand{\daterange}[3]{#1~#2 -- #3}
 \newcommand{\entry}[3]{\par\medskip\textbf{#1}\hfill{\small #2}\par #3\par}
 \newcommand{\role}[2]{\item[] \textbf{#1}\hfill{\small #2}}
-\newcommand{\contact}[3]{\href{#3}{#2}\quad}
+\newcommand{\contact}[3]{\href{#3}{\mbox{#2}}\quad}
 \newcommand{\skill}[2]{#1\hfill #2/10\par}
 \newcommand{\skillnote}[1]{{\small #1}\par}
 \newcommand{\cvlanguage}[2]{\textbf{#1}\quad #2\par}
 
 \input{cv-data}
 
+\newsavebox{\photobox}
 \newcommand{\letterhead}{%
   \ifdefined\cvphoto
-    \hfill\raisebox{-\height}[0pt][0pt]{\includegraphics[height=24mm]{\cvphoto}}\par
-    \vspace{-\baselineskip}%
-  \fi
+    % the text keeps to the width that the photo leaves
+    \sbox{\photobox}{\includegraphics[height=24mm,width=40mm,keepaspectratio]{\cvphoto}}%
+    \begin{minipage}[t]{\dimexpr\linewidth-\wd\photobox-6mm\relax}\letterheadtext\end{minipage}%
+    \hfill\raisebox{\dimexpr\ht\strutbox-\height\relax}{\usebox{\photobox}}\par
+  \else
+    \letterheadtext
+  \fi}
+\newcommand{\letterheadtext}{%
   {\LARGE\bfseries \cvname}\quad{\Large \cvnamealt}\par
   \cvheadline\par\smallskip
-  {\small \cvcontacts}\par\medskip
+  {\small\raggedright\cvcontacts\par}\medskip
   \cvsummary\par}
 \newcommand{\cvbody}{\letterhead\cvmain\cvside}
 \newcommand{\letterbody}{%

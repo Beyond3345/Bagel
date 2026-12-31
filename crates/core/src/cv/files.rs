@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::found;
+use crate::files::folder_name;
 use crate::{Error, Result};
 
 /// What a file belongs to.
@@ -143,11 +144,15 @@ pub fn write_attachment(conn: &Connection, id: i64, dir: &Path) -> Result<PathBu
         )
         .optional()?
         .ok_or_else(|| Error::Rule("That file no longer exists.".into()))?;
-    // The stored name is a file name, but never trust it as a path.
-    let name = Path::new(&name).file_name().map_or_else(
-        || format!("file-{id}"),
-        |n| n.to_string_lossy().into_owned(),
-    );
+    // The stored name is a file name, but never trust it as a path; and a name from a Mac may have
+    // characters that Windows refuses.
+    let part = |p: Option<&std::ffi::OsStr>| p.map(|p| folder_name(&p.to_string_lossy()));
+    let name = Path::new(&name);
+    let name = match (part(name.file_stem()), part(name.extension())) {
+        (Some(stem), Some(ext)) => format!("{stem}.{ext}"),
+        (Some(stem), None) => stem,
+        _ => format!("file-{id}"),
+    };
     let own = dir.join(id.to_string());
     private_dir(dir)?;
     private_dir(&own)?;

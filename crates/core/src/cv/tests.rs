@@ -48,13 +48,14 @@ fn profile_and_contacts() {
 
     let dir = temp("photo");
     let jpg = dir.join("me.jpg");
-    std::fs::write(&jpg, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2]).unwrap();
+    let picture = super::photo::picture(image::ImageFormat::Jpeg, 90);
+    std::fs::write(&jpg, &picture).unwrap();
     let txt = dir.join("me.txt");
     std::fs::write(&txt, "not a photo").unwrap();
     assert!(set_photo(&c, Some(&txt)).is_err());
     set_photo(&c, Some(&jpg)).unwrap();
     assert!(profile(&c).unwrap().unwrap().has_photo);
-    assert_eq!(photo(&c).unwrap().unwrap().len(), 6);
+    assert_eq!(photo(&c).unwrap().unwrap(), picture);
     set_profile(&c, &p).unwrap();
     assert!(
         profile(&c).unwrap().unwrap().has_photo,

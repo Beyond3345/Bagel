@@ -113,6 +113,8 @@ Use a copy of your University folder.
 - [ ] Enter your real CV, export it to a Spectrum folder with your own style and compile, in LaTeX and in Typst: the page matches today's. Check brackets, skill notes, links and the photo.
 - [ ] One real application from start to finish: advert pasted (a Chinese one too), records ticked, letters attached, exported, compiled. An application with the same title gets its own folder.
 - [ ] Export one application with another's folder as the style: the letter is blank and the photo is yours.
+- [ ] Choose a phone photo taken upright and export in LaTeX and Typst: it stands upright, the text keeps beside it, and the exported photo.jpg has no place or device in its info.
+- [ ] Export into a folder with other files in it: the sheet shows a new folder inside. With a ✓ or Korean in the CV, the plain LaTeX style says it can't print it.
 - [ ] Import a real Word CV and one with Chinese headings: check the preview. Importing it again, the records you have can't be ticked, and one you changed starts unticked as "differs from your CV".
 - [ ] Open an attached file: it is read-only, and the `opened` folder in Bagel's data folder is empty after Lock now and after quitting.
 - [ ] Remove a record with an earlier role and a file: the question names both. Afterwards no other record is selected.

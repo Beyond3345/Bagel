@@ -263,10 +263,15 @@ impl CvPage {
         self.hits = if q.trim().is_empty() {
             None
         } else {
-            search::search(&db(cx), &q).ok().map(|hits| {
+            let conn = db(cx);
+            search::search(&conn, &q).ok().map(|hits| {
                 hits.into_iter()
                     .filter_map(|h| match h.area.as_str() {
-                        "cv_entry" => Some((false, h.row_id)),
+                        "cv_entry" => {
+                            // an earlier role is listed with the record above it
+                            let above = cv::entry(&conn, h.row_id).ok().and_then(|e| e.parent_id);
+                            Some((false, above.unwrap_or(h.row_id)))
+                        }
                         "cv_skill" => Some((true, h.row_id)),
                         _ => None,
                     })

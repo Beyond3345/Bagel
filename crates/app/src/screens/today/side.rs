@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::{Today, days_left, percent, short_date};
 use crate::assets;
-use crate::screens::files;
+use crate::screens::{at_time, files};
 use crate::shell::{Nav, Route};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, hue_of};
@@ -189,9 +189,14 @@ impl Today {
             let late = due.is_some_and(|d| d < self.now);
             let when = due.map_or_else(String::new, |d| {
                 if late {
-                    format!("was due {}", d.format("%a %-d %b %Y"))
+                    format!("was due {}{}", d.format("%a %-d %b %Y"), at_time(d))
                 } else {
-                    format!("{} · {}", short_date(d.date()), days_left(d, self.now))
+                    format!(
+                        "{}{} · {}",
+                        short_date(d.date()),
+                        at_time(d),
+                        days_left(d, self.now)
+                    )
                 }
             });
             let (word, hue) = if late {
