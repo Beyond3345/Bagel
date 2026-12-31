@@ -135,28 +135,26 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 }
 
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
-/// folders of every term and course there. Returns what `links::set_base` left behind.
-pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<usize> {
+/// folders of every term and course there.
+pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
     if !folder.is_dir() {
         return Err(Error::Rule(format!(
             "The folder {} can't be reached. Connect its drive, or choose another folder.",
             folder.display()
         )));
     }
-    let left = use_folder(conn, folder)?;
+    use_folder(conn, folder)?;
     set_subfolders(conn, subfolders)?;
-    fill_all(conn)?;
-    Ok(left)
+    fill_all(conn)
 }
 
 /// `folder` is the University folder from now on, organised by Bagel.
-fn use_folder(conn: &Connection, folder: &Path) -> Result<usize> {
+fn use_folder(conn: &Connection, folder: &Path) -> Result<()> {
     // a University folder that is gone was moved here; one still in place keeps its links
     let old = settings::get(conn, settings::BASE_FOLDER)?;
     let moved = old.is_some_and(|b| !Path::new(&b).is_dir());
-    let left = links::set_base(conn, folder, moved)?;
-    settings::set(conn, settings::ORGANISE, Some("1"))?;
-    Ok(left)
+    links::set_base(conn, folder, moved)?;
+    settings::set(conn, settings::ORGANISE, Some("1"))
 }
 
 pub fn turn_off(conn: &Connection) -> Result<()> {
@@ -249,6 +247,8 @@ pub fn course_folder(conn: &Connection, course_id: i64) -> Result<(i64, String)>
     if let Some(f) = stored {
         return Ok((term, f));
     }
+    // a name chosen while the folder is away could miss the one the user has for it
+    relocate::reachable(conn)?;
     let taken = names(
         conn,
         "SELECT folder FROM courses WHERE term_id = ?1 AND folder IS NOT NULL",
@@ -373,26 +373,6 @@ pub fn ensure(conn: &Connection, which: Folder) -> Result<()> {
     }
 }
 
-/// The codes of the courses whose folder isn't where Bagel has it, while the University folder is
-/// there: moved or renamed since, as after restoring an older backup.
-pub fn away(conn: &Connection) -> Result<Vec<String>> {
-    let Some(root) = root(conn)?.filter(|r| r.is_dir()) else {
-        return Ok(Vec::new());
-    };
-    let mut st = conn.prepare(
-        "SELECT c.code, t.folder, c.folder FROM courses c JOIN terms t ON t.id = c.term_id
-         WHERE c.folder IS NOT NULL AND t.folder IS NOT NULL ORDER BY c.code",
-    )?;
-    let all = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
-    Ok(all
-        .into_iter()
-        .filter(|(_, term, course)| !root.join(term).join(course).is_dir())
-        .map(|(code, ..)| code)
-        .collect())
-}
-
 /// `ensure_all`, and the subfolders in every course folder: after the user chose them.
 pub fn fill_all(conn: &Connection) -> Result<()> {
     ensure_all(conn)?;
@@ -484,10 +464,13 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
 pub mod adopt;
 mod bin;
 mod clean;
+mod home;
 mod place;
 mod relocate;
 pub(crate) use bin::Trashed;
 pub use clean::*;
+pub(crate) use home::found_in;
+pub use home::{away, choose_folder, gone, plain_name, stray_folders, unknown};
 pub use place::{place, undo_place};
 pub use relocate::move_course;
 use relocate::relocate;

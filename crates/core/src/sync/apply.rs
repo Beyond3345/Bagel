@@ -12,6 +12,7 @@ use serde_json::{Map, Value as Json};
 use super::capture::{
     Op, TABLES, columns, dead, from_json, local_setting, natural, raise, read_row, stamp,
 };
+use super::history::{keep_place, put_place};
 use super::reindex::reindex;
 use super::{clash, hlc};
 use crate::Result;
@@ -78,18 +79,24 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
         queue = waiting;
     }
     conflicts.extend(clash::lasting(conn, renamed)?);
-    for c in &conflicts {
-        conn.execute(
-            "INSERT INTO sync_conflicts (tbl, row_id, col, kept, lost, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![c.table, from_json(&c.id), c.column, c.kept.to_string(), c.lost.to_string(), now()],
-        )?;
-    }
+    list(conn, &conflicts)?;
     for (t, id) in touched {
         reindex(conn, &t, &from_json(&id))?;
     }
     super::set_state(conn, super::HLC, &last)?;
     conn.execute("DELETE FROM sync_off", [])?;
     Ok(conflicts)
+}
+
+/// Lists them under Settings › Sync.
+pub(super) fn list(conn: &Connection, conflicts: &[Conflict]) -> Result<()> {
+    for c in conflicts {
+        conn.execute(
+            "INSERT INTO sync_conflicts (tbl, row_id, col, kept, lost, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![c.table, from_json(&c.id), c.column, c.kept.to_string(), c.lost.to_string(), now()],
+        )?;
+    }
+    Ok(())
 }
 
 /// Changes waiting for their row or parent to arrive.
@@ -217,6 +224,7 @@ fn one(
         raise(conn, t, &id, "+", back)?;
     }
     if current.is_none() {
+        put_place(conn, t, &id, saved.as_ref())?;
         // back, or added again: no longer something to restore
         conn.execute(
             "DELETE FROM sync_removed WHERE tbl = ?1 AND row_id = ?2",
@@ -342,7 +350,8 @@ fn remove(conn: &Connection, t: &str, pk: &str, id: &Value, h: &str) -> Result<(
             }
         }
     }
-    if let Some(row) = read_row(conn, t, pk, id, &columns(conn, t)?)? {
+    if let Some(mut row) = read_row(conn, t, pk, id, &columns(conn, t)?)? {
+        keep_place(conn, t, id, &mut row)?;
         keep_removed(conn, t, id, row)?;
         conn.execute(&format!("DELETE FROM main.{t} WHERE {pk} = ?1"), [id])?;
         reindex(conn, t, id)?;

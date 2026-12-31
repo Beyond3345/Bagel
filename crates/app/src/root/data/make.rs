@@ -38,7 +38,7 @@ fn put_back(conn: &Connection, own: &[(&str, Option<String>)]) {
             // the backup's University folder may be another computer's, or where it was before
             (settings::BASE_FOLDER, Some(now)) => settings::get(conn, name).and_then(|old| {
                 let moved = old.is_some_and(|old| !Path::new(&old).is_dir());
-                links::set_base(conn, Path::new(now), moved).map(drop)
+                links::set_base(conn, Path::new(now), moved)
             }),
             // none was chosen here yet: the backup's is better than none
             (settings::BASE_FOLDER | settings::ORGANISE, _) if !has_base => Ok(()),

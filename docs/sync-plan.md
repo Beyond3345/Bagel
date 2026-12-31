@@ -352,7 +352,14 @@ of them anyway.
   writes to a local `link_local_paths(link_id, path)`, so two devices don't overwrite each other.
 - **Fix first:** `links::resolve` uses `Path::is_absolute`, which reads `C:\…` as relative on a
   Mac. Detect `X:\`, `\\` and `/` on every OS.
-- `library_items.file_path` follows the same rules.
+- `library_items.file_path` follows the same rules; its local path is the setting
+  `links.library.<id>`. An application's Spectrum folder is a link too.
+- **A course renamed or moved on one computer while a file was linked on another:** after each
+  round and after Undo, a relative path that is missing is looked for at the same place in the
+  folder its course has today (`links::follow_courses`).
+- **A course folder that isn't there:** the course page offers the folders no course has, any
+  other folder in the University folder, and last a new one. While sync is on, a course whose
+  linked files haven't arrived isn't renamed or moved.
 
 ## 5. Conflicts and status
 
@@ -435,7 +442,9 @@ copies files between them)
   shows the sync code once (copy, print). Hint: "Mark this folder 'Always keep on this device'".
 - **Add a device:** writes the snapshot and shows the code.
 - **Join** (also on first run): choose the University folder on this computer, enter the code,
-  then "This replaces the data on this computer. A backup is made first."
+  then "This replaces the data on this computer. A backup is made first." When the sync folder is
+  in the University folder, that is set too; else Settings › Sync asks for it.
+- **Choose folder** (while on): the sync folder is somewhere else now. Only the same one is taken.
 - **On:** the folder, last sync, devices with when each was last seen (Remove device on each),
   Sync now, Show sync code (behind the lock), Changed by sync, Turn off.
 

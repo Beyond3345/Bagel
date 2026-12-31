@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use bagel_core::courses::Assessment;
-use bagel_core::files;
 use bagel_core::library::{self, Item, Use};
 use bagel_core::rusqlite::Connection;
+use bagel_core::{files, links};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -299,7 +299,8 @@ impl LibraryPage {
             .find_map(|u| Some((u.at.course_id?, u.at.course_code.clone()?)))?;
         let conn = db(cx);
         let dir = files::course_dir(&conn, course).ok()??;
-        if file.starts_with(&dir) {
+        // nor into a folder made anew where the course's own should be
+        if links::inside(&dir, &file) || files::gone(&conn, course).ok()?.is_some() {
             return None;
         }
         let subs = files::subfolders(&conn).ok()?;

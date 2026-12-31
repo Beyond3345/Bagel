@@ -13,7 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::{BACKUP, Opt, SettingsPage, opt};
+use super::{BACKUP, FILES, Opt, SettingsPage, opt};
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
@@ -32,6 +32,8 @@ pub struct SyncFields {
     /// A copy in the sync folder that can't be joined, offered to restore, and when it was made
     /// (Unix milliseconds).
     left: Option<(Joining, u64)>,
+    /// The folder a join was tried with won't do: another can be chosen.
+    refused: bool,
     /// What is being done to this computer's data just now.
     busy: Option<&'static str>,
     /// The device whose Remove was clicked, waiting for a yes.
@@ -70,6 +72,7 @@ impl SyncFields {
             joining: None,
             starting: None,
             left: None,
+            refused: false,
             busy: None,
             removing: None,
         }
@@ -78,7 +81,7 @@ impl SyncFields {
     /// Leaving the pane: no sync code stays on screen, and nothing half-asked waits there.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
         (self.shown, self.joining, self.removing) = (None, None, None);
-        (self.starting, self.left) = (None, None);
+        (self.starting, self.left, self.refused) = (None, None, false);
         self.code.update(cx, |s, cx| s.set_value("", window, cx));
     }
 }
@@ -127,6 +130,7 @@ impl SettingsPage {
             ),
             div()
                 .flex()
+                .flex_wrap()
                 .gap(px(8.))
                 .child(
                     ui::button("sync-now", Some("sync"), "Sync now", t).on_click(cx.listener(
@@ -135,6 +139,10 @@ impl SettingsPage {
                             cx.notify();
                         },
                     )),
+                )
+                .child(
+                    ui::ghost("sync-folder", Some("folder"), "Choose folder", t)
+                        .on_click(cx.listener(|_, _, w, cx| Self::move_sync(w, cx))),
                 )
                 .child(
                     ui::ghost("sync-off", None, "Turn off", t).on_click(cx.listener(
@@ -154,6 +162,18 @@ impl SettingsPage {
                         .on_click(cx.listener(|this, _, _, cx| this.join_again(cx))),
                 )
             }));
+        }
+        if files::unknown(&conn).unwrap_or(false) {
+            out.push(opt(
+                "Files from your other computer",
+                "Your courses link to files in a University folder that isn't chosen on this computer yet. Choose the same one here, and they open.",
+                ui::button("sync-files", Some("folder"), "Choose it in Files", t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.pane = FILES;
+                        cx.notify();
+                    }),
+                ),
+            ));
         }
         if !problems.is_empty() {
             out.push(opt("Needs attention", problems.join("\n"), div()));
@@ -298,17 +318,21 @@ impl SettingsPage {
         if !conflicts.is_empty() {
             let mut list = div().flex().flex_col().gap(px(4.));
             for c in conflicts.iter().take(8) {
-                list = list.child(ui::muted(
+                let at = c.at.replace('T', " ");
+                let said = if let Some(name) = c.same_file() {
                     format!(
-                        "{} · {}: kept {}, replaced {} ({})",
+                        "{name} was added on two computers. If those are two files, your drive may have renamed one: link that one too. ({at})"
+                    )
+                } else {
+                    format!(
+                        "{} · {}: kept {}, replaced {} ({at})",
                         c.table.replace('_', " "),
                         c.column.replace('_', " "),
                         c.kept,
                         c.replaced,
-                        c.at.replace('T', " ")
-                    ),
-                    t,
-                ));
+                    )
+                };
+                list = list.child(ui::muted(said, t));
             }
             list = list.child(div().flex().child(
                 ui::ghost("clear-conflicts", None, "Clear the list", t).on_click(cx.listener(
@@ -383,6 +407,7 @@ impl SettingsPage {
                 "Already syncing Bagel elsewhere? Choose Add a device there, then type its sync code here and choose the same folder. This computer's Bagel data is backed up, then replaced by the other computer's.",
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(
                         div()
@@ -393,7 +418,16 @@ impl SettingsPage {
                     .child(
                         ui::ghost("sync-join", Some("folder"), "Choose folder and join", t)
                             .on_click(cx.listener(|this, _, w, cx| this.join(w, cx))),
-                    ),
+                    )
+                    .when(self.sync.refused, |d| {
+                        d.child(
+                            ui::ghost("sync-join-other", Some("folder"), "Another folder", t)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    let code = this.sync.code.read(cx).value().to_string();
+                                    Self::choose_folder(Some(code), w, cx);
+                                })),
+                        )
+                    }),
             )),
         ]
     }

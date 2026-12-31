@@ -61,7 +61,8 @@ fn opt(title: &'static str, about: impl Into<String>, control: impl IntoElement)
     }
 }
 
-/// The Backup pane's place in `PANES` and `options`.
+/// The Files and Backup panes' places in `PANES` and `options`.
+const FILES: usize = 2;
 const BACKUP: usize = 6;
 
 pub struct SettingsPage {
@@ -278,7 +279,7 @@ impl SettingsPage {
         match pane {
             0 => Self::appearance(t, cx),
             1 => self.grades(t, cx),
-            2 => self.folders(t, cx),
+            FILES => self.folders(t, cx),
             3 => self.syncing(t, cx),
             4 => Self::spectrum(t),
             5 => {

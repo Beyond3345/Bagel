@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::history::same_file;
 use super::vault::{self, Device, Header};
 use super::{COPY, set_state, state};
 use super::{Conflict, GONE, Me, OLDER, REMOVED, SEQ, STOPPED, apply, flush, now_ms, peers, seq};
@@ -74,6 +75,8 @@ pub fn run(conn: &Connection) -> Result<Report> {
     let roster = vault::roster(&m.root, &m.key);
     let others: Vec<&Device> = roster.devices.iter().filter(|d| d.id != m.id).collect();
     let read = receive(conn, &m, mine, &others, &mut report)?;
+    // each round, as the drive may bring a file after its row
+    crate::links::follow_courses(conn)?;
 
     let joining = vault::joining(&m.root, &roster.devices);
     // a device may be about to need this log: one still joining, or one whose entry can't be read
@@ -242,6 +245,9 @@ fn receive(
     if !all.is_empty() {
         report.received = all.len();
         report.conflicts = apply(&tx, &all, &m.id)?;
+        let twins = same_file(&tx, &all)?;
+        apply::list(&tx, &twins)?;
+        report.conflicts.extend(twins);
     }
     tx.commit()?;
     report.update_needed = !newer_from.is_empty();

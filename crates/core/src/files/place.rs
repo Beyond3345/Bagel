@@ -28,15 +28,15 @@ pub fn place(
     // as it was given: `undo_place` must see that nothing was copied or moved
     let given = file;
     let file = &links::base(conn)?.map_or_else(|| file.to_path_buf(), |b| links::through(&b, file));
-    let there = |p: &Path| links::strip_base(&dir, p).is_some_and(|rest| rest.is_empty());
-    if file.parent().is_some_and(there) {
+    if file.parent().is_some_and(|p| links::same_place(&dir, p)) {
         return Ok(given.to_path_buf());
     }
     let name = file
         .file_name()
         .ok_or_else(|| Error::Rule("Choose a file, not a folder.".into()))?
-        .to_string_lossy()
-        .into_owned();
+        .to_string_lossy();
+    // spelled as it will be stored, so every computer finds it
+    let name = links::nfc(&name);
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name.as_str(), ""),

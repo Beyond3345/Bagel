@@ -221,6 +221,21 @@ pub fn devices(conn: &Connection) -> Result<Vec<Device>> {
     Ok(vault::roster(&m.root, &m.key).devices)
 }
 
+/// Goes on in `folder`, where this computer's sync folder is now. Refused when what is there is
+/// another one, or none.
+pub fn move_to(conn: &Connection, folder: &Path) -> Result<()> {
+    let Some(m) = me(conn)? else {
+        return Err(off());
+    };
+    let text = folder.to_str().ok_or_else(|| {
+        Error::Rule(
+            "That folder's name has characters that aren't valid text. Choose another.".into(),
+        )
+    })?;
+    vault::check(&vault::root(folder), &m.key)?;
+    set_state(conn, FOLDER, text)
+}
+
 /// The folder `.bagelSync` is in, on this device.
 pub fn state_folder(conn: &Connection) -> Result<Option<String>> {
     state(conn, FOLDER)
@@ -299,6 +314,8 @@ mod tests_merge;
 mod tests_moves;
 #[cfg(test)]
 mod tests_order;
+#[cfg(test)]
+mod tests_places;
 #[cfg(test)]
 mod tests_rows;
 #[cfg(test)]

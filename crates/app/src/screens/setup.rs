@@ -4,7 +4,7 @@
 mod terms;
 
 use bagel_core::grades::Scale;
-use bagel_core::{Error, courses, files, links, study};
+use bagel_core::{Error, courses, files, study};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -224,28 +224,25 @@ impl Setup {
                         let subs = files::subfolders(&db(cx))?;
                         files::turn_on(&db(cx), f, &subs)
                     }
-                    None if self.again => files::turn_off(&db(cx)).map(|()| 0),
-                    None => Ok(0),
+                    None if self.again => files::turn_off(&db(cx)),
+                    None => Ok(()),
                 })
-                .map(|left| (folder, links::left_behind(left)))
+                .map(|()| folder)
         });
-        let go = |route, note: Option<String>| {
-            note.map_or(Nav::Go(route), |n| Nav::GoSay(route, n.into()))
-        };
         if result.is_ok() {
             self.settle(cx);
         }
         match result {
             // a folder that already has Y1T1-style terms: offer to read it next
-            Ok((Some(f), note)) if files::adopt::has_terms(&f) => {
+            Ok(Some(f)) if files::adopt::has_terms(&f) => {
                 cx.emit(Nav::Changed);
-                cx.emit(go(Route::ImportFolder, note));
+                cx.emit(Nav::Go(Route::ImportFolder));
             }
-            Ok((_, note)) if self.again => {
+            Ok(_) if self.again => {
                 cx.emit(Nav::Changed);
-                cx.emit(go(Route::Settings, note));
+                cx.emit(Nav::Go(Route::Settings));
             }
-            Ok((_, note)) => cx.emit(go(Route::Today, note)),
+            Ok(_) => cx.emit(Nav::Go(Route::Today)),
             Err(e) => {
                 self.problem = Some(e.into());
                 cx.notify();

@@ -260,3 +260,33 @@ fn an_earlier_export_as_the_style_brings_only_its_style() {
     assert_eq!(read("photo.jpg"), photo);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn with_sync_on_each_computer_exports_to_its_own_folder() {
+    let (c, dir) = (db::open_in_memory().unwrap(), temp("own-folder"));
+    let input = ApplicationInput {
+        kind: "job".into(),
+        title: "Site engineer".into(),
+        status: "planning".into(),
+        ..ApplicationInput::default()
+    };
+    let id = add_application(&c, &input).unwrap();
+    std::fs::create_dir_all(dir.join("here")).unwrap();
+    crate::sync::turn_on(&c, &dir, "Laptop").unwrap();
+    // linked on the other computer, where this one has nothing
+    c.execute(
+        "INSERT INTO links (id, application_id, kind, path) VALUES (3, ?1, 'spectrum', '/desk/cv/site')",
+        [id],
+    )
+    .unwrap();
+    let out = suggest_folder(&c, Some(id), &dir.join("here")).unwrap();
+    assert_eq!(out, dir.join("here/site-engineer"));
+    std::fs::create_dir_all(&out).unwrap();
+    crate::cv::set_application_folder(&c, id, &out).unwrap();
+    assert_eq!(suggest_folder(&c, Some(id), &dir).unwrap(), out);
+    let shared: String = c
+        .query_row("SELECT path FROM links", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(shared, "/desk/cv/site");
+    std::fs::remove_dir_all(dir).unwrap();
+}

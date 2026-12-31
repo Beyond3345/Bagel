@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use bagel_core::{files, links, settings};
+use bagel_core::links::{self, Fit};
+use bagel_core::{files, settings};
 use gpui_kit::{
     Context, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
@@ -19,6 +20,8 @@ use crate::ui;
 pub(super) struct NewBase {
     folder: PathBuf,
     organise: bool,
+    /// What Bagel knows of isn't in it; `None` when the question is whether the old one moved.
+    unlike: Option<Fit>,
 }
 
 impl SettingsPage {
@@ -55,6 +58,7 @@ impl SettingsPage {
                 ),
             ),
             match (&self.new_base, &base) {
+                (Some(new), _) if new.unlike.is_some() => Self::unlike_question(new, t, cx),
                 (Some(new), Some(old)) => Self::moved_question(new, old, t, cx),
                 _ => opt(
                     "University folder",
@@ -127,20 +131,74 @@ impl SettingsPage {
         o
     }
 
+    /// Nothing Bagel has a place for is in the folder: one level too high or low, or another.
+    fn unlike_question(new: &NewBase, t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        let use_it = |id: &'static str, label: &str, folder: PathBuf, organise: bool| {
+            ui::button(id, Some("folder"), label, t).on_click(cx.listener(move |this, _, _, cx| {
+                this.new_base = None;
+                this.use_base(&folder, organise, true, cx);
+            }))
+        };
+        let mut row = div().flex().flex_wrap().gap(px(8.)).pt(px(6.));
+        let about = if let Some(Fit::Instead(dir)) = &new.unlike {
+            let at = short_path(dir);
+            row = row.child(use_it(
+                "base-near",
+                &format!("Use {at}"),
+                dir.clone(),
+                new.organise,
+            ));
+            format!(
+                "Your term folders and linked files are in {at}, not in {}.",
+                short_path(&new.folder)
+            )
+        } else {
+            let again = new.organise;
+            row = row.child(
+                ui::button("base-again", Some("folder"), "Choose another", t).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.new_base = None;
+                        Self::choose_base(Some(again), window, cx);
+                        cx.notify();
+                    }),
+                ),
+            );
+            format!(
+                "None of your term folders or linked files are in {}. Choose the same folder as on your other computer: the one with Y1T1 in it.",
+                short_path(&new.folder)
+            )
+        };
+        let mut o = opt(
+            "Is this your University folder?",
+            about,
+            row.child(use_it(
+                "base-anyway",
+                "Use the one I chose",
+                new.folder.clone(),
+                new.organise,
+            ))
+            .child(
+                ui::ghost("base-unlike-cancel", None, "Cancel", t).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.new_base = None;
+                        cx.notify();
+                    },
+                )),
+            ),
+        );
+        o.stack = true;
+        o
+    }
+
     fn use_base(&mut self, folder: &Path, organise: bool, moved: bool, cx: &mut Context<Self>) {
         let conn = db(cx);
-        let r = links::set_base(&conn, folder, moved).and_then(|left| {
+        let r = links::set_base(&conn, folder, moved).and_then(|()| {
             if organise {
                 files::turn_on(&conn, folder, &files::subfolders(&conn)?)?;
             }
-            Ok(left)
+            Ok(())
         });
-        let left = r.as_ref().ok().copied().unwrap_or(0);
-        self.done(r.map(|_| ()), cx);
-        if let Some(note) = links::left_behind(left) {
-            // changing them here would break them on the other computers
-            self.problem = Some(bagel_core::Error::Rule(note).into());
-        }
+        self.done(r, cx);
     }
 
     fn organise(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -153,7 +211,7 @@ impl SettingsPage {
             Ok(Some(b)) => {
                 let subs = files::subfolders(&conn).unwrap_or_default();
                 let r = files::turn_on(&conn, &PathBuf::from(b), &subs);
-                self.done(r.map(|_| ()), cx);
+                self.done(r, cx);
             }
             Ok(None) => Self::choose_base(Some(true), window, cx),
             Err(e) => self.done(Err(e), cx),
@@ -177,13 +235,21 @@ impl SettingsPage {
                 let conn = db(cx);
                 let on = organise.unwrap_or(files::organising(&conn).unwrap_or(false));
                 let old = settings::get(&conn, settings::BASE_FOLDER).ok().flatten();
-                let ask = old.is_some_and(|o| Path::new(&o) != p && Path::new(&o).is_dir())
-                    && links::in_base(&conn).unwrap_or(0) > 0;
-                if ask {
+                let different = old
+                    .as_ref()
+                    .is_some_and(|o| Path::new(o) != p && Path::new(o).is_dir());
+                let unlike = if old.is_some_and(|o| Path::new(&o).is_dir()) {
+                    None
+                } else {
+                    links::fit(&conn, &p).ok().filter(|f| *f != Fit::Yes)
+                };
+                let ask = different && links::in_base(&conn).unwrap_or(0) > 0;
+                if ask || unlike.is_some() {
                     this.problem = None;
                     this.new_base = Some(NewBase {
                         folder: p,
                         organise: on,
+                        unlike,
                     });
                     return cx.notify();
                 }

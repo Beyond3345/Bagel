@@ -189,6 +189,8 @@ impl Undo {
                 ))
             })
             .collect();
+        // what is back may be in a folder that got another name meanwhile. It is back either way
+        let _ = crate::links::follow_courses(conn);
         Ok((!left.is_empty()).then(|| left.join(" ")))
     }
 }

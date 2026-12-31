@@ -3,6 +3,7 @@
 
 mod folder;
 mod forms;
+mod gone;
 mod material;
 mod picker;
 mod place;
@@ -429,10 +430,20 @@ impl Render for CoursePage {
                     .children(self.each_grade(&bands, &t, cx))
             })
             .when(self.tab == Tab::Lectures, |m| {
-                m.child(self.shelf_tab(links::LECTURES, "lectures", &t, cx))
+                m.children(self.gone_bar(&t, cx)).child(self.shelf_tab(
+                    links::LECTURES,
+                    "lectures",
+                    &t,
+                    cx,
+                ))
             })
             .when(self.tab == Tab::Tutorials, |m| {
-                m.child(self.shelf_tab(links::TUTORIALS, "tutorials", &t, cx))
+                m.children(self.gone_bar(&t, cx)).child(self.shelf_tab(
+                    links::TUTORIALS,
+                    "tutorials",
+                    &t,
+                    cx,
+                ))
             })
             .when(self.tab == Tab::Library, |m| {
                 m.child(self.material_panel(&t, cx))

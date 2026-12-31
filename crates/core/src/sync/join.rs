@@ -259,22 +259,29 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
         let _ = run(conn);
     }
     let tx = conn.unchecked_transaction()?;
-    // this device's own places for links go with the links, and come back with them; joining
-    // another folder, the same number can be another link
+    // this device's own places for links and Library files go with those, and come back with
+    // them; from another folder, the same number can be another link, so its path must be the same
     tx.execute_batch(
-        "CREATE TEMP TABLE kept_paths AS SELECT link_id, path FROM link_local_paths;",
+        "CREATE TEMP TABLE kept_paths AS SELECT p.link_id, p.path, l.path AS shared
+           FROM link_local_paths p JOIN links l ON l.id = p.link_id;
+         CREATE TEMP TABLE kept_files AS SELECT id, file_path FROM library_items;",
     )?;
     clear(&tx)?;
     start(&tx, folder, &vault::code_of(&s.key), name)?;
     set_state(&tx, FROM, &s.name)?;
     apply(&tx, &s.ops, &state(&tx, DEVICE)?.unwrap_or_default())?;
-    if again {
-        tx.execute_batch(
-            "INSERT OR IGNORE INTO link_local_paths
-               SELECT link_id, path FROM kept_paths WHERE link_id IN (SELECT id FROM links);",
-        )?;
-    }
-    tx.execute_batch("DROP TABLE kept_paths;")?;
+    tx.execute(
+        "INSERT OR IGNORE INTO link_local_paths SELECT k.link_id, k.path FROM kept_paths k
+           JOIN links l ON l.id = k.link_id WHERE ?1 OR l.path = k.shared",
+        [again],
+    )?;
+    tx.execute(
+        "DELETE FROM settings WHERE key LIKE 'links.library.%' AND NOT EXISTS
+           (SELECT 1 FROM library_items i JOIN kept_files k ON k.id = i.id
+             WHERE settings.key = 'links.library.' || i.id AND (?1 OR i.file_path = k.file_path))",
+        [again],
+    )?;
+    tx.execute_batch("DROP TABLE kept_paths; DROP TABLE kept_files;")?;
     for (d, at) in s.header.covers {
         tx.execute(
             "INSERT OR REPLACE INTO sync_peers (device, seq) VALUES (?1, ?2)",
@@ -288,5 +295,7 @@ pub fn join(conn: &Connection, folder: &Path, code: &str, name: &str) -> Result<
     }
     // it has joined, whatever this first round says: the next one reports a problem that stays
     let _ = run(conn);
+    // and without it files are asked for in Settings › Files
+    let _ = crate::files::found_in(conn, folder);
     Ok(())
 }

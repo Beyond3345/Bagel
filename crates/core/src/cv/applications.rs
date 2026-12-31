@@ -333,6 +333,8 @@ pub fn used_in(conn: &Connection, id: i64, letter: bool) -> Result<Vec<Applicati
 // ---- the Spectrum folder
 
 /// Links the folder an application is typeset in (one per application; a new one replaces it).
+/// With sync on, one outside the University folder is kept for this device only, as in
+/// `links::relink`: the others have their own.
 pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &Path) -> Result<()> {
     if !folder.is_absolute() || !folder.is_dir() {
         return Err(Error::Rule(format!(
@@ -347,6 +349,19 @@ pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &P
     }
     let stored = links::store_path(conn, folder)?;
     links::atomic(conn, || {
+        let linked: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM links WHERE application_id = ?1",
+                [application_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = linked
+            && links::is_absolute_anywhere(&stored)
+            && crate::sync::is_on(conn)?
+        {
+            return links::set_local_path(conn, id, &stored);
+        }
         let had = conn.execute(
             "UPDATE links SET kind = 'spectrum', path = ?2 WHERE application_id = ?1",
             params![application_id, stored],

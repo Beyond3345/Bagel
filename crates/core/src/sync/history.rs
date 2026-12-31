@@ -6,8 +6,41 @@ use rusqlite::{Connection, params};
 use serde_json::{Map, Value as Json};
 
 use super::reindex::reindex;
-use super::{apply, capture};
+use super::{Conflict, apply, capture};
 use crate::{Error, Result};
+
+/// Two files with one name, linked to the same course or assessment on two computers before they
+/// synced: the drive keeps both and renames one, and both links open the other.
+pub(super) fn same_file(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Conflict>> {
+    let mut out: Vec<Conflict> = Vec::new();
+    for op in ops {
+        let path = op.set.as_ref().filter(|_| op.t == "links");
+        let Some(path) = path.and_then(|s| s.get("path")).and_then(Json::as_str) else {
+            continue;
+        };
+        let mut st = conn.prepare(
+            "SELECT o.path FROM links l JOIN links o ON o.id <> l.id AND o.kind = 'file'
+                AND o.course_id IS l.course_id AND o.assessment_id IS l.assessment_id
+              WHERE l.id = ?1 AND l.kind = 'file' AND l.path = ?2 AND l.application_id IS NULL",
+        )?;
+        let others: Vec<String> = st
+            .query_map(params![capture::from_json(&op.id), path], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let twin = others
+            .iter()
+            .any(|o| o.to_lowercase() == path.to_lowercase());
+        if twin && !out.iter().any(|c| c.kept == path) {
+            out.push(apply::conflict(
+                "links",
+                &op.id,
+                "path",
+                path.into(),
+                path.into(),
+            ));
+        }
+    }
+    Ok(out)
+}
 
 /// A conflict as listed for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +68,15 @@ pub fn conflicts(conn: &Connection) -> Result<Vec<Listed>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+impl Listed {
+    /// The name of a file that was linked on two computers (see `same_file`), where there aren't
+    /// two values to choose between.
+    pub fn same_file(&self) -> Option<&str> {
+        (self.table == "links" && self.column == "path" && self.kept == self.replaced)
+            .then(|| crate::links::file_name(self.kept.trim_matches('"')))
+    }
 }
 
 pub fn clear_conflicts(conn: &Connection) -> Result<()> {
@@ -77,6 +119,44 @@ fn label(data: &str) -> String {
         .to_owned()
 }
 
+/// Under this name a removed link's saved row has the path it had on this device alone.
+const HERE: &str = "here";
+
+/// Notes that path before the link goes, and it with it.
+pub(super) fn keep_place(
+    conn: &Connection,
+    t: &str,
+    id: &Value,
+    row: &mut Map<String, Json>,
+) -> Result<()> {
+    if t == "links" {
+        let mut st = conn.prepare("SELECT path FROM link_local_paths WHERE link_id = ?1")?;
+        for path in st.query_map([id], |r| r.get::<_, String>(0))? {
+            row.insert(HERE.into(), path?.into());
+        }
+    }
+    Ok(())
+}
+
+/// Gives it back to a link that is back.
+pub(super) fn put_place(
+    conn: &Connection,
+    t: &str,
+    id: &Value,
+    saved: Option<&Map<String, Json>>,
+) -> Result<()> {
+    let path = saved.and_then(|row| row.get(HERE)).and_then(Json::as_str);
+    if t == "links"
+        && let Some(path) = path
+    {
+        conn.execute(
+            "INSERT OR IGNORE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
+            params![id, path],
+        )?;
+    }
+    Ok(())
+}
+
 /// Restore: puts a removed row back under its own id, so what belonged to it can follow. The
 /// next flush says it was brought back, which beats the deletion on every device.
 pub fn restore(conn: &Connection, removed_id: i64) -> Result<()> {
@@ -89,7 +169,8 @@ pub fn restore(conn: &Connection, removed_id: i64) -> Result<()> {
         return Ok(());
     };
     let known = capture::columns(conn, t)?;
-    let mut set: Map<String, Json> = serde_json::from_str(&data).unwrap_or_default();
+    let saved: Map<String, Json> = serde_json::from_str(&data).unwrap_or_default();
+    let mut set = saved.clone();
     set.retain(|c, _| c != pk && known.contains(c));
     let tx = conn.unchecked_transaction()?;
     // already back (restored on another computer, or added again under the same name)?
@@ -120,6 +201,7 @@ pub fn restore(conn: &Connection, removed_id: i64) -> Result<()> {
                 e
             }
         })?;
+        put_place(&tx, t, &id, Some(&saved))?;
         reindex(&tx, t, &id)?;
     }
     tx.execute(

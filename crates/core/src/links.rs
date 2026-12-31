@@ -10,9 +10,12 @@ use crate::{Error, Result, settings};
 
 mod fresh;
 mod paths;
+mod repair;
 pub use fresh::*;
 use paths::without_parents;
 pub use paths::*;
+use repair::as_on_disk;
+pub use repair::*;
 
 pub const KINDS: [&str; 4] = ["spectrum", "notes", "file", "folder"];
 
@@ -133,7 +136,7 @@ pub(crate) fn resolve_in(base: &Path, stored: &str) -> PathBuf {
     }
     let mut out = base.to_path_buf();
     out.extend(stored.split('/'));
-    without_parents(out)
+    as_on_disk(without_parents(out))
 }
 
 /// `https:`, `mailto:`, `sms:`...; not the port of `localhost:8080/cv`.
@@ -219,7 +222,7 @@ pub fn add_link(
         |r| r.get(0),
     )?;
     // the same place written another way too: `lectures`, `./Lectures`, `Lectures/`
-    let same = |l: &Link| strip_base(&l.path, path).is_some_and(|rest| rest.is_empty());
+    let same = |l: &Link| same_place(&l.path, path);
     if taken > 0 || links(conn, owner)?.iter().any(same) {
         return Err(Error::Rule(
             "This is already linked here. Nothing was added.".into(),
@@ -303,7 +306,7 @@ pub fn relink(conn: &Connection, id: i64, path: &Path) -> Result<()> {
     check_target(&l.kind, path)?;
     let taken = links(conn, l.owner)?
         .iter()
-        .any(|o| o.id != id && strip_base(&o.path, path).is_some_and(|rest| rest.is_empty()));
+        .any(|o| o.id != id && same_place(&o.path, path));
     if taken {
         return Err(Error::Rule(
             "This is already linked here. Unlink the missing one instead.".into(),
@@ -324,7 +327,7 @@ pub fn relink(conn: &Connection, id: i64, path: &Path) -> Result<()> {
     })
 }
 
-fn set_local_path(conn: &Connection, id: i64, path: &str) -> Result<()> {
+pub(crate) fn set_local_path(conn: &Connection, id: i64, path: &str) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
         params![id, path],
@@ -345,7 +348,7 @@ type RawLink = (
     Option<String>,
 );
 
-/// Where a link opens. This device's own path wins while something is there, or while the shared
+/// Where a link (or a Library file) opens. This device's own path wins while something is there, or while the shared
 /// one is missing too.
 pub(crate) fn place(
     conn: &Connection,

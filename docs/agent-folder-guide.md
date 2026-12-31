@@ -273,7 +273,8 @@ original, and shows "not found" if that moves. So finish all the moving **before
 
 Paths inside the university folder are saved relative to it, so they still work when the whole folder
 moves or on a second computer. Files outside it are saved with their full path, which only suits this
-computer. Bring outside files into the course folder if the user agrees.
+computer; with sync on, each computer can be pointed at its own copy. Bring outside files into the
+course folder if the user agrees.
 
 ### What becomes a link
 
@@ -516,7 +517,8 @@ the section too.
 
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
-  are listed, and credits can be given for any folder answered Course.
+  are listed, and credits can be given for any folder answered Course. With sync on, each computer can
+  point a file outside the university folder at its own copy.
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

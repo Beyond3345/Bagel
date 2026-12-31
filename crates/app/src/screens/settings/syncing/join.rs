@@ -127,6 +127,10 @@ impl SettingsPage {
             });
             let ok = r.is_ok();
             let said = match (&r, join) {
+                (Ok(()), true) if files::unknown(&db(cx)).unwrap_or(false) => {
+                    "Joined. Now choose your University folder in Settings › Files, so files open here."
+                        .to_owned()
+                }
                 (Ok(()), true) => "Joined. This computer has the other's data now.".to_owned(),
                 (Ok(()), false) => "The copy is restored. Sync is off.".to_owned(),
                 (Err(e), _) => e.to_string(),
@@ -192,6 +196,7 @@ impl SettingsPage {
     /// Asks before joining, or says why it can't be done.
     fn ask_join(&mut self, folder: PathBuf, code: String, name: String, cx: &mut Context<Self>) {
         (self.sync.starting, self.sync.left) = (None, None);
+        self.sync.refused = false;
         match sync::can_join(&db(cx), &folder, &code) {
             Ok(()) => {
                 // joining again: what waits here goes out now, if it still can
@@ -202,6 +207,7 @@ impl SettingsPage {
             Err(e) => {
                 self.sync.joining = None;
                 self.problem = Some(e.into());
+                self.sync.refused = true;
                 let conn = db(cx);
                 if !sync::is_on(&conn).unwrap_or(true) {
                     self.sync.left = sync::copy_left(&conn, &folder, &code)
@@ -223,15 +229,16 @@ impl SettingsPage {
         self.ask_join(folder.into(), code.to_string(), name, cx);
     }
 
-    /// Turn on (`code` None) or join: in the organised University folder when there is one,
-    /// otherwise in a folder the user picks.
+    /// Turn on (`code` None) or join: in the organised University folder when there is one (to
+    /// join, when it has a sync folder), otherwise in a folder the user picks.
     pub(super) fn sync_start(
         &mut self,
         code: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match files::root(&db(cx)).ok().flatten() {
+        let root = files::root(&db(cx)).ok().flatten();
+        match root.filter(|r| code.is_none() || sync::has_folder(r)) {
             Some(root) => self.sync_with(root, code, cx),
             None => Self::choose_folder(code, window, cx),
         }
@@ -261,7 +268,7 @@ impl SettingsPage {
         }
     }
 
-    fn choose_folder(code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_folder(code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -274,6 +281,36 @@ impl SettingsPage {
                 return;
             };
             this.update(cx, |this, cx| this.sync_with(p, code, cx)).ok();
+        })
+        .detach();
+    }
+}
+
+impl SettingsPage {
+    /// The sync folder is somewhere else now: goes on there.
+    pub(super) fn move_sync(window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(p))) = paths.await else { return };
+            let Some(p) = p.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                // the hidden folder itself will do as well as the one it is in
+                let p = match p.parent() {
+                    Some(up) if p.ends_with(sync::vault::DIR) => up.to_path_buf(),
+                    _ => p,
+                };
+                let r = sync::move_to(&db(cx), &p);
+                this.done(r, cx);
+                crate::sync::now(cx);
+            })
+            .ok();
         })
         .detach();
     }
