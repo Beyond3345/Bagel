@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::Today;
 use crate::screens::{days_left, due_text};
-use crate::shell::{Nav, Route};
+use crate::shell::{Nav, Route, Start};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
@@ -100,15 +100,17 @@ impl Today {
             } else {
                 "Nothing pending in this term."
             };
-            p = p.child(ui::row(t, true).child(ui::muted(text, t)));
+            let last = self.waiting.0.is_empty();
+            p = p.child(ui::row(t, last).child(ui::muted(text, t)));
         }
         let more = n > SHOWN;
+        let waits = !self.waiting.0.is_empty();
         let rows = self.list.ranked.iter().take(shown).enumerate();
         p.children(rows.map(|(i, r)| {
             let a = &r.assessment;
             let (code, icon, hue) = self.identity(a.course_id);
             let due = a.due_at().unwrap_or(self.now);
-            ui::row(t, i + 1 == n && !more)
+            ui::row(t, i + 1 == n && !more && !waits)
                 .child(
                     div()
                         .w(px(18.))
@@ -146,17 +148,84 @@ impl Today {
             } else {
                 format!("Show all {n}")
             };
-            p.child(fold("all", text, t).on_click(cx.listener(|this, _, _, cx| {
-                this.all = !this.all;
-                cx.notify();
-            })))
+            p.child(
+                fold("all", text, !waits, t).on_click(cx.listener(|this, _, _, cx| {
+                    this.all = !this.all;
+                    cx.notify();
+                })),
+            )
         })
+        .when(waits, |p| self.waiting(p, t, cx))
+    }
+
+    /// The end of Do next: what is handed in and has no mark yet, closed until asked for.
+    fn waiting(&self, p: Div, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let (list, open) = &self.waiting;
+        let (n, open) = (list.len(), *open);
+        let text = format!("Waiting for marks · {n}");
+        let line = fold("waiting", text, !open, t)
+            .aria_expanded(open)
+            .child(ui::ui_icon(if open { "chd" } else { "chr" }, 13., t.faint));
+        let p = p.child(line.on_click(cx.listener(|this, _, _, cx| {
+            this.waiting.1 = !this.waiting.1;
+            cx.notify();
+        })));
+        let shown = list.iter().take(if open { n } else { 0 }).enumerate();
+        p.children(shown.map(|(i, a)| {
+            let (code, icon, hue) = self.identity(a.course_id);
+            let since = a.due_at().map(|d| (self.now.date() - d.date()).num_days());
+            let since = match since {
+                None => String::new(),
+                Some(..0) => "handed in early".to_owned(),
+                Some(0) => "due today".to_owned(),
+                Some(1) => "1 day since due".to_owned(),
+                Some(days) => format!("{days} days since due"),
+            };
+            ui::row(t, i + 1 == n)
+                .child(ui::badge(&icon, hue, 24., t))
+                .child(open_title(
+                    a.id,
+                    &a.title,
+                    self.detail(&code, a, true),
+                    t,
+                    cx,
+                ))
+                .child(ui::muted(since, t).flex_none())
+        }))
+    }
+
+    /// The term that ended lately and still lacks final grades, with the way to enter them.
+    pub(super) fn ungraded_term(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let (term, n) = self.ungraded.as_ref()?;
+        let id = term.id;
+        let text = format!(
+            "{} is over. {} no final grade yet.",
+            term.name,
+            if *n == 1 {
+                "1 course has".to_owned()
+            } else {
+                format!("{n} courses have")
+            }
+        );
+        Some(
+            ui::panel(t).child(
+                ui::row(t, true)
+                    .child(div().flex_1().min_w_0().child(text))
+                    .child(
+                        ui::ghost("final-grades", Some("check"), "Enter final grades", t).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(Nav::Start(Route::Courses, Start::FinalGrades(id)));
+                            }),
+                        ),
+                    ),
+            ),
+        )
     }
 }
 
-/// The last line of a list, which shows or hides the rest of it.
-fn fold(id: &'static str, text: String, t: &BagelTheme) -> gpui_kit::Stateful<Div> {
-    ui::press(ui::row(t, true).id(id), text.clone(), t)
+/// A line at the end of a list, which shows or hides the rest of it.
+fn fold(id: &'static str, text: String, last: bool, t: &BagelTheme) -> gpui_kit::Stateful<Div> {
+    ui::press(ui::row(t, last).id(id), text.clone(), t)
         .min_h(px(32.))
         .py(px(4.))
         .cursor_pointer()

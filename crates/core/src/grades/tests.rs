@@ -458,7 +458,10 @@ fn what_each_grade_needs() {
     assert_eq!(needs[0].1, Need::OutOfReach);
     // F is not on the list, though it is "reached" from the start
     assert_eq!(needs.last().unwrap().0.grade, "P");
-    assert!(each_grade(&standing(&[m(100.0, Some(90.0))], None), &scale).is_empty());
+    assert_eq!(
+        each_grade(&standing(&[m(100.0, Some(90.0))], None), &scale),
+        []
+    );
 }
 
 #[test]

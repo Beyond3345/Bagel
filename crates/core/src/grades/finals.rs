@@ -134,8 +134,15 @@ pub fn left_out(conn: &Connection, list: &[Course]) -> Result<Vec<String>> {
 
 /// The credits of finished courses, and whether that is what was earned: a grade worth no points
 /// is a fail, and a course passed twice counts once. One withdrawn from is neither. A WAM mark or a grade outside the scale
-/// doesn't say whether it is a pass, so then the number is only the credits taken.
+/// doesn't say whether it is a pass, so then the number is only the credits taken. Credits earned
+/// before Bagel come on top (`study::before`).
 pub fn credits(conn: &Connection, list: &[Course]) -> Result<(f64, bool)> {
+    let (credits, earned) = in_bagel(conn, list)?;
+    let before = study::before(conn)?.map_or(0.0, |b| b.credits);
+    Ok((total([credits, before]), earned))
+}
+
+fn in_bagel(conn: &Connection, list: &[Course]) -> Result<(f64, bool)> {
     let scale = study::scale(conn)?;
     let bands = study::bands(conn)?;
     let finished = || {

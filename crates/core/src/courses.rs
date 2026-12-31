@@ -7,14 +7,16 @@ use crate::grades::{self, Mark, Standing};
 use crate::links::Owner;
 use crate::{Error, Result, dates, library, search, timetable};
 
+mod attempts;
 mod final_grade;
 mod names;
 mod projects;
 mod terms;
 mod to_do;
+pub use attempts::{attempts, take_again};
 pub(crate) use final_grade::is_note;
 use final_grade::{decided, submitted_by_grade};
-pub use final_grade::{save_course, set_final_grade};
+pub use final_grade::{save_course, set_final_grade, set_final_grades, without_grade};
 pub use names::names;
 pub use projects::*;
 pub use terms::*;

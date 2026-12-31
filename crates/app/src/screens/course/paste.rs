@@ -39,6 +39,14 @@ impl CoursePage {
         cx.notify();
     }
 
+    /// Opens the panel, or closes it.
+    pub fn open_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.panel == Panel::Paste;
+        if self.close(cx) && !open {
+            self.show(Panel::Paste, window, cx);
+        }
+    }
+
     pub(super) fn import_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.paste.read(cx).value();
         let added = match import::add_table(&db(cx), self.id(), &text, self.pasted.due) {

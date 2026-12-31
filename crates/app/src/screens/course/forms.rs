@@ -55,7 +55,7 @@ impl CoursePage {
             return;
         }
         self.confirm_remove = None;
-        self.moving = false;
+        self.placing = None;
         self.project_kind = project_kind(&c);
         for (input, v) in self.edit.iter().zip(texts(&c)) {
             input.update(cx, |s, cx| s.set_value(v, window, cx));
@@ -287,7 +287,7 @@ impl CoursePage {
                 ),
             )
             .child(ui::muted(about, t))
-            .children(self.move_row(t, cx))
+            .children(self.place_row(t, cx))
             .child(
                 div()
                     .flex()

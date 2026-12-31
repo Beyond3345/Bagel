@@ -99,8 +99,8 @@ pub struct CoursePage {
     original: bool,
     /// Remove was clicked on a course with this many assessments: asking before removing them.
     confirm_remove: Option<usize>,
-    /// The terms to move the course to are shown in the edit panel.
-    moving: bool,
+    /// The terms to move the course to, or to take it again in, are shown in the edit panel.
+    placing: Option<place::Place>,
     /// The row just acted on (marked done, added): its icon pops once.
     pulse: Option<i64>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
@@ -178,7 +178,7 @@ impl CoursePage {
             scroll: ScrollHandle::new(),
             original: false,
             confirm_remove: None,
-            moving: false,
+            placing: None,
             pulse: None,
             project_kind: 0,
             subs,
@@ -333,14 +333,8 @@ impl Render for CoursePage {
             )
             .when(!c.is_project(), |h| {
                 h.child(
-                    ui::ghost("paste", Some("clip"), "Paste a table", &t).on_click(cx.listener(
-                        |this, _, w, cx| {
-                            let open = this.panel == Panel::Paste;
-                            if this.close(cx) && !open {
-                                this.show(Panel::Paste, w, cx);
-                            }
-                        },
-                    )),
+                    ui::ghost("paste", Some("clip"), "Paste a table", &t)
+                        .on_click(cx.listener(|this, _, w, cx| this.open_paste(w, cx))),
                 )
             })
             .child(
@@ -407,6 +401,7 @@ impl Render for CoursePage {
                 m.child(self.panel(panel, &t, cx))
             })
             .children(at_top)
+            .children(Self::attempts_line(&c, &t, cx))
             .child(self.tiles(&t, cx))
             .when(!c.is_project(), |m| m.child(self.slots(&t, cx)))
             .child(div().flex().child(ui::tabs(

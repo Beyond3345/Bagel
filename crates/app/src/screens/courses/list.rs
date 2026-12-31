@@ -132,6 +132,7 @@ impl CoursesPage {
                 h.child(ui::tag("Current", Some(crate::theme::Hue::Blue), t))
             })
             .child(facts_line(facts, t))
+            .children(Self::grades_button(term, list, t, cx))
             .child(
                 ui::ghost(
                     ("edit-term", u64::try_from(id).unwrap_or_default()),

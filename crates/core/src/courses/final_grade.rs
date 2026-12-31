@@ -2,14 +2,37 @@
 
 use rusqlite::{Connection, params};
 
-use super::{CourseInput, assessments, course, update_course};
-use crate::{Result, grades, handin, settings};
+use super::{Course, CourseInput, Term, assessments, course, update_course};
+use crate::{Error, Result, grades, handin, settings};
 
 /// The edit form's course and final grade, saved together or not at all.
 pub fn save_course(conn: &Connection, id: i64, c: &CourseInput, grade: Option<&str>) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     update_course(&tx, id, c)?;
     set_final_grade(&tx, id, grade)?;
+    Ok(tx.commit()?)
+}
+
+/// The courses of an ended term that have no final grade yet.
+pub fn without_grade<'a>(
+    term: &Term,
+    courses: &'a [Course],
+    today: chrono::NaiveDate,
+) -> Vec<&'a Course> {
+    let ended = term.ends.is_some_and(|e| e < today);
+    let open = courses.iter().filter(|c| ended && c.grade.is_none());
+    open.collect()
+}
+
+/// Final grades of several courses, saved together or not at all.
+pub fn set_final_grades(conn: &Connection, grades: &[(&Course, String)]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for (c, grade) in grades {
+        set_final_grade(&tx, c.id, Some(grade)).map_err(|e| match e {
+            Error::Rule(why) => Error::Rule(format!("{}: {why}", c.code)),
+            e => e,
+        })?;
+    }
     Ok(tx.commit()?)
 }
 

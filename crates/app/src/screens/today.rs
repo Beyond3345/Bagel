@@ -64,12 +64,19 @@ pub struct Today {
     pulse: Option<i64>,
     /// All of Do next shows.
     all: bool,
+    /// Handed in and not marked yet, and whether that list is open.
+    waiting: (Vec<Assessment>, bool),
+    /// A term that ended lately, and how many of its courses have no final grade.
+    ungraded: Option<(Term, usize)>,
     now: NaiveDateTime,
     problem: Option<Problem>,
     original: bool,
 }
 
 impl EventEmitter<Nav> for Today {}
+
+/// How many days after a term Today asks for its final grades.
+const GRADES_OUT: i64 = 60;
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -99,6 +106,8 @@ impl Today {
             add: None,
             pulse: None,
             all: false,
+            waiting: Default::default(),
+            ungraded: None,
             now: chrono::Local::now().naive_local(),
             problem: None,
             original: false,
@@ -172,6 +181,18 @@ impl Today {
         let term_id = term.unwrap_or_default();
         let list = courses::courses(&conn, term_id)?;
         self.list = next::do_next(&conn, term_id, self.now)?;
+        self.waiting.0 = next::waiting(&conn, term_id)?;
+        self.ungraded = None;
+        let today = self.now.date();
+        for t in &terms {
+            if t.ends
+                .is_some_and(|e| today - e <= Duration::days(GRADES_OUT))
+            {
+                let list = courses::courses(&conn, t.id)?;
+                let n = courses::without_grade(t, &list, today).len();
+                self.ungraded = (n > 0).then(|| (t.clone(), n)).or(self.ungraded.take());
+            }
+        }
         let end = self.now.date() + Duration::days(7);
         self.week = courses::to_do(&conn, term_id, self.now)?
             .into_iter()
@@ -384,7 +405,9 @@ impl Render for Today {
                 .child(ui::label("Classes today", &t))
                 .child(self.classes(&t, cx));
         }
-        left = left.children(self.next_class(&t, cx));
+        left = left
+            .children(self.next_class(&t, cx))
+            .children(self.ungraded_term(&t, cx));
         for (past, word, n) in [
             (false, "Overdue", self.list.overdue.len()),
             (true, "Took place", self.list.past.len()),

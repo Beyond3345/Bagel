@@ -2,7 +2,9 @@
 //! matches options across every pane. Each option carries one sentence saying what it does.
 
 mod about;
+mod averages;
 mod backup;
+mod bands;
 mod folders;
 mod grades;
 mod safety;
@@ -65,10 +67,15 @@ fn opt(title: &'static str, about: impl Into<String>, control: impl IntoElement)
 pub struct SettingsPage {
     pane: usize,
     search: Entity<InputState>,
-    /// Each band with its lowest-percentage and points fields.
-    bands: Vec<(Band, Entity<InputState>, Entity<InputState>)>,
-    /// A sync round brought changes the band fields don't show yet.
-    bands_due: bool,
+    /// Each band with its name, lowest-percentage and points fields.
+    bands: Vec<(Band, [Entity<InputState>; 3])>,
+    /// The same fields for a grade to add.
+    new_band: [Entity<InputState>; 3],
+    /// A grade to remove that is some course's final grade: asking first.
+    band_gone: Option<String>,
+    /// Credits and average from before Bagel, and what those fields showed at first.
+    before: [Entity<InputState>; 2],
+    before_was: Vec<String>,
     /// A grading system picked but not yet confirmed.
     scale_pending: Option<Scale>,
     /// Subfolder names picked but not yet confirmed: 1 is Chinese.
@@ -96,9 +103,9 @@ impl SettingsPage {
                 let mut seen = crate::sync::syncer(cx).read(cx).arrived;
                 move |this, syncer, window, cx| {
                     let arrived = syncer.read(cx).arrived;
-                    // the band fields are the only data kept between frames
-                    this.bands_due |= arrived != std::mem::replace(&mut seen, arrived);
-                    this.bring_bands(window, cx);
+                    if arrived != std::mem::replace(&mut seen, arrived) {
+                        this.bring_bands(window, cx);
+                    }
                     cx.notify();
                 }
             }),
@@ -112,7 +119,12 @@ impl SettingsPage {
             pane,
             search,
             bands: Vec::new(),
-            bands_due: false,
+            new_band: ["Grade", "From %", "Points"]
+                .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph))),
+            band_gone: None,
+            before: ["Credits", "Average"]
+                .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph))),
+            before_was: Vec::new(),
             scale_pending: None,
             subs_pending: None,
             safety: safety::Safety::default(),
@@ -124,6 +136,7 @@ impl SettingsPage {
             subs,
         };
         me.load_bands(window, cx);
+        me.load_before(window, cx);
         cv::guard(cx, Self::leaving);
         me
     }
@@ -341,6 +354,8 @@ fn card(title: &str, opts: Vec<Opt>, narrow: bool, t: &BagelTheme) -> Div {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::shell::remember_pane(self.pane, cx);
+        // Undo and another device change these, and their fields are kept between frames
+        self.bring_bands(window, cx);
         // a small window has the sections in a wrapped row above the options, not a tall list
         let narrow = window.viewport_size().width < px(1000.);
         let t = ui::theme(cx);

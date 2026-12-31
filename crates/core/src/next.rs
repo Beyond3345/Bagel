@@ -103,6 +103,16 @@ pub fn do_next(conn: &Connection, term_id: i64, now: NaiveDateTime) -> Result<Do
     Ok(out)
 }
 
+/// The term's work handed in and not marked yet, oldest first. A course with its final grade waits
+/// for no marks, and neither does work worth 0%.
+pub fn waiting(conn: &Connection, term_id: i64) -> Result<Vec<Assessment>> {
+    let courses = courses::courses(conn, term_id)?;
+    let open = |a: &Assessment| (courses.iter()).any(|c| c.id == a.course_id && c.grade.is_none());
+    let mut all = courses::term_assessments(conn, term_id)?;
+    all.retain(|a| a.status == "submitted" && a.score.is_none() && a.weight > 0.0 && open(a));
+    Ok(all)
+}
+
 /// How far what a course needs is above its target, if known.
 fn behind(conn: &Connection, course_id: i64) -> Result<Option<f64>> {
     let target = courses::course(conn, course_id)?.target;
@@ -254,5 +264,47 @@ mod tests {
         assert_eq!(importance(5.0), 0);
         assert_eq!(importance(20.0), 2);
         assert_eq!(importance(40.0), 3);
+    }
+
+    #[test]
+    fn what_is_handed_in_waits_for_its_mark() {
+        let c = crate::db::open_in_memory().unwrap();
+        let term = courses::add_term(&c, "Year 1", "Term 1", None, None).unwrap();
+        let course = |code: &str| {
+            let input = courses::CourseInput {
+                code: code.into(),
+                name: "N".into(),
+                credits: 3.0,
+                ..Default::default()
+            };
+            courses::add_course(&c, term, &input).unwrap()
+        };
+        let add = |course, title: &str, weight, due: &str| {
+            let input = courses::AssessmentInput {
+                kind: "quiz".into(),
+                title: title.into(),
+                weight,
+                due: due.into(),
+                max_score: None,
+            };
+            let id = courses::add_assessment(&c, course, &input).unwrap();
+            courses::set_status(&c, id, "submitted").unwrap();
+            id
+        };
+        let (a, b) = (course("AA100"), course("BB100"));
+        add(a, "Later", 10.0, "2026-11-01");
+        add(a, "Sooner", 10.0, "2026-10-01");
+        add(a, "Attendance", 0.0, "2026-10-01");
+        let marked = add(a, "Marked", 10.0, "2026-10-01");
+        courses::set_score(&c, marked, Some(80.0)).unwrap();
+        add(b, "Finished course", 10.0, "2026-10-01");
+        courses::set_final_grades(&c, &[(&courses::course(&c, b).unwrap(), "Pass".into())])
+            .unwrap();
+        let titles: Vec<_> = waiting(&c, term)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.title)
+            .collect();
+        assert_eq!(titles, ["Sooner", "Later"]);
     }
 }

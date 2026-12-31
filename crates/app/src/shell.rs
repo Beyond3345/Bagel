@@ -95,7 +95,11 @@ pub fn busy(cx: &mut App) {
 pub enum Start {
     NewCourse,
     ImportTimetable,
+    /// The final grades of this term.
+    FinalGrades(i64),
     NewAssessment,
+    /// The panel for a table from the course outline.
+    PasteTable,
     BackUp,
 }
 
@@ -356,15 +360,18 @@ impl Shell {
                 v.update(cx, |v, cx| match start {
                     Some(Start::NewCourse) => v.new_course(window, cx),
                     Some(Start::ImportTimetable) => CoursesPage::import_timetable(cx),
+                    Some(Start::FinalGrades(term)) => v.enter_grades(term, window, cx),
                     _ => {}
                 });
                 self.show(&v, window, cx);
             }
             Route::Course(id) => {
                 let v = cx.new(|cx| CoursePage::new(id, window, cx));
-                if start == Some(Start::NewAssessment) {
-                    v.update(cx, |v, cx| v.new_assessment(window, cx));
-                }
+                v.update(cx, |v, cx| match start {
+                    Some(Start::NewAssessment) => v.new_assessment(window, cx),
+                    Some(Start::PasteTable) => v.open_paste(window, cx),
+                    _ => {}
+                });
                 self.show(&v, window, cx);
             }
             Route::Assessment(id) => {
