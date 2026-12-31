@@ -404,7 +404,8 @@ fn a_graded_course_keeps_its_pending_work() {
     let resit = parse_course_file("| Resit | 10% | 2027-10-01 |", Year::nearest())
         .rows
         .remove(0);
-    courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    let resit = courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    courses::set_status(&c, resit, "pending").unwrap();
     std::fs::write(
         root.join("Y1T1/ENGG1010/bagel-course.txt"),
         "| New | 10% | 2027-11-01 | |\n",

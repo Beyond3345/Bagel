@@ -10,9 +10,11 @@ use crate::{Error, Result, settings};
 
 mod fresh;
 mod paths;
+mod places;
 pub use fresh::*;
 use paths::without_parents;
 pub use paths::*;
+pub use places::means;
 
 pub const KINDS: [&str; 4] = ["spectrum", "notes", "file", "folder"];
 

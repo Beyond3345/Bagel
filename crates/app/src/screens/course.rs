@@ -286,8 +286,11 @@ impl Render for CoursePage {
                 format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
             ]
         } else {
+            let terms = courses::terms(&db(cx)).unwrap_or_default();
+            let term = terms.iter().find(|t| Some(t.id) == c.term_id);
             [
                 Some(c.code.clone()),
+                term.map(|t| format!("{} {}", t.year, t.name)),
                 Some(super::credits(c.credits)),
                 c.target
                     .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
@@ -303,9 +306,7 @@ impl Render for CoursePage {
             .map(|d| ui::press(d, "Change the icon and colour", &t))
             .cursor_pointer()
             .child(ui::badge(
-                c.icon
-                    .as_deref()
-                    .unwrap_or(if c.is_project() { "flag" } else { "book" }),
+                c.icon_or_default(),
                 hue_of(c.hue.as_deref()),
                 36.,
                 &t,

@@ -116,6 +116,9 @@ pub fn restore(conn: &Connection, removed_id: i64) -> Result<()> {
             }
         })?;
         reindex(&tx, t, &id)?;
+        if t == "courses" {
+            crate::timetable::relink(&tx)?;
+        }
     }
     tx.execute(
         "DELETE FROM sync_removed WHERE tbl = ?1 AND row_id = ?2",

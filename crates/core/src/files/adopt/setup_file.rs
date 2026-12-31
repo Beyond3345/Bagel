@@ -8,7 +8,7 @@ use rusqlite::Connection;
 
 use super::{Added, course_file, is_second, term_name};
 use crate::courses::{self, TermInput};
-use crate::grades::{Band, Scale, parse_number};
+use crate::grades::{Band, Scale, parse_number, wrong_order};
 use crate::{Error, Result, study};
 
 /// The file at the top of the folder (docs/agent-folder-guide.md).
@@ -168,21 +168,6 @@ pub fn parse_setup_file(text: &str) -> SetupFile {
         }
     }
     f
-}
-
-/// Why bands, highest first, can't be right: a lower mark with more points, or marks without a grade.
-fn wrong_order(bands: &[Band]) -> Option<String> {
-    let falls = bands
-        .array_windows()
-        .find(|[high, low]| high.from > low.from && high.points < low.points);
-    if let Some([high, low]) = falls {
-        return Some(format!(
-            "{} from {}% has more points than {} from {}%",
-            low.grade, low.from, high.grade, high.from
-        ));
-    }
-    let last = bands.last().filter(|b| b.from > 0.0)?;
-    Some(format!("marks below {}% have no grade", last.from))
 }
 
 /// `| Y1T1 | Year 1 | Semester 1 | starts | ends | exams from | exams to |`; `None` for the header.

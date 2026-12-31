@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use bagel_core::courses::{self, Course, Term};
 use bagel_core::rusqlite::Connection;
-use bagel_core::{calendar, study};
+use bagel_core::study;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -102,6 +102,12 @@ pub enum Nav {
     Go(Route),
     /// The page itself now shows this: where a reload comes back to.
     At(Route),
+    /// `Go`, with something started there.
+    Start(Route, Start),
+    /// The palette, with this typed in it.
+    Search(&'static str),
+    /// It is another day: perhaps in another term.
+    NewDay,
     /// Data changed: reload the sidebar and status bar.
     Changed,
     /// Show a short message in the status bar.
@@ -114,6 +120,8 @@ pub struct Shell {
     route: Option<Route>,
     screen: AnyView,
     term: Option<i64>,
+    /// The term picked in the sidebar; without one, `term` follows the calendar.
+    picked: Option<i64>,
     terms: Vec<Term>,
     courses: Vec<Course>,
     projects: Vec<Course>,
@@ -136,6 +144,7 @@ impl Shell {
             route: None,
             screen: cx.new(|_| Blank).into(),
             term: None,
+            picked: None,
             terms: Vec::new(),
             courses: Vec::new(),
             projects: Vec::new(),
@@ -167,18 +176,8 @@ impl Shell {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let conn = db(cx);
         self.terms = courses::terms(&conn).unwrap_or_default();
-        if self
-            .term
-            .is_none_or(|id| !self.terms.iter().any(|t| t.id == id))
-        {
-            let dates: Vec<_> = self
-                .terms
-                .iter()
-                .map(|t| (t.id, t.starts, t.ends))
-                .collect();
-            let today = chrono::Local::now().date_naive();
-            self.term = calendar::current_term(&dates, today).or(self.terms.first().map(|t| t.id));
-        }
+        self.picked = (self.picked).filter(|id| self.terms.iter().any(|t| t.id == *id));
+        self.term = self.picked.or_else(|| self.default_term());
         self.courses = self
             .term
             .and_then(|id| courses::courses(&conn, id).ok())
@@ -200,6 +199,10 @@ impl Shell {
         cx.notify();
     }
 
+    fn default_term(&self) -> Option<i64> {
+        courses::default_term(&self.terms, chrono::Local::now().date_naive())
+    }
+
     pub fn term(&self) -> Option<&Term> {
         self.term
             .and_then(|id| self.terms.iter().find(|t| t.id == id))
@@ -213,6 +216,15 @@ impl Shell {
     ) {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
+            Nav::Start(route, start) => this.go_and(*route, Some(*start), window, cx),
+            Nav::Search(typed) => this.open_palette_with(typed, window, cx),
+            Nav::NewDay => {
+                let before = this.term;
+                this.reload(cx);
+                if this.term != before {
+                    this.refresh(window, cx);
+                }
+            }
             Nav::At(route) => this.route = Some(*route),
             Nav::GoSay(route, text) => {
                 this.go(*route, window, cx);
@@ -311,7 +323,8 @@ impl Shell {
         if left == Left::Stay {
             return cx.notify();
         }
-        if self.route.is_none() {
+        // a new term may have started since the last page
+        if self.route.is_none() || matches!(route, Route::Today | Route::Courses) {
             self.reload(cx);
         }
         let (route, term) = (chrome::reachable(route, cx), self.term);
@@ -390,6 +403,10 @@ impl Shell {
     }
 
     pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with("", window, cx);
+    }
+
+    fn open_palette_with(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.route.is_none() {
             return;
         }
@@ -404,7 +421,7 @@ impl Shell {
             .filter(|c| here.is_none_or(|id| id == c.id))
             .map(|c| (c.id, c.short().to_owned()))
             .collect();
-        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), window, cx));
+        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), typed, window, cx));
         let sub = cx.subscribe_in(
             &palette,
             window,

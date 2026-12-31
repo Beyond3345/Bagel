@@ -194,9 +194,7 @@ impl AssessmentPage {
             } else {
                 grades::parse_weight(&weight)?
             };
-            let max = max
-                .parse::<f64>()
-                .ok()
+            let max = grades::parse_decimal(&max)
                 .filter(|m| *m > 0.0)
                 .ok_or_else(|| {
                     Error::Rule(
@@ -278,8 +276,9 @@ impl AssessmentPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let due_text = edit[2].read(cx).value().to_string();
+        let course_id = self.a.as_ref().map_or(0, |a| a.course_id);
         let open = self.edit_cal.is_some();
-        let selected_day = calendar::parse_date_prefix(&due_text);
+        let selected_day = courses::due_day(&db(cx), course_id, &due_text);
         let cal_shift = cx.entity();
         let cal_pick = cx.entity();
         let due_input = edit[2].clone();
@@ -362,7 +361,7 @@ impl AssessmentPage {
                                         None
                                     } else {
                                         let text = due_input.read(cx).value().to_string();
-                                        Some(CalendarState::for_text(&text))
+                                        Some(CalendarState::for_due(&db(cx), course_id, &text))
                                     };
                                     cx.notify();
                                 }),

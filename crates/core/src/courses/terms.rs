@@ -44,11 +44,23 @@ pub fn due(conn: &Connection, course_id: i64, date: &str, time: &str) -> Result<
     crate::dates::join(date, time, year)
 }
 
+/// The day a form's due date means, while it can be read.
+pub fn due_day(conn: &Connection, course_id: i64, date: &str) -> Option<NaiveDate> {
+    let due = due(conn, course_id, date, "").ok()?;
+    due.get(..10)?.parse().ok()
+}
+
 /// The latest year of `terms` as they are listed. Terms without dates come last there, such as an
 /// old year's from an imported folder: one with dates wins.
 pub fn latest_year(terms: &[Term]) -> Option<&str> {
     let dated = terms.iter().rfind(|t| t.starts.is_some());
     dated.or(terms.last()).map(|t| t.year.as_str())
+}
+
+/// The term to show when none is chosen: the current one, else the first.
+pub fn default_term(terms: &[Term], today: NaiveDate) -> Option<i64> {
+    let dates: Vec<_> = terms.iter().map(|t| (t.id, t.starts, t.ends)).collect();
+    crate::calendar::current_term(&dates, today).or(terms.first().map(|t| t.id))
 }
 
 /// What the term form and the first run send.

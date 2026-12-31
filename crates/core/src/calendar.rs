@@ -1,7 +1,7 @@
 //! Academic calendars: the first-run term rows, the current term and the exam notice.
 //! Every name and date is the user's; `default_terms` only fills the rows to start from.
 
-use chrono::{Days, NaiveDate};
+use chrono::{Days, NaiveDate, Weekday};
 
 /// Weeks of teaching in a year, shared out between the terms; each break is two weeks.
 const TEACHING_WEEKS: u64 = 42;
@@ -43,8 +43,23 @@ pub fn exam_note(exams: Option<(NaiveDate, NaiveDate)>, today: NaiveDate) -> Opt
     }
 }
 
+/// The week of a term `today` is in, from 1: weeks start on Monday, so a term that starts midweek
+/// has a short first one. `None` before the term and after it.
+pub fn week_of(
+    starts: Option<NaiveDate>,
+    ends: Option<NaiveDate>,
+    today: NaiveDate,
+) -> Option<i64> {
+    let starts = starts.filter(|s| *s <= today)?;
+    if ends.is_some_and(|e| today > e) {
+        return None;
+    }
+    let monday = starts.week(Weekday::Mon).first_day();
+    Some((today - monday).num_days() / 7 + 1)
+}
+
 /// The current term: the one whose dates contain `today`; in a break, the latest one that has
-/// started. Terms are `(id, starts, ends)`; a term without dates is never current.
+/// started. A term without an end lasts until the next one starts. Terms are `(id, starts, ends)`; a term without dates is never current.
 pub fn current_term(
     terms: &[(i64, Option<NaiveDate>, Option<NaiveDate>)],
     today: NaiveDate,
@@ -53,9 +68,10 @@ pub fn current_term(
         .iter()
         .filter_map(|&(id, s, e)| Some((id, s?, e)))
         .filter(|&(_, s, _)| s <= today);
+    let latest = started.clone().map(|(_, s, _)| s).max();
     let containing = started
         .clone()
-        .filter(|&(_, _, e)| e.is_none_or(|e| today <= e))
+        .filter(|&(_, s, e)| e.map_or(Some(s) == latest, |e| today <= e))
         .max_by_key(|&(_, s, _)| s);
     containing
         .or_else(|| started.max_by_key(|&(_, s, _)| s))
@@ -120,5 +136,24 @@ mod tests {
         );
         assert_eq!(current_term(&terms, d(2027, 2, 1)), Some(2));
         assert_eq!(current_term(&terms, d(2026, 8, 1)), None);
+        // an old term without an end isn't current again in the break
+        let open = [
+            (1, Some(d(2025, 9, 1)), None),
+            (2, Some(d(2026, 9, 1)), Some(d(2026, 12, 20))),
+        ];
+        assert_eq!(current_term(&open, d(2026, 5, 1)), Some(1));
+        assert_eq!(current_term(&open, d(2026, 12, 26)), Some(2));
+    }
+
+    #[test]
+    fn weeks_of_a_term() {
+        // a Tuesday to a Friday
+        let week = |today| week_of(Some(d(2026, 9, 1)), Some(d(2026, 12, 18)), today);
+        assert_eq!(week(d(2026, 8, 31)), None);
+        assert_eq!(week(d(2026, 9, 6)), Some(1), "Sunday");
+        assert_eq!(week(d(2026, 9, 7)), Some(2), "the next Monday");
+        assert_eq!(week(d(2026, 12, 18)), Some(16));
+        assert_eq!(week(d(2026, 12, 19)), None);
+        assert_eq!(week_of(None, None, d(2026, 9, 7)), None);
     }
 }

@@ -14,19 +14,20 @@ pub mod settings;
 pub mod setup;
 pub mod today;
 
+use bagel_core::dates::{self, Year};
 use bagel_core::grades;
 use chrono::{Datelike as _, NaiveDate, NaiveDateTime};
 use gpui_kit::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
 
 use crate::theme::BagelTheme;
 
-/// A typed `YYYY-MM-DD`, or `None` when left empty.
-pub fn parse_date(s: &str) -> bagel_core::Result<Option<NaiveDate>> {
+/// A typed date, or `None` when left empty. `year` is for one typed without its year.
+pub fn parse_date(s: &str, year: Year) -> bagel_core::Result<Option<NaiveDate>> {
     let s = s.trim();
     if s.is_empty() {
         return Ok(None);
     }
-    bagel_core::dates::parse_due(s).map(|d| NaiveDate::parse_from_str(&d[..10], "%Y-%m-%d").ok())
+    dates::parse_due_in(s, year).map(|d| NaiveDate::parse_from_str(&d[..10], "%Y-%m-%d").ok())
 }
 
 /// A term as the forms show it: year, name, start, end, and the exam period's two dates.
@@ -42,11 +43,27 @@ pub fn term_texts(t: &bagel_core::courses::Term) -> [String; 6] {
     ]
 }
 
+/// A term's first and last day as typed. Without a year the start is the nearest such day, so a term
+/// that is running can be added, and the end is the next one after it.
+pub fn term_dates(
+    starts: &str,
+    ends: &str,
+) -> bagel_core::Result<(Option<NaiveDate>, Option<NaiveDate>)> {
+    let from = parse_date(starts, Year::nearest())?;
+    let to = parse_date(ends, from.map_or_else(Year::nearest, Year::Next))?;
+    Ok((from, to))
+}
+
 /// A term as typed in `[name, starts, ends, exams from, exams to]`: both exam dates or neither.
 pub fn term_input(year: &str, v: &[String]) -> bagel_core::Result<bagel_core::courses::TermInput> {
     let field = |i: usize| v.get(i).map_or("", String::as_str);
     let name = field(0).trim();
-    let exams = match (parse_date(field(3))?, parse_date(field(4))?) {
+    let (starts, ends) = term_dates(field(1), field(2))?;
+    let inside = match (starts.or(ends), ends.or(starts)) {
+        (Some(from), Some(to)) => Year::Around(from, to),
+        _ => Year::nearest(),
+    };
+    let exams = match (parse_date(field(3), inside)?, parse_date(field(4), inside)?) {
         (Some(a), Some(b)) => Some((a, b)),
         (None, None) => None,
         _ => {
@@ -58,8 +75,8 @@ pub fn term_input(year: &str, v: &[String]) -> bagel_core::Result<bagel_core::co
     Ok(bagel_core::courses::TermInput {
         year: year.into(),
         name: name.into(),
-        starts: parse_date(field(1))?,
-        ends: parse_date(field(2))?,
+        starts,
+        ends,
         exams,
     })
 }
@@ -90,7 +107,7 @@ pub fn at_time(due: NaiveDateTime) -> String {
     }
 }
 
-/// "Tomorrow", "3 days", "Today", or "5 h" when due within the day.
+/// "Today", "Tomorrow" or "3 days".
 pub fn days_left(due: NaiveDateTime, now: NaiveDateTime) -> String {
     match (due.date() - now.date()).num_days() {
         0 => "Today".into(),
@@ -160,6 +177,11 @@ pub fn credits(n: f64) -> String {
     )
 }
 
+/// A mark that is needed: up to the next tenth, so that reaching it is enough.
+pub fn needed_percent(v: f64) -> String {
+    percent((v * 10.0 - 1e-6).ceil() / 10.0)
+}
+
 /// "75.7%" or "74%".
 pub fn percent(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
@@ -173,6 +195,21 @@ pub fn percent(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_term_typed_without_years_is_the_nearest() {
+        let today = chrono::Local::now().date_naive();
+        let day = |back: i64| today - chrono::Duration::days(back);
+        let typed = |d: NaiveDate| d.format("%-d %b").to_string();
+        // a term that is running, then one that ended last week, and one still to come
+        for (from, to) in [(100, -20), (120, 7), (-30, -150)] {
+            let v = ["Term 1".into(), typed(day(from)), typed(day(to))];
+            let exams = [typed(day(to + 14)), typed(day(to + 1))];
+            let t = term_input("Year 1", &[v.as_slice(), &exams].concat()).unwrap();
+            assert_eq!((t.starts, t.ends), (Some(day(from)), Some(day(to))));
+            assert_eq!(t.exams, Some((day(to + 14), day(to + 1))));
+        }
+    }
 
     #[test]
     fn labels() {
@@ -190,6 +227,10 @@ mod tests {
         assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
+        assert_eq!(
+            [82.31, 82.3, 99.97, 74.0].map(needed_percent),
+            ["82.4%", "82.3%", "100%", "74%"]
+        );
         assert_eq!(
             [0, 1, 2].map(|n| count(n, "course")),
             ["0 courses", "1 course", "2 courses"]

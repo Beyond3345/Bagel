@@ -45,7 +45,7 @@ impl Picker {
             name: c.name.clone(),
             code: c.code.clone(),
             suggested: icons::suggest(&c.name),
-            icon: c.icon.clone().unwrap_or_else(|| "book".into()),
+            icon: c.icon_or_default().to_owned(),
             hue: hue_of(c.hue.as_deref()),
             all,
             search,

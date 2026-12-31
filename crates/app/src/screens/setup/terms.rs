@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use gpui_kit::{Context, Window};
 
 use super::Setup;
-use crate::screens::parse_date;
+use crate::screens::term_dates;
 use crate::shell::db;
 
 /// One term row's name, start and end as text.
@@ -23,8 +23,9 @@ impl Setup {
             .iter()
             .map(|r| [0, 1, 2].map(|i| r[i].read(cx).value().to_string()))
             .collect();
-        let first =
-            date(&shown[0][1]).unwrap_or_else(|| default_start(chrono::Local::now().date_naive()));
+        let first = dates(&shown[0][1], "")
+            .0
+            .unwrap_or_else(|| default_start(chrono::Local::now().date_naive()));
         // terms the first run stored itself, before a later step failed, still hold its defaults
         let had = if self.again { self.ids.len() } else { 0 };
         // a year that has "Semester 1" goes on with "Semester 2"
@@ -90,8 +91,10 @@ impl Setup {
     }
 }
 
-fn date(text: &str) -> Option<NaiveDate> {
-    parse_date(text).ok().flatten()
+/// A row's start and end as typed so far, read as saving reads them.
+fn dates(starts: &str, ends: &str) -> (Option<NaiveDate>, Option<NaiveDate>) {
+    let start = term_dates(starts, "").map_or(None, |d| d.0);
+    (start, term_dates(starts, ends).map_or(None, |d| d.1))
 }
 
 /// The shown rows with defaults in every field that is empty or still holds one (`filled`). The
@@ -126,14 +129,14 @@ fn fill_rows(
         if space_out || free(r, 1) {
             row[1] = ymd(start);
         }
-        let from = date(&row[1]).unwrap_or(start);
+        let from = dates(&row[1], "").0.unwrap_or(start);
         let end = from + (defaults[r].2 - defaults[r].1);
         if space_out || free(r, 2) {
             row[2] = ymd(end);
         }
         // the usual break, then the next one
         if let Some(next) = defaults.get(r + 1) {
-            start = date(&row[2]).unwrap_or(end) + (next.1 - defaults[r].2);
+            start = dates(&row[1], &row[2]).1.unwrap_or(end) + (next.1 - defaults[r].2);
         }
     }
     out

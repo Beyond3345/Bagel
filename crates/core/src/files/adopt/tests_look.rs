@@ -39,7 +39,7 @@ fn found(folder: &str) -> FoundTerm {
 
 #[test]
 fn the_preview_names_every_refusal_and_changes_nothing() {
-    let root = temp("look", &["Y1T1/COMP1080"]);
+    let root = temp("course-look", &["Y1T1/COMP1080"]);
     write(
         &root,
         "Y1T1/COMP1080/bagel-course.txt",

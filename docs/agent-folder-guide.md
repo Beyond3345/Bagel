@@ -206,7 +206,7 @@ starting with `#` is a comment, which Bagel ignores.
 |---|---|
 | `name:` | The course's full name. Without it, the code is used. |
 | `credits:` | A number above 0, such as `3` or `7.5`. Without it, 3. |
-| `target:` | What the user aims for: `85%`, a letter such as `A-`, or a GPA such as `3.7`. |
+| `target:` | What the user aims for: `85%` (a part of a percent counts as the next whole one), a letter such as `A-`, or a GPA such as `3.7`. |
 | `grade:` | The final grade of a **finished** course: a letter (`B+`), its grade points (`3.3`), the mark on WAM (`78`), or `Pass`, `Fail`, `Withdrawn`. Leave it out while the course runs. |
 | `icon:` | The course's icon, by its name in section 8. |
 | `colour:` | One of the twelve colours in section 8. Without it, the icon's usual colour; without an icon too, one that no other course of the term has. |
@@ -235,16 +235,17 @@ are refused and listed as a problem.
 
   | Word in the title | Kind |
   |---|---|
-  | quiz | quiz |
-  | exam, examination | exam |
-  | lab, laboratory | lab |
-  | project | project |
-  | presentation | presentation |
-  | test, midterm | test |
+  | quiz, 小測 | quiz |
+  | exam, examination, 考試, 期末考 | exam |
+  | lab, laboratory, 實驗 | lab |
+  | project, 專題 | project |
+  | presentation, 匯報 | presentation |
+  | test, midterm, mid-term, 測驗, 期中考 | test |
+  | final, as the last word | exam |
   | anything else | assignment |
 
-  The first match from the top wins. "Quizzes", "Mid-term" and a bare "Final" are not recognised, so
-  write "Quiz", "Midterm" and "Final exam".
+  The first match from the top wins, and an English word before a Chinese one. Plurals count
+  ("Quizzes"), and so do the simplified forms of the Chinese words. A "final" essay or report is an assignment.
 - **Weight:** required, a number with `%`: `15%`, `12.5%`. Use `0%` for work that doesn't count. A row
   that would take the course past 100% is skipped, so bonus work goes in as `0%`; tell the user.
   "Best 3 of 4 quizzes" has no form here: ask how the user wants it entered.
@@ -285,7 +286,7 @@ computer. Bring outside files into the course folder if the user agrees.
 | What is on disk | What Bagel does with it |
 |---|---|
 | A course folder | Becomes the course's folder, or is linked to the course |
-| A folder **directly inside** a course folder whose name contains `lect`, `講義` or `讲义` | Its files fill the **Lectures** tab |
+| A folder **directly inside** a course folder whose name has a word starting with `lect`, or `講義` or `讲义` | Its files fill the **Lectures** tab |
 | The same, with `tut`, `習題` or `习题` | Its files fill the **Tutorials** tab |
 | A path after `guide:`, `notes:`, `lectures:` or `tutorials:` | Linked to that place on the course page |
 | A path in the **Files** cell of an assessment | Linked to that assessment, shown as its working files |
@@ -302,8 +303,7 @@ list shows linked folders and files by when they last changed.
 - Every file in it is listed, newest first. Bagel shows the newest 200 and reads at most 5,000 entries.
 - Files in folders named `build`, `dist`, `target`, `node_modules` or `__pycache__`, or starting with
   `.` or `_minted`, are not listed. Don't keep slides there.
-- The match is on part of the name, so a folder called `Reflections`, `Electronics` or `Statutes` would
-  land on these tabs too. Suggest another name for it, such as `Reflective journal`.
+- `Lecture notes`, `01_Lectures` and `Week 1 tut` match. `Slides`, `MyLectures` and `Reflections` don't.
 - If slides are somewhere else in the course folder, list that folder after `lectures:`, or offer to
   gather them into `Lectures`. Slides on a website have no file: ask the user to download them, or put
   the addresses in a `#` comment.
@@ -375,6 +375,7 @@ band: A 86 4.0
   `Term 2510`, which stop the import.
 - **Dates** are `YYYY-MM-DD`, always with the year. **Ends must include the exams:** Bagel refuses an
   exam period outside its term. Exams need both a first and a last day.
+  A term without Ends counts as the current one until the next term starts.
 - **Everything else goes in `#` comments,** which Bagel ignores: what the user must do by hand, the
   figures to compare afterwards, and what is still missing. No other lines are allowed.
 
@@ -388,7 +389,7 @@ What Bagel does with it:
 - Dates a term already has in Bagel are never changed. A difference is listed.
 
 Still by hand: the **timetable**, after the import (classes are linked to courses by the code in their
-title, written as in Bagel: `COMP1080`, not `COMP-1080`), and **deadlines** of projects, societies and
+title, or else in their description or place; `COMP-1080` and `COMP1080A` find COMP1080), and **deadlines** of projects, societies and
 competitions, which have an importance of Low, Normal, High or Critical.
 
 ---
@@ -633,7 +634,11 @@ the section too.
   the import of applications from `bagel-applications.txt`.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
-  are listed, and credits can be given for any folder answered Course.
+  are listed, and credits can be given for any folder answered Course. More words give an assessment's
+  kind (section 4), and classes find their course in more ways (section 6). A
+  term without an end date is current until the next one starts. A folder lands on the Lectures or
+  Tutorials tab by a word that starts with `lect` or `tut`, no longer by any part of its name, and a
+  target may have decimals (`80.5%`, `3,7`).
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

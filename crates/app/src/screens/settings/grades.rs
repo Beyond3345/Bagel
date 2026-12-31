@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use super::{Opt, SettingsPage, opt, trim};
 use crate::shell::db;
-use crate::theme::BagelTheme;
+use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
 /// What changing to `scale` does to the final grades already entered, one course a line.
@@ -116,7 +116,7 @@ impl SettingsPage {
         let typed = |e: &Entity<InputState>, was: f64| {
             let text = e.read(cx).value();
             let text = text.trim();
-            (text != trim(was)).then(|| text.parse::<f64>().ok())
+            (text != trim(was)).then(|| grades::parse_number(text.trim_end_matches('%')))
         };
         let r = match (typed(from, shown.from), typed(points, shown.points)) {
             (None, None) => {
@@ -229,6 +229,11 @@ impl SettingsPage {
                         .child(div().w(px(60.)).child(Input::new(points)))
                         .child(ui::muted("points", t))
                 }));
+            // edited one at a time, so a whole scale on the move is out of order for a while
+            let wrong = grades::wrong_order(&study::bands(&db(cx)).unwrap_or_default());
+            let grid = grid.children(wrong.map(|why| {
+                ui::muted(format!("Check the bands: {why}."), t).text_color(t.hue(Hue::Amber).0)
+            }));
             out.push(Opt { stack: true, ..opt("Grade bands", "Each grade's lowest percentage and its points, from your university's handbook. Saved when you leave a field.", grid) });
         }
         out

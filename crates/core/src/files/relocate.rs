@@ -81,7 +81,8 @@ pub fn move_course(conn: &Connection, id: i64, term: i64) -> Result<Option<Strin
             let taken = format!("{there} already has a course called {}.", c.code);
             courses::unique(e, &taken)
         })?;
-        Ok(())
+        // of a course taken twice, a class belongs to the attempt in its own term
+        crate::timetable::relink(conn)
     };
     let folder: Option<String> =
         conn.query_row("SELECT folder FROM courses WHERE id = ?1", [id], |r| {

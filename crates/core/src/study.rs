@@ -127,6 +127,9 @@ pub fn set_band(conn: &Connection, grade: &str, from: f64, points: f64) -> Resul
             "{grade}'s lowest mark must be between 0 and 100."
         )));
     }
+    if !points.is_finite() || points < 0.0 {
+        return Err(Error::Rule(format!("{grade}'s points must be 0 or more.")));
+    }
     if conn.execute(
         "UPDATE grade_bands SET from_percent = ?2, points = ?3 WHERE grade = ?1",
         params![grade, from, points],
@@ -186,6 +189,29 @@ pub fn gpa(conn: &Connection, list: &[Course]) -> Result<Option<(Scale, Gpa)>> {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn bands_take_only_possible_numbers() {
+        let conn = crate::db::open_in_memory().unwrap();
+        first_run(
+            &conn,
+            Scale::FourThree,
+            &[TermInput {
+                year: "Year 1".into(),
+                name: "Term 1".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        for (from, points) in [(101.0, 4.0), (85.0, -1.0), (85.0, f64::INFINITY)] {
+            let e = set_band(&conn, "A", from, points).unwrap_err();
+            assert!(matches!(e, Error::Rule(_)), "{e}");
+        }
+        // one that passes its neighbour is taken, and named while it is so
+        assert_eq!(crate::grades::wrong_order(&bands(&conn).unwrap()), None);
+        set_band(&conn, "A", 10.0, 4.0).unwrap();
+        assert!(crate::grades::wrong_order(&bands(&conn).unwrap()).is_some());
+    }
 
     #[test]
     fn first_run_stores_the_users_terms() {
