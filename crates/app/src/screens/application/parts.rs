@@ -65,11 +65,27 @@ impl ApplicationPage {
              against it."
                 .into()
         });
+        // about what the folded box holds
+        let long = text.chars().count() > 400 || text.lines().count() > 6;
+        let fold = long && !self.whole_advert;
         ui::panel(t)
             .px(px(12.))
             .py(px(10.))
             .gap(px(8.))
-            .child(ui::muted(text, t).max_h(px(110.)).overflow_hidden())
+            .child(ui::muted(text, t).when(fold, |d| d.max_h(px(110.)).overflow_hidden()))
+            .when(long, |p| {
+                let label = if fold { "Show all" } else { "Show less" };
+                p.child(
+                    div().flex().child(
+                        ui::text_action("advert-fold", label, t)
+                            .ml(px(0.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.whole_advert ^= true;
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
             .child(chips)
             .children(self.missing(t, cx))
             .when(!a.left_out.is_empty(), |p| {

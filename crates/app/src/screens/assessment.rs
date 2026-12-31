@@ -23,7 +23,7 @@ use gpui_kit::{
 
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{days_left, main_column, percent, short_date};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 
@@ -61,6 +61,19 @@ pub struct AssessmentPage {
 }
 
 impl EventEmitter<Nav> for AssessmentPage {}
+
+impl Page for AssessmentPage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let id = self.a.as_ref().map_or(0, |a| a.id);
+        if courses::assessment(&db(cx), id).is_err() {
+            return false;
+        }
+        self.problem = None;
+        self.load(id, cx);
+        cx.notify();
+        true
+    }
+}
 
 impl HasFiles for AssessmentPage {
     fn owner(&self) -> Option<(Owner, String)> {

@@ -3,7 +3,7 @@
 
 use bagel_core::cv::{self, Attachment, FileOwner};
 use gpui_kit::{
-    Context, Div, ExternalPaths, InteractiveElement as _, ParentElement as _, PathPromptOptions,
+    Context, Div, ExternalPaths, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window,
 };
 
@@ -56,36 +56,28 @@ fn save_one<V: 'static>(
         let Ok(Ok(Some(path))) = path.await else {
             return;
         };
-        this.update_in(cx, |this, window, cx| {
+        let saved = this.update_in(cx, |this, window, cx| {
             let r = cv::save_attachment(&db(cx), id, &path);
             done(this, r, window, cx);
-        })
-        .ok();
+        });
+        if saved.is_err() {
+            cx.update(crate::pick::unused).ok();
+        }
     })
     .detach();
 }
 
 fn save_all<V: 'static>(owner: FileOwner, window: &mut Window, cx: &mut Context<V>, done: Done<V>) {
-    let paths = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some("Save here".into()),
-    });
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(Some(paths))) = paths.await else {
-            return;
-        };
-        let Some(dir) = paths.into_iter().next() else {
-            return;
-        };
-        this.update_in(cx, |this, window, cx| {
+    crate::pick::here(
+        false,
+        "Save here",
+        window,
+        cx,
+        move |this, dir, window, cx| {
             let r = cv::save_attachments(&db(cx), owner, &dir).map(|_| ());
             done(this, r, window, cx);
-        })
-        .ok();
-    })
-    .detach();
+        },
+    );
 }
 
 /// Opens a read-only copy of a stored file with the system's app.
@@ -173,24 +165,11 @@ pub fn files_panel<V: 'static>(
         )
         .child(
             add_row("Attach a file", t).on_click(cx.listener(move |_, _, window, cx| {
-                let paths = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: Some("Attach".into()),
+                let me = cx.weak_entity();
+                crate::pick::many(true, "Attach", window, cx, move |paths, window, cx| {
+                    let r = cv::attach_files(&db(cx), owner, &paths);
+                    crate::pick::done(&me, r, window, cx, done);
                 });
-                cx.spawn_in(window, async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = paths.await else {
-                        return;
-                    };
-                    this.update_in(cx, |this, window, cx| {
-                        let conn = db(cx);
-                        let r = cv::attach_files(&conn, owner, &paths);
-                        done(this, r, window, cx);
-                    })
-                    .ok();
-                })
-                .detach();
             })),
         )
 }

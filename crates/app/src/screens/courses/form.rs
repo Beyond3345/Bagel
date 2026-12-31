@@ -5,8 +5,8 @@ use bagel_core::files::Folder;
 use bagel_core::{Error, grades, import, study};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 
 use super::{CoursesPage, Form};
@@ -178,7 +178,7 @@ impl CoursesPage {
         cx.notify();
     }
 
-    pub(super) fn import(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn import(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(term) = self.current else {
             return self.fail(
                 Error::Rule(
@@ -187,68 +187,36 @@ impl CoursesPage {
                 cx,
             );
         };
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(dirs))) = paths.await else {
-                return;
-            };
-            let Some(dir) = dirs.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                match import::legacy(&db(cx), &dir, term) {
-                    Ok(r) => {
-                        this.problem = None;
-                        let text = format!(
-                            "Imported {} and {}.",
-                            count(r.courses, "course"),
-                            count(r.assessments, "assessment"),
-                        );
-                        cx.emit(Nav::Say(text.clone().into()));
-                        this.load(cx);
-                        // on the page: each line is something to put right by hand
-                        if !r.skipped.is_empty() {
-                            let e = Error::Rule(format!(
-                                "{text} Check these:\n{}",
-                                r.skipped.join("\n")
-                            ));
-                            this.fail(e, cx);
-                        }
-                        cx.emit(Nav::Changed);
+        crate::pick::here(false, "Import", window, cx, move |this, dir, _, cx| {
+            match import::legacy(&db(cx), &dir, term) {
+                Ok(r) => {
+                    this.problem = None;
+                    let text = format!(
+                        "Imported {} and {}.",
+                        count(r.courses, "course"),
+                        count(r.assessments, "assessment"),
+                    );
+                    cx.emit(Nav::Say(text.clone().into()));
+                    this.load(cx);
+                    // on the page: each line is something to put right by hand
+                    if !r.skipped.is_empty() {
+                        let e =
+                            Error::Rule(format!("{text} Check these:\n{}", r.skipped.join("\n")));
+                        this.fail(e, cx);
                     }
-                    Err(e) => this.fail(e, cx),
+                    cx.emit(Nav::Changed);
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => this.fail(e, cx),
+            }
+            cx.notify();
+        });
     }
 
     /// Reads the class timetable from an .ics file.
-    pub fn import_timetable(cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
+    pub fn import_timetable(window: &Window, cx: &mut Context<Self>) {
+        crate::pick::here(true, "Import", window, cx, |this, file, _, cx| {
+            this.timetable_chosen(file, cx);
         });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.timetable_chosen(file, cx))
-                .ok();
-        })
-        .detach();
     }
 
     /// Under a term's form: Remove for an empty term, else what to do first.
@@ -312,7 +280,10 @@ impl CoursesPage {
                 &["Year", "Name", "Starts", "Ends", "Exams from", "Exams to"],
             ),
         };
-        let widths = [100., 0., 90., 120., 100., 100.];
+        let widths = match self.form {
+            Form::Course(_) => [130., 0., 90., 120., 0., 0.],
+            _ => [100., 0., 110., 110., 110., 110.],
+        };
         let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         let escape = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.close(cx);

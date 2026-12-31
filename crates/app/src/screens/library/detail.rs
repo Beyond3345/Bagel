@@ -90,10 +90,9 @@ impl LibraryPage {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
                             .child(it.title.clone()),
                     )
-                    .child(ui::muted(sub, t).truncate()),
+                    .child(ui::muted(sub, t)),
             )
             .child(
                 ui::ghost("edit", None, "Edit", t)
@@ -290,7 +289,7 @@ impl LibraryPage {
         .detach();
     }
 
-    /// "Move into COMP1080ABC/Lectures" (or Tutorials) for an item used by a course whose
+    /// "Move into COMP1080ABC/Lectures", or another of its folders, for an item used by a course whose
     /// folder Bagel organises, when the file is not in that course's folder yet. Moves only on click.
     fn move_row(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
         let file = it.file.clone()?;
@@ -310,7 +309,7 @@ impl LibraryPage {
                 .flex_grow(1.)
                 .child(ui::muted(format!("Keep it with {code}'s files:"), t)),
         );
-        for (i, sub) in subs.into_iter().take(2).enumerate() {
+        for (i, sub) in subs.into_iter().enumerate() {
             let (id, file) = (it.id, file.clone());
             let label = format!("Move into {code}/{sub}");
             row = row.child(
@@ -365,9 +364,16 @@ impl LibraryPage {
         let Some(id) = self.selected.as_ref().map(|it| it.id) else {
             return;
         };
-        Self::pick_file(window, cx, move |this, path, window, cx| {
-            match set_file(&db(cx), id, &path) {
-                Ok(()) if this.mode == Mode::View => this.select(id, window, cx),
+        let me = cx.weak_entity();
+        crate::pick::one(true, "Choose", window, cx, move |path, window, cx| {
+            let r = set_file(&db(cx), id, &path);
+            crate::pick::done(&me, r, window, cx, move |this, r, window, cx| match r {
+                // another item may be shown by now
+                Ok(()) if this.mode == Mode::View => {
+                    if let Some(shown) = this.selected.as_ref().map(|it| it.id) {
+                        this.select(shown, window, cx);
+                    }
+                }
                 Ok(()) => {
                     // a form opened while choosing stays, and saves this file too
                     if this.mode == Mode::Edit(id) {
@@ -379,7 +385,7 @@ impl LibraryPage {
                     this.problem = Some(e.into());
                     cx.notify();
                 }
-            }
+            });
         });
     }
 }

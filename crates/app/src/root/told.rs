@@ -170,34 +170,34 @@ impl Render for Told {
                         ui::ghost(("show-copy", i), Some("folder"), "Show", &t)
                             .on_click(move |_, _, cx| cx.reveal_path(&path)),
                     )
-            }))
-            .children(self.saved.as_ref().map(|s| match s {
+            }));
+        let foot = sheet::foot(
+            self.saved.as_ref().map(|s| match s {
                 Ok(done) => ui::muted(done.clone(), &t),
                 Err(e) => sheet::error(e.clone(), &t),
-            }))
-            .child(
-                sheet::buttons()
-                    .when(is_key, |d| {
-                        d.child(
-                            ui::ghost("key-save", Some("file"), "Save to file", &t)
-                                .on_click(cx.listener(|this, _, w, cx| this.save_key(w, cx))),
-                        )
-                    })
-                    .child(
-                        ui::button(
-                            "told-done",
-                            None,
-                            if is_key { "I have saved it" } else { "Done" },
-                            &t,
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
-                    ),
-            );
+            }),
+            sheet::buttons()
+                .when(is_key, |d| {
+                    d.child(
+                        ui::ghost("key-save", Some("file"), "Save to file", &t)
+                            .on_click(cx.listener(|this, _, w, cx| this.save_key(w, cx))),
+                    )
+                })
+                .child(
+                    ui::button(
+                        "told-done",
+                        None,
+                        if is_key { "I have saved it" } else { "Done" },
+                        &t,
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
+                ),
+        );
         // Escape doesn't close a recovery key: it can't be shown again
         let me = cx.entity();
         let escape = (!is_key).then_some(move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, |_, cx| cx.emit(Closed));
         });
-        sheet::sheet(self.title, body, &focus, escape, &t, cx)
+        sheet::sheet(self.title, body, foot, &focus, escape, &t, cx)
     }
 }

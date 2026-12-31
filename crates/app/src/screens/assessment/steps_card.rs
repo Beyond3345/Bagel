@@ -152,7 +152,8 @@ impl AssessmentPage {
                     .px(px(0.))
                     .when(!can, |b| b.opacity(0.3).cursor_default())
                     .when(can, |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| {
+                        b.on_click(cx.listener(move |this, e, _, cx| {
+                            let id = crate::clicks::item(id, e, cx);
                             let r = steps::move_step(&db(cx), id, up);
                             this.done(r, cx);
                         }))

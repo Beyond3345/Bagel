@@ -28,7 +28,7 @@ use gpui_kit::{
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{cv, final_words, main_column};
 use crate::form::{self, Unsaved};
-use crate::shell::{Nav, db};
+use crate::shell::{Nav, Page, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 use picker::Picker;
@@ -114,6 +114,19 @@ pub struct CoursePage {
 
 impl EventEmitter<Nav> for CoursePage {}
 
+impl Page for CoursePage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let id = self.id();
+        if courses::course(&db(cx), id).is_err() {
+            return false;
+        }
+        self.problem = None;
+        self.load(id, cx);
+        cx.notify();
+        true
+    }
+}
+
 impl HasFiles for CoursePage {
     fn owner(&self) -> Option<(Owner, String)> {
         self.course
@@ -159,7 +172,11 @@ impl CoursePage {
             ("80 or 4.0", "Final grade")
         };
         let edit = ["Code", "Name", "Credits", target, last].map(|ph| input(ph, window, cx));
-        let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
+        let paste = crate::form::area(
+            "Paste the assessment table from the course outline: title, weight and due date on each line.",
+            window,
+            cx,
+        );
         let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify())];
         let mut me = Self {

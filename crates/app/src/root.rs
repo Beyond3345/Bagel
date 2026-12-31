@@ -18,16 +18,24 @@ use crate::screens::{cv, library::keep};
 use crate::shell::{Route, Shell};
 use crate::ui::OpenSheet;
 
+#[cfg(test)]
+mod click_tests;
 mod data;
+#[cfg(test)]
+mod keys_tests;
 #[cfg(test)]
 mod lock_tests;
 mod open_error;
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 pub(crate) mod quit_tests;
 #[cfg(test)]
 mod term_tests;
 mod told;
-pub use data::{Change, SYNC_JOIN, SYNC_KEEP, back_up, change, lock_words, say, tell};
+#[cfg(test)]
+mod view_tests;
+pub use data::{Change, SYNC_JOIN, SYNC_KEEP, back_up, change, lock_words, reload, say, tell};
 pub use told::Told;
 
 /// The folder of `bagel.db` and the lock file, for screens that read the lock's state.
@@ -200,8 +208,11 @@ impl Root {
                 },
             );
         }
-        // a CV form that can't be saved stays and says why
         let locked = self.lock.is_some();
+        if !locked {
+            self.with_shell(cx, |shell, cx| shell.close_palette(window, cx));
+        }
+        // a CV form that can't be saved stays and says why
         if !locked && cv::may_leave(window, cx) == cv::Left::Stay {
             return;
         }

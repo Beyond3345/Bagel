@@ -215,24 +215,10 @@ impl SettingsPage {
                     }),
                 ),
             ),
-            opt(
-                "Grading system",
-                "4.0 (A = 4.0), 4.3 (A+ = 4.3), the 7-point GPA (HD = 7), or WAM, the credit-weighted average mark.",
-                ui::seg(
-                    "scale",
-                    &["4.0", "4.3", "7-point", "WAM"],
-                    scale_i,
-                    t,
-                    Self::pick(cx, move |this, i, _, cx| {
-                        let pick = Scale::ALL[i];
-                        this.scale_pending = (pick != scale).then_some(pick);
-                        cx.notify();
-                    }),
-                ),
-            ),
         ];
-        if let Some(p) = self.scale_pending {
-            out.push(opt(
+        // the question takes the place of the switch, so that it is in view wherever that was
+        out.push(if let Some(p) = self.scale_pending {
+            opt(
                 "Change the grading system?",
                 scale_question(p, cx),
                 div()
@@ -264,8 +250,24 @@ impl SettingsPage {
                             },
                         )),
                     ),
-            ));
-        }
+            )
+        } else {
+            opt(
+                "Grading system",
+                "4.0 (A = 4.0), 4.3 (A+ = 4.3), the 7-point GPA (HD = 7), or WAM, the credit-weighted average mark.",
+                ui::seg(
+                    "scale",
+                    &["4.0", "4.3", "7-point", "WAM"],
+                    scale_i,
+                    t,
+                    Self::pick(cx, move |this, i, _, cx| {
+                        let pick = Scale::ALL[i];
+                        this.scale_pending = (pick != scale).then_some(pick);
+                        cx.notify();
+                    }),
+                ),
+            )
+        });
         if !self.bands.is_empty() {
             let grid = div()
                 .flex()

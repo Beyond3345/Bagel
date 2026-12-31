@@ -67,9 +67,13 @@ fn candidates_are_the_assessments_own_files_newest_first() {
     let own = Owner::Assessment(one);
     links::add_link(&c, own, "folder", &root.join("work"), None).unwrap();
     links::add_link(&c, own, "file", &linked, None).unwrap();
-    assert_eq!(candidates(&c, one).unwrap(), [linked.clone(), new, old]);
+    assert_eq!(candidates(&c, one).unwrap().0, [linked.clone(), new, old]);
     std::fs::remove_file(&linked).unwrap();
-    assert_eq!(candidates(&c, one).unwrap().len(), 2, "missing is left out");
+    assert_eq!(
+        candidates(&c, one).unwrap().0.len(),
+        2,
+        "missing is left out"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -85,7 +89,12 @@ fn code_is_offered_after_documents_and_apple_folders_whole() {
     file(&work.join("essay.pages/Index.zip"), "c", 40);
     let essay = work.join("essay.pages");
     links::add_link(&c, Owner::Assessment(one), "folder", &work, None).unwrap();
-    assert_eq!(candidates(&c, one).unwrap(), [essay.clone(), pdf, code]);
+    assert_eq!(candidates(&c, one).unwrap().0, [essay.clone(), pdf, code]);
+    for i in 0..5 {
+        file(&work.join(format!("draft {i}.pdf")), "d", 100);
+    }
+    let (listed, more) = candidates(&c, one).unwrap();
+    assert_eq!((listed.len(), more), (6, 2), "says how many it left out");
     let e = check(&c, one, &essay).unwrap_err().to_string();
     assert!(e.contains("In Pages, choose File › Export To › PDF"), "{e}");
 

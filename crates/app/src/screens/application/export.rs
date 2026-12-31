@@ -11,8 +11,8 @@ use bagel_core::settings;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
-    Window, div, hsla, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
+    px,
 };
 
 use crate::form;
@@ -134,38 +134,22 @@ impl ExportSheet {
     }
 
     fn pick(style: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if style {
-                    this.style = Some(path);
-                    this.problem = None;
-                } else {
-                    match cv::new_folder(&db(cx), this.id, &path) {
-                        Ok(folder) => {
-                            this.inside = folder != path;
-                            this.folder = Some(folder);
-                            this.problem = None;
-                        }
-                        Err(e) => this.problem = Some(e.into()),
+        crate::pick::here(false, "Choose", window, cx, move |this, path, _, cx| {
+            if style {
+                this.style = Some(path);
+                this.problem = None;
+            } else {
+                match cv::new_folder(&db(cx), this.id, &path) {
+                    Ok(folder) => {
+                        this.inside = folder != path;
+                        this.folder = Some(folder);
+                        this.problem = None;
                     }
+                    Err(e) => this.problem = Some(e.into()),
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            }
+            cx.notify();
+        });
     }
 
     /// Keeps what to print for the next export too.

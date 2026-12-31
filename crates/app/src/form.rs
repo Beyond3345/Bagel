@@ -1,16 +1,52 @@
 //! What every form does: its first field has the keyboard as it opens, Enter in a one-line field
 //! saves, Escape closes, and what was typed goes only when the person says so.
 
-use gpui_kit::component::input::{Enter, InputState};
+use gpui_kit::component::input::{Enter, InputState, TextareaState};
 use gpui_kit::{
-    ClickEvent, Context, Div, Entity, InteractiveElement, KeyDownEvent, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, Global, InteractiveElement,
+    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakFocusHandle, Window, div, px,
 };
 
 use crate::theme::BagelTheme;
 use crate::ui;
 
 type Act<V> = fn(&mut V, &mut Window, &mut Context<V>);
+
+/// A field of several lines. It doesn't bounce at its ends: a bouncing one keeps the whole swipe on
+/// a trackpad, and the page under the pointer stops there.
+pub fn area(
+    hint: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TextareaState> {
+    cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .placeholder(hint)
+            .scroll_bounce(false)
+    })
+}
+
+/// The text field that had the keyboard before the last click, or before a page was asked to go.
+#[derive(Default)]
+struct Field(Option<WeakFocusHandle>);
+impl Global for Field {}
+
+/// Called before a click or a change of page takes the keyboard from a field.
+pub fn remember_field(window: &Window, cx: &mut App) {
+    let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+    if let Some(focus) = window.focused(cx).filter(|_| typing) {
+        cx.set_global(Field(Some(focus.downgrade())));
+    }
+}
+
+/// "Keep editing": typing goes on where it stopped.
+fn back_to_field(window: &mut Window, cx: &mut App) {
+    let field = cx.default_global::<Field>().0.clone();
+    if let Some(focus) = field.and_then(|f| f.upgrade()) {
+        window.focus(&focus, cx);
+    }
+}
 
 /// Enter and Escape for the form drawn in `el`. Enter counts only in a field (a focused button
 /// keeps its own), and in a field of several lines only with Cmd or Ctrl.
@@ -132,7 +168,15 @@ impl Unsaved {
                         .text_color(t.hue(crate::theme::Hue::Red).0)
                         .child("What you typed here isn't saved."),
                 )
-                .child(ui::button("unsaved-keep", None, "Keep editing", t).on_click(click(keep)))
+                .child(
+                    ui::button("unsaved-keep", None, "Keep editing", t).on_click(cx.listener(
+                        move |v, _: &ClickEvent, window, cx| {
+                            keep(v, window, cx);
+                            back_to_field(window, cx);
+                            cx.notify();
+                        },
+                    )),
+                )
                 .child(
                     ui::ghost("unsaved-drop", None, "Discard changes", t).on_click(click(discard)),
                 )

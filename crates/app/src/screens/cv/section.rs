@@ -156,7 +156,7 @@ impl CvPage {
         self.keep(r, cx);
     }
 
-    fn move_skill(&mut self, section: i64, i: usize, up: bool, cx: &mut Context<Self>) {
+    fn move_skill(&mut self, section: i64, id: i64, up: bool, cx: &mut Context<Self>) {
         let mut ids: Vec<i64> = self
             .skills
             .get(&section)
@@ -164,6 +164,9 @@ impl CvPage {
             .flatten()
             .map(|s| s.id)
             .collect();
+        let Some(i) = ids.iter().position(|s| *s == id) else {
+            return;
+        };
         let j = if up { i.checked_sub(1) } else { Some(i + 1) };
         let Some(j) = j.filter(|j| *j < ids.len()) else {
             return;
@@ -262,80 +265,88 @@ impl CvPage {
         } else {
             self.records.get(&id).map_or(0, Vec::len)
         };
-        let mut col = Self::form_keys(div(), cx)
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(ui::badge("layers", Hue::Magenta, 36., t))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_grow(1.)
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(sec.title.clone()),
-                            )
-                            .child(ui::muted(
-                                format!(
-                                    "{} · {n} · {} column",
-                                    if skills {
-                                        "Skills and languages"
-                                    } else {
-                                        "Records"
-                                    },
-                                    if sec.side { "side" } else { "main" }
-                                ),
-                                t,
+        let mut col =
+            Self::form_keys(div(), cx)
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(ui::badge("layers", Hue::Magenta, 36., t))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_grow(1.)
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(sec.title.clone()),
+                                )
+                                .child(ui::muted(
+                                    format!(
+                                        "{} · {n} · {} column",
+                                        if skills {
+                                            "Skills and languages"
+                                        } else {
+                                            "Records"
+                                        },
+                                        if sec.side { "side" } else { "main" }
+                                    ),
+                                    t,
+                                )),
+                        )
+                        .child(
+                            ui::icon_ghost("s-up", "chu", "Move up", t).on_click(cx.listener(
+                                move |this, e, _, cx| {
+                                    let id = crate::clicks::item(id, e, cx);
+                                    this.move_section(id, true, cx);
+                                },
                             )),
-                    )
-                    .child(ui::icon_ghost("s-up", "chu", "Move up", t).on_click(
-                        cx.listener(move |this, _, _, cx| this.move_section(id, true, cx)),
-                    ))
-                    .child(ui::icon_ghost("s-down", "chd", "Move down", t).on_click(
-                        cx.listener(move |this, _, _, cx| this.move_section(id, false, cx)),
-                    )),
-            )
-            .child(self.section_fields(t, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        ui::button("s-save", Some("check"), "Save section", t)
-                            .on_click(cx.listener(move |this, _, _, cx| this.save_section(id, cx))),
-                    )
-                    .children(self.discard(t, cx))
-                    .when(!skills, |d| {
-                        d.child(
-                            ui::button("s-rec", Some("plus"), "Add a record", t).on_click(
-                                cx.listener(move |this, _, w, cx| {
-                                    this.start(New::Record(id), w, cx);
-                                }),
+                        )
+                        .child(ui::icon_ghost("s-down", "chd", "Move down", t).on_click(
+                            cx.listener(move |this, e, _, cx| {
+                                let id = crate::clicks::item(id, e, cx);
+                                this.move_section(id, false, cx);
+                            }),
+                        )),
+                )
+                .child(self.section_fields(t, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(
+                            ui::button("s-save", Some("check"), "Save section", t).on_click(
+                                cx.listener(move |this, _, _, cx| this.save_section(id, cx)),
                             ),
                         )
-                    })
-                    .child(div().flex_grow(1.))
-                    .child(
-                        ui::ghost("s-del", None, "Remove section", t).on_click(cx.listener(
-                            move |this, _, w, cx| {
+                        .children(self.discard(t, cx))
+                        .when(!skills, |d| {
+                            d.child(
+                                ui::button("s-rec", Some("plus"), "Add a record", t).on_click(
+                                    cx.listener(move |this, _, w, cx| {
+                                        this.start(New::Record(id), w, cx);
+                                    }),
+                                ),
+                            )
+                        })
+                        .child(div().flex_grow(1.))
+                        .child(ui::ghost("s-del", None, "Remove section", t).on_click(
+                            cx.listener(move |this, _, w, cx| {
                                 let r = crate::undo::record("Section removed", cx, |c| {
                                     cv::remove_section(c, id)
                                 })
                                 .map(|()| CvAt::Profile);
                                 this.done(r, w, cx);
-                            },
+                            }),
                         )),
-                    ),
-            );
+                );
         if !skills {
             return col.child(ui::muted(
                 "Records sort newest first, ongoing ones on top. Choose one in the list to edit it.",
@@ -344,7 +355,7 @@ impl CvPage {
         }
         let list = self.skills.get(&id).cloned().unwrap_or_default();
         let mut p = ui::panel(t);
-        for (i, k) in list.iter().enumerate() {
+        for k in &list {
             let detail = match (k.rating, &k.note) {
                 (Some(r), Some(n)) => format!("{r} / 10 · {n}"),
                 (Some(r), None) => format!("{r} / 10"),
@@ -358,11 +369,17 @@ impl CvPage {
                     .child(ui::title_detail(k.name.clone(), detail, t))
                     .when_some(k.rating, |r, v| r.child(bar(v, t)))
                     .child(ui::icon_ghost(("k-up", key), "chu", "Move up", t).on_click(
-                        cx.listener(move |this, _, _, cx| this.move_skill(id, i, true, cx)),
+                        cx.listener(move |this, e, _, cx| {
+                            let kid = crate::clicks::item(kid, e, cx);
+                            this.move_skill(id, kid, true, cx);
+                        }),
                     ))
                     .child(
                         ui::icon_ghost(("k-down", key), "chd", "Move down", t).on_click(
-                            cx.listener(move |this, _, _, cx| this.move_skill(id, i, false, cx)),
+                            cx.listener(move |this, e, _, cx| {
+                                let kid = crate::clicks::item(kid, e, cx);
+                                this.move_skill(id, kid, false, cx);
+                            }),
                         ),
                     )
                     .child(ui::icon_ghost(("k-edit", key), "pen", "Edit", t).on_click(

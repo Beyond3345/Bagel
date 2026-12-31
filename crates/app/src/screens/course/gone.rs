@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 
 use bagel_core::{files, sync};
 use gpui_kit::{
-    Context, Div, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::CoursePage;
@@ -31,20 +30,9 @@ impl CoursePage {
     }
 
     fn pick_folder(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            this.take_folder(&p, cx);
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.take_folder(&p, cx)).ok();
-        })
-        .detach();
     }
 
     /// Shown in place of the folder bar, and on the Lectures and Tutorials tabs, while the

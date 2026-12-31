@@ -56,6 +56,8 @@ pub struct Palette {
     /// `courses` is the one open on screen, so adding to it shows before anything is typed.
     here: bool,
     items: Vec<Item>,
+    /// Records that match and aren't listed.
+    more: usize,
     /// Spectrum's list, read once: a letter typed must not wait for the disk.
     projects: Option<Vec<bagel_core::spectrum::Project>>,
     /// Something the search found, or the search itself, could not be read.
@@ -93,6 +95,7 @@ impl Palette {
             courses,
             here,
             items: Vec::new(),
+            more: 0,
             projects: None,
             unread: false,
             selected: 0,
@@ -181,6 +184,7 @@ impl Palette {
         self.unread = found.is_err();
         let (names, hits) = found.unwrap_or_default();
         let name = |course: i64| names.get(&course).cloned().unwrap_or_default();
+        self.more = hits.len().saturating_sub(HITS);
         for hit in hits.into_iter().take(HITS) {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
@@ -248,6 +252,7 @@ impl Palette {
         }
         // search ranked them by title already; the titles shown here can differ ("Open ...")
         items.sort_by_key(|i| rank(&i.title, &q));
+        self.more += items.len().saturating_sub(SHOWN);
         items.truncate(SHOWN);
         let commands = self.commands(!q.is_empty());
         items.extend(commands.into_iter().filter(|c| rank(&c.title, &q) < 2));
@@ -409,6 +414,13 @@ impl Render for Palette {
                     .child(ui::muted("Esc to close", &t)),
             )
             .child(list)
+            .children(ui::more(self.more, &t).map(|m| {
+                m.flex_none()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(t.line)
+            }))
             .when(self.unread, |c| {
                 let words = "Bagel can't read some of its data, so results are missing.";
                 let words = ui::muted(words, &t).text_color(t.hue(crate::theme::Hue::Red).0);

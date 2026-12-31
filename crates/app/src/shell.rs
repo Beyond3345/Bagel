@@ -2,6 +2,7 @@
 //! where to go with `Nav`; the shell owns the route, the chosen term and the sidebar's lists.
 
 mod chrome;
+mod searching;
 mod sidebar;
 #[cfg(test)]
 mod tests;
@@ -14,11 +15,11 @@ use bagel_core::study;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    Global, InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Global, InteractiveElement as _, IntoElement, ParentElement, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 
-use crate::palette::{Act, Chosen, Palette};
+use crate::palette::Palette;
 use crate::screens::cv::{Left, may_leave};
 use crate::screens::{
     application::ApplicationPage, assessment::AssessmentPage, course::CoursePage,
@@ -97,6 +98,8 @@ pub enum Start {
     ImportTimetable,
     NewAssessment,
     BackUp,
+    /// Shows this term from then on.
+    Term(i64),
 }
 
 /// What a screen asks of the shell.
@@ -118,9 +121,29 @@ pub enum Nav {
     GoSay(Route, SharedString),
 }
 
+/// A page the shell shows.
+pub trait Page: Render + EventEmitter<Nav> {
+    /// The data was changed by Undo or another computer: reads it again and keeps the place, that
+    /// is the tab, the search, what is unfolded and how far it is scrolled. `false` builds the page
+    /// new, as when what it shows is gone. Never called with something unsaved in it.
+    /// `term` is the one chosen in the sidebar.
+    fn read_again(
+        &mut self,
+        _term: Option<i64>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+}
+
+type ReadAgain = Rc<dyn Fn(Option<i64>, &mut Window, &mut App) -> bool>;
+
 pub struct Shell {
     route: Option<Route>,
     screen: AnyView,
+    /// `Page::read_again` of the screen.
+    read_again: Option<ReadAgain>,
     term: Option<i64>,
     /// The term picked in the sidebar; without one, `term` follows the calendar.
     picked: Option<i64>,
@@ -129,6 +152,8 @@ pub struct Shell {
     projects: Vec<Course>,
     term_menu: bool,
     sidebar: bool,
+    /// Where the sidebar's list is scrolled to.
+    side: ScrollHandle,
     status: SharedString,
     /// The data changed under the page while it was busy; it still shows the old data.
     stale: bool,
@@ -139,6 +164,8 @@ pub struct Shell {
     /// Whether Spectrum's project list can be read, in the status bar's words.
     spectrum: &'static str,
     palette: Option<(Entity<Palette>, Subscription)>,
+    /// What had the keyboard when it opened.
+    before_palette: Option<FocusHandle>,
     focus: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
@@ -149,6 +176,7 @@ impl Shell {
         let mut shell = Self {
             route: None,
             screen: cx.new(|_| Blank).into(),
+            read_again: None,
             term: None,
             picked: None,
             terms: Vec::new(),
@@ -156,6 +184,7 @@ impl Shell {
             projects: Vec::new(),
             term_menu: false,
             sidebar: true,
+            side: ScrollHandle::new(),
             status: SharedString::default(),
             stale: false,
             unread: None,
@@ -163,6 +192,7 @@ impl Shell {
             library: 0,
             spectrum: "",
             palette: None,
+            before_palette: None,
             focus: cx.focus_handle(),
             subscriptions: vec![follow],
         };
@@ -230,12 +260,12 @@ impl Shell {
             .and_then(|id| self.terms.iter().find(|t| t.id == id))
     }
 
-    fn show<V: Render + EventEmitter<Nav>>(
-        &mut self,
-        view: &Entity<V>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    #[cfg(test)]
+    pub fn searching(&self) -> bool {
+        self.palette.is_some()
+    }
+
+    fn show<V: Page>(&mut self, view: &Entity<V>, window: &mut Window, cx: &mut Context<Self>) {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
             Nav::Start(route, start) => this.go_and(*route, Some(*start), window, cx),
@@ -265,6 +295,10 @@ impl Shell {
         self.subscriptions.truncate(1);
         self.subscriptions.push(sub);
         self.screen = view.clone().into();
+        let page = view.clone();
+        self.read_again = Some(Rc::new(move |term, window, cx| {
+            page.update(cx, |page, cx| page.read_again(term, window, cx))
+        }));
         cx.notify();
     }
 
@@ -305,11 +339,22 @@ impl Shell {
         if self.route.is_none() {
             return self.open(route, start, window, cx);
         }
+        Self::settled(window, cx, move |me, window, cx| {
+            me.open(route, start, window, cx);
+        });
+    }
+
+    /// `then`, once a field being typed in has saved.
+    fn settled(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let me = cx.entity();
         window.defer(cx, move |window, cx| {
             save_typed(window, cx);
             window.defer(cx, move |window, cx| {
-                me.update(cx, |me, cx| me.open(route, start, window, cx));
+                me.update(cx, |me, cx| then(me, window, cx));
             });
         });
     }
@@ -340,10 +385,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // a page that stays shows its question, which the palette would cover
+        self.close_palette(window, cx);
+        self.term_menu = false;
         // the CV's forms save themselves first, or stay to say why they can't
         let left = may_leave(window, cx);
         if left == Left::Stay {
             return cx.notify();
+        }
+        if let Some(Start::Term(id)) = start {
+            self.picked = (self.default_term() != Some(id)).then_some(id);
+            self.reload(cx);
         }
         // a new term may have started since the last page
         if self.route.is_none() || matches!(route, Route::Today | Route::Courses) {
@@ -351,7 +403,6 @@ impl Shell {
         }
         let (route, term) = (chrome::reachable(route, cx), self.term);
         self.route = Some(route);
-        self.term_menu = false;
         self.stale = false;
         window.focus(&self.focus, cx);
         if left == Left::Saved {
@@ -366,7 +417,7 @@ impl Shell {
                 let v = cx.new(|cx| CoursesPage::new(term, window, cx));
                 v.update(cx, |v, cx| match start {
                     Some(Start::NewCourse) => v.new_course(window, cx),
-                    Some(Start::ImportTimetable) => CoursesPage::import_timetable(cx),
+                    Some(Start::ImportTimetable) => CoursesPage::import_timetable(window, cx),
                     _ => {}
                 });
                 self.show(&v, window, cx);
@@ -423,75 +474,6 @@ impl Shell {
             }
         }
     }
-
-    pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with("", window, cx);
-    }
-
-    fn open_palette_with(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.route.is_none() {
-            return;
-        }
-        if self.palette.is_some() {
-            return self.take_focus(window, cx);
-        }
-        let here = self.open_course(cx);
-        let courses: Vec<(i64, String)> = self
-            .courses
-            .iter()
-            .chain(&self.projects)
-            .filter(|c| here.is_none_or(|id| id == c.id))
-            .map(|c| (c.id, c.short().to_owned()))
-            .collect();
-        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), typed, window, cx));
-        let sub = cx.subscribe_in(
-            &palette,
-            window,
-            |this, _, Chosen(act): &Chosen, window, cx| {
-                this.palette = None;
-                this.take_focus(window, cx);
-                match act {
-                    Some(Act::Go(route)) => this.go(*route, window, cx),
-                    Some(Act::Start(route, start)) => {
-                        this.go_and(*route, Some(*start), window, cx);
-                    }
-                    Some(Act::Settings(pane)) => this.open_settings(pane, window, cx),
-                    Some(Act::SyncNow) if crate::sync::notice(cx).is_none() => {
-                        this.open_settings("Sync", window, cx);
-                    }
-                    Some(Act::SyncNow) => crate::sync::now(cx),
-                    Some(Act::LockNow) => {
-                        window.dispatch_action(Box::new(crate::menu::LockNow), cx);
-                    }
-                    Some(Act::ToggleSidebar) => this.sidebar = !this.sidebar,
-                    Some(Act::Open(path, true)) => {
-                        let me = cx.entity();
-                        let say: crate::screens::files::Say = std::rc::Rc::new(move |text, cx| {
-                            me.update(cx, |this, cx| {
-                                this.status = text.into();
-                                cx.notify();
-                            });
-                        });
-                        crate::screens::files::open_in_spectrum(path.clone(), say, cx);
-                    }
-                    Some(Act::Open(path, false)) => cx.open_with_system(path),
-                    None => {}
-                }
-                cx.notify();
-            },
-        );
-        self.palette = Some((palette, sub));
-        cx.notify();
-    }
-
-    /// The course or project the page showing belongs to.
-    fn open_course(&self, cx: &App) -> Option<i64> {
-        match self.route {
-            Some(Route::Course(c)) => Some(c),
-            Some(Route::Assessment(a)) => courses::assessment(&db(cx), a).ok().map(|a| a.course_id),
-            _ => None,
-        }
-    }
 }
 
 impl Render for Shell {
@@ -500,6 +482,7 @@ impl Render for Shell {
         cx.default_global::<Busy>().0 = false;
         let t = ui::theme(cx);
         let set_up = self.route.is_some();
+        let me = cx.weak_entity();
         let body = div()
             .flex_grow(1.)
             .min_h_0()
@@ -522,6 +505,11 @@ impl Render for Shell {
             .text_color(t.text)
             .text_size(px(12.5))
             .font(BagelTheme::ui_font())
+            .child(crate::clicks::watch(move |cx| {
+                let shell = me.upgrade()?;
+                let shell = shell.read(cx);
+                Some((shell.screen.clone(), shell.palette.is_some()))
+            }))
             .child(self.title_bar(&t, cx))
             .child(body)
             .when(set_up, |w| w.child(self.status_bar(&t, cx)))

@@ -18,7 +18,7 @@ use super::library::{kind_icon, kind_name, views};
 use super::{heading, main_column, more};
 use crate::form::{self, Unsaved};
 use crate::screens::cv::Left;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -43,6 +43,14 @@ pub struct ReferencesPage {
 
 impl EventEmitter<Nav> for ReferencesPage {}
 
+impl Page for ReferencesPage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        true
+    }
+}
+
 impl ReferencesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
@@ -51,6 +59,7 @@ impl ReferencesPage {
         });
         let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
+                this.shown = more::FIRST;
                 this.find(cx);
             }
         })];
@@ -95,7 +104,6 @@ impl ReferencesPage {
             Ok(hits) => self.hits = hits,
             Err(e) => self.problem = Some(e.into()),
         }
-        self.shown = more::FIRST;
         cx.notify();
     }
 
@@ -107,10 +115,11 @@ impl ReferencesPage {
     }
 
     fn open_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let area = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Paste one or more BibTeX entries, each starting with @")
-        });
+        let area = crate::form::area(
+            "Paste one or more BibTeX entries, each starting with @",
+            window,
+            cx,
+        );
         area.update(cx, |s, cx| s.focus(window, cx));
         self.paste = Some(area);
         self.unsaved = Unsaved::opened(vec![String::new()]);

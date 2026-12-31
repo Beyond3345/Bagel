@@ -20,7 +20,7 @@ use gpui_kit::{
 use super::courses::average;
 use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
-use crate::shell::{Db, Nav, Route, Start, db};
+use crate::shell::{Db, Nav, Page, Route, Start, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -55,6 +55,18 @@ pub struct Today {
 }
 
 impl EventEmitter<Nav> for Today {}
+
+impl Page for Today {
+    fn read_again(&mut self, term: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.now = chrono::Local::now().naive_local();
+        self.read_deadlines(cx);
+        // another term is another page
+        let same = term == self.term.as_ref().map(|t| t.id);
+        cx.notify();
+        same && self.load(term, cx).is_ok()
+    }
+}
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -318,7 +330,7 @@ impl Today {
                 .child(open_title(
                     id,
                     &a.title,
-                    self.detail(&code, a, false),
+                    &self.detail(&code, a, false),
                     t,
                     cx,
                 ))
@@ -376,7 +388,7 @@ impl Today {
                 .child(open_title(
                     a.id,
                     &a.title,
-                    self.detail(&code, a, true),
+                    &self.detail(&code, a, true),
                     t,
                     cx,
                 ))
@@ -397,7 +409,7 @@ impl Today {
 fn open_title(
     id: i64,
     title: &str,
-    detail: String,
+    detail: &str,
     t: &BagelTheme,
     cx: &mut Context<Today>,
 ) -> impl IntoElement + use<> {
@@ -407,7 +419,14 @@ fn open_title(
         .flex_grow(1.)
         .min_w_0()
         .cursor_pointer()
-        .child(ui::title_detail(title.to_owned(), detail, t))
+        .child({
+            // what it counts for is never what is cut
+            let end = detail.rfind(" · ").unwrap_or(0);
+            let detail = ui::cut_before(detail, end)
+                .text_size(px(11.5))
+                .text_color(t.mute);
+            ui::title_over(title.to_owned(), detail)
+        })
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Assessment(id)))))
 }
 
@@ -484,7 +503,7 @@ impl Render for Today {
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("today-err", p, self.original, &t, toggle))
             })
-            .child(self.week_strip(&t, cx))
+            .child(self.week_strip(narrow, &t, cx))
             .child(
                 div()
                     .flex()

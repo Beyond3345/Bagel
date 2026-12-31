@@ -115,7 +115,7 @@ impl ImportFolder {
             "{inside} course folder{}",
             if inside == 1 { "" } else { "s" }
         );
-        row.child(div().w(px(110.)).child(Input::new(&q.year)))
+        row.child(div().w(px(150.)).child(Input::new(&q.year)))
             .child(div().w(px(140.)).child(Input::new(&q.name)))
             .child(ui::muted(
                 if had {

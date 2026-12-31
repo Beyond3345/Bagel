@@ -5,8 +5,7 @@ use std::path::PathBuf;
 
 use bagel_core::{backup, files, settings, sync};
 use gpui_kit::{
-    App, Context, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    App, Context, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::super::{Opt, SettingsPage};
@@ -269,50 +268,25 @@ impl SettingsPage {
     }
 
     pub(super) fn choose_folder(code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            this.sync_with(p, code, cx);
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.sync_with(p, code, cx)).ok();
-        })
-        .detach();
     }
 }
 
 impl SettingsPage {
     /// The sync folder is somewhere else now: goes on there.
     pub(super) fn move_sync(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            // the hidden folder itself will do as well as the one it is in
+            let p = match p.parent() {
+                Some(up) if p.ends_with(sync::vault::DIR) => up.to_path_buf(),
+                _ => p,
             };
-            this.update(cx, |this, cx| {
-                // the hidden folder itself will do as well as the one it is in
-                let p = match p.parent() {
-                    Some(up) if p.ends_with(sync::vault::DIR) => up.to_path_buf(),
-                    _ => p,
-                };
-                let r = sync::move_to(&db(cx), &p);
-                this.done(r, cx);
-                crate::sync::now(cx);
-            })
-            .ok();
-        })
-        .detach();
+            let r = sync::move_to(&db(cx), &p);
+            this.done(r, cx);
+            crate::sync::now(cx);
+        });
     }
 }
 

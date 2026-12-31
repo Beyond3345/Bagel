@@ -19,7 +19,7 @@ use gpui_kit::{
 use crate::form::{self, Unsaved};
 use crate::screens::cv::{self, Left};
 use crate::screens::{settings, term_input, term_texts};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
 use terms::Filled;
@@ -59,6 +59,8 @@ pub struct Setup {
 }
 
 impl EventEmitter<Nav> for Setup {}
+
+impl Page for Setup {}
 
 impl Setup {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -197,21 +199,10 @@ impl Setup {
     }
 
     fn choose_folder(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            this.folder = Some(p);
+            cx.notify();
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            this.update(cx, |this, cx| {
-                this.folder = p.into_iter().next();
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Whether to go on to the import: there is something in the folder, and it isn't the one
@@ -408,7 +399,7 @@ impl Render for Setup {
                     .gap(px(16.))
                     .child(ui::field("Your terms", kind, &t))
                     .when(self.kind == 2, |c| c.child(ui::field("How many", count, &t)))
-                    .child(ui::field("This year is called", div().w(px(140.)).child(Input::new(&self.year)), &t)),
+                    .child(ui::field("This year is called", div().w(px(220.)).child(Input::new(&self.year)), &t)),
             )
 
             .child(self.term_rows(&t))

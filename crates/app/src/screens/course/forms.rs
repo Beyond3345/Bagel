@@ -4,7 +4,8 @@ use bagel_core::courses::{self, AssessmentInput, Course, CourseInput, KINDS, PRO
 use bagel_core::{Error, grades, import};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::{CoursePage, Panel};
@@ -220,7 +221,7 @@ impl CoursePage {
                             .child(Input::new(&self.add[0])),
                     )
                     .when(!project, |r| {
-                        r.child(div().w(px(76.)).child(Input::new(&self.add[1])))
+                        r.child(div().w(px(88.)).child(Input::new(&self.add[1])))
                     })
                     .child(div().w(px(128.)).child(Input::new(&self.add[2])))
                     .child(self.due_cal_button(t, cx))
@@ -232,7 +233,9 @@ impl CoursePage {
             )
             .children(
                 self.adding
-                    .question(t, Self::clear_add, |this, _, _| this.adding.keep(), cx),
+                    .question(t, Self::clear_add, |this, _, _| this.adding.keep(), cx)
+                    // an open panel's question has buttons of the same names
+                    .map(|q| div().id("add-question").child(q)),
             )
     }
 
@@ -446,7 +449,7 @@ impl CoursePage {
             )
         };
         let names = ["Code", "Name", "Credits", target, last];
-        let widths = [110., 0., 70., 115., 90.];
+        let widths = [130., 0., 70., 115., 100.];
         let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
             .ok()
             .flatten()

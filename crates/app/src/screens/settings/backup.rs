@@ -6,8 +6,8 @@ use bagel_core::backup::auto::{self, Every};
 use bagel_core::{backup, settings};
 use chrono::NaiveDateTime;
 use gpui_kit::{
-    AppContext as _, Context, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AppContext as _, Context, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 
 use super::safety::{Safety, dir};
@@ -140,28 +140,14 @@ impl SettingsPage {
     }
 
     fn choose_backup_folder(then_back_up: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, move |this, p, window, cx| {
+            let r = settings::set(&db(cx), settings::BACKUP_FOLDER, Some(&p.to_string_lossy()));
+            if then_back_up && r.is_ok() {
+                this.back_up(p, window, cx);
+            } else {
+                this.done(r, cx);
+            }
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                let r = settings::set(&db(cx), settings::BACKUP_FOLDER, Some(&p.to_string_lossy()));
-                if then_back_up && r.is_ok() {
-                    this.back_up(p, window, cx);
-                } else {
-                    this.done(r, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn back_up(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

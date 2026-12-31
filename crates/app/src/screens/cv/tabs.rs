@@ -264,7 +264,7 @@ impl CvPage {
                                         .flex_grow(1.)
                                         .min_w(px(220.)),
                                 )
-                                .child(ui::field("Deadline", Input::new(due), t).w(px(150.))),
+                                .child(ui::field("Deadline", Input::new(due), t).w(px(170.))),
                         )
                         .child(
                             div()

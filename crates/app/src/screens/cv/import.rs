@@ -9,8 +9,8 @@ use bagel_core::cv::{self, Imported, There, Top};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, ExternalPaths, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
-    Styled as _, Window, div, hsla, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    div, hsla, px,
 };
 
 use super::show::month;
@@ -64,22 +64,9 @@ impl ImportSheet {
     }
 
     fn choose(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Read".into()),
+        crate::pick::here(true, "Read", window, cx, |this, file, _, cx| {
+            this.read(file, cx);
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.read(file, cx)).ok();
-        })
-        .detach();
     }
 
     fn read(&mut self, file: PathBuf, cx: &mut Context<Self>) {

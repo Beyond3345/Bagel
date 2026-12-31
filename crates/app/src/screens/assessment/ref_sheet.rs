@@ -15,10 +15,14 @@ use gpui_kit::{
 use crate::form::{self, Unsaved};
 use crate::screens::files::short_path;
 use crate::shell::db;
+use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
 /// Emitted when the add sheet closes; `true` when something was added.
 pub struct RefsClosed(pub bool);
+
+/// Library items listed before a search narrows them.
+const SHOWN: usize = 30;
 
 /// "Add from Library or paste BibTeX".
 pub struct RefSheet {
@@ -30,6 +34,8 @@ pub struct RefSheet {
     unsaved: Unsaved,
     /// Something went in although the rest of a paste didn't: the page has to reload on Cancel too.
     added: bool,
+    /// Library items added while something was pasted, which kept the sheet open.
+    done: Vec<i64>,
     problem: Option<Problem>,
     original: bool,
     _sub: Subscription,
@@ -45,8 +51,7 @@ impl RefSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
-        let paste = cx
-            .new(|cx| TextareaState::new(window, cx).placeholder("@book{key, title = {...}, ...}"));
+        let paste = crate::form::area("@book{key, title = {...}, ...}", window, cx);
         let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let (items, problem) = match library::items(&db(cx)) {
             Ok(items) => (items, None),
@@ -65,6 +70,7 @@ impl RefSheet {
             paste,
             unsaved: Unsaved::default(),
             added: false,
+            done: Vec::new(),
             problem,
             original: false,
             _sub: sub,
@@ -134,7 +140,7 @@ impl Render for RefSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let q = self.search.read(cx).value().trim().to_lowercase();
-        let rows: Vec<_> = self
+        let found: Vec<_> = self
             .items
             .iter()
             .filter(|i| {
@@ -146,9 +152,14 @@ impl Render for RefSheet {
                         .to_lowercase()
                         .contains(&q)
             })
-            .take(30)
+            .collect();
+        let more = found.len().saturating_sub(SHOWN);
+        let rows: Vec<_> = found
+            .into_iter()
+            .take(SHOWN)
             .map(|i| {
                 let id = i.id;
+                let done = self.done.contains(&id);
                 let blocked = self.bib.is_some() && i.bibtex.is_none();
                 let detail = [
                     i.creators.clone(),
@@ -169,7 +180,8 @@ impl Render for RefSheet {
                         },
                         &t,
                     ))
-                    .when(!blocked, |r| {
+                    .when(done, |r| r.child(ui::tag("Added", Some(Hue::Green), &t)))
+                    .when(!blocked && !done, |r| {
                         r.child(
                             ui::button(
                                 ("add", u64::try_from(id).unwrap_or_default()),
@@ -180,6 +192,13 @@ impl Render for RefSheet {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     let r = this.add(id, cx);
+                                    if r.is_ok() && !this.paste.read(cx).value().trim().is_empty() {
+                                        // what is pasted isn't lost with the sheet
+                                        this.added = true;
+                                        this.done.push(id);
+                                        this.problem = None;
+                                        return cx.notify();
+                                    }
                                     this.finish(r, cx);
                                 },
                             )),
@@ -254,7 +273,8 @@ impl Render for RefSheet {
                                 .flex_none()
                                 .max_h(px(190.))
                                 .overflow_y_scroll()
-                                .children(rows),
+                                .children(rows)
+                                .children(ui::more(more, &t).map(|m| ui::row(&t, true).child(m))),
                         )
                     })
                     .when(self.items.is_empty(), |c| {

@@ -9,11 +9,12 @@ use gpui_kit::{
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::OpenSheet;
 
-/// `focus` keeps the keyboard in the sheet, Tab included, so Escape reaches it and nothing reaches
+/// `foot` holds the buttons and any error; it stays in view while the body scrolls. `focus` keeps the keyboard in the sheet, Tab included, so Escape reaches it and nothing reaches
 /// the page.
 pub fn sheet(
     title: &str,
     body: Div,
+    foot: Div,
     focus: &FocusHandle,
     on_escape: Option<impl Fn(&mut Window, &mut App) + 'static>,
     t: &BagelTheme,
@@ -51,6 +52,13 @@ pub fn sheet(
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(div().px(px(16.)).py(px(14.)).child(body)),
+        )
+        .child(
+            foot.flex_none()
+                .px(px(16.))
+                .py(px(10.))
+                .border_t_1()
+                .border_color(t.line),
         );
     div()
         .id("sheet-scrim")
@@ -80,6 +88,16 @@ pub fn sheet(
 /// A sheet's content, top to bottom.
 pub fn body() -> Div {
     div().flex().flex_col().gap(px(10.))
+}
+
+/// A sheet's end: what went wrong, and the buttons.
+pub fn foot(problem: Option<Div>, buttons: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .children(problem)
+        .child(buttons)
 }
 
 /// The buttons at a sheet's end.

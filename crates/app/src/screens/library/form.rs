@@ -1,15 +1,15 @@
 //! Adding and editing an item: kind, title, creators, year, link, file, keywords and notes; and
 //! deleting one, where the core refuses while the entry is still in a project's `.bib`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bagel_core::files::{self, Placing};
 use bagel_core::library;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AppContext as _, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::{LibraryPage, Mode, keep};
@@ -33,13 +33,14 @@ impl LibraryPage {
         self.opened = Some(self.draft(cx));
         self.placing = false;
         self.closing.keep();
+        self.scroll.set_offset(gpui_kit::Point::default());
         self.fields[0].update(cx, |s, cx| s.focus(window, cx));
         self.back = false;
         self.fill_waiting(window, cx);
         cx.notify();
     }
 
-    fn close_form(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_form(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.mode = Mode::View;
         self.placing = false;
         self.problem = None;
@@ -267,31 +268,6 @@ impl LibraryPage {
         }
     }
 
-    /// Asks for one file, then hands it to `then`.
-    pub(super) fn pick_file(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| then(this, file, window, cx))
-                .ok();
-        })
-        .detach();
-    }
-
     pub(super) fn form(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let editing = match self.mode {
             Mode::Edit(id) => Some(id),
@@ -310,10 +286,16 @@ impl LibraryPage {
             .child(ui::muted(file_text, t).flex_grow(1.).truncate())
             .child(
                 ui::button("choose-file", Some("folder"), "Choose file", t).on_click(cx.listener(
-                    |_, _, w, cx| {
-                        Self::pick_file(w, cx, |this, path, _, cx| {
-                            this.file = Some(path);
-                            cx.notify();
+                    |this, _, w, cx| {
+                        let mode = this.mode;
+                        crate::pick::here(true, "Choose", w, cx, move |this, path, window, cx| {
+                            // another item's form may be open by now
+                            if this.mode == mode {
+                                this.file = Some(path);
+                                cx.notify();
+                            } else {
+                                crate::pick::unused(window, cx);
+                            }
                         });
                     },
                 )),
@@ -400,11 +382,5 @@ impl LibraryPage {
                         r.child(self.delete_row(id, t, cx).flex_1().min_w_0())
                     }),
             )
-            .children(self.closing.question(
-                t,
-                Self::close_form,
-                |this, _, _| this.closing.keep(),
-                cx,
-            ))
     }
 }

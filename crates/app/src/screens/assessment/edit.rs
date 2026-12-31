@@ -142,10 +142,12 @@ impl AssessmentPage {
             return Left::Stay;
         }
         let refs = self.ref_sheet.as_ref().map(|(s, _)| s.clone());
-        if refs.is_some_and(|s| s.update(cx, RefSheet::asks))
-            || self.sheet_asks(cx)
-            || !self.close_edit(cx)
-        {
+        if refs.is_some_and(|s| s.update(cx, RefSheet::asks)) || self.sheet_asks(cx) {
+            return Left::Stay;
+        }
+        // nothing is lost with it, and it would cover a question on the page
+        (self.ref_sheet, self.sheet) = (None, None);
+        if !self.close_edit(cx) {
             return Left::Stay;
         }
         let unchanged = !self.loose_unsaved(cx);
