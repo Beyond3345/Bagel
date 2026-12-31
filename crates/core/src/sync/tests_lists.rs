@@ -88,7 +88,7 @@ fn restore_brings_back_what_pointed_at_the_row() {
     let year = term(&a);
     let (c, kept) = (course(&a, year, "AA100"), course(&a, year, "BB200"));
     let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
-    timetable::import(&a, &weekly(2), day).unwrap();
+    timetable::import(&a, weekly(2), day).unwrap();
     let q = quiz(&a, kept);
     let person = PersonInput {
         name: "Dr Sample".into(),
@@ -131,11 +131,11 @@ fn a_new_timetable_hides_no_other_removal() {
     let t = term(&a);
     let gone = course(&a, t, "BB200");
     let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
-    timetable::import(&a, &weekly(10), day).unwrap();
+    timetable::import(&a, weekly(10), day).unwrap();
     both(&a, &b, 1_000);
     courses::remove_course(&a, gone, true).unwrap();
     both(&a, &b, 2_000);
-    timetable::import(&a, &weekly(10), day).unwrap();
+    timetable::import(&a, weekly(10), day).unwrap();
     both(&a, &b, 3_000);
     assert_eq!(listed(&b).len(), 1);
 }
@@ -219,10 +219,10 @@ fn a_conflict_says_what_it_is_about_and_stays_short() {
 fn a_timetable_imported_twice_is_said_plainly() {
     let (a, b) = (device(), device());
     let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
-    timetable::import(&a, &weekly(1), day).unwrap();
+    timetable::import(&a, weekly(1), day).unwrap();
     both(&a, &b, 1_000);
-    timetable::import(&a, &weekly(2), day).unwrap();
-    timetable::import(&b, &weekly(3), day).unwrap();
+    timetable::import(&a, weekly(2), day).unwrap();
+    timetable::import(&b, weekly(3), day).unwrap();
     both(&a, &b, 2_000);
     let said = says(&a);
     assert_eq!(said.len(), 1, "{said:?}");

@@ -179,7 +179,7 @@ fn day(c: &Connection) -> Vec<String> {
 fn a_timetable_imported_on_both_shows_once() {
     let today = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap();
     let import = |c: &Connection, names: &[&str], add| {
-        timetable::import_as(c, &ics(names), today, add).unwrap()
+        timetable::import_as(c, ics(names), today, add).unwrap()
     };
     let (a, b, _) = pair();
     import(&a, &["AA100 old"], false);
