@@ -4,7 +4,7 @@
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{close, forget_sign_ins, is_open, keep_page, minimise, open, taken, zoom};
+pub use mac::{close, forget_sign_ins, is_open, keep_page, minimise, open, taken, uploading, zoom};
 
 /// Saves the page on screen, given as a PDF, or says why it can't.
 pub type Keep = Box<dyn Fn(&[u8]) -> Result<(), String>>;
@@ -28,6 +28,11 @@ pub fn taken(_file: &std::path::Path) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn is_open() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn uploading() -> bool {
     false
 }
 

@@ -92,6 +92,10 @@ pub struct CoursePage {
     pick_library: bool,
     lib_search: Entity<InputState>,
     all_library: Vec<bagel_core::library::Item>,
+    /// What the picker's search finds; `None` before anything is typed.
+    lib_hits: Option<std::collections::HashSet<i64>>,
+    /// The items only an assessment here uses, with its title.
+    only_by: std::collections::HashMap<i64, String>,
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     /// A file chosen with Add file, waiting for its subfolder.
     pending_file: Option<std::path::PathBuf>,
@@ -165,7 +169,11 @@ impl CoursePage {
         let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![
             cx.subscribe(&add, |this, _, added, cx| this.on_added(added, cx)),
-            cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&lib_search, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.search_library(cx);
+                }
+            }),
             cx.subscribe(&paste, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.read_paste(cx);
@@ -192,6 +200,8 @@ impl CoursePage {
             pick_library: false,
             lib_search,
             all_library: Vec::new(),
+            lib_hits: None,
+            only_by: std::collections::HashMap::new(),
             sheet: None,
             pending_file: None,
             pending_read: None,
@@ -220,6 +230,7 @@ impl CoursePage {
     }
 
     fn load(&mut self, id: i64, cx: &mut Context<Self>) {
+        super::files::follow_projects(cx);
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
             self.course = Some(courses::course(&conn, id)?);
@@ -232,6 +243,7 @@ impl CoursePage {
             self.links = links::links(&conn, Owner::Course(id))?;
             self.read_shelves(id, cx);
             self.material = bagel_core::library::of_course(&conn, id)?;
+            self.only_by = bagel_core::library::only_by_assessments(&conn, id)?;
             Ok(())
         })();
         if let Err(e) = r {

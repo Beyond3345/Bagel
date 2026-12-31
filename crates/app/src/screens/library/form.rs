@@ -64,6 +64,7 @@ impl LibraryPage {
         let (Some(src), Some(course)) = (self.file.clone(), course) else {
             return self.write(None, window, cx);
         };
+        // `file_course` is none where the choice isn't shown
         if self.file_action == 0 || !src.is_file() {
             return self.write(None, window, cx);
         }
@@ -242,24 +243,29 @@ impl LibraryPage {
         )
     }
 
-    /// The item's BibTeX entry, or why it can't be changed here.
-    fn bib_field(&self, t: &BagelTheme) -> Div {
-        let followed = self
-            .used_in
+    /// The `.bib` that holds the item's entry.
+    fn followed(&self) -> Option<&str> {
+        self.used_in
             .iter()
             .filter(|u| u.at.in_bib)
-            .find_map(|u| u.at.bib_file.as_deref());
-        match followed {
+            .find_map(|u| u.at.bib_file.as_deref())
+    }
+
+    /// The item's BibTeX entry, or why it can't be changed here.
+    fn bib_field(&self, t: &BagelTheme) -> Div {
+        match self.followed() {
             Some(file) => ui::field(
                 "BibTeX",
                 ui::muted(
-                    format!("The entry follows {file}. Change it there in Spectrum."),
+                    format!(
+                        "The entry follows {file}. Change it there in Spectrum: when it changes, the title, authors, year and link here follow it."
+                    ),
                     t,
                 ),
                 t,
             ),
             None => ui::field(
-                "BibTeX · a change here also sets the title, authors, year and link",
+                "BibTeX · a change here also sets the title, authors, year and link. A change to those doesn't change it.",
                 div()
                     .h(px(110.))
                     .child(Textarea::new(&self.form_bib).h_full()),
@@ -275,7 +281,7 @@ impl LibraryPage {
         };
         let [title, creators, year, url, keywords] = &self.fields;
         let file_text = self.file.as_ref().map_or_else(
-            || "No file linked. The file stays where it is; Bagel only links it.".to_owned(),
+            || "No file linked. Files stay where they are; Bagel only links them.".to_owned(),
             |f| f.display().to_string(),
         );
         let file_row = div()
@@ -285,20 +291,8 @@ impl LibraryPage {
             .child(ui::ui_icon("file", 15., t.faint))
             .child(ui::muted(file_text, t).flex_grow(1.).truncate())
             .child(
-                ui::button("choose-file", Some("folder"), "Choose file", t).on_click(cx.listener(
-                    |this, _, w, cx| {
-                        let mode = this.mode;
-                        crate::pick::here(true, "Choose", w, cx, move |this, path, window, cx| {
-                            // another item's form may be open by now
-                            if this.mode == mode {
-                                this.file = Some(path);
-                                cx.notify();
-                            } else {
-                                crate::pick::unused(window, cx);
-                            }
-                        });
-                    },
-                )),
+                ui::button("choose-file", Some("folder"), "Choose file", t)
+                    .on_click(cx.listener(|this, _, w, cx| this.choose_files(w, cx))),
             )
             .when(self.file.is_some(), |r| {
                 r.child(

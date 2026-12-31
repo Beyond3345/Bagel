@@ -39,7 +39,14 @@ impl Today {
         for (i, work) in working.iter().enumerate() {
             let (link, (glyph, hue)) = (&work.link, work.glyph);
             let (k, fill) = t.hue(hue);
-            let path = link.path.clone();
+            let (path, missing, owner) = (
+                link.path.clone(),
+                link.missing,
+                match link.owner {
+                    bagel_core::links::Owner::Course(id) => Route::Course(id),
+                    bagel_core::links::Owner::Assessment(id) => Route::Assessment(id),
+                },
+            );
             let spectrum = link.kind == "spectrum" || link.spectrum_id.is_some();
             let me = me.clone();
             p = p.child(
@@ -61,17 +68,20 @@ impl Today {
                                     .bg(fill)
                                     .child(ui::ui_icon(glyph, 14., k)),
                             )
-                            .child(ui::title_detail(work.name.clone(), work.detail.clone(), t)),
+                            .child(ui::title_detail(work.name.clone(), work.detail(), t)),
                     )
                     .on_click(move |_, _, cx| {
-                        if spectrum {
+                        if missing {
+                            // where its row has Relink
+                            me.update(cx, |_, cx| cx.emit(Nav::Go(owner)));
+                        } else if spectrum {
                             let me = me.clone();
                             let say: files::Say = std::rc::Rc::new(move |text, cx| {
                                 me.update(cx, |_, cx| cx.emit(Nav::Say(text.into())));
                             });
                             files::open_in_spectrum(path.clone(), say, cx);
                         } else {
-                            cx.open_with_system(&path);
+                            files::open_path(&path, files::say_on(&me), cx);
                         }
                     }),
             );

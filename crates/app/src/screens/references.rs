@@ -7,12 +7,15 @@ use bagel_core::courses::{self, Course};
 use bagel_core::library::{self, Filter, Reference};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, hsla, px,
 };
+
+mod sort;
 
 use super::library::{kind_icon, kind_name, views};
 use super::{heading, main_column, more};
@@ -30,6 +33,8 @@ pub struct ReferencesPage {
     /// Items matching the search, or `None` with an empty search.
     hits: Option<HashSet<i64>>,
     filter: usize,
+    /// One of `sort::ORDERS`.
+    order: usize,
     /// The most rows shown at once.
     shown: usize,
     courses: HashMap<i64, Course>,
@@ -67,6 +72,7 @@ impl ReferencesPage {
             all: Vec::new(),
             hits: None,
             filter: 0,
+            order: 0,
             shown: more::FIRST,
             courses: HashMap::new(),
             search,
@@ -170,9 +176,15 @@ impl ReferencesPage {
                     said.push(format!("{b} already in the Library."));
                 }
                 let msg = said.join(" ");
-                self.paste = None;
                 self.problem = None;
                 self.load(cx);
+                if p.broken.is_empty() {
+                    self.paste = None;
+                } else {
+                    // it stays open for the ones to mend
+                    let what = library::cannot_read(&p.broken);
+                    self.problem = Some(bagel_core::Error::Rule(what).into());
+                }
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Say(msg.into()));
             }
@@ -241,7 +253,6 @@ impl ReferencesPage {
                 it.creators.clone(),
                 it.year.map(|y| y.to_string()),
                 Some(kind_name(&it.kind).to_lowercase()),
-                Some(r.key.clone()).filter(|k| !k.is_empty()),
                 Some(it.keywords.join(", ")).filter(|k| !k.is_empty()),
             ]
             .into_iter()
@@ -281,6 +292,27 @@ impl ReferencesPage {
                             cx.emit(Nav::Go(Route::Library(Some(id))));
                         })),
                 );
+            let text = text.when(!r.key.is_empty(), |d| {
+                let key = r.key.clone();
+                d.child(
+                    div().flex().min_w_0().px(px(6.)).child(
+                        ui::text_action(
+                            ("key", u64::try_from(id).unwrap_or_default()),
+                            key.clone(),
+                            t,
+                        )
+                        .aria_label(format!("Copy the key {key}"))
+                        .tooltip(|w, cx| Tooltip::new("Copy the key").build(w, cx))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.5))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(key.clone()));
+                            cx.emit(Nav::Say(format!("Copied the key {key}.").into()));
+                        })),
+                    ),
+                )
+            });
             let row = ui::row(t, i + 1 == n).child(ui::badge_at(kind_icon(&it.kind), hue, 24., t));
             panel = panel.child(if narrow {
                 // chips under the title: the row is too narrow to hold them beside it
@@ -299,6 +331,37 @@ impl ReferencesPage {
                 })),
             )
         })
+    }
+
+    /// The count, the order, and "Copy all shown".
+    fn tools(&self, count: String, n: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let me = cx.entity();
+        let order = ui::seg("order", &sort::ORDERS, self.order, t, move |i, _, cx| {
+            me.update(cx, |this, cx| {
+                this.order = i;
+                this.shown = more::FIRST;
+                cx.notify();
+            });
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(ui::label(count, t).flex_grow(1.))
+            .when(n > 1, |d| {
+                d.child(ui::muted("Sort by", t)).child(order).child(
+                    ui::ghost("copy-all", Some("copy"), "Copy all shown", t)
+                        .tooltip(|w, cx| Tooltip::new("Copy their BibTeX").build(w, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let mut list: Vec<_> = this.found(FILTERS[this.filter]).collect();
+                            sort::sort(&mut list, this.order);
+                            let (text, said) = sort::copy_all(&list);
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            cx.emit(Nav::Say(said.into()));
+                        })),
+                )
+            })
     }
 
     fn sheet(
@@ -395,7 +458,8 @@ impl Render for ReferencesPage {
             },
         );
         let q = self.search.read(cx).value();
-        let list: Vec<&Reference> = self.found(FILTERS[self.filter]).collect();
+        let mut list: Vec<&Reference> = self.found(FILTERS[self.filter]).collect();
+        sort::sort(&mut list, self.order);
         let n = list.len();
         let count = match (q.trim().is_empty(), n) {
             (true, 1) => "1 reference".to_owned(),
@@ -431,7 +495,7 @@ impl Render for ReferencesPage {
                     m.child(ui::error_box("refs-err", p, self.original, &t, Self::toggle(cx)))
                 })
             })
-            .child(ui::label(count, &t))
+            .child(self.tools(count, n, &t, cx))
             .child(self.rows(&list, narrow, &t, cx))
             .child(
                 div()
@@ -440,8 +504,8 @@ impl Render for ReferencesPage {
                     .gap(px(6.))
                     .child(ui::ui_icon("info", 14., t.faint))
                     .child(ui::muted(
-                        "Search covers title, authors, citation key, keywords, notes, and the names of \
-                         the courses and assessments each reference was used in.",
+                        "Search covers title, authors, citation key, keywords, notes, link, DOI, ISBN, file \
+                         name, and the names of the courses and assessments each reference was used in.",
                         &t,
                     )),
             );

@@ -234,10 +234,25 @@ impl Palette {
                         title: format!(
                             "Open {}{}",
                             crate::screens::files::name_among(&l, projects),
-                            if spectrum { " in Spectrum" } else { "" }
+                            if spectrum && !l.missing {
+                                " in Spectrum"
+                            } else {
+                                ""
+                            }
                         ),
-                        area: format!("Linked{tags}"),
-                        act: Act::Open(l.path, spectrum),
+                        area: if l.missing {
+                            format!("Not found: opens where you can relink it{tags}")
+                        } else {
+                            format!("Linked{tags}")
+                        },
+                        act: if l.missing {
+                            Act::Go(match l.owner {
+                                links::Owner::Course(id) => Route::Course(id),
+                                links::Owner::Assessment(id) => Route::Assessment(id),
+                            })
+                        } else {
+                            Act::Open(l.path, spectrum)
+                        },
                     }
                 }),
                 area => cv_item(&conn, area, hit.row_id, &mut items),

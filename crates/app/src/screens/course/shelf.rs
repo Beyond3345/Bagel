@@ -73,12 +73,6 @@ fn read(dirs: Vec<PathBuf>) -> Vec<Shelf> {
                     .map_or_default(|m| vec![(path.clone(), m)])
             } else {
                 links::walk(&path)
-                    .into_iter()
-                    .filter(|(p, _)| {
-                        !p.file_name()
-                            .is_some_and(|n| n.to_string_lossy().starts_with(['.', '~']))
-                    })
-                    .collect()
             };
             files.sort_by_key(|f| std::cmp::Reverse(f.1));
             Shelf { path, files }
@@ -127,6 +121,7 @@ impl CoursePage {
                     .flatten()
                     .map(PathBuf::from)
             });
+        let say = files::say_on(&cx.entity());
         for (si, shelf) in shelves.iter().enumerate() {
             let shown = root
                 .as_ref()
@@ -143,8 +138,12 @@ impl CoursePage {
                         .child(ui::muted(shown, t)),
                 )
                 .child(
-                    ui::ghost(("open-shelf", si), Some("ext"), "Open", t)
-                        .on_click(move |_, _, cx| cx.open_with_system(&open)),
+                    ui::ghost(("open-shelf", si), Some("ext"), "Open", t).on_click({
+                        let say = say.clone();
+                        move |_, _, cx| {
+                            files::open_path(&open, &say, cx);
+                        }
+                    }),
                 );
             let n = shelf.files.len();
             let mut p = ui::panel(t).child(head);
@@ -173,7 +172,12 @@ impl CoursePage {
                                 .when_some(inside, |r, d| r.child(ui::muted(d, t)))
                                 .child(ui::muted(ago(*modified), t)),
                         )
-                        .on_click(move |_, _, cx| cx.open_with_system(&open)),
+                        .on_click({
+                            let say = say.clone();
+                            move |_, _, cx| {
+                                files::open_path(&open, &say, cx);
+                            }
+                        }),
                 );
             }
             if n > SHOWN {

@@ -86,6 +86,10 @@ Use a copy of your University folder.
 - [ ] Drag another file onto the page and paste one copied in Finder: both are refused, and the window says why.
 - [ ] Choose the file, then press ⌘W before the page changes: Bagel asks. After the next page has loaded it closes without asking. ⌘Q asks while the window is open.
 - [ ] Hand in again on a submitted assessment: the kept copies are replaced when you mark it submitted. Undo brings the earlier ones back.
+- [ ] Give the page the file, then press Open hand-in page for another assessment before the page changes: Bagel says that a file may still be uploading, and the window stays.
+- [ ] Export the file again while its hand-in window is open: the panel says that the page has the older version. The window's title says when the copy was made.
+- [ ] Mark an assessment not submitted, then submitted again without the hand-in window: the line says "Last handed in through Bagel". "I didn't hand it in" removes the copy from `hand-in`, and Show the copy opens a file that can't be saved over.
+- [ ] Link a Scrivener project through Choose files: it links as a folder.
 - [ ] Lock Bagel with the window open: it closes, and unlocking leads back to the same panel. With the idle lock at 5 min, an open window keeps Bagel unlocked.
 - [ ] A page's own question box takes ⌘V, Return and Escape. Settings › Security › Forget sign-ins makes the next page ask you to sign in.
 - [ ] A Pages, Keynote or Numbers file: the message says how to export a PDF.
@@ -107,8 +111,16 @@ Use a copy of your University folder.
 
 - [ ] With a Spectrum project linked, add a reference from the Library: it is added at the end of the `.bib`, and nothing else in the file changes. Delete it in Spectrum and Sync now: the row turns amber.
 - [ ] Rename the `.bib`, or switch the project to another one: each reference is listed once and keeps its notes.
+- [ ] Let the document load two `.bib` files: the card lists what is in either, each work once, and an add goes into the first. An old draft beside the main document that loads another file changes nothing.
+- [ ] Leave the assessment open, add a source in Spectrum, come back: it is listed at once.
+- [ ] Take a `}` out of an entry: the card names the entry and its line, and doesn't call it removed.
+- [ ] Move the project in Spectrum: its link follows. Unlink the project: its references stay and can be edited and deleted.
 - [ ] Reuse a citation key for another work: both references are kept.
 - [ ] Make the `.bib` unreadable: the page says so and still lists the saved references. Make it readable and Sync now: the message goes.
+- [ ] Two items for one book: "Same as another item…" puts the likeliest first, says what moves, and leaves one item with both notes. Undo brings both back.
+- [ ] Drop three PDFs and a folder on the Library list: the list shades, then shows the files with titles, and says that folders are left out. Add, then Undo: they go, the files stay. Choose several files in Add: the same list, with the form's kind and course.
+- [ ] Choose a kind above the list, search as well, and choose it again: the list narrows and comes back. In References, sort four ways, copy a key and Copy all shown, at 860×520 too.
+- [ ] A reference with only a DOI has Open link. Add one whose key the project uses for another work: "Add as …-2" adds it.
 - [ ] Relink an item whose file is missing, and delete an item: the question about its file is right.
 - [ ] Rename and move steps; long ones wrap.
 

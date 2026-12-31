@@ -3,6 +3,7 @@
 
 mod view;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use bagel_core::courses;
@@ -15,12 +16,24 @@ use super::AssessmentPage;
 use crate::hand_browser;
 use crate::root::{DataDir, is_locked};
 use crate::shell::{Db, db};
+use crate::ui;
+use crate::window::with_main;
 
 /// The assessment the hand-in window was opened for. Global, because that window stays open while
 /// Bagel moves to another screen.
 #[derive(Default)]
 struct OpenFor(Option<i64>);
 impl gpui_kit::Global for OpenFor {}
+
+/// Assessments whose copies are being made, also after their page is left.
+#[derive(Default)]
+struct Copying(HashSet<i64>);
+impl gpui_kit::Global for Copying {}
+
+fn copying(id: i64, cx: &App) -> bool {
+    cx.try_global::<Copying>()
+        .is_some_and(|c| c.0.contains(&id))
+}
 
 /// Closes the hand-in window (Bagel is locking, or its file went in).
 pub fn close_window(cx: &mut App) {
@@ -66,6 +79,12 @@ pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
         Some(out) => {
             crate::undo::record(what, cx, |c| handin::record(c, &dir, id, &out.files))?;
             forget(id, cx);
+            // undone: the next "Mark submitted" is about these files again
+            crate::undo::also(cx, move |cx| {
+                if let Err(e) = handin::put_back_out(&db(cx), &dir, id, &out.files) {
+                    tracing::error!(original = e.original(), "the copies aren't out again");
+                }
+            });
             Ok(())
         }
         None => crate::undo::record(what, cx, |c| courses::set_status(c, id, status)),
@@ -110,7 +129,6 @@ pub(super) struct Panel {
     link: Entity<InputState>,
     /// Another assessment handed in on the page in `link`.
     same: Option<String>,
-    copying: bool,
     _sub: Subscription,
 }
 
@@ -206,7 +224,6 @@ impl AssessmentPage {
             adding: false,
             link,
             same: None,
-            copying: false,
             _sub: sub,
         });
         self.check_link(cx);
@@ -298,11 +315,17 @@ impl AssessmentPage {
     /// system browser with the copies' folder beside it.
     fn open_page(&mut self, own_browser: bool, cx: &mut Context<Self>) {
         let Some(a) = self.a.clone() else { return };
-        if self.handin.panel.as_ref().is_none_or(|p| p.copying) {
+        if self.handin.panel.is_none() || copying(a.id, cx) {
             return;
         }
         let files = self.handin.panel.as_ref().map_or_default(Panel::paths);
         let r = (|| {
+            if hand_browser::uploading() {
+                return Err(Error::Rule(
+                    "The hand-in window may still be uploading a file. Wait for its page's receipt, close that window, then try again."
+                        .into(),
+                ));
+            }
             if files.is_empty() {
                 return Err(Error::Rule("Choose the file to hand in first.".into()));
             }
@@ -317,8 +340,8 @@ impl AssessmentPage {
                 if let Some(p) = self.handin.panel.as_mut() {
                     p.chosen = checks;
                     p.adding = false;
-                    p.copying = true;
                 }
+                cx.default_global::<Copying>().0.insert(a.id);
                 self.problem = None;
                 url
             }
@@ -329,6 +352,7 @@ impl AssessmentPage {
         let id = a.id;
         let kept_in = dir.clone();
         cx.spawn(async move |this, cx| {
+            let at = chrono::Local::now().format("%H:%M");
             // it may still offer the copies that are about to be replaced
             hand_browser::close();
             let staged = cx
@@ -354,7 +378,7 @@ impl AssessmentPage {
                     [one] => one.name.clone(),
                     several => format!("{} files", several.len()),
                 };
-                let title = format!("Hand in {what} · {}", a.title);
+                let title = format!("Hand in {what} (copied {at}) · {}", a.title);
                 let (page, app) = (this.clone(), cx.clone());
                 // called by WebKit, outside an update
                 let keep = Box::new(move |pdf: &[u8]| {
@@ -375,11 +399,10 @@ impl AssessmentPage {
                     cx.default_global::<OpenFor>().0 = opened.then_some(id);
                 });
             });
+            cx.update(|cx| cx.default_global::<Copying>().0.remove(&id));
+            let mut done = Some(done);
             this.update(cx, |this, cx| {
-                if let Some(p) = this.handin.panel.as_mut() {
-                    p.copying = false;
-                }
-                let shown = done.and_then(|()| {
+                let shown = done.take().unwrap_or(Ok(())).and_then(|()| {
                     if cx.has_global::<Db>() {
                         this.handin.load(id, cx)
                     } else {
@@ -392,6 +415,15 @@ impl AssessmentPage {
                 cx.notify();
             })
             .ok();
+            // the page was left meanwhile
+            if let Some(Err(e)) = done {
+                let text = format!("{} wasn't opened for hand-in: {}", a.title, ui::plain(&e));
+                cx.update(|cx| {
+                    with_main(cx, |root, _, cx| {
+                        root.with_shell(cx, |shell, cx| shell.say(text, cx));
+                    });
+                });
+            }
         })
         .detach();
     }

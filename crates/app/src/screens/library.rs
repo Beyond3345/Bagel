@@ -4,6 +4,8 @@ mod detail;
 mod form;
 pub mod keep;
 mod pickers;
+mod same;
+mod several;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -14,8 +16,8 @@ use bagel_core::links;
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    AppContext as _, Context, Div, Entity, EventEmitter, ExternalPaths, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 
@@ -48,6 +50,10 @@ pub struct LibraryPage {
     shown: usize,
     /// Items matching the search, or `None` with an empty search.
     hits: Option<HashSet<i64>>,
+    /// The one kind listed, when one is chosen.
+    only: Option<&'static str>,
+    same: several::Open<same::SameSheet>,
+    several: several::Open<several::SeveralSheet>,
     selected: Option<Item>,
     used_in: Vec<UsedIn>,
     refs: usize,
@@ -148,6 +154,9 @@ impl LibraryPage {
             names: HashMap::new(),
             open: HashSet::new(),
             hits: None,
+            only: None,
+            same: None,
+            several: None,
             selected: None,
             used_in: Vec::new(),
             refs: 0,
@@ -210,6 +219,13 @@ impl LibraryPage {
         if let Err(e) = r {
             self.problem = Some(e.into());
         }
+        // the last of its kind is gone, and its chip with it
+        let has = |k: &&str| {
+            self.groups
+                .iter()
+                .any(|g| g.items.iter().any(|i| i.kind == *k))
+        };
+        self.only = self.only.filter(has);
         self.find(cx);
     }
 
@@ -298,18 +314,22 @@ impl LibraryPage {
     fn list(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut col = div().flex().flex_col().gap(px(9.));
         let selected = self.selected.as_ref().map(|i| i.id);
+        let mut any = false;
         for g in &self.groups {
             let items: Vec<&Item> = g
                 .items
                 .iter()
                 .filter(|i| self.hits.as_ref().is_none_or(|h| h.contains(&i.id)))
+                .filter(|i| self.only.is_none_or(|k| i.kind == k))
                 .collect();
             if items.is_empty() {
                 continue;
             }
+            any = true;
             let key = g.course_id;
             let gid = key.map_or(0, |k| u64::try_from(k).unwrap_or_default() + 1);
-            let open = self.hits.is_some() || self.open.contains(&key);
+            let narrowed = self.hits.is_some() || self.only.is_some();
+            let open = narrowed || self.open.contains(&key);
             let course = key.and_then(|k| self.courses.get(&k));
             let name = key.map_or_else(|| "No course".into(), |k| self.name(k));
             let header = div()
@@ -379,23 +399,23 @@ impl LibraryPage {
                         },
                     )))
                 });
-            // a group opened by hand reveals; groups a search opens appear at once
-            col = if self.hits.is_none() {
+            // a group opened by hand reveals; groups a search or a kind opens appear at once
+            col = if narrowed {
+                col.child(panel)
+            } else {
                 col.child(crate::motion::reveal(
                     ("group-reveal", gid),
                     panel,
                     window,
                     cx,
                 ))
-            } else {
-                col.child(panel)
             };
         }
-        if self.hits.as_ref().is_some_and(HashSet::is_empty) {
+        if self.hits.is_some() && !any {
             col = col.child(ui::muted("Nothing in the Library matches that search.", t));
         } else if self.groups.is_empty() {
             col = col.child(ui::muted(
-                "The Library is empty. Add a book, paper or standard, or paste BibTeX in References.",
+                "The Library is empty. Add a book, paper or standard, drop files here, or paste BibTeX in References.",
                 t,
             ));
         }
@@ -464,7 +484,8 @@ pub fn views<V: EventEmitter<Nav>>(refs: bool, n: usize, t: &BagelTheme, me: Ent
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !matches!(self.mode, Mode::View) {
+        let sheet = self.same.is_some() || self.several.is_some();
+        if sheet || !matches!(self.mode, Mode::View) {
             crate::shell::busy(cx);
         }
         let t = ui::theme(cx);
@@ -477,6 +498,7 @@ impl Render for LibraryPage {
                 cx.notify();
             });
         };
+        let over = t.subtle;
         let left = div()
             .id("lib-list")
             .flex()
@@ -516,7 +538,12 @@ impl Render for LibraryPage {
                         )),
                     ),
             )
-            .child(self.list(&t, window, cx));
+            .children(self.kind_filter(&t, cx))
+            .child(self.list(&t, window, cx))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over))
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, w, cx| {
+                this.add_several(dropped.paths(), w, cx);
+            }));
         let body = match (self.mode, self.selected.as_ref()) {
             (Mode::Add | Mode::Edit(_), _) => self.form(&t, cx),
             (Mode::View, Some(it)) => self.detail(it, &t, cx),
@@ -566,9 +593,15 @@ impl Render for LibraryPage {
         );
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .children(problem)
             .child(div().flex_1().min_h_0().child(page))
+            .children(self.same.as_ref().map(|(s, _)| s.clone()))
+            .children(self.several.as_ref().map(|(s, _)| s.clone()))
     }
 }
+
+#[cfg(test)]
+mod tests;

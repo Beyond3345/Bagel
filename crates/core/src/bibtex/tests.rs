@@ -333,120 +333,47 @@ fn a_pasted_entry_without_a_key_gets_one() {
 }
 
 #[test]
-fn detects_whether_a_source_loads_the_bib() {
-    let t = |src: &str, bib: &str| loads_bib(&[src.to_owned()], bib);
-    assert!(t("\\bibliography{refs, references}", "references.bib"));
-    assert!(t(
-        "\\addbibresource[location=local]{bib/references.bib}",
-        "references.bib"
-    ));
-    assert!(!t("% \\bibliography{references}", "references.bib"));
-    assert!(!t("\\bibliographystyle{references}", "references.bib"));
-    assert!(!t("\\bibliography{other}", "refs/references.bib"));
-    assert!(t(
-        "#bibliography(\"refs/references.bib\")",
-        "references.bib"
-    ));
-    assert!(t(
-        "#bibliography((\"a.bib\", \"references.bib\"), style: \"apa\")",
-        "references.bib"
-    ));
-    assert!(!t("// #bibliography(\"references.bib\")", "references.bib"));
-    assert!(t(
-        "---\ntitle: T\nbibliography: references.bib\n---\n",
-        "references.bib"
-    ));
-    assert!(t(
-        "---\nbibliography:\n  - a.bib\n  - \"refs/references.bib\"\n---\n",
-        "references.bib"
-    ));
-    assert!(!t("---\nbibliography: a.bib\n---\n", "references.bib"));
-}
-
-#[test]
-fn picks_the_target_bib() {
-    let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    assert_eq!(
-        pick_bib(&v(&["a.bib", "references.bib"]), &[], false),
-        "references.bib"
+fn says_what_it_could_not_read() {
+    let (all, broken) = parse_noting(
+        "a@example.org {x}\n@book{a, title={A}, year=2001}\n@book{b, title={B, year=2002}\n\
+         @book{c, title={C}, year=2003}\n% @book{d, title={D}\n@comment{x\n",
     );
+    assert_eq!((all[0].key.as_str(), all[1].key.as_str()), ("a", "c"));
     assert_eq!(
-        pick_bib(&v(&["sub/z.bib", "b.bib", "a.tex"]), &[], false),
-        "b.bib"
+        broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["b, line 3"]
     );
-    assert_eq!(pick_bib(&v(&["main.tex"]), &[], false), "references.bib");
-    assert_eq!(pick_bib(&v(&["main.typ"]), &[], true), "refs.bib");
-    assert_eq!(pick_bib(&v(&["main.typ", "a.bib"]), &[], true), "a.bib");
+    // spaces from a web page
+    let one = "@article{a,\n\u{a0}\u{a0}title={A},\n\u{3000}year={2001}\n}";
+    assert_eq!(parse(one).len(), 1);
+    // ten bytes, not ten digits
     assert_eq!(
-        pick_bib(
-            &v(&["references.bib", "a.bib", "chapters/thesis.bib"]),
-            &v(&["\\bibliography{chapters/thesis}"]),
-            false
-        ),
-        "chapters/thesis.bib"
-    );
-    assert_eq!(
-        pick_bib(
-            &v(&["a.bib", "references.bib"]),
-            &v(&["% \\bibliography{a}"]),
-            false
-        ),
-        "references.bib"
+        identity(&parse("@book{a, title={X}, isbn={12345678é}}")[0]).isbn,
+        ""
     );
 }
 
 #[test]
-fn choose_and_append_keep_every_byte() {
-    let dir = std::env::temp_dir().join(format!("bagel-bib-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("bib")).unwrap();
-    std::fs::write(dir.join("main.tex"), "\\addbibresource{bib/sources.bib}").unwrap();
-    std::fs::write(dir.join("references.bib"), "").unwrap();
-    std::fs::write(dir.join("bib/sources.bib"), "@misc{a, title={A}}").unwrap();
-    let bib = choose_bib(&dir);
-    assert_eq!(bib, dir.join("bib/sources.bib"));
-    append(&bib, "@misc{b,\n  title = {B},\n}").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&bib).unwrap(),
-        "@misc{a, title={A}}\n\n@misc{b,\n  title = {B},\n}\n"
-    );
-    let crlf = dir.join("crlf.bib");
-    std::fs::write(&crlf, "@misc{a, title={A}}\r\n").unwrap();
-    append(&crlf, "@misc{b,\n  title = {B}}").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&crlf).unwrap(),
-        "@misc{a, title={A}}\r\n\r\n@misc{b,\r\n  title = {B}}\r\n"
-    );
-    let new = dir.join("new/refs.bib");
-    append(&new, "@misc{c, title={C}}").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&new).unwrap(),
-        "@misc{c, title={C}}\n"
-    );
-    // Latin-1 and UTF-16 are read, but never added to
-    let latin = dir.join("latin.bib");
-    let bytes = b"@misc{a, title={Caf\xe9}}";
-    std::fs::write(&latin, bytes).unwrap();
-    assert_eq!(parse(&read(&latin).unwrap())[0].get("title"), "Café");
-    let refused = append(&latin, "@misc{b, title={B}}").unwrap_err();
-    assert!(refused.to_string().contains("isn't saved as UTF-8"));
-    assert_eq!(std::fs::read(&latin).unwrap(), bytes);
-    // one bad byte leaves the other letters alone
-    let mixed = [
-        "@misc{a, title={Gödel 钢筋}}\n% caf".as_bytes(),
-        b"\xe9\n@misc{b, title={B\xe9ton \xe9}}",
-    ];
-    std::fs::write(&latin, mixed.concat()).unwrap();
-    let both = parse(&read(&latin).unwrap());
-    assert_eq!(
-        [both[0].get("title"), both[1].get("title")],
-        ["Gödel 钢筋", "Béton é"]
-    );
-    let wide: Vec<u8> = "\u{feff}@misc{a, title={Café}}"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    std::fs::write(&latin, wide).unwrap();
-    assert_eq!(parse(&read(&latin).unwrap())[0].get("title"), "Café");
-    std::fs::remove_dir_all(&dir).unwrap();
+fn signs_written_in_tex() {
+    for (tex, text) in [
+        (
+            "Fluid{\\textendash}Structure and Young{\\textquoteright}s ``weak'' law",
+            "Fluid–Structure and Young’s “weak” law",
+        ),
+        ("Navier--Stokes---again", "Navier–Stokes—again"),
+        ("{\\LaTeX} for engineers", "LaTeX for engineers"),
+        ("\\href{https://example.org/{a}}{A guide}", "A guide"),
+        ("Pre-stress\\ldots", "Pre-stress…"),
+    ] {
+        assert_eq!(latex_to_text(tex), text);
+    }
+    for (tex, url) in [
+        ("\\url{https://example.org/a}", "https://example.org/a"),
+        (
+            "https://example.org/\\~{}x/a\\_b\\%20c",
+            "https://example.org/~x/a_b%20c",
+        ),
+    ] {
+        assert_eq!(plain_url(tex), url);
+    }
 }

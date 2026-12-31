@@ -53,22 +53,49 @@ pub(crate) fn remove(conn: &Connection, area: &str, row_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Text and queries are both in NFC, so an accent is found however it was typed or copied.
+/// Text as the index keeps it, and queries too, so that a word is found however it was typed or
+/// copied: accents composed, small letters, one kind of dash and of quotes.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in nfc(text).chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            '\u{2018}'..='\u{201b}' | '`' | '\u{b4}' | '\u{2032}' => '\'',
+            '\u{201c}'..='\u{201f}' | '\u{2033}' => '"',
+            c => c,
+        };
+        // `--` is how TeX writes a dash
+        if c != '-' || !out.ends_with('-') {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The words of a `plain` query, without the marks around them.
+fn words(query: &str) -> impl Iterator<Item = &str> {
+    query
+        .split(|c: char| c.is_whitespace() || "，。、；：！？（）《》".contains(c))
+        .map(|w| w.trim_matches([',', ';']))
+        .filter(|w| !w.is_empty())
+}
+
 pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<()> {
     remove(conn, area, row_id)?;
     conn.prepare_cached(
         "INSERT INTO search_index (rowid, area, row_id, text) VALUES (?1, ?2, ?3, ?4)",
     )?
-    .execute(params![rowid(area, row_id), area, row_id, nfc(text)])?;
+    .execute(params![rowid(area, row_id), area, row_id, plain(text)])?;
     Ok(())
 }
 
-/// Writes an older Bagel's index again, once: its text was kept as it was typed, and its rows
-/// under numbers of their own. The setting is this device's own, as the index is: `ui.` settings
+/// Writes an older Bagel's index again, once: its text was kept as it was typed, and at first its
+/// rows under numbers of their own. The setting is this device's own, as the index is: `ui.` settings
 /// don't sync.
 pub(crate) fn renew_old(conn: &Connection) -> Result<()> {
     const DONE: &str = "ui.search_rows";
-    if settings::get(conn, DONE)?.is_some() {
+    const FORM: &str = "2";
+    if settings::get(conn, DONE)?.as_deref() == Some(FORM) {
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
@@ -81,7 +108,7 @@ pub(crate) fn renew_old(conn: &Connection) -> Result<()> {
         index(&tx, &area, id, &text)?;
     }
     settings::set(&tx, "ui.search_nfc", None)?;
-    settings::set(&tx, DONE, Some("1"))?;
+    settings::set(&tx, DONE, Some(FORM))?;
     Ok(tx.commit()?)
 }
 
@@ -100,13 +127,13 @@ const TITLE: &str = "CASE area
     WHEN 'application' THEN (SELECT title FROM applications WHERE id = row_id)
     END";
 
-/// How well a title answers a lowercase query, accents composed or not: 0 starts with it, 1 has every word, 2 neither (the
+/// How well a title answers a query: 0 starts with it, 1 has every word, 2 neither (the
 /// match is in the notes or another field).
 pub fn title_rank(title: &str, query: &str) -> u8 {
-    let (title, query) = (nfc(title).to_lowercase(), nfc(query));
-    if title.starts_with(&query) {
+    let (title, query) = (plain(title), plain(query));
+    if title.starts_with(query.trim()) {
         0
-    } else if query.split_whitespace().all(|w| title.contains(w)) {
+    } else if words(&query).all(|w| title.contains(w)) {
         1
     } else {
         2
@@ -116,11 +143,9 @@ pub fn title_rank(title: &str, query: &str) -> u8 {
 /// Rows that hold every word of the query, in any order: matches in the title first, then the
 /// index's own order.
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
-    let query = nfc(query);
+    let query = plain(query);
     // the trigram index answers words of three letters or more; shorter ones are checked by LIKE
-    let (long, short): (Vec<&str>, Vec<&str>) = query
-        .split_whitespace()
-        .partition(|w| w.chars().count() >= 3);
+    let (long, short): (Vec<&str>, Vec<&str>) = words(&query).partition(|w| w.chars().count() >= 3);
     let mut tests = Vec::new();
     let mut args = Vec::new();
     if !long.is_empty() {
@@ -147,7 +172,6 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Hit>> {
         "SELECT area, row_id, text, {TITLE} FROM search_index WHERE {} ORDER BY {order}",
         tests.join(" AND ")
     ))?;
-    let query = query.trim().to_lowercase();
     let mut hits = stmt
         .query_map(rusqlite::params_from_iter(args), |r| {
             let (text, title): (String, Option<String>) = (r.get(2)?, r.get(3)?);
@@ -192,6 +216,17 @@ mod tests {
         // composed or not, an accent is the same letter
         index(&conn, "course", 4, "Go\u{308}del seminar").unwrap();
         assert_eq!((ids("Gödel"), ids("Go\u{308}del")), (vec![4], vec![4]));
+        // dashes, quotes and marks as someone types them
+        index(&conn, "library", 6, "Navier–Stokes, Young’s modulus É").unwrap();
+        for q in [
+            "navier-stokes",
+            "Navier--Stokes,",
+            "young's",
+            "stokes； young’s",
+            "é",
+        ] {
+            assert_eq!(ids(q), vec![6], "{q}");
+        }
         // stored by an older Bagel as it was typed: put right when the file is opened, once
         conn.execute_batch(
             "INSERT INTO search_index (area, row_id, text) VALUES ('course', 5, 'Go\u{308}del again');

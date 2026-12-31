@@ -87,6 +87,9 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     conflicts.extend(history::unfit(conn, ops)?);
     list(conn, &conflicts)?;
     reindex_all(conn, &touched)?;
+    if (touched.iter()).any(|(t, _)| t == "library_uses" || t == "library_items") {
+        crate::library::look_again(conn)?;
+    }
     super::set_state(conn, super::HLC, &last)?;
     conn.execute("DELETE FROM sync_off", [])?;
     doubles::settle(conn, removed)?;

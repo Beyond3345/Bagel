@@ -1,6 +1,6 @@
 //! What the Library's two screens list: items by course, and the references with where each is used.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
@@ -66,6 +66,19 @@ pub fn of_course(conn: &Connection, id: i64) -> Result<Vec<Item>> {
     let mut items = items?;
     items.sort_by_key(|i| i.title.to_lowercase());
     Ok(items)
+}
+
+/// The items a course has only through an assessment, with the first one's title.
+pub fn only_by_assessments(conn: &Connection, course_id: i64) -> Result<HashMap<i64, String>> {
+    Ok(conn
+        .prepare(
+            "SELECT u.item_id, min(a.title) FROM library_uses u \
+             JOIN assessments a ON a.id = u.assessment_id WHERE a.course_id = ?1 \
+             AND u.item_id NOT IN (SELECT item_id FROM library_uses WHERE course_id = ?1) \
+             GROUP BY u.item_id",
+        )?
+        .query_map([course_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

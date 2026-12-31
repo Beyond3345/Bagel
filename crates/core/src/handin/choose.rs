@@ -82,10 +82,12 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<(Vec<PathBuf>, usize)> {
             out.push(l.path);
         } else {
             found.extend(
-                links::walk(&l.path)
+                links::walk_built(&l.path)
                     .into_iter()
-                    .map(|(p, m)| (outermost(&l.path, p), m))
-                    .filter(|(p, _)| group(p).is_some() && !scratch(&file_name(p))),
+                    .map(|(p, m, built)| (outermost(&l.path, p), m, built))
+                    // of what a program wrote, only a finished document is what anyone hands in
+                    .filter(|(p, _, built)| group(p).is_some_and(|g| g == 0 || !built))
+                    .map(|(p, m, _)| (p, m)),
             );
         }
     }
@@ -139,11 +141,6 @@ fn apple(p: &Path) -> Option<&'static str> {
 fn ext(p: &Path) -> String {
     p.extension()
         .map_or_default(|e| e.to_string_lossy().to_lowercase())
-}
-
-/// Office's lock files (`~$report.docx`) and the system's own.
-fn scratch(name: &str) -> bool {
-    name.starts_with(['.', '~'])
 }
 
 /// Letters in lower case and whole numbers between bars, so "Assignment 1" and `assignment_01`
@@ -374,7 +371,7 @@ fn newer(path: &Path, modified: SystemTime) -> (Option<String>, Option<PathBuf>)
             continue;
         };
         let (name, x) = (file_name(&p), ext(&p));
-        if m <= modified || scratch(&name) {
+        if m <= modified || links::scratch(&name) {
             continue;
         }
         let is_source = mine == "pdf"

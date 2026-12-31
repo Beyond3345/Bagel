@@ -16,6 +16,7 @@ const KEPT: Duration = Duration::from_mins(5);
 
 /// Puts it back; a note when there is something to say about it.
 type Back = Box<dyn FnOnce(&Connection) -> Result<Option<String>>>;
+type Then = Box<dyn FnOnce(&mut App)>;
 
 #[derive(Default)]
 struct Last {
@@ -28,6 +29,8 @@ impl Global for Last {}
 struct Offer {
     what: SharedString,
     undo: Back,
+    /// What the app itself takes back with it.
+    then: Option<Then>,
     /// The data it belongs to: a restore opens another, where the ids mean nothing.
     conn: Weak<Connection>,
     /// It is in the status bar.
@@ -69,6 +72,7 @@ pub fn offer(
     last.offer = Some(Offer {
         what: what.into(),
         undo: Box::new(back),
+        then: None,
         conn: Rc::downgrade(&conn),
         shown: true,
     });
@@ -94,6 +98,13 @@ pub fn offer(
     .detach();
 }
 
+/// Something for the app to take back when what was just offered is undone.
+pub fn also(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    if let Some(offer) = &mut cx.default_global::<Last>().offer {
+        offer.then = Some(Box::new(then));
+    }
+}
+
 /// What the status bar offers to undo now, and which offer it is.
 pub fn offered(cx: &App) -> Option<(SharedString, usize)> {
     let last = cx.try_global::<Last>()?;
@@ -105,11 +116,15 @@ pub fn offered(cx: &App) -> Option<(SharedString, usize)> {
 pub fn run(cx: &mut App) -> Option<Result<String>> {
     let offer = cx.default_global::<Last>().offer.take()?;
     let conn = offer.conn.upgrade()?;
-    Rc::ptr_eq(&conn, &db(cx)).then(|| {
-        let note = (offer.undo)(&conn)?;
-        // by ⌘Z the offer may be out of sight by now: say which it was
-        Ok(note.unwrap_or_else(|| format!("Undone: {}.", offer.what)))
-    })
+    if !Rc::ptr_eq(&conn, &db(cx)) {
+        return None;
+    }
+    let done = (offer.undo)(&conn);
+    if let (Ok(_), Some(then)) = (&done, offer.then) {
+        then(cx);
+    }
+    // by ⌘Z the offer may be out of sight by now: say which it was
+    Some(done.map(|note| note.unwrap_or_else(|| format!("Undone: {}.", offer.what))))
 }
 
 /// Drops the offer: its time is over, or Bagel is locking and must not keep what was removed.

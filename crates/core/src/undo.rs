@@ -71,8 +71,10 @@ fn start(conn: &Connection) -> Result<()> {
             del.join(", ")
         );
     }
-    // a note about an assessment is never deleted, only set to "0" (`courses::final_grade`)
-    sql += "CREATE TEMP TRIGGER undo_i_settings AFTER INSERT ON main.settings BEGIN
+    // a note about an assessment is never deleted, only set to "0" (`courses::final_grade`);
+    // where this device has a file isn't one: left there without its item it means nothing
+    sql += "CREATE TEMP TRIGGER undo_i_settings AFTER INSERT ON main.settings
+              WHEN NEW.key NOT LIKE 'links.%' BEGIN
               INSERT INTO undo_log (op, tbl, id, col, old, new)
                 VALUES ('=', 'settings', NEW.key, 'value', '0', NEW.value); END;";
     conn.execute_batch(&sql)?;

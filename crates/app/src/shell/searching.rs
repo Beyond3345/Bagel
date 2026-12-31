@@ -57,7 +57,20 @@ impl Shell {
                         });
                         crate::screens::files::open_in_spectrum(path.clone(), say, cx);
                     }
-                    Some(Act::Open(path, false)) => crate::screens::files::open(path, cx),
+                    Some(Act::Open(path, false)) => {
+                        let me = cx.entity();
+                        let say =
+                            move |text, cx: &mut App| me.update(cx, |this, cx| this.say(text, cx));
+                        // the shell is in the middle of this update
+                        let path = path.clone();
+                        cx.defer(move |cx| {
+                            if path.to_str().is_some_and(bagel_core::links::is_web) {
+                                crate::screens::files::open(&path, cx);
+                            } else {
+                                crate::screens::files::open_path(&path, say, cx);
+                            }
+                        });
+                    }
                     None => {}
                 }
                 cx.notify();

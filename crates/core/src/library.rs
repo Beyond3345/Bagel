@@ -9,18 +9,29 @@ use crate::bibtex;
 use crate::links::{self, Owner, with_scheme};
 use crate::{Error, Result, pick, search};
 
+mod about;
 mod bib;
 mod doubles;
 mod file;
 mod follow;
+mod merge;
+mod renew;
 mod view;
 
-pub use bib::{Pasted, add_reference_to_project, paste_bibtex, save_item, set_bibtex};
+pub use about::{cited_as, web_page};
+pub use bib::{
+    InProject, Pasted, add_reference_as, add_reference_to_project, cannot_read, other_key,
+    paste_bibtex, save_item, set_bibtex,
+};
 pub(crate) use doubles::{hand_over, join_uses};
 pub(crate) use file::{own_file, set_own_file};
-pub use follow::{Synced, forget_bib_reads, sync_project_bib};
+pub use follow::{Synced, forget_bib_reads, sync_project_bib, sync_project_bibs};
+pub(crate) use follow::{leave_project, look_again};
+pub use merge::{add_files, merge, remove_added};
+pub(crate) use renew::renew_old;
 pub use view::{
-    CourseGroup, Filter, Reference, by_course, matching, of_course, reference_count, references,
+    CourseGroup, Filter, Reference, by_course, matching, of_course, only_by_assessments,
+    reference_count, references,
 };
 
 /// Stored as written here; the UI shows `past_paper` as "past paper".
@@ -80,6 +91,8 @@ pub struct Use {
     pub bib_file: Option<String>,
     /// False once the entry has gone from that file: "Removed from references.bib · kept in Library".
     pub in_bib: bool,
+    /// The entry as that file has it; another project's may differ.
+    pub entry: Option<String>,
 }
 
 pub(crate) fn opt(s: Option<&str>) -> Option<String> {
@@ -317,7 +330,8 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
     let it = item(conn, id)?;
     if let Some((work, file)) = in_a_bib(conn, id)? {
         return Err(Error::Rule(format!(
-            "'{}' is still in {file} of {work}. Delete the entry there in Spectrum first, then delete it here.",
+            "'{}' is still in {file} of {work}. Delete the entry there in Spectrum first, then delete it here. \
+             If the project is gone, unlink it from {work} under Working files.",
             it.title
         )));
     }
@@ -329,7 +343,7 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
 // ---- uses
 
 const USE_SQL: &str = "SELECT u.item_id, COALESCE(u.course_id, a.course_id), c.code, u.assessment_id, \
-     a.title, u.cite_key, u.bib_file, u.in_bib FROM library_uses u \
+     a.title, u.cite_key, u.bib_file, u.in_bib, u.entry FROM library_uses u \
      LEFT JOIN assessments a ON a.id = u.assessment_id \
      LEFT JOIN courses c ON c.id = COALESCE(u.course_id, a.course_id)";
 
@@ -343,6 +357,7 @@ fn use_row(r: &Row) -> rusqlite::Result<Use> {
         cite_key: r.get(5)?,
         bib_file: r.get(6)?,
         in_bib: r.get(7)?,
+        entry: r.get(8)?,
     })
 }
 
@@ -356,7 +371,7 @@ pub fn uses(conn: &Connection, item_id: i64) -> Result<Vec<Use>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// An assessment's References card: each item with its use there.
+/// An assessment's References card: each item with its use there, under the title its own file gives it.
 pub fn assessment_references(conn: &Connection, assessment_id: i64) -> Result<Vec<(Item, Use)>> {
     let mut st = conn.prepare(&format!(
         "{USE_SQL} WHERE u.assessment_id = ?1 ORDER BY u.cite_key"
@@ -366,7 +381,16 @@ pub fn assessment_references(conn: &Connection, assessment_id: i64) -> Result<Ve
         .collect::<rusqlite::Result<_>>()?;
     found
         .into_iter()
-        .map(|u| Ok((item(conn, u.item_id)?, u)))
+        .map(|u| {
+            let mut it = item(conn, u.item_id)?;
+            let own = u.entry.as_deref().map(bibtex::parse);
+            if let Some(e) = own.and_then(|e| e.into_iter().next())
+                && let Some(title) = bib::said(&e).title
+            {
+                it.title = title;
+            }
+            Ok((it, u))
+        })
         .collect()
 }
 
@@ -417,17 +441,7 @@ pub fn remove_use(conn: &Connection, item_id: i64, owner: Owner) -> Result<()> {
 /// Rewrites an item's search text: its own fields plus where it is used.
 pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
     let it = item(conn, item_id)?;
-    let mut text = vec![it.title.clone(), it.kind.replace('_', " ")];
-    text.extend(it.creators.clone());
-    text.extend(it.year.map(|y| y.to_string()));
-    text.extend(it.keywords.iter().cloned());
-    text.extend(it.notes.clone());
-    text.extend(
-        it.bibtex
-            .as_deref()
-            .and_then(|b| bibtex::parse(b).into_iter().next())
-            .map(|e| e.key),
-    );
+    let mut text = about::search_text(&it);
     let mut st = conn.prepare_cached(
         "SELECT c.code, c.name, a.title, u.cite_key FROM library_uses u \
          LEFT JOIN assessments a ON a.id = u.assessment_id \
@@ -439,12 +453,6 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     text.extend(names.into_iter().flatten().flatten());
-    // "Godel" finds Gödel too
-    let folded = [Some(&it.title), it.creators.as_ref()]
-        .into_iter()
-        .flatten()
-        .map(|s| bibtex::normalise_title(s));
-    text.extend(folded.collect::<Vec<_>>());
     search::index(conn, "library", item_id, &text.join(" "))
 }
 
@@ -476,5 +484,11 @@ pub fn reindex_users(conn: &Connection, owner: Owner) -> Result<()> {
 mod tests;
 #[cfg(test)]
 mod tests_bib;
+#[cfg(test)]
+mod tests_follow;
+#[cfg(test)]
+mod tests_merge;
+#[cfg(test)]
+mod tests_model;
 #[cfg(test)]
 mod tests_works;

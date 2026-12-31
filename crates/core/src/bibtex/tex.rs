@@ -99,6 +99,21 @@ const SYMBOLS: &[(&str, &str)] = &[
     ("rightarrow", "→"),
     ("degree", "°"),
     ("textdegree", "°"),
+    ("textendash", "–"),
+    ("textemdash", "—"),
+    ("textquoteleft", "‘"),
+    ("textquoteright", "’"),
+    ("textquotedblleft", "“"),
+    ("textquotedblright", "”"),
+    ("textquotesingle", "'"),
+    ("textasciitilde", "~"),
+    ("ldots", "…"),
+    ("dots", "…"),
+    ("textregistered", "®"),
+    ("texttrademark", "™"),
+    ("LaTeX", "LaTeX"),
+    ("TeX", "TeX"),
+    ("BibTeX", "BibTeX"),
 ];
 
 /// One character of text, with the accents waiting for it (innermost last in `marks`).
@@ -115,8 +130,8 @@ fn put(out: &mut String, marks: &mut Vec<char>, c: char) {
 }
 
 /// TeX as plain text in NFC: braces and `$` gone, `\&` as `&`, accents on their letters
-/// (`G{\"o}del` → `Gödel`), Greek and a few signs as characters, other commands dropped with their
-/// argument's text kept.
+/// (`G{\"o}del` → `Gödel`), Greek and a few signs as characters, `--` and TeX quotes as what they
+/// print, a link's address left out, other commands dropped with their argument's text kept.
 // ponytail: covers what bibliography titles and names use; Spectrum ports pylatexenc for the rest
 pub fn latex_to_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -128,6 +143,12 @@ pub fn latex_to_text(s: &str) -> String {
             // an accent on nothing: `\'{}`
             '}' => marks.clear(),
             '~' => put(&mut out, &mut marks, ' '),
+            '-' if chars.next_if_eq(&'-').is_some() => {
+                let long = chars.next_if_eq(&'-').is_some();
+                put(&mut out, &mut marks, if long { '—' } else { '–' });
+            }
+            '`' if chars.next_if_eq(&'`').is_some() => put(&mut out, &mut marks, '“'),
+            '\'' if chars.next_if_eq(&'\'').is_some() => put(&mut out, &mut marks, '”'),
             c if c.is_whitespace() && !marks.is_empty() => {}
             '\\' => match chars.next() {
                 Some(n) if n.is_ascii_alphabetic() => {
@@ -136,6 +157,16 @@ pub fn latex_to_text(s: &str) -> String {
                         name.push(n);
                     }
                     while chars.next_if_eq(&' ').is_some() {}
+                    if name == "href" && chars.peek() == Some(&'{') {
+                        let mut deep = 0;
+                        for c in chars.by_ref() {
+                            deep += i32::from(c == '{') - i32::from(c == '}');
+                            if deep == 0 {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(m) = accent(&name) {
                         marks.push(m);
                     } else if let Some((_, text)) = SYMBOLS.iter().find(|(n, _)| *n == name) {
@@ -157,6 +188,26 @@ pub fn latex_to_text(s: &str) -> String {
         }
     }
     nfc(&squash(&out))
+}
+
+/// A web address without its TeX: `\url{https://example.org/a\_b}` → `https://example.org/a_b`.
+pub fn plain_url(s: &str) -> String {
+    let mut s = s.to_owned();
+    for tilde in [
+        "\\~{}",
+        "{\\textasciitilde}",
+        "\\textasciitilde{}",
+        "\\textasciitilde",
+    ] {
+        s = s.replace(tilde, "~");
+    }
+    if let Some((_, inside)) = s.split_once("\\url{").or_else(|| s.split_once("\\href{")) {
+        s = inside.split('}').next().unwrap_or("").to_owned();
+    }
+    for c in ["_", "%", "&", "#", "~", "$"] {
+        s = s.replace(&format!("\\{c}"), c);
+    }
+    s.trim().to_owned()
 }
 
 /// Latin letters Unicode doesn't take apart into a plain letter and an accent.

@@ -5,7 +5,7 @@
 
 use rusqlite::{Connection, params};
 
-use super::{item, join_keywords, merge_keywords, merge_notes, opt, own_file, reindex};
+use super::{item, join_keywords, merge_keywords, opt, own_file, reindex};
 use crate::Result;
 
 /// Leaves one use of an item at each course and assessment.
@@ -26,6 +26,8 @@ pub(crate) fn join_uses(conn: &Connection) -> Result<()> {
             "UPDATE library_uses SET
                cite_key = CASE WHEN library_uses.bib_file IS NULL AND o.bib_file IS NOT NULL
                  THEN o.cite_key ELSE coalesce(library_uses.cite_key, o.cite_key) END,
+               entry = CASE WHEN library_uses.bib_file IS NULL THEN o.entry
+                 ELSE library_uses.entry END,
                bib_file = coalesce(library_uses.bib_file, o.bib_file),
                in_bib = CASE WHEN library_uses.bib_file IS NULL THEN o.in_bib
                  WHEN library_uses.bib_file = o.bib_file THEN max(library_uses.in_bib, o.in_bib)
@@ -47,7 +49,14 @@ pub(crate) fn hand_over(
     file: Option<&str>,
 ) -> Result<()> {
     let has = item(conn, kept)?.notes.unwrap_or_default();
-    let both = merge_notes(&has, "", notes.unwrap_or_default());
+    let more = notes.unwrap_or_default().trim();
+    let both = if has.contains(more) {
+        has
+    } else if more.contains(&has) {
+        more.to_owned()
+    } else {
+        format!("{has}\n\nFrom the other copy:\n{more}")
+    };
     conn.execute(
         "UPDATE library_items SET notes = ?2, file_path = coalesce(file_path, ?3)
           WHERE id = ?1 AND (notes IS NOT ?2 OR (file_path IS NULL AND ?3 IS NOT NULL))",

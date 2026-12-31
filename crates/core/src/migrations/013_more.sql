@@ -31,3 +31,11 @@ ALTER TABLE assessments ADD COLUMN calendar_uid TEXT;
 -- A hand-in of several files: all of them, the first included, as JSON pairs of name and SHA-256.
 -- The columns of 010 keep the first.
 ALTER TABLE assessments ADD COLUMN handed_files TEXT;
+
+-- The entry a project's `.bib` has for the item: another project may cite the same work differently.
+-- Empty until that file is read again.
+ALTER TABLE library_uses ADD COLUMN entry TEXT;
+
+-- 1 once the work was marked submitted again without a file from Bagel: the hand-in record is then
+-- of an earlier time.
+ALTER TABLE assessments ADD COLUMN handed_before INTEGER NOT NULL DEFAULT 0;

@@ -163,6 +163,14 @@ pub fn is_open() -> bool {
     OPEN.with_borrow(Option::is_some)
 }
 
+/// Whether its page got the file and may still be uploading it: closing would stop that.
+pub fn uploading() -> bool {
+    OPEN.with_borrow(Clone::clone)
+        .and_then(|w| w.contentView())
+        .and_then(|v| v.downcast::<PageView>().ok())
+        .is_some_and(|page| page.uploading())
+}
+
 /// Minimises the hand-in window; `false` when it isn't the window in front.
 pub fn minimise() -> bool {
     in_front().map(|w| w.miniaturize(None)).is_some()

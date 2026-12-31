@@ -16,8 +16,23 @@ pub struct Staged {
     pub path: PathBuf,
     pub name: String,
     pub sha: String,
-    /// The file it was made from.
+    /// The file it was made from, and that file's time and size then.
     pub from: PathBuf,
+    was: (u64, u64),
+}
+
+impl Staged {
+    /// Whether the original was changed after the copy was made. One that is gone hasn't.
+    pub fn outdated(&self) -> bool {
+        std::fs::metadata(&self.from).is_ok_and(|m| state(&m) != self.was)
+    }
+}
+
+/// When a file was changed, in milliseconds since 1970, and its size.
+fn state(m: &std::fs::Metadata) -> (u64, u64) {
+    let at = (m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let at = at.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+    (at, m.len())
 }
 
 /// The copies given to a hand-in page and not yet marked submitted.
@@ -143,12 +158,15 @@ pub fn stage(data_dir: &Path, id: i64, files: &[PathBuf]) -> Result<Vec<Staged>>
     let copy = |file: &PathBuf| {
         let name = file_name(file);
         let to = incoming.join(&name);
-        std::fs::copy(file, &to).map_err(|e| Error::file(file, "copied", &e))?;
+        // before the copy: a change while it is made shows too
+        let was = state(&ready(file)?);
+        copy_bytes(file, &to).map_err(|e| Error::file(file, "copied", &e))?;
         Ok(Staged {
             sha: hash(&to)?,
             path: dir.join(&name),
             name,
             from: file.clone(),
+            was,
         })
     };
     let staged = match files.iter().map(copy).collect::<Result<Vec<_>>>() {
@@ -168,9 +186,9 @@ fn out_key(id: i64) -> String {
     format!("ui.handin_out.{id}")
 }
 
-/// One of them: its name, its hash, and the file it was made from.
+/// One of them: its name, its hash, and the file it was made from with that file's `state` then.
 #[derive(Serialize, Deserialize)]
-struct Noted(String, String, String);
+struct Noted(String, String, String, (u64, u64));
 
 /// Remembers the copies a hand-in page was given, also after Bagel quits.
 pub fn note_out(conn: &Connection, id: i64, staged: &[Staged]) -> Result<()> {
@@ -180,6 +198,7 @@ pub fn note_out(conn: &Connection, id: i64, staged: &[Staged]) -> Result<()> {
                 s.name.clone(),
                 s.sha.clone(),
                 s.from.to_string_lossy().into(),
+                s.was,
             )
         })
         .collect();
@@ -200,11 +219,12 @@ pub fn out(conn: &Connection, data_dir: &Path, id: i64) -> Result<Option<Out>> {
     };
     let files: Vec<Staged> = files
         .into_iter()
-        .map(|Noted(name, sha, from)| Staged {
+        .map(|Noted(name, sha, from, was)| Staged {
             path: dir.join(file_name(Path::new(&name))),
             name,
             sha,
             from: from.into(),
+            was,
         })
         .collect();
     Ok((!files.is_empty()).then_some(Out { at, files }))
@@ -221,15 +241,54 @@ pub fn drop_out(conn: &Connection, data_dir: &Path, id: i64) -> Result<()> {
     Ok(clear(&folder(data_dir, id))?)
 }
 
+/// Undo of "Mark submitted": the kept copies are out again, so that marking again is about them.
+pub fn put_back_out(conn: &Connection, data_dir: &Path, id: i64, files: &[Staged]) -> Result<()> {
+    let dir = folder(data_dir, id);
+    std::fs::create_dir_all(&dir)?;
+    for s in files {
+        let copy = kept_folder(data_dir, id).join(&s.sha).join(&s.name);
+        copy_bytes(&copy, &dir.join(&s.name))?;
+    }
+    note_out(conn, id, files)
+}
+
 fn now() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string()
 }
 
-fn clear(dir: &Path) -> std::io::Result<()> {
-    if dir.exists() {
-        std::fs::remove_dir_all(dir)?;
-    }
+/// The bytes alone: a file locked in Finder or read-only would give a copy that can't be removed.
+fn copy_bytes(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(from)?;
+    std::io::copy(&mut from, &mut std::fs::File::create(to)?)?;
     Ok(())
+}
+
+pub(super) fn clear(dir: &Path) -> std::io::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(dir).or_else(|_| {
+        free(dir);
+        std::fs::remove_dir_all(dir)
+    })
+}
+
+/// Takes away what stops a copy from being removed: the lock an older Bagel copied along, and on
+/// Windows the read-only mark of a kept one.
+fn free(dir: &Path) {
+    if cfg!(target_os = "macos") {
+        let _ = std::process::Command::new("/usr/bin/chflags")
+            .args(["-R", "nouchg"])
+            .arg(dir)
+            .status();
+    }
+    #[cfg(windows)]
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if let Ok(mut may) = e.metadata().map(|m| m.permissions()) {
+            may.set_readonly(false);
+            let _ = std::fs::set_permissions(e.path(), may);
+        }
+    }
 }
 
 /// The student saw the page accept the files: keeps the copies, records them and marks the
@@ -257,12 +316,21 @@ pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &[Staged]) ->
             )));
         }
         std::fs::create_dir_all(&dir)?;
-        let _ = std::fs::remove_file(&copy); // what an interrupted copy left
-        std::fs::copy(&s.path, &copy)?;
+        // what an interrupted copy left, or a changed one
+        if copy.exists() && std::fs::remove_file(&copy).is_err() {
+            free(&dir);
+            std::fs::remove_file(&copy)?;
+        }
+        copy_bytes(&s.path, &copy)?;
+        // opened to look at, it can't be saved over by accident
+        if let Ok(mut may) = std::fs::metadata(&copy).map(|m| m.permissions()) {
+            may.set_readonly(true);
+            let _ = std::fs::set_permissions(&copy, may);
+        }
     }
     let files: Vec<_> = staged.iter().map(|s| (&s.name, &s.sha)).collect();
     conn.execute(
-        "UPDATE assessments SET handed_file = ?2, handed_at = ?3, handed_sha = ?4, handed_files = ?5, \
+        "UPDATE assessments SET handed_file = ?2, handed_at = ?3, handed_sha = ?4, handed_files = ?5, handed_before = 0, \
          status = CASE status WHEN 'pending' THEN 'submitted' ELSE status END WHERE id = ?1",
         params![
             id,

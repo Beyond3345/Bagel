@@ -447,11 +447,16 @@ pub fn set_score(conn: &Connection, id: i64, score: Option<f64>) -> Result<()> {
         &a.status
     };
     conn.execute(
-        "UPDATE assessments SET score = ?2, status = ?3 WHERE id = ?1",
+        &format!("UPDATE assessments SET score = ?2, status = ?3, {HANDED_BEFORE} WHERE id = ?1"),
         params![id, score, status],
     )?;
     decided(conn, id, status)
 }
+
+/// Work that goes from pending to `?3` here went in without Bagel, so what `handin::record` kept is
+/// of an earlier time.
+const HANDED_BEFORE: &str = "handed_before = CASE WHEN status = 'pending' AND ?3 <> 'pending'
+    THEN handed_file IS NOT NULL ELSE handed_before END";
 
 pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
     if !["pending", "submitted", "graded"].contains(&status) {
@@ -463,8 +468,8 @@ pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
     }
     let score = if status == "graded" { a.score } else { None };
     conn.execute(
-        "UPDATE assessments SET status = ?2, score = ?3 WHERE id = ?1",
-        params![id, status, score],
+        &format!("UPDATE assessments SET score = ?2, status = ?3, {HANDED_BEFORE} WHERE id = ?1"),
+        params![id, score, status],
     )?;
     decided(conn, id, status)
 }

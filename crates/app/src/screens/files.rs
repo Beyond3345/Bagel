@@ -3,6 +3,7 @@
 //! "not found" with Relink. Shared by Assessment, Course and Today.
 
 mod facts;
+mod open;
 mod place;
 pub mod sheet;
 
@@ -25,6 +26,7 @@ use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 use facts::Fact;
 pub use facts::glyph;
+pub use open::{open_path, say_on, show_path};
 pub use place::place_then;
 use sheet::{LinkSheet, SheetClosed};
 
@@ -90,16 +92,28 @@ pub fn name_among(l: &Link, projects: &[spectrum::Project]) -> String {
     }
     projects
         .iter()
-        .find(|p| l.spectrum_id.as_deref() == Some(p.id.as_str()) || p.path == l.path)
+        .find(|p| p.path == l.path)
+        .or_else(|| (projects.iter()).find(|p| l.spectrum_id.as_ref() == Some(&p.id)))
         .map_or_else(|| plain_name(l), |p| p.name.clone())
 }
 
 /// Spectrum's project list, or empty when Spectrum is not installed or its format is unknown.
 pub fn registry() -> Vec<spectrum::Project> {
-    spectrum::data_dir()
-        .map(|d| d.join("registry.json"))
-        .and_then(|f| spectrum::read_registry(&f).ok())
-        .map_or_default(|r| r.projects)
+    read_registry().and_then(Result::ok).unwrap_or_default()
+}
+
+/// The same list, or why it can't be read; `None` without Spectrum.
+pub fn read_registry() -> Option<bagel_core::Result<Vec<spectrum::Project>>> {
+    let file = spectrum::data_dir()?.join("registry.json");
+    let list = || spectrum::read_registry(&file).map(|r| r.projects);
+    file.is_file().then(list)
+}
+
+/// Points links at where Spectrum has moved their projects; before a page reads its links.
+pub fn follow_projects(cx: &App) {
+    if let Err(e) = links::follow_projects(&db(cx), &registry()) {
+        tracing::error!(original = e.original(), "projects weren't looked up");
+    }
 }
 
 /// `~/Documents/x` for a path under the home folder.
@@ -215,6 +229,8 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
             .child(remove_button(id, l, false, t, refresh));
     }
     let row = row.child(name_and_detail(l, name, detail(l, fact), placed, t));
+    let (link_id, say_gone) = (l.id, say.clone());
+    let (gone, shown) = (refresh.clone(), refresh.clone());
     let spectrumish = l.kind == "spectrum" || (l.kind == "notes" && l.spectrum_id.is_some());
     let open: gpui_kit::AnyElement = if spectrumish {
         let p = path.clone();
@@ -224,7 +240,15 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
     } else {
         let p = path.clone();
         ui::ghost(("open", id), None, "Open", t)
-            .on_click(move |_, _, cx| self::open(&p, cx))
+            .on_click(move |_, _, cx| {
+                if p.to_str().is_some_and(links::is_web) {
+                    return self::open(&p, cx);
+                }
+                // gone: the row then says so, with Relink
+                if !open_path(&p, |text, cx| say(text, cx), cx) {
+                    gone(link_id, Ok(()), cx);
+                }
+            })
             .into_any_element()
     };
     let owned = l.from_course.is_none();
@@ -242,7 +266,11 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
             r.child(
                 ui::icon_ghost(("reveal", id), "folder", "Show in its folder", t)
                     .px(px(0.))
-                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                    .on_click(move |_, _, cx| {
+                        if !show_path(&path, |text, cx| say_gone(text, cx), cx) {
+                            shown(link_id, Ok(()), cx);
+                        }
+                    }),
             )
         })
         .child(remove_button(

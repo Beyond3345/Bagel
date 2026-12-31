@@ -124,6 +124,7 @@ impl AssessmentPage {
                     }
                 },
             ),
+            cx.observe_window_activation(window, Self::window_back),
             cx.subscribe_in(&score, window, |this, _, e: &InputEvent, _, cx| match e {
                 InputEvent::PressEnter { .. } => this.save_score(cx),
                 _ => cx.notify(),
@@ -166,6 +167,7 @@ impl AssessmentPage {
     }
 
     fn load(&mut self, id: i64, cx: &mut Context<Self>) {
+        files::follow_projects(cx);
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
             let a = courses::assessment(&conn, id)?;
@@ -343,7 +345,7 @@ impl Render for AssessmentPage {
             .child(action);
         let (status, status_hue) = match a.status.as_str() {
             "graded" => ("Graded", Some(Hue::Emerald)),
-            "submitted" if a.takes_place() => ("Done", Some(Hue::Purple)),
+            "submitted" if a.takes_place() || c.is_project() => ("Done", Some(Hue::Purple)),
             "submitted" => ("Submitted", Some(Hue::Purple)),
             _ => ("Pending", Some(Hue::Blue)),
         };

@@ -309,6 +309,10 @@ define_class!(
 );
 
 impl Guide {
+    pub(super) fn uploading(&self) -> bool {
+        self.ivars().uploading.get()
+    }
+
     pub(super) fn new(
         mtm: MainThreadMarker,
         files: &[PathBuf],

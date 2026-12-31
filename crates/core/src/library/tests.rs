@@ -123,8 +123,13 @@ fn sync_follows_the_bib_and_marks_removed_entries() {
     let paper_now = item(&c, paper).unwrap();
     assert_eq!(paper_now.keywords, ["influence lines"]);
     assert_eq!(
-        paper_now.title, "Influence Lines for Indeterminate Trusses",
-        "the last file read wins"
+        paper_now.title, refs[0].0.title,
+        "another project's file only fills what is missing"
+    );
+    let there = assessment_references(&c, slope).unwrap();
+    assert_eq!(
+        there[0].0.title, "Influence Lines for Indeterminate Trusses",
+        "its own card shows its own file's title"
     );
 
     // the entry is deleted in Spectrum: the use is marked, the item stays, deleting it is refused
@@ -141,10 +146,9 @@ fn sync_follows_the_bib_and_marks_removed_entries() {
         .unwrap();
     assert!(!gone.in_bib);
     let err = remove_item(&c, paper).unwrap_err().to_string();
-    assert_eq!(
-        err,
-        "'Influence Lines for Indeterminate Trusses' is still in other.bib of Slope stability lab. \
-         Delete the entry there in Spectrum first, then delete it here."
+    assert!(
+        err.contains("is still in other.bib of Slope stability lab. Delete the entry there"),
+        "{err}"
     );
     remove_use(&c, paper, Owner::Assessment(slope)).unwrap();
     remove_item(&c, paper).unwrap();
@@ -165,13 +169,13 @@ fn adding_to_a_project_appends_once() {
     let bib = dir.join("references.bib");
     std::fs::write(&bib, "@misc{keep, title = {Keep me}}").unwrap();
     assert_eq!(
-        add_reference_to_project(&c, book, truss, &bib).unwrap(),
+        add_reference_to_project(&c, book, truss, &bib).unwrap().key,
         "sample2017"
     );
     let text = std::fs::read_to_string(&bib).unwrap();
     assert!(text.starts_with("@misc{keep, title = {Keep me}}\n\n@book{sample2017,"));
     assert_eq!(
-        add_reference_to_project(&c, book, slope, &bib).unwrap(),
+        add_reference_to_project(&c, book, slope, &bib).unwrap().key,
         "sample2017"
     );
     assert_eq!(

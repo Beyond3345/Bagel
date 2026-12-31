@@ -521,10 +521,12 @@ pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &P
             && links::is_absolute_anywhere(&stored)
             && crate::sync::is_on(conn)?
         {
+            conn.execute("UPDATE links SET spectrum_id = NULL WHERE id = ?1", [id])?;
             return links::set_local_path(conn, id, &stored);
         }
+        // another folder is another project: `links::follow_projects` learns which
         let had = conn.execute(
-            "UPDATE links SET kind = 'spectrum', path = ?2 WHERE application_id = ?1",
+            "UPDATE links SET kind = 'spectrum', path = ?2, spectrum_id = NULL WHERE application_id = ?1",
             params![application_id, stored],
         )?;
         if had == 0 {
