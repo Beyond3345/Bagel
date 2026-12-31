@@ -57,7 +57,7 @@ fn kind_of(e: &Entry) -> &'static str {
     }
 }
 
-/// An item that has an entry, and what that entry is known by.
+/// An item, and what its entry is known by; without one, `raw` is empty and it goes by its fields.
 pub(super) struct Known {
     pub(super) id: i64,
     key: String,
@@ -76,6 +76,9 @@ impl Known {
     }
     /// The same entry to the letter, or the same work.
     pub(super) fn is(&self, e: &Entry, ident: &Identity) -> bool {
+        if self.raw.is_empty() {
+            return bibtex::same_as_typed(&self.ident, ident);
+        }
         self.raw == e.raw || bibtex::same_work(&self.ident, ident)
     }
 }
@@ -85,10 +88,32 @@ pub(super) fn bib_index(conn: &Connection) -> Result<Vec<Known>> {
     let rows: Vec<(i64, String)> = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(rows
+    let mut known: Vec<Known> = rows
         .into_iter()
         .filter_map(|(id, text)| Some(Known::new(id, bibtex::parse(&text).first()?)))
-        .collect())
+        .collect();
+    // after those with an entry: one of them is the better match
+    let mut st = conn.prepare(
+        "SELECT id, title, creators, year, url FROM library_items \
+         WHERE bibtex IS NULL AND creators IS NOT NULL AND year IS NOT NULL",
+    )?;
+    let typed = st.query_map([], |r| {
+        Ok(Known {
+            id: r.get(0)?,
+            key: String::new(),
+            raw: String::new(),
+            ident: bibtex::typed_identity(
+                &r.get::<_, String>(1)?,
+                &r.get::<_, String>(2)?,
+                &r.get::<_, i64>(3)?.to_string(),
+                &r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            ),
+        })
+    })?;
+    for k in typed {
+        known.push(k?);
+    }
+    Ok(known)
 }
 
 /// Writes an entry into a new item, or over `existing` (Spectrum's file wins; the kind, notes and file
@@ -143,11 +168,13 @@ pub(super) fn save_entry(conn: &Connection, e: &Entry, existing: Option<i64>) ->
     Ok(id)
 }
 
-/// What a paste did: new items, and entries the Library already had.
+/// What a paste did: new items, entries the Library already had, and items typed by hand that had
+/// no entry and got theirs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pasted {
     pub added: Vec<i64>,
     pub already: Vec<i64>,
+    pub filled: Vec<i64>,
 }
 
 /// "Paste BibTeX": adds each entry as an unlinked reference, unless the Library already has that work.
@@ -166,8 +193,16 @@ pub fn paste_bibtex(conn: &Connection, text: &str) -> Result<Pasted> {
     let mut out = Pasted::default();
     for e in &entries {
         let id = bibtex::identity(e);
-        if let Some(found) = index.iter().find(|k| k.is(e, &id)) {
-            out.already.push(found.id);
+        if let Some(at) = index.iter().position(|k| k.is(e, &id)) {
+            let found = index[at].id;
+            if index[at].raw.is_empty() {
+                save_entry(conn, e, Some(found))?;
+                reindex(conn, found)?;
+                index[at] = Known::new(found, e);
+                out.filled.push(found);
+            } else {
+                out.already.push(found);
+            }
             continue;
         }
         let new = save_entry(conn, e, None)?;

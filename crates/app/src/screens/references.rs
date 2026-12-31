@@ -145,12 +145,18 @@ impl ReferencesPage {
         let text = area.read(cx).value();
         match library::paste_bibtex(&db(cx), &text) {
             Ok(p) => {
-                let (a, b) = (p.added.len(), p.already.len());
-                let msg = match (a, b) {
-                    (0, _) => format!("Nothing added: the Library already had all {b}."),
-                    (_, 0) => format!("Added {a} unlinked reference(s)."),
-                    _ => format!("Added {a} unlinked reference(s); {b} already in the Library."),
-                };
+                let (a, b, f) = (p.added.len(), p.already.len(), p.filled.len());
+                let mut said = Vec::new();
+                if a > 0 {
+                    said.push(format!("Added {a} unlinked reference(s)."));
+                }
+                if f > 0 {
+                    said.push(format!("{f} item(s) you had now have their BibTeX."));
+                }
+                if b > 0 {
+                    said.push(format!("{b} already in the Library."));
+                }
+                let msg = said.join(" ");
                 self.paste = None;
                 self.problem = None;
                 self.load(cx);

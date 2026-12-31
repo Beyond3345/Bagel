@@ -116,7 +116,7 @@ impl RefSheet {
         let r = library::paste_bibtex(&db(cx), &text).and_then(|p| {
             // one that can't go in doesn't hold back the rest
             let mut first = Ok(());
-            for id in p.added.iter().chain(&p.already) {
+            for id in p.added.iter().chain(&p.already).chain(&p.filled) {
                 match self.add(*id, cx) {
                     Ok(()) => self.added = true,
                     Err(e) if first.is_ok() => first = Err(e),

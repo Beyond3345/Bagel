@@ -1,7 +1,7 @@
 //! Spectrum's duplicate rule: what a work is known by (DOI, ISBN, arXiv id, first author, title, year).
 
 use super::Entry;
-use super::tex::normalise_title;
+use super::tex::{latex_to_text, normalise_title};
 
 /// What a work is known by, as Spectrum matches entries. Empty when unknown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -10,8 +10,13 @@ pub struct Identity {
     pub isbn: String,
     pub arxiv: String,
     pub first_author: String,
+    /// The first letter of the first author's given name.
+    pub initial: String,
     pub title: String,
     pub year: String,
+    /// Which part of a work: chapter, volume, number, and the pages of a chapter. One title can
+    /// stand over several.
+    pub part: [String; 4],
 }
 
 pub fn identity(e: &Entry) -> Identity {
@@ -51,12 +56,37 @@ pub fn identity(e: &Entry) -> Identity {
         },
         arxiv,
         first_author: first_author(e.get("author")),
+        initial: initial(e.get("author")),
         title: normalise_title(e.get("title")),
         year: four_digits(if e.get("year").is_empty() {
             e.get("date")
         } else {
             e.get("year")
         }),
+        part: [
+            part(e.get("chapter")),
+            part(e.get("volume")),
+            part(e.get("number")),
+            if ["inbook", "incollection"].contains(&e.kind.as_str()) {
+                part(e.get("pages"))
+            } else {
+                String::new()
+            },
+        ],
+    }
+}
+
+/// `Vol. 3` → `3`, `95--140` and `pp. 95–140` → `95 140`: the words with a digit, else all.
+fn part(s: &str) -> String {
+    let all = normalise_title(s);
+    let numbers: Vec<&str> = all
+        .split(' ')
+        .filter(|w| w.contains(|c: char| c.is_ascii_digit()))
+        .collect();
+    if numbers.is_empty() {
+        all
+    } else {
+        numbers.join(" ")
     }
 }
 
@@ -72,7 +102,8 @@ fn agree(a: &str, b: &str) -> bool {
 /// Spectrum's duplicate rule, stricter where it joined two works: `new` is the work `existing` is
 /// when they share a DOI, ISBN or arXiv id, or the normalised title and year. A shared title under
 /// two different DOIs also needs the same first author; under two different ISBNs or first authors
-/// it is two works. A missing year counts as shared only beside a DOI or ISBN.
+/// it is two works, and so are two chapters, volumes or numbers. A missing year counts as shared
+/// only beside a DOI or ISBN.
 pub fn same_work(existing: &Identity, new: &Identity) -> bool {
     let e = existing;
     let known = [&e.doi, &e.isbn, &new.doi, &new.isbn];
@@ -82,9 +113,49 @@ pub fn same_work(existing: &Identity, new: &Identity) -> bool {
         || (agree(&e.title, &new.title)
             && e.year == new.year
             && (!e.year.is_empty() || known.iter().any(|k| !k.is_empty()))
-            && (!differ(&e.doi, &new.doi) || agree(&e.first_author, &new.first_author))
             && !differ(&e.isbn, &new.isbn)
-            && !differ(&e.first_author, &new.first_author))
+            && !differ(&e.initial, &new.initial)
+            && !e.part.iter().zip(&new.part).any(|(a, b)| differ(a, b))
+            // an author who can't be compared is no proof under two DOIs
+            && same_author(&e.first_author, &new.first_author)
+                .unwrap_or(!differ(&e.doi, &new.doi)))
+}
+
+/// Whether they share a DOI or an arXiv id.
+pub fn same_id(a: &Identity, b: &Identity) -> bool {
+    agree(&a.doi, &b.doi) || agree(&a.arxiv, &b.arxiv)
+}
+
+/// Whether an entry is the work of an item typed by hand, without one: all of first author, title
+/// and year are known on both sides.
+pub fn same_as_typed(item: &Identity, new: &Identity) -> bool {
+    !new.year.is_empty()
+        && same_author(&item.first_author, &new.first_author) == Some(true)
+        && same_work(item, new)
+}
+
+/// An item typed by hand, as an entry would say it. Several authors may be parted by `;` or commas.
+pub fn typed_identity(title: &str, authors: &str, year: &str, url: &str) -> Identity {
+    let first = authors.split([';', '&']).next().unwrap_or("").trim();
+    // "Jane Smith, Karl Jones": what follows the comma is no given name
+    let family = first.split(',').next().unwrap_or("").trim();
+    let listed = first.matches(',').count() > 1 || (first.contains(',') && family.contains(' '));
+    let field = |n: &str, v: &str| (n.to_owned(), v.to_owned());
+    let mut ident = identity(&Entry {
+        kind: "misc".into(),
+        key: String::new(),
+        fields: vec![
+            field("title", title),
+            field("author", first),
+            field("year", year),
+            field("url", url),
+        ],
+        raw: String::new(),
+    });
+    if listed {
+        ident.initial.clear();
+    }
+    ident
 }
 
 /// Whether the entry now under a citation key is another work than the one it held: the key was
@@ -100,11 +171,14 @@ pub fn key_reused(old: &Identity, new: &Identity) -> bool {
         || differ(&old.arxiv, &new.arxiv);
     if ids_differ {
         // a corrected DOI or ISBN, when nothing else moved
-        return !(agree(&old.title, &new.title) && agree(&old.first_author, &new.first_author));
+        return !(agree(&old.title, &new.title)
+            && same_author(&old.first_author, &new.first_author) == Some(true));
     }
     let same_year = old.year == new.year;
     let same_author = old.first_author.is_empty()
         || new.first_author.is_empty()
+        || same_author(&old.first_author, &new.first_author)
+            .unwrap_or_else(|| agree(&old.title, &new.title))
         || typo(&old.first_author, &new.first_author);
     if agree(&old.title, &new.title) {
         return !same_author && !same_year;
@@ -171,13 +245,64 @@ fn first_author(authors: &str) -> String {
         .find(" and ")
         .map_or(authors, |k| &authors[..k])
         .trim();
-    let surname = first.split(',').next().unwrap_or("");
-    let surname = if first.contains(',') { surname } else { first };
-    normalise_title(surname)
-        .rsplit(' ')
-        .next()
-        .unwrap_or("")
-        .to_owned()
+    let text = latex_to_text(first);
+    let one = text.split(['、', '；', ';']).next().unwrap_or("").trim();
+    let one = one.strip_suffix('等').unwrap_or(one);
+    let whole: String = one.chars().filter(|c| is_cjk(*c)).collect();
+    if !whole.is_empty() {
+        return whole;
+    }
+    // "Smith, John", "Smith, Jr., John", "John Smith Jr."
+    let family = normalise_title(first.split(',').next().unwrap_or(""));
+    let mut words: Vec<&str> = family.split(' ').collect();
+    while words.len() > 1 && ["jr", "sr", "ii", "iii", "iv"].contains(&words[words.len() - 1]) {
+        words.pop();
+    }
+    words.pop().unwrap_or("").to_owned()
+}
+
+/// `Smith, Jane` and `Jane Smith` → `j`; empty for one name, an organisation or a Chinese name.
+fn initial(authors: &str) -> String {
+    let lower = authors.to_ascii_lowercase();
+    let first = lower
+        .find(" and ")
+        .map_or(authors, |k| &authors[..k])
+        .trim();
+    if first.starts_with('{') || latex_to_text(first).chars().any(is_cjk) {
+        return String::new();
+    }
+    let given = match first.rsplit_once(',') {
+        Some((_, given)) => normalise_title(given),
+        None if first.contains(' ') => normalise_title(first),
+        None => String::new(),
+    };
+    if ["jr", "sr", "ii", "iii", "iv"].contains(&given.as_str()) {
+        return String::new();
+    }
+    given.chars().take(1).collect()
+}
+
+/// Whether two first authors are one person; `None` when that can't be told.
+fn same_author(a: &str, b: &str) -> Option<bool> {
+    let cjk = |s: &str| s.chars().next().is_some_and(is_cjk);
+    if a.is_empty() || b.is_empty() || cjk(a) != cjk(b) {
+        return None;
+    }
+    if a == b || !cjk(a) {
+        return Some(a == b);
+    }
+    // the surname first or last; a bare surname can't be told
+    let turned = a.len() == b.len() && a.repeat(2).contains(b);
+    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    if short.chars().count() == 1 && (long.starts_with(short) || long.ends_with(short)) {
+        return None;
+    }
+    Some(turned)
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c, '々' | '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' | 'ー' | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
 }
 
 fn four_digits(s: &str) -> String {
@@ -199,25 +324,95 @@ fn find_doi(s: &str) -> Option<String> {
         if !(4..=9).contains(&digits) || b.get(slash) != Some(&b'/') {
             continue;
         }
-        let len = s[slash + 1..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>'))
-            .unwrap_or(s.len() - slash - 1);
+        let len = doi_len(&s[slash + 1..]);
         if len == 0 {
             continue;
         }
-        let doi = s[i..=slash + len].split(['?', '#']).next().unwrap_or("");
-        let mut doi = doi.to_lowercase();
-        for suffix in ["/abstract", "/full", "/pdf", "/epdf", "/html", "/fulltext"] {
-            if let Some(d) = doi.strip_suffix(suffix) {
-                doi = d.to_owned();
-            }
-        }
-        return Some(
-            doi.trim_end_matches(['.', ',', ';', ':', ')', ']', '}', '\''])
-                .to_owned(),
-        );
+        return Some(clean_doi(&s[i..=slash + len]).to_lowercase());
     }
     None
+}
+
+/// How far a DOI goes: to a space, a quote, or Chinese, Japanese or Korean text. An old Wiley DOI
+/// holds `<693::AID-ASI4>`; any other `<` ends it.
+fn doi_len(s: &str) -> usize {
+    let mut at = 0;
+    while let Some(c) = s[at..].chars().next() {
+        if c == '<' {
+            let rest = &s[at + 1..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>'));
+            match end {
+                Some(e)
+                    if digits > 0
+                        && rest[digits..].starts_with("::")
+                        && rest[e..].starts_with('>') =>
+                {
+                    at += e + 2;
+                    continue;
+                }
+                _ => break,
+            }
+        }
+        if c.is_whitespace()
+            || matches!(c, '"' | '>' | '“' | '”' | '‘' | '’' | '…' | '\u{3000}'..='\u{30ff}'
+                | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}')
+        {
+            break;
+        }
+        at += c.len_utf8();
+    }
+    at
+}
+
+/// A DOI made bare: decoded, no query, no `/abstract`, no bioRxiv version, no bracket without a partner.
+fn clean_doi(raw: &str) -> String {
+    let doi = percent_decode(raw).unwrap_or_else(|| raw.to_owned());
+    let mut doi = doi.split(['?', '#']).next().unwrap_or("").to_lowercase();
+    for suffix in ["/abstract", "/full", "/pdf", "/epdf", "/html", "/fulltext"] {
+        if let Some(d) = doi.strip_suffix(suffix) {
+            doi.truncate(d.len());
+            break;
+        }
+    }
+    while let Some(c) = doi.chars().last() {
+        let open = match c {
+            '.' | ',' | ';' | ':' | '\'' => None,
+            ')' => Some('('),
+            ']' => Some('['),
+            '}' => Some('{'),
+            _ => break,
+        };
+        if open.is_some_and(|o| doi.matches(o).count() >= doi.matches(c).count()) {
+            break;
+        }
+        doi.pop();
+    }
+    if doi.starts_with("10.1101/")
+        && let Some(v) = doi.rfind('v')
+    {
+        let rest = doi[v + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
+        if rest.len() < doi.len() - v - 1
+            && ["", ".full", ".full.pdf", ".abstract", ".full-text"].contains(&rest)
+        {
+            doi.truncate(v);
+        }
+    }
+    doi
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut b = s.bytes();
+    while let Some(c) = b.next() {
+        out.push(if c == b'%' {
+            let hex = |x: u8| char::from(x).to_digit(16);
+            u8::try_from(hex(b.next()?)? * 16 + hex(b.next()?)?).ok()?
+        } else {
+            c
+        });
+    }
+    String::from_utf8(out).ok()
 }
 
 /// An arXiv id at the start of lower-case `s`, without its version: `2101.00001`, `hep-th/9901001`.

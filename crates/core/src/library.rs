@@ -484,3 +484,5 @@ pub fn reindex_users(conn: &Connection, owner: Owner) -> Result<()> {
 mod tests;
 #[cfg(test)]
 mod tests_bib;
+#[cfg(test)]
+mod tests_works;

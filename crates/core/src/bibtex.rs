@@ -5,7 +5,9 @@ mod identity;
 mod target;
 mod tex;
 
-pub use identity::{Identity, identity, key_reused, same_work};
+pub use identity::{
+    Identity, identity, key_reused, same_as_typed, same_id, same_work, typed_identity,
+};
 pub use target::{append, choose_bib, loads_bib, pick_bib, read};
 pub use tex::{latex_to_text, normalise_title};
 

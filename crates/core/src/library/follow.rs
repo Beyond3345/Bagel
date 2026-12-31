@@ -36,14 +36,14 @@ pub fn forget_bib_reads(conn: &Connection, assessment_id: i64) -> Result<()> {
     Ok(())
 }
 
-const MISSING: &str = "2:missing";
+const MISSING: &str = "3:missing";
 
-/// When a `.bib` was last changed, as kept after a read. The 2 is the reader's version: a newer one
+/// When a `.bib` was last changed, as kept after a read. The number is the reader's version: a newer one
 /// reads every file once more.
 fn stamp_of(bib: &Path) -> Result<String> {
     match std::fs::metadata(bib).and_then(|m| m.modified()) {
         Ok(t) => Ok(format!(
-            "2:{}",
+            "3:{}",
             t.duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos()
@@ -157,22 +157,25 @@ fn mark_gone(
 
 /// The item an entry of a file belongs to. First the same work: the one this key has here, else any in
 /// the Library. Else the one this key has here, corrected since; unless the key was given to another
-/// work, or that work is still in the file under another key.
+/// work, or that work is still in the file under another key. Never one of `taken`, the items of
+/// other entries of this file.
 fn item_of(
     index: &[Known],
     under_key: &[i64],
     e: &Entry,
     ident: &Identity,
     in_file: &[(Entry, Identity)],
+    taken: &HashSet<i64>,
 ) -> Option<i64> {
     // in their order: this file's own come before those of the project's other files
     let here = || {
         let ids = under_key.iter();
         ids.filter_map(|id| index.iter().find(|k| k.id == *id))
+            .filter(|k| !taken.contains(&k.id))
     };
     here()
         .chain(index)
-        .find(|k| k.is(e, ident))
+        .find(|k| !taken.contains(&k.id) && k.is(e, ident))
         .or_else(|| {
             here().find(|k| {
                 !bibtex::key_reused(&k.ident, ident) && !in_file.iter().any(|(x, i)| k.is(x, i))
@@ -263,15 +266,31 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
         before.extend(here.iter().map(|u| u.item));
     }
     let mut now = HashSet::new();
-    for (e, ident) in &entries {
-        let under_key: Vec<i64> = here
-            .iter()
+    let under = |key: &str| -> Vec<i64> {
+        here.iter()
             .chain(&elsewhere)
-            .filter(|u| u.key.as_ref() == Some(&e.key))
+            .filter(|u| u.key.as_deref() == Some(key))
             .map(|u| u.item)
+            .collect()
+    };
+    // the entries whose item is known first, so that a new one much like them doesn't take it
+    let mut order: Vec<&(Entry, Identity)> = entries.iter().collect();
+    order.sort_by_cached_key(|(e, ident)| {
+        let ids = under(&e.key);
+        !index.iter().any(|k| ids.contains(&k.id) && k.is(e, ident))
+    });
+    let mut given: Vec<(i64, &Entry, &Identity)> = Vec::new();
+    for (e, ident) in order {
+        let under_key = under(&e.key);
+        // two entries of one file are two works, unless they are the same to the letter or share an id
+        let taken = given
+            .iter()
+            .filter(|(_, x, i)| x.key != e.key && x.raw != e.raw && !bibtex::same_id(i, ident))
+            .map(|(id, ..)| *id)
             .collect();
-        let found = item_of(&index, &under_key, e, ident, &entries);
+        let found = item_of(&index, &under_key, e, ident, &entries, &taken);
         let id = save_entry(conn, e, found)?;
+        given.push((id, e, ident));
         if found.is_some() {
             out.matched += 1;
         } else {
