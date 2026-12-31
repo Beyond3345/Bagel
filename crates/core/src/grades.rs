@@ -11,13 +11,15 @@ pub struct Mark {
     pub weight: f64,
     pub score: Option<f64>,
     pub max_score: f64,
+    /// Adds to the marks, and is no part of the 100%.
+    pub bonus: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct Standing {
     /// Average of marked work, in percent. `None` while nothing is marked.
     pub so_far: Option<f64>,
-    /// Marks secured out of 100: the sum of score / max × weight.
+    /// Marks secured out of 100: the sum of score / max × weight, bonus included.
     pub banked: f64,
     /// Weight not yet marked, in percent.
     pub remaining: f64,
@@ -100,17 +102,32 @@ pub fn parse_number(s: &str) -> Option<f64> {
 }
 
 pub fn standing(marks: &[Mark], target: Option<u32>) -> Standing {
-    let (mut banked, mut marked) = (0.0, 0.0);
+    let (mut earned, mut marked, mut bonus) = (0.0, 0.0, 0.0);
     for m in marks {
         if let Some(score) = m.score {
-            banked += score / m.max_score * m.weight;
-            marked += m.weight;
+            let got = score / m.max_score * m.weight;
+            if m.bonus {
+                bonus += got;
+            } else {
+                earned += got;
+                marked += m.weight;
+            }
         }
     }
+    let banked = earned + bonus;
+    // a bonus is points of the whole course, not of the part marked so far
+    let average = || {
+        let average = earned / marked * 100.0;
+        if bonus > 0.0 {
+            (average + bonus).min(100.0)
+        } else {
+            average
+        }
+    };
     let left = round2(100.0 - marked);
     let remaining = if left > ROUNDED { left } else { 0.0 };
     Standing {
-        so_far: (marked > 0.0).then(|| banked / marked * 100.0),
+        so_far: (marked > 0.0).then(average),
         banked,
         remaining,
         needed: target

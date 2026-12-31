@@ -65,6 +65,7 @@ impl CoursePage {
                 t,
             )));
         }
+        let counted = bagel_core::courses::counted(&self.list);
         for (i, a) in self.list.iter().enumerate() {
             let id = a.id;
             let (status, hue) = match a.status.as_str() {
@@ -184,7 +185,15 @@ impl CoursePage {
                                         div()
                                             .w(px(62.))
                                             .flex_none()
-                                            .child(format!("{}%", a.weight)),
+                                            // a mark its group leaves out
+                                            .when(a.score.is_some() && !counted[i], |d| {
+                                                d.text_color(t.faint).line_through()
+                                            })
+                                            .child(format!(
+                                                "{}{}%",
+                                                if a.bonus { "+" } else { "" },
+                                                a.weight
+                                            )),
                                     )
                                 }
                             })

@@ -1,12 +1,15 @@
 //! One assessment: its course and due date, steps, mark, and (from Phase 2) working files and
 //! references.
 
+mod counts;
 mod edit;
 pub mod handin;
 mod mark;
 mod ref_sheet;
 mod refs;
 mod steps_card;
+#[cfg(test)]
+mod tests;
 
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::links::{self, Link, Owner};
@@ -48,6 +51,7 @@ pub struct AssessmentPage {
     importance: usize,
     /// The kind chosen while editing, an index into `courses::KINDS`.
     kind: usize,
+    counts: counts::Counting,
     handin: handin::State,
     /// Remove was clicked: asking before it goes.
     confirm_remove: bool,
@@ -127,6 +131,7 @@ impl AssessmentPage {
             pulse_step: None,
             importance: 1,
             kind: 0,
+            counts: counts::Counting::new(window, cx),
             handin: handin::State::default(),
             confirm_remove: false,
             problem: None,

@@ -2,6 +2,7 @@ use super::*;
 
 fn m(weight: f64, score: Option<f64>) -> Mark {
     Mark {
+        bonus: false,
         weight,
         score,
         max_score: 100.0,
@@ -32,6 +33,7 @@ fn unmarked_work_is_not_zero() {
     assert_eq!(s.needed, None);
     let out_of_20 = standing(
         &[Mark {
+            bonus: false,
             weight: 10.0,
             score: Some(15.0),
             max_score: 20.0,
@@ -261,6 +263,7 @@ fn a_mark_on_a_band_edge_is_in_the_band() {
                 for w2 in 1..=(100 - w1) {
                     for max_score in [100.0, 50.0, 20.0, 10.0] {
                         let mark = |weight: u32| Mark {
+                            bonus: false,
                             weight: f64::from(weight),
                             score: Some(b.from * max_score / 100.0),
                             max_score,

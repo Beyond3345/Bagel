@@ -247,8 +247,12 @@ are refused and listed as a problem.
   The first match from the top wins, and an English word before a Chinese one. Plurals count
   ("Quizzes"), and so do the simplified forms of the Chinese words. A "final" essay or report is an assignment.
 - **Weight:** required, a number with `%`: `15%`, `12.5%`. `2 x 5%` counts as 10%; `5% each` is refused. Use `0%` for work that doesn't count. A row
-  that would take the course past 100% is skipped, so bonus work goes in as `0%`; tell the user.
-  "Best 3 of 4 quizzes" has no form here: ask how the user wants it entered.
+  that would take the course past 100% is skipped.
+  - **Bonus work** goes in as `0%`. Tell the user to open it in Bagel after the import, click Edit, choose
+    "As a bonus" and enter its weight.
+  - **"Best 3 of 4 quizzes":** give three of them the weight that one counts and the fourth `0%`. Tell the
+    user to edit one of the three after the import, choose "If among the best", enter 3 and check that all
+    four are ticked. Bagel then gives the fourth the same weight and leaves out the lowest mark.
 - **Due:** required, `YYYY-MM-DD`, with the time after it when known: `2025-10-20 17:00`. Without a
   time Bagel uses 23:59. Always write the year. If the outline says only "Week 7", work the date out from
   the term's start, mark it in a `#` comment and ask the user to confirm it. If there is no date at all,
@@ -651,7 +655,8 @@ the section too.
 - **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
   the import of applications from `bagel-applications.txt`, with their link and notes. A weight may be
   written `2 x 5%`. Results from before Bagel, which attempt at a repeated course counts, and grades of
-  the user's own are now in Settings (sections 4 and 8).
+  the user's own are now in Settings (sections 4 and 8). Bonus work and "best 3 of 4" are chosen in
+  Bagel after the import (section 4).
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. More words give an assessment's

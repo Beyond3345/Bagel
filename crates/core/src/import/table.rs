@@ -46,9 +46,7 @@ pub fn preview(
 ) -> Result<Preview> {
     // an outline pasted late in the term has dates that are past
     let year = courses::without_year(conn, course_id)?.unwrap_or_else(Year::nearest);
-    let mut weights: Vec<f64> = (courses::assessments(conn, course_id)?.iter())
-        .map(|a| a.weight)
-        .collect();
+    let mut weights = vec![courses::weights(&courses::assessments(conn, course_id)?)];
     let mut out = Preview::default();
     for (row, cells) in rows(text, year, due) {
         let mut unused = None;

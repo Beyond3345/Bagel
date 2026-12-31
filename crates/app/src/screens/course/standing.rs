@@ -1,5 +1,6 @@
 //! The course page's three tiles: so far, needed on the rest, banked, with trial scores, and what each grade needs.
 
+use bagel_core::courses;
 use bagel_core::grades::{self, Band, Need, Standing};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -28,24 +29,24 @@ impl CoursePage {
     fn shown_standing(&self, cx: &Context<Self>) -> Option<(Standing, String)> {
         let c = self.course.as_ref()?;
         let (mut tried, mut wrong) = (0, None);
-        let marks: Vec<_> = self
+        let list: Vec<_> = self
             .list
             .iter()
             .map(|a| {
-                let mut mark = a.mark();
+                let mut tried_on = a.clone();
                 if let Some((_, input)) = self.trials.iter().find(|(id, _)| *id == a.id) {
                     let typed = input.read(cx).value();
                     if !typed.trim().is_empty() {
                         match grades::parse_score(&typed, a.max_score) {
                             Ok(v) => {
-                                mark.score = Some(v);
+                                tried_on.score = Some(v);
                                 tried += 1;
                             }
                             Err(_) => wrong = Some(a),
                         }
                     }
                 }
-                mark
+                tried_on
             })
             .collect();
         let note = match (wrong, tried) {
@@ -58,7 +59,7 @@ impl CoursePage {
             (None, 1) => " · trying a score, not saved".into(),
             (None, n) => format!(" · trying {n} scores, not saved"),
         };
-        Some((grades::standing(&marks, c.target), note))
+        Some((courses::standing_of(&list, c.target), note))
     }
 
     /// Under the table while scores are being tried: the way back to the real ones.

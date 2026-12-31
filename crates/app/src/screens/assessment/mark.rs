@@ -57,17 +57,11 @@ impl AssessmentPage {
         let conn = db(cx);
         let list = courses::assessments(&conn, c.id).unwrap_or_default();
         let standing = |score: Option<f64>| {
-            let marks: Vec<_> = list
-                .iter()
-                .map(|x| {
-                    if x.id == a.id {
-                        grades::Mark { score, ..x.mark() }
-                    } else {
-                        x.mark()
-                    }
-                })
-                .collect();
-            grades::standing(&marks, c.target)
+            let mut list = list.clone();
+            if let Some(x) = list.iter_mut().find(|x| x.id == a.id) {
+                x.score = score;
+            }
+            courses::standing_of(&list, c.target)
         };
         let on_the_rest = |need: Need, before: &str, after: &str| match need {
             Need::Percent(n) => format!(" {before} {} {after}", needed_percent(n)),
@@ -106,16 +100,15 @@ impl AssessmentPage {
                     trim(a.max_score),
                     percent(v / a.max_score * 100.0)
                 ),
-                format!("Counts {}% toward {}.", a.weight, c.code),
+                worth(a, c, &list),
             ),
             (None, _) => {
                 let s = standing(None);
                 (
                     "Not marked yet".into(),
                     format!(
-                        "Counts {}% toward {}.{}",
-                        a.weight,
-                        c.code,
+                        "{}{}",
+                        worth(a, c, &list),
                         s.need().map_or_default(|n| on_the_rest(
                             n,
                             "You need",
@@ -162,4 +155,19 @@ impl AssessmentPage {
         }
         ui::panel(t).child(row)
     }
+}
+
+/// "Counts 15% toward COMP1080.", or how a bonus or one of a group does.
+fn worth(a: &Assessment, c: &Course, list: &[Assessment]) -> String {
+    let (weight, code) = (a.weight, &c.code);
+    if a.bonus {
+        return format!("Adds up to {weight}% on top for {code}.");
+    }
+    let (Some(name), Some(keep)) = (&a.best_group, a.keep_best) else {
+        return format!("Counts {weight}% toward {code}.");
+    };
+    let at = list.iter().position(|x| x.id == a.id);
+    let out = a.score.is_some() && at.is_some_and(|i| !courses::counted(list)[i]);
+    let now = if out { "Not one of them now. " } else { "" };
+    format!("{now}Counts {weight}% toward {code} when among the best {keep} of {name}.")
 }
