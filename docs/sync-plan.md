@@ -101,7 +101,6 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 ```
 {"h":"<ms:012x>-<ctr:04x>-<device>","t":"assessments","id":812345,"set":{"score":78.5},"was":{"score":"<prev hlc>"}}
 {"h":…,"t":"steps","id":…,"del":1}
-{"h":…,"t":"classes","all":[…rows…]}
 {"h":…,"t":"attachments","id":…,"set":{"name":"cv.pdf","bytes":{"blob":"<hash>","size":123456}}}
 ```
 
@@ -131,7 +130,13 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 - **`grade_bands`** go with their scale: a new scale sends all its bands, and a removal of every
   band it doesn't have, under one stamp. Of two scales chosen at once, one wins with its bands.
   An edit of one band is per field.
-- **`classes`:** synced as one unit; the newest import wins whole.
+- **`classes`:** rows like any other. Each import notes the range of ids it gave out in a synced
+  setting (`timetable.import`, and `timetable.added.<id>` for a file added to it); only classes in
+  a noted range show, so of two timetables imported at once the newest wins whole. With none of
+  them there (an older Bagel imported), all show.
+- **The same choice on two computers** (a reference on an assessment, a record or letter for an
+  application, an entry of one `.bib` read into two items): the row with the smaller id stays on
+  every computer, and gets what the other had.
 - **`search_index`:** never synced; touched rows are re-indexed after applying.
 
 **Ids**

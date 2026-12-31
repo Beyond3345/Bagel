@@ -1,6 +1,7 @@
 //! Courses, by year and term: GPA tiles, the newest year open, older years one row per term.
 
 mod form;
+mod timetable;
 
 use std::collections::HashSet;
 
@@ -38,6 +39,8 @@ pub struct CoursesPage {
     scroll: ScrollHandle,
     original: bool,
     unsaved: crate::form::Unsaved,
+    /// A timetable file chosen while there is a timetable, waiting for the answer.
+    timetable: Option<std::path::PathBuf>,
 }
 
 impl EventEmitter<Nav> for CoursesPage {}
@@ -56,6 +59,7 @@ impl CoursesPage {
             scroll: ScrollHandle::new(),
             original: false,
             unsaved: crate::form::Unsaved::default(),
+            timetable: None,
         };
         me.load(cx);
         super::cv::guard(cx, Self::leaving);
@@ -454,7 +458,7 @@ impl Render for CoursesPage {
             .id("courses")
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .child(head)
+            .child(head.children(self.timetable_question(&t, cx)))
             .when(self.form != Form::None, |c| c.child(self.form_view(&t, cx)))
             .when_some(self.problem.as_ref(), |c, p| {
                 c.child(ui::error_box("courses-err", p, self.original, &t, toggle))

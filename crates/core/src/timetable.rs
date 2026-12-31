@@ -1,5 +1,6 @@
 //! The class timetable, imported from an .ics file (the calendar export most universities and
-//! timetable sites offer). Each class meeting becomes one row; a new import replaces the old.
+//! timetable sites offer). Each class meeting becomes one row; a new import replaces the old, or
+//! is added to it.
 
 use chrono::{Days, NaiveDate, NaiveDateTime};
 use rusqlite::{Connection, params};
@@ -7,6 +8,8 @@ use rusqlite::{Connection, params};
 use crate::courses::normalise_code;
 use crate::{Error, Result, calendar, courses};
 
+mod current;
+pub use current::count;
 mod ics;
 pub use ics::parse;
 
@@ -25,6 +28,16 @@ const STORED: &str = "%Y-%m-%dT%H:%M";
 /// code appears in its title. Repeating classes are written out up to the end of the last term,
 /// and at least 26 weeks from `today`. Returns (classes kept, events skipped).
 pub fn import(conn: &Connection, text: &str, today: NaiveDate) -> Result<(usize, usize)> {
+    import_as(conn, text, today, false)
+}
+
+/// `import`, or with `add` the classes the timetable doesn't have yet join those it has.
+pub fn import_as(
+    conn: &Connection,
+    text: &str,
+    today: NaiveDate,
+    add: bool,
+) -> Result<(usize, usize)> {
     let terms: Vec<_> = courses::terms(conn)?
         .into_iter()
         .map(|t| (t.id, t.starts, t.ends))
@@ -54,7 +67,7 @@ pub fn import(conn: &Connection, text: &str, today: NaiveDate) -> Result<(usize,
         .collect::<rusqlite::Result<_>>()?
     };
     let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM classes", [])?;
+    let first = current::begin(&tx, add)?;
     for c in &classes {
         // a course taken again has the same code in two terms: the class's own term decides
         let term = calendar::current_term(&terms, c.starts.date());
@@ -74,8 +87,9 @@ pub fn import(conn: &Connection, text: &str, today: NaiveDate) -> Result<(usize,
             ],
         )?;
     }
+    let kept = current::finish(&tx, add, first)?;
     tx.commit()?;
-    Ok((classes.len(), skipped))
+    Ok((kept, skipped))
 }
 
 /// Whether `title` names the whole of `code`, spaces and case aside: "math 101 Lecture" names
@@ -103,10 +117,11 @@ fn names_code(title: &str, code: &str) -> bool {
 
 /// The classes on `day`, earliest first.
 pub fn classes_on(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT course_id, title, location, starts, ends FROM classes
-         WHERE substr(starts, 1, 10) = ?1 ORDER BY starts",
-    )?;
+         WHERE substr(starts, 1, 10) = ?1 AND {} ORDER BY starts",
+        current::only(conn)?
+    ))?;
     let time = |s: String| NaiveDateTime::parse_from_str(&s, STORED).unwrap_or_default();
     Ok(st
         .query_map([day.format("%Y-%m-%d").to_string()], |r| {

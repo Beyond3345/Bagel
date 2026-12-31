@@ -2,7 +2,7 @@
 
 use bagel_core::courses::{self, CourseInput};
 use bagel_core::files::Folder;
-use bagel_core::{Error, grades, import, study, timetable};
+use bagel_core::{Error, grades, import, study};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
@@ -221,7 +221,7 @@ impl CoursesPage {
         .detach();
     }
 
-    /// Replaces the class timetable with the classes in an .ics file.
+    /// Reads the class timetable from an .ics file.
     pub fn import_timetable(cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -236,32 +236,8 @@ impl CoursesPage {
             let Some(file) = files.into_iter().next() else {
                 return;
             };
-            this.update(cx, |this, cx| {
-                let today = chrono::Local::now().date_naive();
-                let r = std::fs::read_to_string(&file)
-                    .map_err(Error::from)
-                    .and_then(|text| timetable::import(&db(cx), &text, today));
-                match r {
-                    Ok((n, skipped)) => {
-                        let more = if skipped > 0 {
-                            format!("; left out {}", count(skipped, "other event"))
-                        } else {
-                            String::new()
-                        };
-                        cx.emit(Nav::Say(
-                            format!(
-                                "Imported {n} class{}{more}.",
-                                if n == 1 { "" } else { "es" }
-                            )
-                            .into(),
-                        ));
-                        cx.emit(Nav::Changed);
-                    }
-                    Err(e) => this.fail(e, cx),
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.timetable_chosen(file, cx))
+                .ok();
         })
         .detach();
     }

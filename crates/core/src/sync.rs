@@ -15,6 +15,7 @@ use crate::{Error, Result};
 pub mod apply;
 pub mod capture;
 mod clash;
+mod doubles;
 mod history;
 pub mod hlc;
 mod join;
@@ -306,6 +307,8 @@ mod tests;
 mod tests_beta3;
 #[cfg(test)]
 mod tests_copy;
+#[cfg(test)]
+mod tests_doubles;
 #[cfg(test)]
 mod tests_folder;
 #[cfg(test)]

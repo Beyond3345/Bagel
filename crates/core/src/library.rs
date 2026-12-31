@@ -10,11 +10,13 @@ use crate::links::{self, Owner, with_scheme};
 use crate::{Error, Result, pick, search};
 
 mod bib;
+mod doubles;
 mod file;
 mod follow;
 mod view;
 
 pub use bib::{Pasted, add_reference_to_project, paste_bibtex, save_item, set_bibtex};
+pub(crate) use doubles::{hand_over, join_uses};
 pub(crate) use file::{own_file, set_own_file};
 pub use follow::{Synced, forget_bib_reads, sync_project_bib};
 pub use view::{CourseGroup, Filter, Reference, by_course, matching, reference_count, references};

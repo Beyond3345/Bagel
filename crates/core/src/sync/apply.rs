@@ -14,7 +14,7 @@ use super::capture::{
 };
 use super::history::{keep_place, put_place};
 use super::reindex::reindex;
-use super::{clash, hlc};
+use super::{clash, doubles, hlc};
 use crate::Result;
 
 /// The same field changed here and on a peer.
@@ -42,6 +42,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     conn.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS sync_off (x); INSERT INTO sync_off VALUES (1);",
     )?;
+    let removed = doubles::newest_removed(conn)?;
     let mut queue = pending(conn)?;
     conn.execute("DELETE FROM sync_pending", [])?;
     queue.extend(ops.iter().cloned());
@@ -85,6 +86,7 @@ pub fn apply(conn: &Connection, ops: &[Op], device: &str) -> Result<Vec<Conflict
     }
     super::set_state(conn, super::HLC, &last)?;
     conn.execute("DELETE FROM sync_off", [])?;
+    doubles::settle(conn, removed)?;
     Ok(conflicts)
 }
 
