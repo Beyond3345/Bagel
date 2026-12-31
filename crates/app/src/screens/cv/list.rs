@@ -193,8 +193,9 @@ impl CvPage {
                         })),
                 );
             }
-            // a section opened by hand reveals; sections a search opens appear at once
-            col = if self.hits.is_none() {
+            // a section opened by hand reveals; sections a search opens appear at once, and so do all
+            // in a narrow window, where the detail below would move away
+            col = if self.hits.is_none() && !super::narrow(window) {
                 col.child(crate::motion::reveal(
                     ("sec-reveal", uid(id)),
                     p,

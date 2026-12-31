@@ -290,13 +290,12 @@ fn name_and_detail(l: &Link, name: String, detail: String, placed: bool, t: &Bag
         .items_center()
         .gap(px(6.))
         .min_w_0()
-        .child(
-            div()
+        .child(ui::whole(
+            ui::file_name(&name)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .truncate()
-                .min_w_0()
-                .child(name),
-        )
+                .id(("link-name", u64::try_from(l.id).unwrap_or_default())),
+            name,
+        ))
         .children(
             tags.take(3)
                 .map(|tag| ui::dot_tag(tag, t).max_w(px(90.)).text_size(px(11.))),

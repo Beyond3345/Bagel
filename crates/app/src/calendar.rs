@@ -96,7 +96,8 @@ pub fn button(
 /// wrapper around its [`button`], which toggles from the state it was drawn with. A click anywhere
 /// else closes it.
 pub fn popover(cal: Div, on_close: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    let button = Bounds::new(point(px(0.), px(0.)), size(px(28.), px(28.)));
+    // measured from the calendar's own place, which is right under the button
+    let button = Bounds::new(point(px(0.), px(-28.)), size(px(28.), px(28.)));
     deferred(
         anchored()
             .position_mode(AnchoredPositionMode::Local)

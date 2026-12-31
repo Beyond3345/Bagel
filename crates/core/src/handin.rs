@@ -77,7 +77,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<HandIn> {
 
 /// Files that could be handed in: linked files, then the newest finished documents in linked
 /// folders. Only the assessment's own links, so course notes are never offered.
-pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
+pub fn candidates(conn: &Connection, id: i64) -> Result<(Vec<PathBuf>, usize)> {
     let (mut out, mut found) = (Vec::new(), Vec::new());
     for l in links::links(conn, Owner::Assessment(id))? {
         if l.missing {
@@ -104,8 +104,9 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
             out.push(p);
         }
     }
+    let more = out.len().saturating_sub(MOST);
     out.truncate(MOST);
-    Ok(out)
+    Ok((out, more))
 }
 
 /// The Apple document saved as a folder that `file` is a part of, or `file` itself.

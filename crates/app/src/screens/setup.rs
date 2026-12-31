@@ -412,7 +412,7 @@ impl Render for Setup {
                     .gap(px(16.))
                     .child(ui::field("Your terms", kind, &t))
                     .when(self.kind == 2, |c| c.child(ui::field("How many", count, &t)))
-                    .child(ui::field("This year is called", div().w(px(140.)).child(Input::new(&self.year)), &t)),
+                    .child(ui::field("This year is called", div().w(px(220.)).child(Input::new(&self.year)), &t)),
             )
             .child(self.term_rows(&t))
             .child(

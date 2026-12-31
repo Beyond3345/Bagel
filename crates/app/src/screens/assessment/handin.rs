@@ -89,6 +89,8 @@ impl State {
 
 pub(super) struct Panel {
     files: Vec<PathBuf>,
+    /// Files found and not listed.
+    more: usize,
     chosen: Option<Check>,
     link: Entity<InputState>,
     /// Another assessment handed in on the page in `link`.
@@ -125,8 +127,8 @@ impl AssessmentPage {
         let Some(id) = self.a.as_ref().map(|a| a.id) else {
             return;
         };
-        let files = match handin::candidates(&db(cx), id) {
-            Ok(files) => files,
+        let (files, more) = match handin::candidates(&db(cx), id) {
+            Ok(found) => found,
             Err(e) => {
                 self.problem = Some(e.into());
                 return;
@@ -152,6 +154,7 @@ impl AssessmentPage {
         let only = files.first().filter(|_| files.len() == 1).cloned();
         self.handin.panel = Some(Panel {
             files,
+            more,
             chosen: None,
             link,
             same: None,

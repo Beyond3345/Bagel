@@ -89,10 +89,9 @@ impl LibraryPage {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
                             .child(it.title.clone()),
                     )
-                    .child(ui::muted(sub, t).truncate()),
+                    .child(ui::muted(sub, t)),
             )
             .child(
                 ui::ghost("edit", None, "Edit", t)
@@ -289,7 +288,7 @@ impl LibraryPage {
         .detach();
     }
 
-    /// "Move into COMP1080ABC/Lectures" (or Tutorials) for an item used by a course whose
+    /// "Move into COMP1080ABC/Lectures", or another of its folders, for an item used by a course whose
     /// folder Bagel organises, when the file is not in that course's folder yet. Moves only on click.
     fn move_row(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
         let file = it.file.clone()?;
@@ -308,7 +307,7 @@ impl LibraryPage {
                 .flex_grow(1.)
                 .child(ui::muted(format!("Keep it with {code}'s files:"), t)),
         );
-        for (i, sub) in subs.into_iter().take(2).enumerate() {
+        for (i, sub) in subs.into_iter().enumerate() {
             let (id, file) = (it.id, file.clone());
             let label = format!("Move into {code}/{sub}");
             row = row.child(

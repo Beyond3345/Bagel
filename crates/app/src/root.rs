@@ -27,6 +27,8 @@ mod place_tests;
 #[cfg(test)]
 mod quit_tests;
 mod told;
+#[cfg(test)]
+mod view_tests;
 pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, reload, say, tell};
 pub use told::Told;
 

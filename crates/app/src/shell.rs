@@ -12,8 +12,8 @@ use bagel_core::{calendar, study};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    Global, InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Global, InteractiveElement as _, IntoElement, ParentElement, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 
 use crate::palette::{Act, Chosen, Palette};
@@ -139,6 +139,8 @@ pub struct Shell {
     projects: Vec<Course>,
     term_menu: bool,
     sidebar: bool,
+    /// Where the sidebar's list is scrolled to.
+    side: ScrollHandle,
     status: SharedString,
     /// The data changed under the page while it was busy; it still shows the old data.
     stale: bool,
@@ -162,6 +164,7 @@ impl Shell {
             projects: Vec::new(),
             term_menu: false,
             sidebar: true,
+            side: ScrollHandle::new(),
             status: SharedString::default(),
             stale: false,
             records: 0,

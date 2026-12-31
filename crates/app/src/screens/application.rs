@@ -26,6 +26,7 @@ use crate::theme::Hue;
 use crate::ui::{self, Problem};
 pub use export::ExportSheet;
 
+#[allow(clippy::struct_excessive_bools)] // each is one part of the page, open or not
 pub struct ApplicationPage {
     id: i64,
     app: Option<Application>,
@@ -34,6 +35,8 @@ pub struct ApplicationPage {
     found: Match,
     ticked: HashSet<i64>,
     show_unrelated: bool,
+    /// The advert is shown in full, not its first lines.
+    whole_advert: bool,
     letters: Vec<Letter>,
     /// The other letters, while choosing one to add.
     picking: Option<Vec<Letter>>,
@@ -81,7 +84,7 @@ impl ApplicationPage {
             "Paste the advert: what they ask for",
             "The cover letter's address block, one line each",
         ]
-        .map(|ph| cx.new(|cx| TextareaState::new(window, cx).placeholder(ph)));
+        .map(|ph| crate::form::area(ph, window, cx));
         guard(cx, Self::leaving);
         let mut me = Self {
             id,
@@ -90,6 +93,7 @@ impl ApplicationPage {
             found: Match::default(),
             ticked: HashSet::new(),
             show_unrelated: false,
+            whole_advert: false,
             letters: Vec::new(),
             picking: None,
             files: Vec::new(),

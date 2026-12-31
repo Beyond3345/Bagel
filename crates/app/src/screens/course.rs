@@ -164,7 +164,11 @@ impl CoursePage {
         ];
         let edit =
             ["Code", "Name", "Credits", "80 or 4.0", "Final grade"].map(|ph| input(ph, window, cx));
-        let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
+        let paste = crate::form::area(
+            "Paste the assessment table from the course outline: title, weight and due date on each line.",
+            window,
+            cx,
+        );
         let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify())];
         let mut me = Self {

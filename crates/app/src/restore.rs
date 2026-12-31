@@ -280,13 +280,12 @@ impl Render for RestoreSheet {
         if self.task.is_some() {
             body = body.child(ui::muted("Checking the backup…", &t));
         }
-        if let Some(e) = &self.error {
-            body = body.child(sheet::error(e.clone(), &t));
-        }
+        let problem = self.error.as_ref().map(|e| sheet::error(e.clone(), &t));
         let me = cx.entity();
         sheet::sheet(
             "Restore from a backup",
-            body.child(buttons),
+            body,
+            sheet::foot(problem, buttons),
             &self.focus,
             Some(move |_: &mut Window, cx: &mut gpui_kit::App| {
                 me.update(cx, |_, cx| cx.emit(Closed));

@@ -218,7 +218,7 @@ impl CoursePage {
                             .child(Input::new(&self.add[0])),
                     )
                     .when(!project, |r| {
-                        r.child(div().w(px(76.)).child(Input::new(&self.add[1])))
+                        r.child(div().w(px(88.)).child(Input::new(&self.add[1])))
                     })
                     .child(div().w(px(128.)).child(Input::new(&self.add[2])))
                     .child(self.due_cal_button(t, cx))
@@ -444,7 +444,7 @@ impl CoursePage {
             )
         };
         let names = ["Code", "Name", "Credits", target, last];
-        let widths = [110., 0., 70., 115., 90.];
+        let widths = [130., 0., 70., 115., 100.];
         let has_folder = bagel_core::files::course_dir(&db(cx), self.id())
             .ok()
             .flatten()

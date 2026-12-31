@@ -30,8 +30,8 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 
 use apps_import::AppsSheet;
@@ -121,6 +121,9 @@ pub struct CvPage {
     moving: bool,
     problem: Option<Problem>,
     original: bool,
+    /// The page's own scroll, and the detail's beside the list.
+    scroll: ScrollHandle,
+    side: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -182,11 +185,16 @@ pub fn bar<V: EventEmitter<Nav>>(
         .children(problem)
 }
 
+/// Below this the list and the detail are too narrow side by side: they are stacked.
+fn narrow(window: &Window) -> bool {
+    window.viewport_size().width < px(1000.)
+}
+
 impl CvPage {
     pub fn new(at: CvAt, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search records"));
         let fields = [(); 6].map(|()| cx.new(|cx| InputState::new(window, cx)));
-        let areas = [(); 2].map(|()| cx.new(|cx| TextareaState::new(window, cx)));
+        let areas = [(); 2].map(|()| crate::form::area("", window, cx));
         let subs = vec![
             cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
@@ -228,10 +236,20 @@ impl CvPage {
             moving: false,
             problem: None,
             original: false,
+            scroll: ScrollHandle::new(),
+            side: ScrollHandle::new(),
             _subs: subs,
         };
         me.load(cx);
         me.choose(at, window, cx);
+        if at == CvAt::Records {
+            // opened on the list, not on the thing chosen in it
+            me.scroll = ScrollHandle::new();
+        } else {
+            // where the detail is, is known once the page was drawn
+            me.show_top(at, window);
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         match std::env::var("BAGEL_OPEN").as_deref() {
             Ok("import") => me.open_import(window, cx),
             _ => {
@@ -312,6 +330,9 @@ impl CvPage {
                 .map_or(CvAt::Profile, |l| CvAt::Record(l.entry.id)),
             at => at,
         };
+        if self.at != at || self.new.is_some() {
+            self.show_top(at, window);
+        }
         self.at = at;
         cx.emit(Nav::At(Route::Cv(at)));
         self.new = None;
@@ -339,6 +360,18 @@ impl CvPage {
         cx.notify();
     }
 
+    /// What is about to open is shown from its top: beside the list, below it in a narrow window,
+    /// or above the list of its tab.
+    fn show_top(&self, at: CvAt, window: &Window) {
+        self.side.set_offset(gpui_kit::Point::default());
+        let on_tab = matches!(at, CvAt::Letters(_) | CvAt::Applications | CvAt::People(_));
+        if narrow(window) && !on_tab {
+            self.scroll.scroll_to_top_of_item(1);
+        } else {
+            self.scroll.set_offset(gpui_kit::Point::default());
+        }
+    }
+
     /// Opens a blank form, saving the one before it.
     fn start(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
         if !self.leave(window, cx) {
@@ -364,6 +397,7 @@ impl CvPage {
             New::Choose => {}
         }
         self.new = Some(new);
+        self.show_top(self.at, window);
         self.mark(Part::Main, cx);
         match new {
             New::Choose => {}
@@ -420,8 +454,7 @@ impl Render for CvPage {
             crate::shell::busy(cx);
         }
         let t = ui::theme(cx);
-        // below this the list and the detail are too narrow side by side: stack them
-        let narrow = window.viewport_size().width < px(1000.);
+        let narrow = narrow(window);
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut App| {
             me.update(cx, |this, cx| {
@@ -450,13 +483,17 @@ impl Render for CvPage {
                 .gap(px(10.))
                 .px(px(20.))
                 .py(px(16.))
-                .when(!narrow, |d| d.h_full().overflow_y_scroll())
+                .when(!narrow, |d| {
+                    d.h_full().overflow_y_scroll().track_scroll(&self.side)
+                })
                 .child(self.detail(&t, window, cx));
             div()
                 .id("cv")
                 .size_full()
                 .flex()
-                .when(narrow, |d| d.flex_col().overflow_y_scroll())
+                .when(narrow, |d| {
+                    d.flex_col().overflow_y_scroll().track_scroll(&self.scroll)
+                })
                 .child(
                     div()
                         .id("cv-list")
@@ -481,6 +518,7 @@ impl Render for CvPage {
             super::main_column()
                 .id("cv")
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .child(self.tab_heading(tab, &t))
                 .child(self.tab_body(tab, &t, window, cx))
         };

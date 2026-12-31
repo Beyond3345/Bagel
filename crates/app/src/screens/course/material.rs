@@ -103,7 +103,7 @@ impl CoursePage {
     fn library_picker(&self, cid: i64, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let query = self.lib_search.read(cx).value().trim().to_lowercase();
         let linked: std::collections::HashSet<i64> = self.material.iter().map(|i| i.id).collect();
-        let choices: Vec<&bagel_core::library::Item> = self
+        let mut choices: Vec<&bagel_core::library::Item> = self
             .all_library
             .iter()
             .filter(|it| !linked.contains(&it.id))
@@ -119,8 +119,9 @@ impl CoursePage {
                         .iter()
                         .any(|k| k.to_lowercase().contains(&query))
             })
-            .take(12)
             .collect();
+        let more = choices.len().saturating_sub(12);
+        choices.truncate(12);
         let picker = ui::panel(t).p(px(12.)).gap(px(8.)).child(
             div()
                 .flex()
@@ -180,6 +181,6 @@ impl CoursePage {
                     ),
             );
         }
-        picker.child(list)
+        picker.child(list).children(ui::more(more, t))
     }
 }

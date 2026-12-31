@@ -1,16 +1,31 @@
 //! What every form does: its first field has the keyboard as it opens, Enter in a one-line field
 //! saves, Escape closes, and what was typed goes only when the person says so.
 
-use gpui_kit::component::input::{Enter, InputState};
+use gpui_kit::component::input::{Enter, InputState, TextareaState};
 use gpui_kit::{
-    ClickEvent, Context, Div, Entity, InteractiveElement, KeyDownEvent, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement, KeyDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 
 use crate::theme::BagelTheme;
 use crate::ui;
 
 type Act<V> = fn(&mut V, &mut Window, &mut Context<V>);
+
+/// A field of several lines. It doesn't bounce at its ends: a bouncing one keeps the whole swipe on
+/// a trackpad, and the page under the pointer stops there.
+pub fn area(
+    hint: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TextareaState> {
+    cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .placeholder(hint)
+            .scroll_bounce(false)
+    })
+}
 
 /// Enter and Escape for the form drawn in `el`. Enter counts only in a field (a focused button
 /// keeps its own), and in a field of several lines only with Cmd or Ctrl.

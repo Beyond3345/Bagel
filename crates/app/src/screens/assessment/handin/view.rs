@@ -104,7 +104,7 @@ impl AssessmentPage {
             .children(problem)
             .child(match &panel.chosen {
                 Some(c) => Self::chosen_file(c, t, cx),
-                None => Self::file_list(&panel.files, t, cx),
+                None => Self::file_list(&panel.files, panel.more, t, cx),
             })
             .child(ui::field("Hand-in page", Input::new(&panel.link), t))
             .when_some(panel.same.as_ref(), |p, other| {
@@ -165,7 +165,7 @@ impl AssessmentPage {
             })
     }
 
-    fn file_list(files: &[PathBuf], t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn file_list(files: &[PathBuf], more: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut list = ui::panel(t);
         for (i, path) in files.iter().enumerate() {
             let name = path
@@ -206,6 +206,11 @@ impl AssessmentPage {
             .child(list.child(
                 add_row(other, t).on_click(cx.listener(|_, _, w, cx| Self::choose_other(w, cx))),
             ))
+            .when(more > 0, |d| {
+                let text =
+                    format!("{more} more not listed. Use \u{201c}{other}\u{201d} for one of them.");
+                d.child(ui::muted(text, t))
+            })
     }
 
     fn chosen_file(c: &Check, t: &BagelTheme, cx: &mut Context<Self>) -> Div {

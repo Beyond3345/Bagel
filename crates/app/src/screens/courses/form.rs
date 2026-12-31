@@ -291,7 +291,10 @@ impl CoursesPage {
                 &["Year", "Name", "Starts", "Ends", "Exams from", "Exams to"],
             ),
         };
-        let widths = [100., 0., 90., 120., 100., 100.];
+        let widths = match self.form {
+            Form::Course(_) => [130., 0., 90., 120., 0., 0.],
+            _ => [100., 0., 110., 110., 110., 110.],
+        };
         let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         let escape = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.close(cx);

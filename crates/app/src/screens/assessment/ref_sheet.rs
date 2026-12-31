@@ -20,6 +20,9 @@ use crate::ui::{self, Problem};
 /// Emitted when the add sheet closes; `true` when something was added.
 pub struct RefsClosed(pub bool);
 
+/// Library items listed before a search narrows them.
+const SHOWN: usize = 30;
+
 /// "Add from Library or paste BibTeX".
 pub struct RefSheet {
     aid: i64,
@@ -45,8 +48,7 @@ impl RefSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
-        let paste = cx
-            .new(|cx| TextareaState::new(window, cx).placeholder("@book{key, title = {...}, ...}"));
+        let paste = crate::form::area("@book{key, title = {...}, ...}", window, cx);
         let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let (items, problem) = match library::items(&db(cx)) {
             Ok(items) => (items, None),
@@ -134,7 +136,7 @@ impl Render for RefSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let q = self.search.read(cx).value().trim().to_lowercase();
-        let rows: Vec<_> = self
+        let found: Vec<_> = self
             .items
             .iter()
             .filter(|i| {
@@ -146,7 +148,11 @@ impl Render for RefSheet {
                         .to_lowercase()
                         .contains(&q)
             })
-            .take(30)
+            .collect();
+        let more = found.len().saturating_sub(SHOWN);
+        let rows: Vec<_> = found
+            .into_iter()
+            .take(SHOWN)
             .map(|i| {
                 let id = i.id;
                 let blocked = self.bib.is_some() && i.bibtex.is_none();
@@ -254,7 +260,8 @@ impl Render for RefSheet {
                                 .flex_none()
                                 .max_h(px(190.))
                                 .overflow_y_scroll()
-                                .children(rows),
+                                .children(rows)
+                                .children(ui::more(more, &t).map(|m| ui::row(&t, true).child(m))),
                         )
                     })
                     .when(self.items.is_empty(), |c| {

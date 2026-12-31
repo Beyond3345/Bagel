@@ -56,6 +56,8 @@ pub struct Palette {
     /// `courses` is the one open on screen, so adding to it shows before anything is typed.
     here: bool,
     items: Vec<Item>,
+    /// Records that match and aren't listed.
+    more: usize,
     selected: usize,
     scroll: ScrollHandle,
     /// The card's: Tab stays inside it.
@@ -85,6 +87,7 @@ impl Palette {
             courses,
             here,
             items: Vec::new(),
+            more: 0,
             selected: 0,
             scroll: ScrollHandle::new(),
             trap: cx.focus_handle(),
@@ -159,11 +162,9 @@ impl Palette {
         let q = self.input.read(cx).value().trim().to_lowercase();
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);
-        for hit in search::search(&conn, &q)
-            .unwrap_or_default()
-            .into_iter()
-            .take(HITS)
-        {
+        let hits = search::search(&conn, &q).unwrap_or_default();
+        self.more = hits.len().saturating_sub(HITS);
+        for hit in hits.into_iter().take(HITS) {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
                     icon: crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
@@ -220,6 +221,7 @@ impl Palette {
         }
         // search ranked them by title already; the titles shown here can differ ("Open ...")
         items.sort_by_key(|i| rank(&i.title, &q));
+        self.more += items.len().saturating_sub(SHOWN);
         items.truncate(SHOWN);
         let commands = self.commands(!q.is_empty());
         items.extend(commands.into_iter().filter(|c| rank(&c.title, &q) < 2));
@@ -381,6 +383,13 @@ impl Render for Palette {
                     .child(ui::muted("Esc to close", &t)),
             )
             .child(list)
+            .children(ui::more(self.more, &t).map(|m| {
+                m.flex_none()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(t.line)
+            }))
             .when(n == 0, |c| {
                 c.child(div().p(px(12.)).child(ui::muted(
                     "Nothing matches. Try part of a title or a course code.",

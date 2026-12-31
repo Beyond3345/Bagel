@@ -295,17 +295,21 @@ impl Shell {
                 )
             })
             .when(!self.status.is_empty(), |s| {
-                s.child(
-                    div()
-                        .text_color(t.mute)
-                        .truncate()
-                        .child(self.status.clone()),
-                )
+                // cut only when nothing else gives way, and whole under the pointer
+                let said = div()
+                    .id("status-said")
+                    .min_w_0()
+                    .text_color(t.mute)
+                    .truncate()
+                    .child(self.status.clone());
+                s.child(ui::whole(said, self.status.clone()))
             })
             .child(div().ml_auto())
             .when_some(update.read(cx).notice(), |s, notice| {
                 s.child(
                     link("update", "sync", notice, t)
+                        .flex_shrink(50.)
+                        .min_w_0()
                         .text_color(t.mute)
                         .on_click(move |_, _, cx| update.update(cx, crate::update::Updates::act)),
                 )
@@ -321,6 +325,7 @@ impl Shell {
 /// the record count stay whole.
 fn item(glyph: &str, text: &'static str, t: &BagelTheme) -> gpui_kit::Div {
     div()
+        .flex_shrink(50.)
         .min_w_0()
         .flex()
         .items_center()
@@ -338,7 +343,7 @@ fn link(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     item_link(id, text.clone(), t)
         .child(ui::ui_icon(glyph, 13., t.faint))
-        .child(text)
+        .child(div().min_w_0().truncate().child(text))
 }
 
 /// `link` before its icon and words.

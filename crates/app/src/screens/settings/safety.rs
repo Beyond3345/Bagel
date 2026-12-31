@@ -421,27 +421,27 @@ impl SettingsPage {
         };
         let body = sheet::body()
             .child(ui::muted(ask.about(), t))
-            .children(fields.iter().map(Input::new))
-            .children(self.safety.error.clone().map(|e| sheet::error(e, t)))
-            .child(
-                sheet::buttons()
-                    .when(!self.safety.saving, |d| {
-                        d.child(
-                            ui::ghost("ask-cancel", None, "Cancel", t)
-                                .on_click(cx.listener(|this, _, _, cx| this.close_ask(cx))),
-                        )
-                    })
-                    .child(
-                        ui::button("ask-ok", None, label, t)
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    ),
-            );
+            .children(fields.iter().map(Input::new));
+        let foot = sheet::foot(
+            self.safety.error.clone().map(|e| sheet::error(e, t)),
+            sheet::buttons()
+                .when(!self.safety.saving, |d| {
+                    d.child(
+                        ui::ghost("ask-cancel", None, "Cancel", t)
+                            .on_click(cx.listener(|this, _, _, cx| this.close_ask(cx))),
+                    )
+                })
+                .child(
+                    ui::button("ask-ok", None, label, t)
+                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                ),
+        );
         let focus = self.safety.focus.clone()?;
         let me = cx.entity();
         let escape = move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, Self::close_ask);
         };
-        Some(sheet::sheet(ask.title(), body, &focus, Some(escape), t, cx).into_any_element())
+        Some(sheet::sheet(ask.title(), body, foot, &focus, Some(escape), t, cx).into_any_element())
     }
 }
 

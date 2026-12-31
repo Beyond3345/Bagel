@@ -111,10 +111,11 @@ impl ReferencesPage {
     }
 
     fn open_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let area = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Paste one or more BibTeX entries, each starting with @")
-        });
+        let area = crate::form::area(
+            "Paste one or more BibTeX entries, each starting with @",
+            window,
+            cx,
+        );
         area.update(cx, |s, cx| s.focus(window, cx));
         self.paste = Some(area);
         self.unsaved = Unsaved::opened(vec![String::new()]);

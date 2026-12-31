@@ -226,6 +226,8 @@ impl CvPage {
     pub(super) fn visit(&mut self, at: CvAt, window: &mut Window, cx: &mut Context<Self>) {
         if self.leave(window, cx) {
             self.choose(at, window, cx);
+            // also the one already open, which may be out of view
+            self.show_top(at, window);
         }
     }
 

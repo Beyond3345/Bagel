@@ -4,8 +4,9 @@
 use bagel_core::courses;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, px,
 };
 
 use super::{CvAt, Route, Shell};
@@ -33,9 +34,11 @@ impl Shell {
         let on = |r: Route| self.route == Some(r);
         let open_course = self.open_course(cx);
         let course_on = |id: i64| open_course == Some(id);
-        let term_label: SharedString = self.term().map_or("No term".into(), |t| {
-            format!("{} · {}", t.year, t.name).into()
-        });
+        // a long year is cut, not the term in it
+        let (year, term) = self.term().map_or_else(
+            || ("No term".to_owned(), String::new()),
+            |t| (t.year.clone(), format!(" · {}", t.name)),
+        );
         let mut side = div()
             .id("side-scroll")
             .flex_grow(1.)
@@ -69,7 +72,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _, w, cx| this.go(Route::Courses, w, cx))),
             )
             .child(
-                ui::press(div().id("term-switch"), format!("Term: {term_label}"), t)
+                ui::press(div().id("term-switch"), format!("Term: {year}{term}"), t)
                     .aria_expanded(self.term_menu)
                     .h(px(28.))
                     .flex_none()
@@ -78,14 +81,14 @@ impl Shell {
                     .pr(px(9.))
                     .flex()
                     .items_center()
-                    .gap(px(5.))
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.faint)
                     .cursor_pointer()
                     .hover(|s| s.text_color(t.text))
-                    .child(term_label)
-                    .child(ui::ui_icon("chd", 12., t.faint))
+                    .child(div().min_w_0().truncate().child(year))
+                    .child(div().flex_none().whitespace_nowrap().child(term))
+                    .child(ui::ui_icon("chd", 12., t.faint).ml(px(5.)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.term_menu = !this.term_menu;
                         cx.notify();
@@ -153,7 +156,16 @@ impl Shell {
             .py(px(10.))
             .border_r_1()
             .border_color(t.line)
-            .child(side)
+            .child(
+                div()
+                    .relative()
+                    .flex_grow(1.)
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(side.track_scroll(&self.side))
+                    .child(fade(self.side.clone(), t.bg)),
+            )
             .child(div().h(px(1.)).flex_none().mx(px(4.)).my(px(6.)).bg(t.line))
             .child(
                 nav_item(
@@ -240,6 +252,25 @@ impl Shell {
         )
         .on_click(cx.listener(|this, _, w, cx| this.go(Route::Library(None), w, cx)))
     }
+}
+
+/// The list fades out at its lower edge while there is more of it below.
+fn fade(list: ScrollHandle, bg: gpui_kit::Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |at, (), window, _| {
+            if list.offset().y + list.max_offset().y > px(1.) {
+                let clear = linear_color_stop(bg.opacity(0.), 0.);
+                let end = linear_color_stop(bg, 1.);
+                window.paint_quad(fill(at, linear_gradient(180., clear, end)));
+            }
+        },
+    )
+    .absolute()
+    .bottom_0()
+    .left_0()
+    .w_full()
+    .h(px(26.))
 }
 
 /// One sidebar destination: its icon, name and an optional count.

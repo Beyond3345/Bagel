@@ -130,6 +130,8 @@ fn an_unsaved_library_form(cx: &mut TestAppContext) {
     });
     assert_eq!(title, "Clayey");
 
+    click("Back to the list", window);
+    window.run_until_parked();
     click("Add", window);
     window.simulate_input("Sand");
     window.dispatch_action(Quit);

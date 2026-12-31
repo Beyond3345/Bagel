@@ -58,9 +58,8 @@ impl SyncFields {
                     .placeholder("This computer's name")
                     .default_value(host)
             }),
-            code: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Sync code from the other computer")
-            }),
+            code: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Code from the other computer")),
             shown: None,
             joining: None,
             starting: None,

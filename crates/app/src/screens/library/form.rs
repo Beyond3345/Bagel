@@ -32,13 +32,14 @@ impl LibraryPage {
         self.fill(saved, window, cx);
         self.opened = Some(self.draft(cx));
         self.closing.keep();
+        self.scroll.set_offset(gpui_kit::Point::default());
         self.fields[0].update(cx, |s, cx| s.focus(window, cx));
         self.back = false;
         self.fill_waiting(window, cx);
         cx.notify();
     }
 
-    fn close_form(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_form(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.mode = Mode::View;
         self.problem = None;
         cx.notify();
@@ -325,11 +326,5 @@ impl LibraryPage {
                         r.child(self.delete_row(id, t, cx).flex_1().min_w_0())
                     }),
             )
-            .children(self.closing.question(
-                t,
-                Self::close_form,
-                |this, _, _| this.closing.keep(),
-                cx,
-            ))
     }
 }
