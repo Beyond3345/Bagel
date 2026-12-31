@@ -1,8 +1,8 @@
 //! Web pages among the links: a course page, slides on a website, an online quiz.
 //!
 //! One is stored as a `file` with its address for a path, and is `WEB` only once read. A kind of
-//! its own in the table would be refused by an older Bagel on another computer, and its sync would
-//! stop there. As it is, that one lists the page as a file it can't find.
+//! its own would mean rebuilding the table, and an older Bagel on another computer would keep the
+//! link waiting, unseen. As it is, that one lists the page as a file it can't find.
 
 use super::with_scheme;
 use crate::{Error, Result};
