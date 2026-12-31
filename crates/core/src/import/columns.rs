@@ -1,8 +1,9 @@
 //! What a pasted table's header says about the rows below it, and rows without clear columns.
 
+use super::weight::weight_note;
 use super::{Read, is_row_number, parse_date, read, time_cell, unknown_yet, weight_cell};
 use crate::dates::Year;
-use crate::grades;
+use crate::{Error, grades};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Column {
@@ -106,6 +107,19 @@ impl Columns {
             .then_some(Self { kinds, bare })
     }
 
+    /// The same header with the due date in column `at`, as the user chose.
+    pub(super) fn with_due(mut self, at: Option<usize>) -> Self {
+        if let Some(at) = at.filter(|at| *at < self.kinds.len()) {
+            for kind in &mut self.kinds {
+                if *kind == Column::Due {
+                    *kind = Column::Other;
+                }
+            }
+            self.kinds[at] = Column::Due;
+        }
+        self
+    }
+
     pub(super) fn is_one_cell(&self) -> bool {
         self.kinds.is_empty()
     }
@@ -129,7 +143,10 @@ impl Columns {
             }
             match column {
                 Column::Title => named.title = Some(cell),
-                Column::Weight if self.weight(cell).is_some() => named.weight = self.weight(cell),
+                Column::Weight if self.weight(cell).is_some() => {
+                    named.weight = self.weight(cell);
+                    unused.extend(weight_note(cell).and_then(|(_, note)| note));
+                }
                 Column::Due => {
                     named.due = parse_date(cell, year);
                     if named.due.is_none() {
@@ -151,7 +168,7 @@ impl Columns {
             }
         }
         // what the header has no name for is found as in a table without one
-        let rest = read(&unnamed, year);
+        let rest = read(&unnamed, year, None);
         unused.splice(0..0, rest.unused);
         if let Some(cell) = not_a_date {
             // the one cell to correct
@@ -168,16 +185,60 @@ impl Columns {
 
     fn weight(&self, cell: &str) -> Option<crate::Result<f64>> {
         weight_cell(cell).or_else(|| {
+            let number = grades::parse_number(cell).filter(|_| self.bare)?;
             // Excel writes 10% as 0.1 when the cell isn't formatted: not certain enough
-            let sure = |n: f64| n <= 0.0 || n >= 1.0;
-            let number = grades::parse_number(cell).filter(|n| self.bare && sure(*n));
-            number.map(|_| grades::parse_weight(cell))
+            if number > 0.0 && number < 1.0 {
+                return Some(Err(Error::Rule(format!(
+                    "the weight {cell} can mean {cell}% or {}%. Write it with a % sign.",
+                    grades::total([number * 100.0])
+                ))));
+            }
+            Some(grades::parse_weight(cell))
         })
     }
 }
 
+/// The columns with a date in most rows, by place, each with its header's words or its first date;
+/// empty when there is one at most, and so nothing to choose. Then the one read as the due date
+/// before a choice.
+pub(super) fn date_columns(text: &str, year: Year) -> (Vec<(usize, String)>, Option<usize>) {
+    let mut named = None;
+    let (mut header, mut found, mut rows) = (Vec::new(), Vec::<(usize, usize, &str)>::new(), 0);
+    for line in text.lines() {
+        let cells = cells_in_place(line);
+        if let Some(c) = Columns::of(line).filter(|c| !c.is_one_cell()) {
+            named = c.kinds.iter().position(|k| *k == Column::Due);
+            header = cells;
+            continue;
+        }
+        for (i, &cell) in cells.iter().enumerate() {
+            if parse_date(cell, year).is_none() {
+                continue;
+            }
+            match found.iter_mut().find(|(at, ..)| *at == i) {
+                Some((_, count, _)) => *count += 1,
+                None => found.push((i, 1, cell)),
+            }
+        }
+        let dated = cells.iter().any(|c| parse_date(c, year).is_some());
+        rows += usize::from(dated);
+    }
+    found.retain(|(_, count, _)| count * 2 >= rows);
+    found.sort_unstable();
+    if found.len() < 2 {
+        return (Vec::new(), None);
+    }
+    let usual = named.or(found.last().map(|f| f.0));
+    let name = |i: usize, first: &str| {
+        let words = header.get(i).filter(|h| !h.is_empty());
+        words.map_or_else(|| first.to_owned(), |h| (*h).to_owned())
+    };
+    let columns = found.iter().map(|(i, _, first)| (*i, name(*i, first)));
+    (columns.collect(), usual)
+}
+
 /// A line's cells with the empty ones, which keep the others in their columns.
-fn cells_in_place(line: &str) -> Vec<&str> {
+pub(super) fn cells_in_place(line: &str) -> Vec<&str> {
     if line.contains('\t') {
         return line.split('\t').map(str::trim).collect();
     }

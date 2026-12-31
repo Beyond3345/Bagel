@@ -1,16 +1,18 @@
 //! Bringing data in: the Python uniToolkit's `data/*.json`, and an assessment table pasted from
 //! a course outline. Both report what they skipped instead of failing the whole import.
 
-use rusqlite::Connection;
-
-use crate::courses::{self, AssessmentInput};
+use crate::courses::AssessmentInput;
 use crate::dates::Year;
-use crate::{Error, Result, dates, grades};
+use crate::{Error, Result, dates};
 
 mod columns;
 mod legacy;
-use columns::{Columns, split_at_weight};
+mod table;
+mod weight;
+use columns::{Columns, cells_in_place, split_at_weight};
 pub use legacy::{Report, legacy};
+pub use table::{Added, Preview, PreviewRow, add_table, preview, remove_added};
+pub(crate) use weight::weight_cell;
 
 /// Guesses the kind from a title: "Quiz 1" is a quiz, "Group Project" a project.
 pub fn kind_from_title(title: &str) -> &'static str {
@@ -77,14 +79,16 @@ pub type PastedRow = std::result::Result<AssessmentInput, String>;
 /// it, and the first other cell is the title. Empty lines, the header and the row with the total
 /// are dropped.
 pub fn parse_table(text: &str, year: Year) -> Vec<PastedRow> {
-    rows(text, year).into_iter().map(|(row, _)| row).collect()
+    let rows = rows(text, year, None);
+    rows.into_iter().map(|(row, _)| row).collect()
 }
 
-/// The rows of `parse_table`, each with the cells it didn't use.
-fn rows(text: &str, year: Year) -> Vec<(PastedRow, Vec<String>)> {
+/// The rows of `parse_table`, each with the cells it didn't use. `due` is the column of the due
+/// date when the user chose between two.
+fn rows(text: &str, year: Year, due: Option<usize>) -> Vec<(PastedRow, Vec<String>)> {
     let mut out = Vec::new();
     let mut columns: Option<Columns> = None;
-    for line in line_ends(text).lines() {
+    for line in one_line_cells(text).lines() {
         // blank, or a Markdown table's `|---|---|`
         if !line.chars().any(char::is_alphanumeric) {
             continue;
@@ -92,7 +96,7 @@ fn rows(text: &str, year: Year) -> Vec<(PastedRow, Vec<String>)> {
         // a line without columns is only a header above all rows
         let header = Columns::of(line).filter(|c| !c.is_one_cell() || out.is_empty());
         if header.is_some() {
-            columns = header;
+            columns = header.map(|c| c.with_due(due));
             continue;
         }
         let mut cells = split_cells(line, year);
@@ -101,11 +105,50 @@ fn rows(text: &str, year: Year) -> Vec<(PastedRow, Vec<String>)> {
         }
         let read = (columns.as_ref())
             .and_then(|c| c.read(line, year))
-            .unwrap_or_else(|| read(&cells, year));
+            .unwrap_or_else(|| {
+                let chosen = due.and_then(|i| cells_in_place(line).get(i).copied());
+                read(&cells, year, chosen.filter(|c| !c.is_empty()))
+            });
         let unused = read.unused.iter().map(|c| (*c).to_owned()).collect();
         out.extend(checked(read, &cells, year).map(|row| (row, unused)));
     }
     out
+}
+
+/// The text with each row on one line: Excel puts a cell that has line breaks in quotes.
+fn one_line_cells(text: &str) -> String {
+    let text = line_ends(text);
+    if !text.contains('\t') || !text.contains('"') {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('"') {
+        let (before, quoted) = (&rest[..at], &rest[at + 1..]);
+        let starts = before.is_empty() && out.is_empty() || before.ends_with(['\t', '\n']);
+        // the quote that ends the cell; two in a row are one in its text
+        let ends = quoted.char_indices().find(|(i, c)| {
+            let next = quoted[i + c.len_utf8()..].chars().next();
+            let odd = quoted[..=*i]
+                .chars()
+                .rev()
+                .take_while(|c| *c == '"')
+                .count()
+                % 2
+                == 1;
+            *c == '"' && odd && next.is_none_or(|n| matches!(n, '\t' | '\n'))
+        });
+        out.push_str(before);
+        if let Some((end, _)) = ends.filter(|_| starts) {
+            let cell = quoted[..end].replace("\"\"", "\"");
+            out.push_str(&cell.replace(['\t', '\n'], " "));
+            rest = &quoted[end + 1..];
+        } else {
+            out.push('"');
+            rest = quoted;
+        }
+    }
+    out + rest
 }
 
 /// Every line end as `\n`: some programs still write `\r` alone.
@@ -115,7 +158,7 @@ pub(crate) fn line_ends(text: &str) -> String {
 
 /// One row, already split. `None` for a header or a total.
 pub(crate) fn parse_cells(cells: &[&str], year: Year) -> Option<PastedRow> {
-    checked(read(cells, year), cells, year)
+    checked(read(cells, year, None), cells, year)
 }
 
 /// What was read of `cells`, as an assessment. `None` for a header or a total.
@@ -159,7 +202,10 @@ fn checked(read: Read, cells: &[&str], year: Year) -> Option<PastedRow> {
             .next()
             .is_some_and(|w| is(w, &["total"]))
             || (words.split_whitespace().last()).is_some_and(|w| is(w, &["total"])));
-    if header || sum || is(&title, &["total"]) {
+    // "Total: 100%" in one cell too
+    let name = title.trim_end_matches(|c: char| !c.is_alphabetic());
+    let totals = ["total", "sum", "overall", "總計", "总计", "合計", "合计"];
+    if header || sum || (due.is_none() && is(name, &totals)) || is(&title, &["total"]) {
         return None;
     }
     let Some(weight) = weight else {
@@ -167,10 +213,9 @@ fn checked(read: Read, cells: &[&str], year: Year) -> Option<PastedRow> {
             "\u{201c}{title}\u{201d} has no weight (a cell like 20%)."
         )));
     };
-    let Ok(weight) = weight else {
-        return Some(Err(format!(
-            "\u{201c}{title}\u{201d}: the weight must be from 0% to 100%."
-        )));
+    let weight = match weight {
+        Ok(w) => w,
+        Err(e) => return Some(Err(format!("\u{201c}{title}\u{201d}: {e}"))),
     };
     let due = match (due, time) {
         (Some(d), Some(t)) => match t.and_then(|t| dates::join(&d, t, year)) {
@@ -204,16 +249,23 @@ struct Read<'a> {
     unused: Vec<&'a str>,
 }
 
-fn read<'a>(cells: &[&'a str], year: Year) -> Read<'a> {
+/// `chosen` is the cell of the due date, when the user chose between two date columns.
+fn read<'a>(cells: &[&'a str], year: Year, chosen: Option<&str>) -> Read<'a> {
     let mut r = Read::default();
     let (mut weight, mut due, mut time) = (None, None, None);
     for (i, &cell) in cells.iter().enumerate() {
-        let earlier = if let Some(w) = weight_cell(cell) {
+        let earlier = if let Some((w, note)) = weight::weight_note(cell) {
             r.weight = Some(w);
-            weight.replace(cell)
+            let earlier = weight.replace(cell);
+            r.unused.extend(note);
+            earlier
         } else if let Some(d) = parse_date(cell, year) {
-            r.due = Some(d);
-            due.replace(cell)
+            if chosen.is_none_or(|c| c == cell) {
+                r.due = Some(d);
+                due.replace(cell)
+            } else {
+                Some(cell)
+            }
         } else if let Some(t) = time_cell(cell) {
             r.time = Some(t);
             time.replace(cell)
@@ -238,19 +290,15 @@ fn is_week(cell: &str) -> bool {
     })
 }
 
-pub(crate) fn weight_cell(cell: &str) -> Option<Result<f64>> {
-    let number = cell.strip_suffix(columns::is_percent)?.trim();
-    // words before the sign ("top 20%") make it a title
-    number.replace(',', ".").parse::<f64>().ok()?;
-    Some(grades::parse_weight(number))
-}
-
 /// A cell that is only a time: the time, or the start of a range such as `09:30-11:30`. `12.50`
 /// alone is more likely a number of points, so it isn't one. A range whose start isn't certain
 /// (`2-4pm`, `9.30-11.30`) is an error rather than a guess.
 pub(crate) fn time_cell(cell: &str) -> Option<Result<&str>> {
-    let half = |s: &str| s.to_lowercase().ends_with('m');
-    let certain = |s: &str| (s.contains(':') || half(s)) && dates::parse_time(s).is_some();
+    let half = |s: &str| s.trim_end_matches('.').to_lowercase().ends_with('m');
+    let word = |s: &str| dates::NOON.contains(&s.to_lowercase().as_str());
+    let certain = |s: &str| {
+        (s.contains([':', '\u{ff1a}']) || half(s) || word(s)) && dates::parse_time(s).is_some()
+    };
     if certain(cell) {
         return Some(Ok(cell));
     }
@@ -262,13 +310,15 @@ pub(crate) fn time_cell(cell: &str) -> Option<Result<&str>> {
     if dates::parse_time(start).is_none() && start.parse::<u8>().is_err() {
         return None;
     }
-    Some(if certain(start) && half(start) == half(end) {
-        Ok(start)
-    } else {
-        Err(Error::Rule(format!(
-            "it isn't clear when \u{201c}{cell}\u{201d} starts. Write only the start, like 14:00."
-        )))
-    })
+    Some(
+        if certain(start) && (half(start) == half(end) || word(start) || word(end)) {
+            Ok(start)
+        } else {
+            Err(Error::Rule(format!(
+                "it isn't clear when \u{201c}{cell}\u{201d} starts. Write only the start, like 14:00."
+            )))
+        },
+    )
 }
 
 /// A line's cells without the empty ones, and without a row number in front of the title.
@@ -313,105 +363,9 @@ pub(crate) fn parse_date(cell: &str, year: Year) -> Option<String> {
     )
 }
 
-/// What a pasted table added.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Added {
-    pub count: usize,
-    /// One line per row with cells that weren't used, such as a time in an unknown form.
-    pub unused: Vec<String>,
-}
-
-/// Adds a pasted table to a course: all of it, or nothing and a list of every row to correct, so
-/// a corrected table can be pasted again without doubling what was fine.
-pub fn add_table(conn: &Connection, course_id: i64, text: &str) -> Result<Added> {
-    // an outline pasted late in the term has dates that are past
-    let year = courses::without_year(conn, course_id)?.unwrap_or_else(Year::nearest);
-    let tx = conn.unchecked_transaction()?;
-    let (mut count, mut unused, mut wrong) = (0, Vec::new(), Vec::new());
-    for (row, cells) in rows(text, year) {
-        let quoted: Vec<String> = (cells.iter())
-            .map(|c| format!("\u{201c}{c}\u{201d}"))
-            .collect();
-        match row {
-            Err(e) => wrong.push(e),
-            Ok(row) if row.due.is_empty() => {
-                // what stands where the date should be: "TBA", "Week 5", "5/10/2026"
-                wrong.push(match quoted.as_slice() {
-                    [] => format!("\u{201c}{}\u{201d} has no due date.", row.title),
-                    [one] => format!(
-                        "\u{201c}{}\u{201d}: {one} isn't a date Bagel can read.",
-                        row.title
-                    ),
-                    many => format!(
-                        "\u{201c}{}\u{201d}: Bagel can't read a date in {}.",
-                        row.title,
-                        many.join(" or ")
-                    ),
-                });
-            }
-            Ok(row) => match courses::add_assessment(&tx, course_id, &row) {
-                Ok(_) => {
-                    count += 1;
-                    if !quoted.is_empty() {
-                        // of two dates or percentages, the one that counts
-                        let mut used = Vec::new();
-                        if cells.iter().any(|c| parse_date(c, year).is_some()) {
-                            used.push(format!("the due date is {}", &row.due[..10]));
-                        }
-                        if cells.iter().any(|c| weight_cell(c).is_some()) {
-                            used.push(format!("the weight is {}%", row.weight));
-                        }
-                        let used = if used.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({})", used.join(", "))
-                        };
-                        unused.push(format!(
-                            "\u{201c}{}\u{201d}: {}{used}",
-                            row.title,
-                            quoted.join(", ")
-                        ));
-                    }
-                }
-                Err(e @ Error::Rule(_)) => {
-                    wrong.push(format!("\u{201c}{}\u{201d}: {e}", row.title));
-                }
-                Err(e) => return Err(e),
-            },
-        }
-    }
-    let one_cell = |l: &str| split_cells(l, year).len() < 2;
-    if count == 0 && text.contains(columns::is_percent) && line_ends(text).lines().all(one_cell) {
-        return Err(Error::Rule(
-            "Nothing was added yet. Bagel can't see where one column ends and the next begins. \
-             Write each assessment on one line, like: Quiz 1 | 10% | 11 Dec 2026"
-                .into(),
-        ));
-    }
-    if !wrong.is_empty() {
-        return Err(Error::Rule(format!(
-            "Nothing was added yet. Correct {} and add the table again. Write dates like \
-             11 Dec 2026; for one not known yet, put your best guess and change it later.\n{}",
-            if wrong.len() == 1 {
-                "this row".to_owned()
-            } else {
-                format!("these {} rows", wrong.len())
-            },
-            wrong.join("\n")
-        )));
-    }
-    if count == 0 {
-        return Err(Error::Rule(
-            "No assessments found. Paste one per line, with its title, a weight such as 20% and \
-             a due date."
-                .into(),
-        ));
-    }
-    tx.commit()?;
-    Ok(Added { count, unused })
-}
-
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_columns;
+#[cfg(test)]
+mod tests_preview;

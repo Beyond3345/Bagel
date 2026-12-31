@@ -1,7 +1,7 @@
 //! The add row, the edit panel and the pasted-table import, with their save logic.
 
 use bagel_core::courses::{self, AssessmentInput, Course, CourseInput, KINDS, PROJECT_KINDS};
-use bagel_core::{Error, grades, import};
+use bagel_core::{grades, import};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -137,31 +137,6 @@ impl CoursePage {
             self.panel = Panel::None;
         }
         self.done(r, cx);
-    }
-
-    pub(super) fn import_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.paste.read(cx).value();
-        let added = match import::add_table(&db(cx), self.id(), &text) {
-            Ok(added) => added,
-            Err(e) => return self.done(Err(e), cx),
-        };
-        let n = added.count;
-        let s = if n == 1 { "" } else { "s" };
-        let said = format!("Added {n} assessment{s} from the pasted table.");
-        cx.emit(Nav::Say(said.clone().into()));
-        self.panel = Panel::None;
-        self.paste.update(cx, |s, cx| s.set_value("", window, cx));
-        self.done(Ok(()), cx);
-        // on the page, not only in the status bar: an unread time leaves an exam due at 23:59
-        if !added.unused.is_empty() {
-            self.fail(
-                Error::Rule(format!(
-                    "{said} Some cells were not used. Check these rows, and their due times:\n{}",
-                    added.unused.join("\n")
-                )),
-                cx,
-            );
-        }
     }
 
     pub(super) fn add_row(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {

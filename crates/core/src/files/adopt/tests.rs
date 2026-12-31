@@ -488,7 +488,7 @@ fn with_course_file(name: &str, text: &str) -> (Connection, PathBuf, i64, Added)
 #[test]
 fn a_course_file_sets_the_look_and_the_places() {
     let (c, root, id, added) = with_course_file(
-        "look",
+        "lookplaces",
         "icon: digital SYSTEMS\ncolour: Emerald\nguide: Outline.pdf\nlectures: Slides; Lectures\n",
     );
     assert!(added.problems.is_empty(), "{:?}", added.problems);

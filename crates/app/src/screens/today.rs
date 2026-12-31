@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use super::courses::average;
 use super::files::{self, ago};
-use super::{days_left, heading, main_column, percent, short_date};
+use super::{days_left, due_text, heading, main_column, percent, short_date};
 use crate::shell::{Nav, Route, Start, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
@@ -52,13 +52,6 @@ pub struct Today {
 impl EventEmitter<Nav> for Today {}
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// "Wed 9 Dec", with the time when it isn't the end of the day: "Wed 9 Dec 17:00".
-fn due_text(d: NaiveDateTime) -> String {
-    let time = d.format(" %H:%M").to_string();
-    let time = if time == " 23:59" { "" } else { &time };
-    format!("{}{time}", short_date(d.date()))
-}
 
 impl Today {
     pub fn new(term_id: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -471,17 +464,5 @@ impl Render for Today {
                 )
             })
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_time_shows_unless_it_is_the_end_of_the_day() {
-        let d = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
-        assert_eq!(due_text(d("2020-12-09T23:59")), "Wed 9 Dec 2020");
-        assert_eq!(due_text(d("2020-12-09T17:00")), "Wed 9 Dec 2020 17:00");
     }
 }

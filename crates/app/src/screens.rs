@@ -86,6 +86,11 @@ pub fn short_date(d: NaiveDate) -> String {
     format!("{} {}", d.format("%a"), day_month(d))
 }
 
+/// "Wed 9 Dec", with the time when it isn't the end of the day: "Wed 9 Dec 17:00".
+pub fn due_text(d: NaiveDateTime) -> String {
+    format!("{}{}", short_date(d.date()), at_time(d))
+}
+
 /// "9 Dec", and the year when it isn't this one.
 pub fn day_month(d: NaiveDate) -> String {
     let this = chrono::Local::now().year();
@@ -225,6 +230,8 @@ mod tests {
         let this = chrono::Local::now().date_naive();
         assert_eq!(day_month(this), this.format("%-d %b").to_string());
         assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");
+        assert_eq!(due_text(d("2020-12-09T23:59")), "Wed 9 Dec 2020");
+        assert_eq!(due_text(d("2020-12-09T17:00")), "Wed 9 Dec 2020 17:00");
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
         assert_eq!(

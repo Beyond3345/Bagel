@@ -4,18 +4,21 @@
 mod folder;
 mod forms;
 mod material;
+mod paste;
 mod picker;
 mod place;
 mod shelf;
 mod standing;
 mod table;
+#[cfg(test)]
+mod tests;
 mod unsaved;
 
 use bagel_core::courses::{self, Assessment, Course};
 use bagel_core::grades::{self, Standing};
 use bagel_core::links::{self, Link, Owner};
 use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -72,6 +75,8 @@ pub struct CoursePage {
     due_cal: Option<crate::calendar::CalendarState>,
     edit: [Entity<InputState>; 5],
     paste: Entity<TextareaState>,
+    /// What the text in `paste` becomes.
+    pasted: paste::Shown,
     panel: Panel,
     /// Pretend scores being tried on "not yet" rows, by assessment; never saved.
     trials: Vec<(i64, Entity<InputState>)>,
@@ -158,7 +163,14 @@ impl CoursePage {
         let edit = ["Code", "Name", "Credits", target, last].map(|ph| input(ph, window, cx));
         let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
         let lib_search = input("Search the Library to add", window, cx);
-        let subs = vec![cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify())];
+        let subs = vec![
+            cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&paste, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.read_paste(cx);
+                }
+            }),
+        ];
         let mut me = Self {
             course: None,
             list: Vec::new(),
@@ -168,6 +180,7 @@ impl CoursePage {
             due_cal: None,
             edit,
             paste,
+            pasted: paste::Shown::default(),
             panel: Panel::None,
             trials: Vec::new(),
             picker: None,
@@ -393,23 +406,6 @@ impl Render for CoursePage {
         ));
         tabs.push((Tab::Library, format!("Library · {}", self.material.len())));
         let tab_kinds: Vec<Tab> = tabs.iter().map(|(k, _)| *k).collect();
-        let paste = ui::panel(&t)
-            .p(px(12.))
-            .gap(px(8.))
-            .child(div().h(px(120.)).child(Textarea::new(&self.paste).h_full()))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        ui::button("paste-add", Some("plus"), "Add these", &t)
-                            .on_click(cx.listener(|this, _, w, cx| this.import_paste(w, cx))),
-                    )
-                    .child(ui::muted(
-                        "The header and the Total row are skipped. The kind is guessed from each title.",
-                        &t,
-                    )),
-            );
         let problem = self
             .problem
             .as_ref()
@@ -432,7 +428,8 @@ impl Render for CoursePage {
                 m.child(self.panel(panel, &t, cx))
             })
             .when(self.panel == Panel::Paste, |m| {
-                let panel = crate::motion::reveal("paste-reveal", paste, window, cx);
+                let panel = self.paste_panel(&t, cx);
+                let panel = crate::motion::reveal("paste-reveal", panel, window, cx);
                 m.child(self.panel(panel, &t, cx))
             })
             .children(at_top)

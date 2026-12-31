@@ -246,7 +246,7 @@ are refused and listed as a problem.
 
   The first match from the top wins, and an English word before a Chinese one. Plurals count
   ("Quizzes"), and so do the simplified forms of the Chinese words. A "final" essay or report is an assignment.
-- **Weight:** required, a number with `%`: `15%`, `12.5%`. Use `0%` for work that doesn't count. A row
+- **Weight:** required, a number with `%`: `15%`, `12.5%`. `2 x 5%` counts as 10%; `5% each` is refused. Use `0%` for work that doesn't count. A row
   that would take the course past 100% is skipped, so bonus work goes in as `0%`; tell the user.
   "Best 3 of 4 quizzes" has no form here: ask how the user wants it entered.
 - **Due:** required, `YYYY-MM-DD`, with the time after it when known: `2025-10-20 17:00`. Without a
@@ -643,7 +643,8 @@ the section too.
 ### History
 
 - **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
-  the import of applications from `bagel-applications.txt`, with their link and notes.
+  the import of applications from `bagel-applications.txt`, with their link and notes. A weight may be
+  written `2 x 5%`.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. More words give an assessment's

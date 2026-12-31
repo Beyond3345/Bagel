@@ -72,7 +72,9 @@ impl Year {
 /// Parses what a user typed into the stored form. Takes `2026-12-11`, `2026/12/11`, `2026-1-5`,
 /// `11 Dec 2026`, `Fri 11 December`, `Dec 11, 2026`, `Dec 11`, `2026年12月11日` and `12月11日`, each
 /// with an optional time (`9:30`, `09:30`, `23.59`, `5pm`, `5:30 pm`, or `T09:30` after a numeric
-/// date). A date without a year is the next one. Day-first or month-first slashes (`11/12`) are
+/// date), and as spreadsheets and course pages write them: `11-Dec-2026`, `2026.12.11`,
+/// `Dec 11 at 11:59pm`, `5 p.m.`, `09:30:00`, `noon`, `11 Dec 2026 (Fri)`, `12月11日（五）下午5:00`.
+/// Two digits are a year only after a month in words. A date without a year is the next one. Day-first or month-first slashes (`11/12`) are
 /// refused: they mean different days in different countries.
 pub fn parse_due(input: &str) -> Result<String> {
     parse_due_in(input, Year::next())
@@ -119,15 +121,34 @@ pub fn join(date: &str, time: &str, year: Year) -> Result<String> {
     }
 }
 
-/// `9:30`, `09:30`, `23.59`, `5pm`, `5:30 pm`.
+/// Times in words. Work due at midnight is due when that day ends, as 23:59 says.
+pub(crate) const NOON: [&str; 3] = ["noon", "midnight", "中午"];
+
+/// `9:30`, `09:30`, `09:30:00`, `23.59`, `5pm`, `5:30 p.m.`, `noon`, `下午5:00`.
 pub(crate) fn parse_time(s: &str) -> Option<NaiveTime> {
-    let s = s.trim().to_lowercase();
-    let (digits, afternoon) = if let Some(d) = s.strip_suffix("pm") {
-        (d.trim_end(), Some(true))
-    } else if let Some(d) = s.strip_suffix("am") {
-        (d.trim_end(), Some(false))
+    let s = s.trim().to_lowercase().replace('\u{ff1a}', ":");
+    match s.as_str() {
+        "midnight" => return Some(END_OF_DAY),
+        w if NOON.contains(&w) => return NaiveTime::from_hms_opt(12, 0, 0),
+        _ => {}
+    }
+    let half = |end: &str, dots: &str, start: &str| {
+        s.strip_suffix(end)
+            .or_else(|| s.strip_suffix(dots))
+            .or_else(|| s.strip_prefix(start))
+            .map(str::trim)
+    };
+    let (digits, afternoon) = if let Some(d) = half("pm", "p.m.", "下午") {
+        (d, Some(true))
+    } else if let Some(d) = half("am", "a.m.", "上午") {
+        (d, Some(false))
     } else {
         (s.as_str(), None)
+    };
+    // a spreadsheet's seconds
+    let digits = match digits.rsplit_once(':') {
+        Some((d, sec)) if d.contains(':') && sec.len() == 2 && sec.parse::<u8>().is_ok() => d,
+        _ => digits,
     };
     let (h, m) = match digits.split_once([':', '.']) {
         Some((h, m)) if m.len() == 2 => (h, m),
@@ -151,28 +172,31 @@ pub(crate) fn parse_time(s: &str) -> Option<NaiveTime> {
 
 /// The day, and the time when one was typed.
 fn parts(input: &str, without: Year) -> Result<(NaiveDate, Option<NaiveTime>)> {
-    let s = input
-        .trim()
-        .replace([',', '\u{ff0c}'], " ")
+    let s = weekday_words(input.trim())
+        .replace([',', '\u{ff0c}', '(', ')', '\u{ff08}', '\u{ff09}'], " ")
         .replace('\u{ff1a}', ":");
     // `2026-12-05T09:30`
     let s = match s.split_once('T') {
         Some((d, t)) if d.len() == 10 && d.as_bytes()[4] == b'-' => format!("{d} {t}"),
         _ => chinese(&s).unwrap_or(s),
     };
-    let mut words: Vec<&str> = s.split_whitespace().collect();
-    // `5:30 pm` is two words, `5:30pm` one
-    let count = words.len();
-    let half = |w: &str| w.eq_ignore_ascii_case("am") || w.eq_ignore_ascii_case("pm");
-    let len = if count > 1 && half(words[count - 1]) {
-        2
-    } else {
-        1
-    };
-    let time = parse_time(&words[count.saturating_sub(len)..].join(" "));
-    if time.is_some() {
-        words.truncate(count - len);
-    }
+    // `11-Dec-2026`; not `Dec-26`, which in a spreadsheet is a month and its year
+    let s: String = (s.split_whitespace())
+        .map(|w| {
+            let mut parts = w.split(['-', '/']);
+            let day = parts.next().is_some_and(|d| d.parse::<u8>().is_ok());
+            let month = parts
+                .next()
+                .is_some_and(|m| m.starts_with(char::is_alphabetic));
+            if day && month {
+                w.replace(['-', '/'], " ") + " "
+            } else {
+                format!("{w} ")
+            }
+        })
+        .collect();
+    let filler = |w: &&str| ["at", "by", "of"].iter().any(|f| w.eq_ignore_ascii_case(f));
+    let mut words: Vec<&str> = s.split_whitespace().filter(|w| !filler(w)).collect();
     // the weekday is only a check on the date
     let day_name = |w: &str| {
         let w = w.trim_end_matches('.').to_lowercase();
@@ -183,6 +207,22 @@ fn parts(input: &str, without: Year) -> Result<(NaiveDate, Option<NaiveTime>)> {
     };
     let weekday = words.iter().copied().find_map(day_name);
     words.retain(|w| day_name(w).is_none());
+    // `5:30 pm` is two words, `5:30pm` one
+    let count = words.len();
+    let half = |w: &str| {
+        ["am", "pm", "a.m.", "p.m."]
+            .iter()
+            .any(|h| w.eq_ignore_ascii_case(h))
+    };
+    let len = if count > 1 && half(words[count - 1]) {
+        2
+    } else {
+        1
+    };
+    let time = parse_time(&words[count.saturating_sub(len)..].join(" "));
+    if time.is_some() {
+        words.truncate(count - len);
+    }
     let date = match words.as_slice() {
         [one] => numeric(one)?,
         [first, second] => in_words(first, second, None, without)?,
@@ -200,6 +240,26 @@ fn parts(input: &str, without: Year) -> Result<(NaiveDate, Option<NaiveTime>)> {
     Ok((date, time))
 }
 
+/// `星期五` and `（五）` as `friday`, and `下午 5:00` as one word of its own.
+fn weekday_words(s: &str) -> String {
+    let mut s = s.to_owned();
+    if s.is_ascii() {
+        return s;
+    }
+    let days = ["一", "二", "三", "四", "五", "六", "日"];
+    for before in ["星期", "週", "周", "禮拜", "礼拜", "(", "\u{ff08}"] {
+        for (day, (name, _)) in days.iter().zip(WEEKDAYS) {
+            s = s.replace(&format!("{before}{day}"), &format!(" {name} "));
+        }
+        s = s.replace(&format!("{before}天"), " sunday ");
+    }
+    for half in ["上午", "下午"] {
+        s = s.replace(&format!("{half} "), half);
+        s = s.replace(half, &format!(" {half}"));
+    }
+    s
+}
+
 /// `2026年12月11日 17:00` as `11 december 2026 17:00`; `12月11日` has no year.
 fn chinese(s: &str) -> Option<String> {
     let (head, rest) = s.split_once('月')?;
@@ -211,7 +271,7 @@ fn chinese(s: &str) -> Option<String> {
 
 /// `2026-12-11`, `2026/12/11`, `2026-1-5`: the year comes first, so the order is never in doubt.
 fn numeric(s: &str) -> Result<NaiveDate> {
-    let parts: Vec<&str> = s.split(['-', '/']).collect();
+    let parts: Vec<&str> = s.split(['-', '/', '.']).collect();
     let [y, m, d] = parts.as_slice() else {
         return Err(hint());
     };
@@ -251,12 +311,13 @@ fn in_words(first: &str, second: &str, year: Option<&&str>, without: Year) -> Re
         return Err(hint());
     };
     if let Some(text) = year {
-        let y = text
-            .parse::<i32>()
-            .ok()
-            .filter(|_| text.len() == 4)
-            .ok_or_else(hint)?;
-        return ymd(y, month, day);
+        let y = text.parse::<u16>().ok().map(i32::from);
+        let y = match text.len() {
+            4 => y,
+            2 => y.map(|y| 2000 + y),
+            _ => None,
+        };
+        return ymd(y.ok_or_else(hint)?, month, day);
     }
     without.pick(month, day).ok_or_else(no_such_day)
 }
@@ -353,6 +414,40 @@ mod tests {
     }
 
     #[test]
+    fn dates_that_spreadsheets_and_course_pages_write() {
+        let today = Year::Next(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        for (typed, want) in [
+            ("11-Dec-2026", "2026-12-11T23:59"),
+            ("11-Dec-26", "2026-12-11T23:59"),
+            ("11/Dec/2026 14:00", "2026-12-11T14:00"),
+            ("11-Dec", "2026-12-11T23:59"),
+            ("11 Dec 26", "2026-12-11T23:59"),
+            ("Dec 11 at 11:59pm", "2026-12-11T23:59"),
+            ("by 5 p.m.", ""),
+            ("11 Dec 2026 by 5 p.m.", "2026-12-11T17:00"),
+            ("11 Dec 2026 9 A.M.", "2026-12-11T09:00"),
+            ("11th of December 2026", "2026-12-11T23:59"),
+            ("2026-12-11 09:30:00", "2026-12-11T09:30"),
+            ("2026-12-11T09:30:00", "2026-12-11T09:30"),
+            ("2026.12.11", "2026-12-11T23:59"),
+            ("2026.12.11 5:30:00 PM", "2026-12-11T17:30"),
+            ("11 Dec 2026 noon", "2026-12-11T12:00"),
+            ("11 Dec 2026 at midnight", "2026-12-11T23:59"),
+            ("11 Dec 2026 (Fri)", "2026-12-11T23:59"),
+            ("11 Dec 2026 17:00 (Fri)", "2026-12-11T17:00"),
+            ("2026年12月11日 星期五", "2026-12-11T23:59"),
+            ("2026年12月11日星期五下午5:00", "2026-12-11T17:00"),
+            ("12月11日（五）上午 9:30", "2026-12-11T09:30"),
+            ("星期日 2026年12月13日", "2026-12-13T23:59"),
+        ] {
+            let read = parse_due_in(typed, today).unwrap_or_default();
+            assert_eq!(read, want, "{typed}");
+        }
+        let wrong_day = parse_due_in("2026年12月11日 星期四", today).unwrap_err();
+        assert!(wrong_day.to_string().starts_with("11 Dec 2026 is a Friday"));
+    }
+
+    #[test]
     fn date_and_time_fields_join() {
         let today = Year::Next(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
         let j = |d: &str, t: &str| join(d, t, today);
@@ -382,7 +477,10 @@ mod tests {
             "abcdefghij",
             "",
             "2026-12-05X09:30",
-            "11 Dec 26",
+            "Dec-26",
+            "11-12-26",
+            "11.12.2026",
+            "11 Dec 026",
         ] {
             assert!(err(bad).starts_with("Enter the date"), "{bad}");
         }
