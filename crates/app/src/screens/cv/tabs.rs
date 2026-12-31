@@ -314,6 +314,12 @@ impl CvPage {
             add_row("Add an application", t)
                 .on_click(cx.listener(|this, _, w, cx| this.start(New::Application, w, cx))),
         ))
+        .child(
+            div().flex().child(
+                ui::button("a-import", Some("file"), "Import applications", t)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_apps_import(w, cx))),
+            ),
+        )
         .child(ui::muted(
             "Jobs, internships, scholarships and programmes: a title, a deadline, a status, and the \
              records, letters and files that go into it.",

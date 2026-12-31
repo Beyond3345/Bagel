@@ -11,6 +11,7 @@ use crate::library::opt;
 use crate::links::{has_scheme, with_scheme};
 use crate::{Error, Result};
 
+mod app_file;
 mod applications;
 mod edit;
 mod entries;
@@ -22,6 +23,10 @@ mod months;
 mod people;
 mod skills;
 
+pub use app_file::{
+    APPLICATIONS_FILE, ApplicationSeen, ApplicationsFile, PlannedApplication, add_applications,
+    parse_applications, preview_applications, read_applications,
+};
 pub use applications::{
     APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, add_application,
     application, application_entries, application_folder, application_letters, applications,

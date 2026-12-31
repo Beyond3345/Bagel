@@ -2,6 +2,7 @@
 //! and the Letters, Applications and People tabs. Bagel records the CV; Spectrum typesets it
 //! (see `application`). What is typed is saved on the way out (`leave`).
 
+mod apps_import;
 mod attach;
 mod confirm;
 mod fields;
@@ -33,6 +34,7 @@ use gpui_kit::{
     div, px,
 };
 
+use apps_import::AppsSheet;
 pub use attach::{clear_opened, files_panel, keep_opened_private};
 pub use confirm::{ask_first, second_click};
 use fields::{fill, fill_area, text, uid};
@@ -109,6 +111,7 @@ pub struct CvPage {
     editing: Option<i64>,
     letter_sheet: Option<(Entity<LetterSheet>, Subscription)>,
     import_sheet: Option<(Entity<ImportSheet>, [Subscription; 2])>,
+    apps_sheet: Option<(Entity<AppsSheet>, [Subscription; 2])>,
     export_sheet: Option<(Entity<ExportSheet>, Subscription)>,
     /// The form's text when it was last filled or saved.
     clean: Values,
@@ -202,6 +205,7 @@ impl CvPage {
             editing: None,
             letter_sheet: None,
             import_sheet: None,
+            apps_sheet: None,
             export_sheet: None,
             clean: Values::default(),
             asking: Unsaved::default(),
@@ -387,6 +391,7 @@ impl Render for CvPage {
         if self.new.is_some()
             || self.letter_sheet.is_some()
             || self.import_sheet.is_some()
+            || self.apps_sheet.is_some()
             || self.export_sheet.is_some()
             || self.changed(leave::Part::Main, cx)
             || self.changed(leave::Part::Row, cx)
@@ -475,6 +480,10 @@ impl Render for CvPage {
             )
             .when_some(
                 self.import_sheet.as_ref().map(|(s, _)| s.clone()),
+                gpui_kit::ParentElement::child,
+            )
+            .when_some(
+                self.apps_sheet.as_ref().map(|(s, _)| s.clone()),
                 gpui_kit::ParentElement::child,
             )
     }

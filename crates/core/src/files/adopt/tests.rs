@@ -760,6 +760,15 @@ fn the_agent_guide_matches_bagel() {
     assert!(f.problems.is_empty(), "{:?}", f.problems);
     assert!(f.name.is_some() && f.credits.is_some() && f.target.is_some() && f.grade.is_some());
     assert!(f.icon.is_some() && f.hue.is_some() && f.places.len() == 4);
+    let a = crate::cv::parse_applications(&block("applications example"));
+    let seen = crate::cv::preview_applications(&c, &a).unwrap();
+    assert!(a.problems.is_empty() && seen.len() == 2);
+    // the example's three files and two CV records aren't here; every line itself reads
+    assert_eq!(seen[0].problems.len(), 5, "{:?}", seen[0].problems);
+    assert!(seen[1].problems.is_empty(), "{:?}", seen[1].problems);
+    for word in (crate::cv::APPLICATION_KINDS.iter()).chain(&crate::cv::APPLICATION_STATUSES) {
+        has(&format!("`{word}`"));
+    }
     for hue in crate::icons::HUES {
         has(&format!("`{hue}`"));
     }

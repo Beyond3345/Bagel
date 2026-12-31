@@ -135,7 +135,7 @@ pub fn course_file(text: &FileText, year: Year) -> CourseFile {
 pub type FileText = std::result::Result<String, String>;
 
 /// A text file someone wrote for Bagel: `None` when it isn't there, or why it can't be read.
-pub(super) fn read_text(file: &Path) -> Option<FileText> {
+pub(crate) fn read_text(file: &Path) -> Option<FileText> {
     match std::fs::read(file) {
         Ok(bytes) => Some(
             decode(&bytes).ok_or_else(|| "it isn't UTF-8 text. Save it again as UTF-8".to_owned()),
@@ -145,7 +145,7 @@ pub(super) fn read_text(file: &Path) -> Option<FileText> {
     }
 }
 
-/// A path the file lists, inside the course folder: `..` or a full path could name any file on
+/// A path a file lists, inside the folder `dir` it stands in: `..` or a full path could name any file on
 /// the computer, which Remove would then offer to move to the Trash.
 pub fn listed(dir: &Path, f: &str) -> std::result::Result<PathBuf, String> {
     use std::path::Component;
@@ -154,7 +154,7 @@ pub fn listed(dir: &Path, f: &str) -> std::result::Result<PathBuf, String> {
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
         && !f.split(['/', '\\']).any(|p| p == "..");
     if !inside {
-        return Err(format!("{f} is not inside the course folder"));
+        return Err(format!("{f} is not inside the folder of this file"));
     }
     // each name as it is on the disk, so one folder has one path on every computer
     let mut path = dir.to_path_buf();
@@ -430,7 +430,7 @@ pub fn look(conn: &Connection, course_id: i64, dir: &Path, file: &CourseFile) ->
 }
 
 /// Does `f` for real, then takes it back.
-pub(super) fn undone<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn undone<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     conn.execute_batch("SAVEPOINT bagel_look")?;
     let r = f();
     conn.execute_batch("ROLLBACK TO bagel_look; RELEASE bagel_look")?;
