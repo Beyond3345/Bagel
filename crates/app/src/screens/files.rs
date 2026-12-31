@@ -57,12 +57,24 @@ fn ago_at(t: NaiveDateTime, now: NaiveDateTime) -> String {
 
 /// The nickname, else the folder or file name.
 fn plain_name(l: &Link) -> String {
-    l.label.clone().unwrap_or_else(|| {
-        l.path.file_name().map_or_else(
-            || l.path.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        )
-    })
+    l.label.clone().unwrap_or_else(|| place_name(&l.path))
+}
+
+/// The folder or file name; a web address without what every one starts with.
+fn place_name(p: &Path) -> String {
+    let whole = p.display().to_string();
+    match whole.split_once("://").filter(|_| links::is_web(&whole)) {
+        Some((_, page)) => page.trim_start_matches("www.").trim_end_matches('/').into(),
+        None => (p.file_name()).map_or(whole, |n| n.to_string_lossy().into_owned()),
+    }
+}
+
+/// Opens a file or folder with its app, a web page in the browser.
+pub fn open(path: &Path, cx: &App) {
+    match path.to_str().filter(|p| links::is_web(p)) {
+        Some(url) => cx.open_url(url),
+        None => cx.open_with_system(path),
+    }
 }
 
 /// The name a row shows: the nickname, else Spectrum's project name, else the folder or file.
@@ -105,9 +117,11 @@ fn detail(l: &Link, fact: Option<&Fact>) -> String {
         ("spectrum", _) => "Spectrum project".into(),
         ("notes", _) => "Course notes".into(),
         ("folder", _) => "Linked folder".into(),
+        (links::WEB, _) if l.label.is_some() => format!("Web page · {}", place_name(&l.path)),
+        (links::WEB, _) => "Web page".into(),
         _ => "Linked file".into(),
     };
-    let Some(fact) = fact.filter(|_| l.kind != "file") else {
+    let Some(fact) = fact.filter(|_| l.kind != "file" && l.kind != links::WEB) else {
         return what;
     };
     let f = &fact.fresh;
@@ -210,7 +224,7 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
     } else {
         let p = path.clone();
         ui::ghost(("open", id), None, "Open", t)
-            .on_click(move |_, _, cx| cx.open_with_system(&p))
+            .on_click(move |_, _, cx| self::open(&p, cx))
             .into_any_element()
     };
     let owned = l.from_course.is_none();
@@ -224,11 +238,13 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
                     .on_click(move |_, window, cx| edit(&this, window, cx)),
             )
         })
-        .child(
-            ui::icon_ghost(("reveal", id), "folder", "Show in its folder", t)
-                .px(px(0.))
-                .on_click(move |_, _, cx| cx.reveal_path(&path)),
-        )
+        .when(l.kind != links::WEB, |r| {
+            r.child(
+                ui::icon_ghost(("reveal", id), "folder", "Show in its folder", t)
+                    .px(px(0.))
+                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
+            )
+        })
         .child(remove_button(
             id,
             l,
@@ -342,7 +358,7 @@ fn remove_button(id: u64, l: &Link, takes: bool, t: &BagelTheme, refresh: Refres
     })
 }
 
-/// The last row of a working-files card: "+ Link a Spectrum project, folder or file".
+/// The last row of a working-files card: "+ Link a Spectrum project, folder, file or web page".
 pub fn add_row(text: &'static str, t: &BagelTheme) -> gpui_kit::Stateful<Div> {
     div()
         .id(SharedString::from(text))
@@ -476,6 +492,13 @@ pub fn card_tagged<V: HasFiles>(
 #[cfg(test)]
 mod tests {
     use super::ago_at;
+
+    #[test]
+    fn a_web_page_is_named_by_its_address() {
+        let name = |p: &str| super::place_name(std::path::Path::new(p));
+        assert_eq!(name("https://www.example.edu/aa100/"), "example.edu/aa100");
+        assert_eq!(name("/home/a/Lab 1.pdf"), "Lab 1.pdf");
+    }
 
     #[test]
     fn ages_go_by_the_calendar() {

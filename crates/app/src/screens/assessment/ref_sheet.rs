@@ -32,9 +32,9 @@ pub struct RefSheet {
     search: Entity<InputState>,
     paste: Entity<TextareaState>,
     unsaved: Unsaved,
-    /// Something went in although the rest of a paste didn't: the page has to reload on Cancel too.
+    /// Something went in: the page has to reload when this closes.
     added: bool,
-    /// Library items added while something was pasted, which kept the sheet open.
+    /// Library items that are in the list, those added since it opened included.
     done: Vec<i64>,
     problem: Option<Problem>,
     original: bool,
@@ -57,6 +57,18 @@ impl RefSheet {
             Ok(items) => (items, None),
             Err(e) => (Vec::new(), Some(e.into())),
         };
+        let mut problem = problem;
+        // with a .bib, one kept only in Bagel can still go into it
+        let done = match library::assessment_references(&db(cx), aid) {
+            Ok(used) => (used.into_iter())
+                .filter(|(_, u)| bib.is_none() || u.in_bib)
+                .map(|(i, _)| i.id)
+                .collect(),
+            Err(e) => {
+                problem = Some(e.into());
+                Vec::new()
+            }
+        };
         if items.is_empty() {
             paste.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -70,7 +82,7 @@ impl RefSheet {
             paste,
             unsaved: Unsaved::default(),
             added: false,
-            done: Vec::new(),
+            done,
             problem,
             original: false,
             _sub: sub,
@@ -191,15 +203,16 @@ impl Render for RefSheet {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    let r = this.add(id, cx);
-                                    if r.is_ok() && !this.paste.read(cx).value().trim().is_empty() {
-                                        // what is pasted isn't lost with the sheet
-                                        this.added = true;
-                                        this.done.push(id);
-                                        this.problem = None;
-                                        return cx.notify();
+                                    // open for the next one, and what is pasted stays
+                                    match this.add(id, cx) {
+                                        Ok(()) => {
+                                            this.added = true;
+                                            this.done.push(id);
+                                            this.problem = None;
+                                        }
+                                        Err(e) => this.problem = Some(e.into()),
                                     }
-                                    this.finish(r, cx);
+                                    cx.notify();
                                 },
                             )),
                         )
@@ -241,10 +254,10 @@ impl Render for RefSheet {
                         div()
                             .flex_grow(1.)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Add a reference"),
+                            .child("Add references"),
                     )
                     .child(
-                        ui::ghost("cancel-ref", None, "Cancel", &t)
+                        ui::ghost("close-refs", None, "Done", &t)
                             .on_click(cx.listener(|this, _, w, cx| this.close(w, cx))),
                     ),
             )

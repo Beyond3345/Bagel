@@ -58,6 +58,9 @@ pub fn glyph(kind: &str, path: &Path) -> (&'static str, Hue) {
     if kind == "spectrum" {
         return ("spectrum", Hue::Orange);
     }
+    if kind == links::WEB {
+        return ("link", Hue::Blue);
+    }
     if kind == "file" {
         return ext_class(path).unwrap_or_else(|| ("file", file_hue(path)));
     }
@@ -126,7 +129,7 @@ pub(super) fn read<V: 'static>(list: &[Link], cx: &mut Context<V>) {
     let task = cx.background_spawn(async move {
         old.into_iter()
             .map(|l| {
-                let fresh = if l.kind == "file" || l.missing {
+                let fresh = if l.kind == "file" || l.kind == links::WEB || l.missing {
                     Freshness::default()
                 } else {
                     links::freshness(&l.path)

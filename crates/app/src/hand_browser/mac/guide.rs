@@ -1,7 +1,7 @@
-//! What the page may do: the one file, alerts, and which pages load.
+//! What the page may do: the chosen files, alerts, and which pages load.
 
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -10,28 +10,31 @@ use objc2::{
     DefinedClass as _, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
 };
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSView,
-    NSWindow, NSWindowDelegate,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSPopUpButton,
+    NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
-    NSArray, NSError, NSNotification, NSObject, NSString, NSURL, NSURLAuthenticationChallenge,
-    NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
-    NSURLAuthenticationMethodNTLM, NSURLCredential, NSURLErrorCancelled, NSURLErrorCannotFindHost,
-    NSURLErrorClientCertificateRequired, NSURLErrorNotConnectedToInternet,
-    NSURLErrorSecureConnectionFailed, NSURLErrorTimedOut, NSURLSessionAuthChallengeDisposition,
+    NSArray, NSData, NSError, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLAuthenticationChallenge, NSURLAuthenticationMethodHTTPBasic,
+    NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM, NSURLCredential,
+    NSURLErrorCancelled, NSURLErrorCannotFindHost, NSURLErrorClientCertificateRequired,
+    NSURLErrorNotConnectedToInternet, NSURLErrorSecureConnectionFailed, NSURLErrorTimedOut,
+    NSURLSessionAuthChallengeDisposition,
 };
 use objc2_web_kit::{
     WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKOpenPanelParameters, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 
-use super::{OPEN, page::PromptField, url_allowed};
+use super::{Keep, OPEN, TAKEN, page::PromptField, url_allowed};
 
 pub(super) const LOADING: &str = "Loading…";
 const NOT_SECURE: &str = "Bagel only opens secure web pages (https).";
 const NO_DOWNLOADS: &str = "This window can't download files. Use your own browser for that.";
 const NO_POPUPS: &str = "The page needs a second window. Use your own browser for this one.";
 const NO_SIGN_IN: &str = "This page asks for its password in a pop-up, which this window doesn't have. Use your own browser.";
+const COPY_GONE: &str = "Bagel's copy of the file is gone. Open this page from Bagel again.";
+const NOT_KEPT: &str = "This page can't be kept. Take a screenshot of it instead.";
 const STOPPED: &str = "The page stopped. Press ⌘R to load it again.";
 
 /// `WebKit`'s "frame load interrupted": the link turned out to be a download, or was refused.
@@ -53,8 +56,9 @@ pub(super) fn load_error(code: isize) -> &'static str {
 }
 
 pub(super) struct GuideState {
-    file: PathBuf,
-    /// The page got the file and no page has loaded since: it may still be uploading.
+    files: Vec<PathBuf>,
+    keep: Keep,
+    /// The page got a file and no page has loaded since: it may still be uploading.
     uploading: Cell<bool>,
     /// The host of the page on screen, not of one still loading: a page must not be able to show
     /// another site's name.
@@ -64,7 +68,7 @@ pub(super) struct GuideState {
 
 define_class!(
     // SAFETY: NSObject has no subclassing rules, and Guide doesn't implement Drop.
-    /// Answers the page and the window: the one file, alerts, which pages may load.
+    /// Answers the page and the window: the chosen files, alerts, which pages may load.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = GuideState]
@@ -196,27 +200,22 @@ define_class!(
 
     // SAFETY: the signatures match the protocol; every completion handler is called exactly once.
     unsafe impl WKUIDelegate for Guide {
-        /// The page's "choose file" button. No file list is shown: the answer is the one file.
+        /// The page's "choose file" button. The Mac's own file list is never shown: a page that
+        /// takes several files gets all of them, another gets the one picked from them.
         #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
         fn choose_file(
             &self,
             page: &WKWebView,
-            _: &WKOpenPanelParameters,
+            wants: &WKOpenPanelParameters,
             _: &WKFrameInfo,
             done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
         ) {
-            let file = &self.ivars().file;
-            if let Some(url) = NSURL::from_file_path(file).filter(|_| file.is_file()) {
-                let files = NSArray::from_retained_slice(&[url]);
-                self.ivars().uploading.set(true);
-                done.call((Retained::as_ptr(&files).cast_mut(),));
-                self.say(page, &format!("The page got “{}”.", self.file_name()));
+            let files = &self.ivars().files;
+            // SAFETY: a getter on live parameters.
+            if files.len() < 2 || unsafe { wants.allowsMultipleSelection() } {
+                self.give(page, files, done);
             } else {
-                done.call((std::ptr::null_mut(),));
-                self.say(
-                    page,
-                    "Bagel's copy of the file is gone. Open this page from Bagel again.",
-                );
+                self.ask_which(page, done);
             }
         }
 
@@ -310,9 +309,15 @@ define_class!(
 );
 
 impl Guide {
-    pub(super) fn new(mtm: MainThreadMarker, file: &Path, home: &NSURL) -> Retained<Self> {
+    pub(super) fn new(
+        mtm: MainThreadMarker,
+        files: &[PathBuf],
+        home: &NSURL,
+        keep: Keep,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(GuideState {
-            file: file.to_path_buf(),
+            files: files.to_vec(),
+            keep,
             uploading: Cell::new(false),
             host: RefCell::new(home.host().map_or_default(|h| h.to_string())),
             note: RefCell::default(),
@@ -321,9 +326,78 @@ impl Guide {
         unsafe { msg_send![super(this), init] }
     }
 
-    fn file_name(&self) -> String {
-        let name = self.ivars().file.file_name();
-        name.map_or_default(|n| n.to_string_lossy().into_owned())
+    /// Has the whole page made into a PDF and kept: the receipt, once the page shows it.
+    pub(super) fn keep_page(&self, page: &WKWebView) {
+        let (me, shown) = (self.retain(), page.retain());
+        let made = RcBlock::new(move |pdf: *mut NSData, _: *mut NSError| {
+            // SAFETY: WebKit passes a live object, or nil when it failed.
+            let pdf = unsafe { pdf.as_ref() }.map_or_default(NSData::to_vec);
+            let note = if pdf.is_empty() {
+                NOT_KEPT.to_owned()
+            } else {
+                (me.ivars().keep)(&pdf).map_or_else(|e| e, |()| "Kept this page as proof.".into())
+            };
+            me.say(&shown, &note);
+        });
+        // SAFETY: no settings means the whole page; WebKit copies the block and calls it once, on
+        // the main thread.
+        unsafe { page.createPDFWithConfiguration_completionHandler(None, &made) };
+    }
+
+    /// Answers a "choose file" button.
+    fn give(
+        &self,
+        page: &WKWebView,
+        files: &[PathBuf],
+        done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+    ) {
+        let urls: Vec<_> = (files.iter())
+            .filter(|f| f.is_file())
+            .filter_map(NSURL::from_file_path)
+            .collect();
+        // all or none: a page must not get half of what it shows as handed in
+        if urls.is_empty() || urls.len() < files.len() {
+            done.call((std::ptr::null_mut(),));
+            return self.say(page, COPY_GONE);
+        }
+        let list = NSArray::from_retained_slice(&urls);
+        self.ivars().uploading.set(true);
+        TAKEN.with_borrow_mut(|t| t.extend_from_slice(files));
+        done.call((Retained::as_ptr(&list).cast_mut(),));
+        self.say(page, &format!("The page got {}.", quoted(files)));
+    }
+
+    /// The page takes one file here, and there are several: asks which, the first one it hasn't
+    /// got yet chosen.
+    fn ask_which(&self, page: &WKWebView, done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+        let Some(window) = page.window() else {
+            return done.call((std::ptr::null_mut(),));
+        };
+        let files = &self.ivars().files;
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(300., 26.));
+        let list = NSPopUpButton::initWithFrame_pullsDown(self.mtm().alloc(), frame, false);
+        for file in files {
+            list.addItemWithTitle(&NSString::from_str(&file_name(file)));
+        }
+        let next = TAKEN.with_borrow(|t| files.iter().position(|f| !t.contains(f)));
+        list.selectItemAtIndex(isize::try_from(next.unwrap_or(0)).unwrap_or(0));
+        let (me, page, done, chosen) = (self.retain(), page.retain(), done.copy(), list.clone());
+        sheet(
+            self.mtm(),
+            &window,
+            "Which file goes here?",
+            &NSString::from_str("The page takes one file at this place."),
+            &["Use this file", "Cancel"],
+            Some(&list),
+            move |r| {
+                let at = usize::try_from(chosen.indexOfSelectedItem()).ok();
+                let file = at.and_then(|i| me.ivars().files.get(i));
+                match file.filter(|_| r == NSAlertFirstButtonReturn) {
+                    Some(file) => me.give(&page, std::slice::from_ref(file), &done),
+                    None => done.call((std::ptr::null_mut(),)),
+                }
+            },
+        );
     }
 
     /// The subtitle: always the page's host, then a note.
@@ -345,8 +419,8 @@ impl Guide {
 
     fn ask_to_close(&self, window: &NSWindow) {
         let text = format!(
-            "The page has “{}”, but no page has loaded since. If it is still uploading, closing stops it. Look for the page's own confirmation first.",
-            self.file_name()
+            "The page got {}, but no page has loaded since. If it is still uploading, closing stops it. Look for the page's own confirmation first.",
+            TAKEN.with_borrow(|t| quoted(t))
         );
         let closing = window.retain();
         sheet(
@@ -379,7 +453,10 @@ impl Guide {
     pub(super) fn refuse_file(&self, page: &WKWebView) {
         self.say(
             page,
-            &format!("Only “{}” can be handed in here.", self.file_name()),
+            &format!(
+                "Only {} can be handed in here.",
+                quoted(&self.ivars().files)
+            ),
         );
     }
 
@@ -413,6 +490,29 @@ impl Guide {
             field,
             move |r| done(r == NSAlertFirstButtonReturn),
         );
+    }
+}
+
+fn file_name(file: &std::path::Path) -> String {
+    file.file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned())
+}
+
+/// “report.pdf” and “code.zip”; more than three by their number.
+pub(super) fn quoted(files: &[PathBuf]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for f in files {
+        let name = format!("“{}”", file_name(f));
+        // one the page asked for twice
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match names.as_slice() {
+        [] => "a file".into(),
+        [one] => one.clone(),
+        [first @ .., last] if first.len() < 3 => format!("{} and {last}", first.join(", ")),
+        _ => format!("{} files", names.len()),
     }
 }
 

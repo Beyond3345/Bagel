@@ -22,7 +22,7 @@ use crate::ui;
 #[derive(Clone, Debug)]
 pub enum Act {
     Go(Route),
-    /// Open a linked folder or file: in Spectrum when `true`, else with the system's app.
+    /// Open a link: in Spectrum when `true`, else with the system's app or browser.
     Open(PathBuf, bool),
     /// Go there and open a form, or start something.
     Start(Route, Start),
@@ -218,8 +218,8 @@ impl Palette {
                 "link" => links::link(&conn, hit.row_id).ok().map(|l| {
                     let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
                     // a folder's own icon would have to be read from the folder, at each letter
-                    let glyph = if l.kind == "file" || spectrum {
-                        let kind = if spectrum { "spectrum" } else { "file" };
+                    let glyph = if l.kind == "file" || l.kind == links::WEB || spectrum {
+                        let kind = if spectrum { "spectrum" } else { &l.kind };
                         crate::screens::files::glyph(kind, &l.path).0
                     } else {
                         "folder"

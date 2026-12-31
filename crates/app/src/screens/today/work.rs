@@ -53,17 +53,19 @@ impl Today {
             } else {
                 (crate::assets::ui_icon("alert"), red, "was due")
             };
-            let was = (a.due_at()).map_or_default(|d| format!("{was} {}", due_text(d)));
+            let was = (a.due_at()).map_or_default(|d| format!("{was} {} · ", due_text(d)));
+            let (detail, more) = self.detail(&code, a, false);
             ui::row(t, i + 1 == n)
                 .child(ui::icon(glyph, 15., colour))
-                .child(open_title(
-                    id,
-                    &a.title,
-                    &self.detail(&code, a, false),
-                    t,
-                    cx,
-                ))
-                .child(div().text_size(px(11.5)).text_color(colour).child(was))
+                .child(open_title(id, &a.title, &(was + &detail, more), t, cx))
+                .when(!past, |r| {
+                    let key = ("hand-in", u64::try_from(id).unwrap_or_default());
+                    r.child(ui::ghost(key, None, "Hand in", t).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            cx.emit(Nav::Start(Route::Assessment(id), Start::HandIn));
+                        },
+                    )))
+                })
                 .child(
                     ui::button(
                         ("submit", u64::try_from(id).unwrap_or_default()),

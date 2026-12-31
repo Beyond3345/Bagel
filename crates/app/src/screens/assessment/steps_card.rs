@@ -65,6 +65,9 @@ impl AssessmentPage {
 
     /// The page is going away (a shortcut, a lock, quitting) with no click elsewhere first.
     pub(super) fn keep_step(&mut self, cx: &mut App) {
+        if let Some(Err(e)) = self.keep_notes(cx) {
+            tracing::error!(original = e.original(), "can't save the notes");
+        }
         let Some(edit) = self.step_edit.take() else {
             return;
         };

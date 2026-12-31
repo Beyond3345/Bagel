@@ -314,3 +314,62 @@ fn the_backup_and_cv_folders_follow_a_moved_university_folder() {
     assert!(get(settings::BACKUP_FOLDER).contains("new"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_web_page_is_a_link_that_no_folder_change_touches() {
+    let dir = temp("web");
+    let c = db::open_in_memory().unwrap();
+    let (_, course, quiz) = setup(&c);
+    settings::set(&c, settings::BASE_FOLDER, dir.to_str()).unwrap();
+    for bad in [
+        "",
+        "notes",
+        "file:///etc/hosts",
+        "mailto:a@example.edu",
+        "https://a@example.edu",
+    ] {
+        assert!(web_address(bad).is_err(), "{bad}");
+    }
+    let owner = Owner::Assessment(quiz);
+    let page = Path::new("www.example.edu/aa100/Quiz?id=1");
+    let id = add_link(&c, owner, WEB, page, None).unwrap();
+    assert!(add_link(&c, owner, WEB, page, None).is_err(), "twice");
+    let url = "https://www.example.edu/aa100/Quiz?id=1";
+    let as_it_was = || {
+        let l = link(&c, id).unwrap();
+        assert_eq!((l.kind.as_str(), l.path.to_str()), (WEB, Some(url)));
+        assert!(!l.missing);
+    };
+    as_it_was();
+    // what an older Bagel on another computer gets is a kind its table takes
+    let kind: String = c
+        .query_row("SELECT kind FROM links WHERE id = ?1", [id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kind, "file");
+
+    // found by its address, never offered to hand in or as recent work, never pointed at a file
+    let hits = crate::search::search(&c, "example.edu").unwrap();
+    assert!(hits.iter().any(|h| h.row_id == id));
+    assert_eq!(crate::handin::candidates(&c, quiz).unwrap().0.len(), 0);
+    assert_eq!(by_newest(links(&c, owner).unwrap()).len(), 0);
+    let file = dir.join("a.pdf");
+    touch(&file, 0);
+    assert!(relink(&c, id, &file).is_err());
+
+    // the University folder changes, moved or not
+    assert_eq!(in_base(&c).unwrap(), 0);
+    let other = temp("web-other");
+    set_base(&c, &other, false).unwrap();
+    set_base(&c, &dir, true).unwrap();
+    follow_courses(&c).unwrap();
+    as_it_was();
+
+    // a file link beside it still works, and removing the page asks nothing of the disk
+    add_link(&c, owner, "file", &file, None).unwrap();
+    add_link(&c, Owner::Course(course), WEB, page, None).unwrap();
+    crate::files::remove_link(&c, id, true).unwrap();
+    assert_eq!(links(&c, owner).unwrap().len(), 1);
+    assert!(file.is_file());
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(other).unwrap();
+}

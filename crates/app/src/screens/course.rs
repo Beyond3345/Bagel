@@ -467,7 +467,7 @@ impl Render for CoursePage {
                 m.child(self.folder_bar(&t, cx))
                     .child(files::card(
                         &loose,
-                        "Link notes, a folder or a file",
+                        "Link notes, a folder, a file or a web page",
                         &t,
                         cx,
                     ))

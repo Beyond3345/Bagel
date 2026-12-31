@@ -103,6 +103,8 @@ pub enum Start {
     NewYear,
     /// The panel for a table from the course outline.
     PasteTable,
+    /// The assessment's hand-in panel, open.
+    HandIn,
     BackUp,
     /// Shows this term from then on.
     Term(i64),
@@ -471,6 +473,9 @@ impl Shell {
             }
             Route::Assessment(id) => {
                 let v = cx.new(|cx| AssessmentPage::new(id, window, cx));
+                if start == Some(Start::HandIn) {
+                    v.update(cx, |v, cx| v.hand_in(window, cx));
+                }
                 self.show(&v, window, cx);
             }
             Route::Projects => {

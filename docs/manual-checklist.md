@@ -77,11 +77,15 @@ Use a copy of your University folder.
 
 ## 5. Handing in for real
 
-- [ ] On a real Moodle, Canvas and Blackboard: sign in inside the hand-in window (also through Microsoft and Google, with two-step sign-in), press the page's file button, and see only the chosen file attached. If the sign-in refuses, Use my own browser works.
+- [ ] On a real Moodle, Canvas and Blackboard: sign in inside the hand-in window (also through Microsoft and Google, with two-step sign-in), press the page's file button, and see only the chosen files attached. If the sign-in refuses, Use my own browser works.
 - [ ] After a real upload, the page's receipt names the right file and downloading it gives the same file. Then Mark submitted, and Show the copy opens that file.
+- [ ] Two files: a page that takes several gets both at once; a page with one place at a time makes Bagel ask which, with the next one chosen. Back in Bagel, each file the page got has a tick.
+- [ ] Open the page, quit Bagel, start it and open the assessment: "Check that the page shows …" is there with the date, and Mark submitted keeps the files.
+- [ ] In the hand-in window, ⌘[ and ⌘] go back and forward, ⌘+, ⌘− and ⌘0 change the size, and ⌘S (or Keep this page in the panel) keeps the page: the PDF shows the whole receipt, and "Show the receipt of …" opens it.
+- [ ] Link a web page to an assessment and to a course's Lectures tab: both open in the browser, from the row and from ⌘K.
 - [ ] Drag another file onto the page and paste one copied in Finder: both are refused, and the window says why.
 - [ ] Choose the file, then press ⌘W before the page changes: Bagel asks. After the next page has loaded it closes without asking. ⌘Q asks while the window is open.
-- [ ] Hand in again on a submitted assessment: the kept copy is replaced when you mark it submitted. Undo brings the earlier one back.
+- [ ] Hand in again on a submitted assessment: the kept copies are replaced when you mark it submitted. Undo brings the earlier ones back.
 - [ ] Lock Bagel with the window open: it closes, and unlocking leads back to the same panel. With the idle lock at 5 min, an open window keeps Bagel unlocked.
 - [ ] A page's own question box takes ⌘V, Return and Escape. Settings › Security › Forget sign-ins makes the next page ask you to sign in.
 - [ ] A Pages, Keynote or Numbers file: the message says how to export a PDF.

@@ -54,7 +54,7 @@ fn folders(conn: &Connection, course_id: i64, linked: &[Link], tag: &str) -> Vec
     dirs.extend(
         linked
             .iter()
-            .filter(|l| !l.missing && l.tags.iter().any(|t| t == tag))
+            .filter(|l| !l.missing && l.kind != links::WEB && l.tags.iter().any(|t| t == tag))
             .map(|l| l.path.clone()),
     );
     dirs
@@ -101,12 +101,16 @@ impl CoursePage {
             &self.tutorials
         };
         let add: &'static str = if tag == links::LECTURES {
-            "Link a lectures folder or file"
+            "Link a lectures folder, file or web page"
         } else {
-            "Link a tutorials folder or file"
+            "Link a tutorials folder, file or web page"
         };
         let mut col = div().flex().flex_col().gap(px(10.));
-        if self.reading.is_none() && shelves.is_empty() {
+        let tagged: Vec<Link> = (self.links.iter())
+            .filter(|l| l.tags.iter().any(|x| x == tag))
+            .cloned()
+            .collect();
+        if self.reading.is_none() && shelves.is_empty() && tagged.is_empty() {
             col = col.child(ui::muted(
                 format!(
                     "No {word} yet. Link the folder where you keep them; Bagel lists what is in it, newest first."
@@ -180,12 +184,6 @@ impl CoursePage {
             }
             col = col.child(p);
         }
-        let tagged: Vec<Link> = self
-            .links
-            .iter()
-            .filter(|l| l.tags.iter().any(|x| x == tag))
-            .cloned()
-            .collect();
         col.child(files::card_tagged(&tagged, add, Some(tag), t, cx))
     }
 

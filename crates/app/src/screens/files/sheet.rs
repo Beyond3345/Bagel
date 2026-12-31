@@ -1,7 +1,9 @@
 //! The link sheet (render 10): Spectrum's projects, the likely match first, or any folder or file
-//! from the system dialog (Word, Excel, a Python or CAD folder, anything). One choice then asks
+//! from the system dialog (Word, Excel, a Python or CAD folder, anything), or a web address. One choice then asks
 //! for an optional nickname and tags; several at once are linked under their own names.
 //! The same naming step edits a link. Nothing is copied; Spectrum's list is only read.
+
+mod address;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,7 +18,7 @@ use gpui_kit::{
     Subscription, Window, div, hsla, px,
 };
 
-use super::{ago, registry, short_path};
+use super::{ago, place_name, registry, short_path};
 use crate::form::{self, Unsaved};
 use crate::shell::db;
 use crate::ui::{self, Problem};
@@ -48,12 +50,14 @@ pub struct LinkSheet {
     /// Paths already linked somewhere, with where: "Linked to Lab report 1".
     linked: Vec<(PathBuf, String)>,
     search: Entity<InputState>,
+    /// A web page's address, as typed.
+    address: Entity<InputState>,
     problem: Option<Problem>,
     original: bool,
     /// A tag every new link gets (the course page's Course guide, Lectures...).
     preset: Option<&'static str>,
     unsaved: Unsaved,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 impl EventEmitter<SheetClosed> for LinkSheet {}
@@ -63,6 +67,7 @@ impl LinkSheet {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search Spectrum's projects"));
         let sub = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let (address, enter) = Self::address_field(window, cx);
         let conn = db(cx);
         let mut linked = Vec::new();
         // ponytail: the shared path only; a link relinked on this device alone isn't marked as linked
@@ -104,11 +109,12 @@ impl LinkSheet {
             projects,
             linked,
             search,
+            address,
             problem: None,
             original: false,
             preset: None,
             unsaved: Unsaved::default(),
-            _sub: sub,
+            _subs: [sub, enter],
         }
     }
 
@@ -180,15 +186,7 @@ impl LinkSheet {
         let shown = spectrum_id
             .as_deref()
             .and_then(|id| self.projects.iter().find(|p| p.id == id))
-            .map_or_else(
-                || {
-                    path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    )
-                },
-                |p| p.name.clone(),
-            );
+            .map_or_else(|| place_name(&path), |p| p.name.clone());
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(format!("Shown as {shown}")));
         let tags = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. python, data"));
@@ -333,9 +331,7 @@ impl LinkSheet {
                             .child(ui::ui_icon(glyph, 14., k)),
                     )
                     .child(ui::title_detail(
-                        n.path
-                            .file_name()
-                            .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                        place_name(&n.path),
                         short_path(&n.path),
                         t,
                     )),
@@ -483,6 +479,7 @@ impl Render for LinkSheet {
                             .child(ui::button("choose-folder", Some("folder"), "Choose folder", &t).on_click(cx.listener(|_, _, window, cx| Self::choose(false, window, cx))))
                             .child(ui::button("choose-file", Some("file"), "Choose file", &t).on_click(cx.listener(|_, _, window, cx| Self::choose(true, window, cx)))),
                     )
+                    .child(self.address_row(&t, cx))
                     .when(count > 0, |c| {
                         c.child(Input::new(&self.search))
                             .child(ui::panel(&t).id("projects").flex_none().max_h(px(260.)).overflow_y_scroll().children(rows).children(ui::more(more, &t).map(|m| ui::row(&t, true).child(m))))
@@ -497,7 +494,7 @@ impl Render for LinkSheet {
                                 if count > 0 {
                                     format!("{} read from Spectrum's list. Bagel never changes that list.", crate::screens::count(count, "project"))
                                 } else {
-                                    "Link any folder or file: a Word report, a spreadsheet, a Python or CAD folder.".into()
+                                    "Link any folder or file: a Word report, a spreadsheet, a Python or CAD folder, a web page.".into()
                                 },
                                 &t,
                             )),

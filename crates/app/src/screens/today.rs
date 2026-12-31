@@ -1,6 +1,7 @@
 //! Today: the week strip, the add row, overdue work, the Do next ranking, application deadlines and grades so
 //! far.
 
+mod exams;
 mod side;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,8 @@ pub struct Today {
     courses: HashMap<i64, Course>,
     list: DoNext,
     week: Vec<Assessment>,
+    /// Each with the first line of its notes.
+    exams: Vec<(Assessment, String)>,
     grades: Vec<(Course, Option<f64>)>,
     /// Applications in planning or drafting due within 30 days, or overdue.
     /// Each with the number of its reference letters still to come.
@@ -119,6 +122,7 @@ impl Today {
             courses: HashMap::new(),
             list: DoNext::default(),
             week: Vec::new(),
+            exams: Vec::new(),
             grades: Vec::new(),
             deadlines: Vec::new(),
             gpa: None,
@@ -229,6 +233,10 @@ impl Today {
                         .is_some_and(|d| d.date() >= self.now.date() && d.date() < end)
             })
             .collect();
+        self.exams = match &self.term {
+            Some(term) => courses::exams_ahead(&conn, term, self.now)?,
+            None => Vec::new(),
+        };
         self.grades = list
             .iter()
             .map(|c| Ok((c.clone(), courses::standing(&conn, c.id)?.so_far)))
@@ -499,6 +507,7 @@ impl Render for Today {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .children(self.exams(&t, cx))
             .when(!self.deadlines.is_empty(), |r| {
                 r.child(ui::label(
                     format!("Applications due · {}", self.deadlines.len()),

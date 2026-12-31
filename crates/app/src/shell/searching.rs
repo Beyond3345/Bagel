@@ -57,7 +57,7 @@ impl Shell {
                         });
                         crate::screens::files::open_in_spectrum(path.clone(), say, cx);
                     }
-                    Some(Act::Open(path, false)) => cx.open_with_system(path),
+                    Some(Act::Open(path, false)) => crate::screens::files::open(path, cx),
                     None => {}
                 }
                 cx.notify();

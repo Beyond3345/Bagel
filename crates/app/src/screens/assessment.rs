@@ -5,6 +5,7 @@ mod counts;
 mod edit;
 pub mod handin;
 mod mark;
+mod notes_card;
 mod ref_sheet;
 mod refs;
 mod steps_card;
@@ -41,6 +42,7 @@ pub struct AssessmentPage {
     sheet: Option<(Entity<LinkSheet>, gpui_kit::Subscription)>,
     new_step: Entity<InputState>,
     step_edit: Option<steps_card::Editing>,
+    notes: notes_card::Notes,
     score: Entity<InputState>,
     edit: Option<[Entity<InputState>; 5]>,
     edit_cal: Option<crate::calendar::CalendarState>,
@@ -67,13 +69,14 @@ pub struct AssessmentPage {
 impl EventEmitter<Nav> for AssessmentPage {}
 
 impl Page for AssessmentPage {
-    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn read_again(&mut self, _: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = self.a.as_ref().map_or(0, |a| a.id);
         if courses::assessment(&db(cx), id).is_err() {
             return false;
         }
         self.problem = None;
         self.load(id, cx);
+        self.show_notes(window, cx);
         cx.notify();
         true
     }
@@ -137,6 +140,7 @@ impl AssessmentPage {
             sheet: None,
             new_step,
             step_edit: None,
+            notes: notes_card::Notes::new(window, cx),
             score,
             edit: None,
             edit_cal: None,
@@ -155,6 +159,7 @@ impl AssessmentPage {
             _subs: subs,
         };
         me.load(id, cx);
+        me.show_notes(window, cx);
         super::cv::guard(cx, Self::leaving);
         me.resume_handin(window, cx);
         me
@@ -254,6 +259,7 @@ impl Render for AssessmentPage {
             || self.handin.panel.is_some()
             || self.step_edit.is_some()
             || self.loose_unsaved(cx)
+            || self.notes_unsaved(cx)
         {
             crate::shell::busy(cx);
         }
@@ -398,7 +404,7 @@ impl Render for AssessmentPage {
             ))
             .child(files::card(
                 &self.links,
-                "Link a Spectrum project, folder or file",
+                "Link a Spectrum project, folder, file or web page",
                 &t,
                 cx,
             ))
@@ -417,7 +423,9 @@ impl Render for AssessmentPage {
             .when(!c.is_project(), |r| {
                 r.child(ui::label("Mark", &t))
                     .child(self.mark_panel(&a, &c, &t, cx))
-            });
+            })
+            .child(ui::label("Notes", &t))
+            .child(self.notes_panel(&t));
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, |this, cx| {

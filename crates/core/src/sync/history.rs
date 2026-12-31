@@ -19,6 +19,9 @@ pub(super) fn same_file(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Co
         let Some(path) = path.and_then(|s| s.get("path")).and_then(Json::as_str) else {
             continue;
         };
+        if crate::links::is_web(path) {
+            continue; // one page, whoever linked it
+        }
         let mut st = conn.prepare(
             "SELECT o.path FROM links l JOIN links o ON o.id <> l.id AND o.kind = 'file'
                 AND o.course_id IS l.course_id AND o.assessment_id IS l.assessment_id

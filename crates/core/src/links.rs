@@ -12,12 +12,14 @@ mod fresh;
 mod paths;
 mod places;
 mod repair;
+mod web;
 pub use fresh::*;
 use paths::without_parents;
 pub use paths::*;
 pub use places::means;
 use repair::as_on_disk;
 pub use repair::*;
+pub use web::*;
 
 pub const KINDS: [&str; 4] = ["spectrum", "notes", "file", "folder"];
 
@@ -49,8 +51,9 @@ impl Owner {
 pub struct Link {
     pub id: i64,
     pub owner: Owner,
+    /// One of `KINDS`, or `WEB`.
     pub kind: String,
-    /// Absolute, resolved against the base folder when it was stored relative to it.
+    /// A web page's address, else absolute, resolved against the base folder when it was stored relative to it.
     pub path: PathBuf,
     pub spectrum_id: Option<String>,
     /// The target is gone: show "Folder not found" (or "File not found") with Relink.
@@ -133,6 +136,9 @@ pub fn resolve(conn: &Connection, stored: &str) -> Result<PathBuf> {
 
 /// `resolve` with the base folder already read, for many paths at once.
 pub(crate) fn resolve_in(base: &Path, stored: &str) -> PathBuf {
+    if is_web(stored) {
+        return PathBuf::from(stored);
+    }
     if is_absolute_anywhere(stored) {
         return without_parents(PathBuf::from(stored));
     }
@@ -215,8 +221,13 @@ pub fn add_link(
     path: &Path,
     spectrum_id: Option<&str>,
 ) -> Result<i64> {
-    check_target(kind, path)?;
-    let stored = store_path(conn, path)?;
+    let web = kind == WEB;
+    let (kind, stored) = if web {
+        ("file", web_address(&path.to_string_lossy())?)
+    } else {
+        check_target(kind, path)?;
+        (kind, store_path(conn, path)?)
+    };
     let (course, assessment) = owner.ids();
     let taken: i64 = conn.query_row(
         "SELECT count(*) FROM links WHERE course_id IS ?1 AND assessment_id IS ?2 AND path = ?3",
@@ -224,8 +235,8 @@ pub fn add_link(
         |r| r.get(0),
     )?;
     // the same place written another way too: `lectures`, `./Lectures`, `Lectures/`
-    let same = |l: &Link| same_place(&l.path, path);
-    if taken > 0 || links(conn, owner)?.iter().any(same) {
+    let same = |l: &Link| l.kind != WEB && same_place(&l.path, path);
+    if taken > 0 || !web && links(conn, owner)?.iter().any(same) {
         return Err(Error::Rule(
             "This is already linked here. Nothing was added.".into(),
         ));
@@ -275,7 +286,11 @@ pub(crate) fn reindex(conn: &Connection, id: i64) -> Result<()> {
     crate::search::index(conn, "link", id, text.trim())
 }
 
+/// The last part of a stored path; a web address whole.
 pub(crate) fn file_name(stored: &str) -> &str {
+    if is_web(stored) {
+        return stored;
+    }
     stored.rsplit(['/', '\\']).next().unwrap_or(stored)
 }
 
@@ -387,17 +402,22 @@ fn load(conn: &Connection, sql: &str, arg: i64) -> Result<Vec<Link>> {
         .collect::<rusqlite::Result<_>>()?;
     rows.into_iter()
         .filter_map(
-            |(id, course, assessment, kind, stored, spectrum_id, label, tags, local, from)| {
+            |(id, course, assessment, mut kind, stored, spectrum_id, label, tags, local, from)| {
                 let owner = match (course, assessment) {
                     (Some(c), _) => Owner::Course(c),
                     (_, Some(a)) => Owner::Assessment(a),
                     _ => return None,
                 };
+                let web = is_web(&stored);
+                if web {
+                    WEB.clone_into(&mut kind);
+                }
+                let local = local.filter(|_| !web);
                 Some(
                     place(conn, &kind, &stored, local.as_deref()).map(|path| Link {
                         id,
                         owner,
-                        missing: !exists(&kind, &path),
+                        missing: !web && !exists(&kind, &path),
                         kind,
                         path,
                         spectrum_id,
@@ -474,12 +494,13 @@ pub fn term_links(conn: &Connection, term_id: i64) -> Result<Vec<Link>> {
     )
 }
 
-/// "Continue working": the most recently changed first; empty or missing ones last. It walks every
-/// linked folder, so it belongs off the UI thread.
+/// "Continue working": the most recently changed first; empty or missing ones last, web pages
+/// not at all. It walks every linked folder, so it belongs off the UI thread.
 #[must_use]
 pub fn by_newest(links: Vec<Link>) -> Vec<(Link, Option<FileTime>)> {
     let mut out: Vec<(Link, Option<FileTime>)> = links
         .into_iter()
+        .filter(|l| l.kind != WEB)
         .map(|l| {
             let newest = if l.missing {
                 None

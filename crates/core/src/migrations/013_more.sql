@@ -27,3 +27,7 @@ CREATE TABLE recently_removed (id INTEGER PRIMARY KEY, what TEXT NOT NULL, name 
 -- The event of a learning site's calendar file an assessment came from, so that reading the file
 -- again moves it instead of adding it twice.
 ALTER TABLE assessments ADD COLUMN calendar_uid TEXT;
+
+-- A hand-in of several files: all of them, the first included, as JSON pairs of name and SHA-256.
+-- The columns of 010 keep the first.
+ALTER TABLE assessments ADD COLUMN handed_files TEXT;
