@@ -133,6 +133,8 @@ impl PlannedApplication {
                 self.input.recipient = Some(lines.join("\n")).filter(|l| !l.is_empty());
             }
             "subject" => self.input.subject = some(),
+            "link" => self.input.url = some(),
+            "notes" => self.input.notes = some(),
             "advert" => self.advert = some(),
             "files" => self.files.extend(list(value)),
             "records" => self.records.extend(list(value)),
@@ -299,6 +301,8 @@ fn fill(
         ),
         subject: take(&have.subject, &new.subject, "the subject line"),
         status: have.status.clone(),
+        url: take(&have.url, &new.url, "the link"),
+        notes: take(&have.notes, &new.notes, "the notes"),
     };
     if news.is_empty() {
         return Ok(());

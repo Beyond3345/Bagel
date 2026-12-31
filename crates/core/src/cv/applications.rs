@@ -37,6 +37,9 @@ pub struct ApplicationInput {
     /// The cover letter's subject line; blank prints "Application for <title>".
     pub subject: Option<String>,
     pub status: String,
+    /// The page to apply on.
+    pub url: Option<String>,
+    pub notes: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,13 +54,32 @@ pub struct Application {
     pub recipient: Option<String>,
     pub subject: Option<String>,
     pub status: String,
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    /// The advert's words that don't count in the match.
+    pub left_out: Vec<String>,
+    /// What its export prints.
+    pub print: Printing,
+}
+
+/// What an export prints besides the records.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Printing {
+    /// Dates and the letter's own words in Chinese.
+    pub chinese: bool,
+    /// The people of the application's letters, as referees.
+    pub referees: bool,
 }
 
 impl Application {
-    pub fn subject_line(&self) -> String {
-        self.subject
-            .clone()
-            .unwrap_or_else(|| format!("Application for {}", self.title))
+    pub fn subject_line(&self, chinese: bool) -> String {
+        self.subject.clone().unwrap_or_else(|| {
+            if chinese {
+                format!("申請：{}", self.title)
+            } else {
+                format!("Application for {}", self.title)
+            }
+        })
     }
 
     pub fn due_date(&self) -> Option<NaiveDate> {
@@ -72,8 +94,8 @@ impl Application {
     }
 }
 
-const APP_COLS: &str =
-    "id, kind, title, organisation, due, description, recipient, subject, status";
+const APP_COLS: &str = "id, kind, title, organisation, due, description, recipient, subject, status, \
+     url, notes, left_out, language, referees";
 
 fn app_row(r: &Row) -> rusqlite::Result<Application> {
     Ok(Application {
@@ -86,11 +108,19 @@ fn app_row(r: &Row) -> rusqlite::Result<Application> {
         recipient: r.get(6)?,
         subject: r.get(7)?,
         status: r.get(8)?,
+        url: r.get(9)?,
+        notes: r.get(10)?,
+        left_out: (r.get::<_, Option<String>>(11)?)
+            .map_or_default(|w| w.lines().map(str::to_owned).collect()),
+        print: Printing {
+            chinese: r.get::<_, Option<String>>(12)?.as_deref() == Some("zh"),
+            referees: r.get(13)?,
+        },
     })
 }
 
 /// Checked values in column order after `id`.
-fn app_params(a: &ApplicationInput) -> Result<[Option<String>; 8]> {
+fn app_params(a: &ApplicationInput) -> Result<[Option<String>; 10]> {
     if !APPLICATION_KINDS.contains(&a.kind.as_str()) {
         return Err(Error::Rule(format!(
             "'{}' is not a kind of application. Choose job, internship, scholarship, programme or other.",
@@ -121,10 +151,28 @@ fn app_params(a: &ApplicationInput) -> Result<[Option<String>; 8]> {
         opt(a.recipient.as_deref()),
         opt(a.subject.as_deref()),
         Some(a.status.clone()),
+        web_page(a.url.as_deref())?,
+        opt(a.notes.as_deref()),
     ])
 }
 
-fn index_app(conn: &Connection, id: i64, v: &[Option<String>; 8]) -> Result<()> {
+/// The page to apply on, as a browser takes it.
+fn web_page(typed: Option<&str>) -> Result<Option<String>> {
+    let Some(url) = typed.and_then(crate::links::with_scheme) else {
+        return Ok(None);
+    };
+    let low = url.to_lowercase();
+    let rest = (low.strip_prefix("https://")).or_else(|| low.strip_prefix("http://"));
+    let host = rest.and_then(|r| r.split(['/', '?', '#']).next());
+    if host.is_some_and(|h| h.contains('.')) && !url.contains(char::is_whitespace) {
+        return Ok(Some(url));
+    }
+    Err(Error::Rule(
+        "The link must be a web address, for example https://careers.example.com.".into(),
+    ))
+}
+
+fn index_app(conn: &Connection, id: i64, v: &[Option<String>; 10]) -> Result<()> {
     let text = [&v[1], &v[2]]
         .into_iter()
         .flatten()
@@ -138,8 +186,8 @@ pub fn add_application(conn: &Connection, a: &ApplicationInput) -> Result<i64> {
     let id = crate::db::new_id();
     conn.execute(
         &format!(
-            "INSERT INTO applications (id, kind, title, organisation, due, description, recipient, subject, status)
-             VALUES ({id}, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+            "INSERT INTO applications (id, kind, title, organisation, due, description, recipient, subject, status, url, notes)
+             VALUES ({id}, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         ),
         rusqlite::params_from_iter(&v),
     )?;
@@ -149,31 +197,14 @@ pub fn add_application(conn: &Connection, a: &ApplicationInput) -> Result<i64> {
 
 pub fn update_application(conn: &Connection, id: i64, a: &ApplicationInput) -> Result<()> {
     let v = app_params(a)?;
-    let [
-        kind,
-        title,
-        organisation,
-        due,
-        description,
-        recipient,
-        subject,
-        status,
-    ] = &v;
     found(
         conn.execute(
-            "UPDATE applications SET kind = ?2, title = ?3, organisation = ?4, due = ?5,
-             description = ?6, recipient = ?7, subject = ?8, status = ?9 WHERE id = ?1",
-            params![
-                id,
-                kind,
-                title,
-                organisation,
-                due,
-                description,
-                recipient,
-                subject,
-                status
-            ],
+            &format!(
+                "UPDATE applications SET kind = ?1, title = ?2, organisation = ?3, due = ?4,
+                 description = ?5, recipient = ?6, subject = ?7, status = ?8, url = ?9, notes = ?10
+                 WHERE id = {id}"
+            ),
+            rusqlite::params_from_iter(&v),
         )?,
         "That application",
     )?;
@@ -196,8 +227,12 @@ pub fn duplicate_application(conn: &Connection, id: i64) -> Result<i64> {
             recipient: a.recipient,
             subject: a.subject,
             status: "planning".into(),
+            url: None, // the first one's page
+            notes: a.notes,
         },
     )?;
+    set_left_out(&tx, copy, &a.left_out)?;
+    set_printing(&tx, copy, a.print)?;
     for entry in application_entries(&tx, id)? {
         include_entry(&tx, copy, entry, true)?;
     }
@@ -256,6 +291,26 @@ pub fn upcoming_deadlines(
     Ok(st
         .query_map([end.format("%Y-%m-%d").to_string()], app_row)?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The advert's words that don't count for this application, kept for the next time.
+pub fn set_left_out(conn: &Connection, id: i64, words: &[String]) -> Result<()> {
+    let words = Some(words.join("\n")).filter(|w| !w.is_empty());
+    let done = conn.execute(
+        "UPDATE applications SET left_out = ?2 WHERE id = ?1",
+        params![id, words],
+    )?;
+    found(done, "That application")
+}
+
+/// What this application's export prints, kept for the next export.
+pub fn set_printing(conn: &Connection, id: i64, print: Printing) -> Result<()> {
+    let language = print.chinese.then_some("zh");
+    let done = conn.execute(
+        "UPDATE applications SET language = ?2, referees = ?3 WHERE id = ?1",
+        params![id, language, print.referees],
+    )?;
+    found(done, "That application")
 }
 
 /// Changes only an application's status.

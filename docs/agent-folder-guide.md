@@ -408,6 +408,10 @@ user's own words, and leave the original where it is.
 
 <!-- checked by Bagel's tests: cv example -->
 ```
+Chan Tai Man
+taiman@example.com
++852 9123 4567
+
 # Education
 Bachelor of Engineering, Example University, Sep 2024 – Present
 - Year 2, GPA 3.45/4.0
@@ -431,14 +435,15 @@ Dean's List, Jul 2025
 
 - **`#` starts a section.** Its name is kept. If Bagel has a section of that name, the records go there.
 - **One line starts a record:** its title, place and months, separated by commas. Use one job, degree or
-  award for each. The place stays in the title until the user moves it to its own field.
+  award for each. In the preview, one tick moves what follows the first comma to the place.
 - **`- ` starts a line of the record above it.**
 - **Months:** `Sep 2025 – Jun 2026`, `Sep 2025 – Present`, or one month. A record with only years
   (`2024 – 2026`) keeps them in its title and has no dates: ask for the months.
 - **Skills and languages:** under a heading with the word skills or languages, each line is one skill, with
   a note after `:`. The rating out of ten is entered in Bagel.
-- **Leave out** the name, contact lines and photo. They belong in the CV's profile, which the user fills
-  in by hand; at the top of the file they would become records. List them for the user.
+- **The name and contact lines** may stand above the first heading, one a line: the name, then an email
+  address, a phone number and web addresses. Bagel offers them for the profile, as far as it lacks them.
+  The photo, headline and summary are added by hand.
 - **Older versions of the CV:** put every record that is in any version into the one file, once. The user
   ticks the ones each application uses. If versions disagree on a date, ask.
 - **To import:** open **CV** and choose **Import a CV file**. Bagel shows every record first. Ones it has
@@ -463,6 +468,8 @@ deadline: 2025-10-01 17:00
 status: submitted
 to: Dr A. Example; Scholarship Office; Example University
 subject: Application for the Faculty of Engineering Scholarship
+link: https://scholarships.example.edu/faculty
+notes: The interview was on 20 October
 advert: 2025 Faculty Scholarship/advert.txt
 files: 2025 Faculty Scholarship/Cover letter.pdf; 2025 Faculty Scholarship/Transcript.pdf
 records: Robotics team; Teaching assistant
@@ -483,6 +490,8 @@ status: planning
 | `status:` | `planning`, `drafting`, `submitted`, `successful` or `unsuccessful`. Without it, `planning`. |
 | `to:` | The address block of the cover letter, its lines separated by `;`. |
 | `subject:` | The cover letter's subject line. Without it, "Application for" and the title. |
+| `link:` | The page to apply on. It must be a web address. |
+| `notes:` | Anything else worth remembering, on one line. |
 | `advert:` | A `.txt` or `.md` file with the advert's text. Bagel compares it with the CV. If the advert is a PDF or a web page, save its text in a new file, word for word. |
 | `files:` | Files to keep with the application, separated by `;`: the cover letter as sent, the CV as sent, a transcript, the offer. |
 | `records:` | Titles of records in Bagel's CV that this application uses, separated by `;`, spelled as in Bagel. |
@@ -631,7 +640,7 @@ the section too.
 ### History
 
 - **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
-  the import of applications from `bagel-applications.txt`.
+  the import of applications from `bagel-applications.txt`, with their link and notes.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. More words give an assessment's

@@ -29,6 +29,7 @@ fn plain(folder: &Path, application: Option<i64>) -> Export<'_> {
         style: None,
         application,
         today: today(),
+        print: Printing::default(),
     }
 }
 
@@ -192,10 +193,10 @@ fn brackets_skill_notes_and_bare_links() {
         },
     )
     .unwrap();
-    let mut doc = document(&c, Some(app), today()).unwrap();
+    let mut doc = document(&c, Some(app), today(), Printing::default()).unwrap();
     assert!(doc.sections.iter().all(|s| s.records.is_empty()));
     let letter = doc.letter.take();
-    doc = document(&c, None, today()).unwrap();
+    doc = document(&c, None, today(), Printing::default()).unwrap();
     doc.letter = letter;
     let tex = render::latex(&doc, None);
     assert!(tex.contains(r"\item {}[Remote] taught"));
@@ -249,7 +250,7 @@ fn an_earlier_export_as_the_style_brings_only_its_style() {
     export(&c, &job).unwrap();
     let read = |name: &str| std::fs::read(second.join(name)).unwrap();
     assert_eq!(read("cv.tex"), b"% my style, cv-data");
-    assert_eq!(read("letter-body.tex"), render::LATEX_BODY.as_bytes());
+    assert_eq!(read("letter-body.tex"), render::body("%", false).as_bytes());
     for name in ["letter-body.typ", "letter.pdf", "cv.json"] {
         assert!(!second.join(name).exists(), "{name}");
     }

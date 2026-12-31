@@ -71,7 +71,7 @@ fn imported_sections_and_records_are_added() {
         "# experience\nTutor\n- Taught maths.\n# Skills\nAutoCAD\n# Awards\nDean's list\n\
          # Languages\nEnglish: IELTS 8\nCantonese",
     );
-    let report = add_imported(&c, &parsed).unwrap();
+    let report = add_imported(&c, &parsed, false).unwrap();
     assert_eq!((report.sections, report.records, report.skipped), (2, 5, 0));
     let tutor = &entries(&c, exp).unwrap()[0];
     assert_eq!((tutor.title.as_str(), tutor.bullets.len()), ("Tutor", 1));
@@ -84,14 +84,14 @@ fn imported_sections_and_records_are_added() {
     assert_eq!(languages[0].note.as_deref(), Some("IELTS 8"));
 
     // The same CV again adds nothing; one that changed adds only the change.
-    let again = add_imported(&c, &parsed).unwrap();
+    let again = add_imported(&c, &parsed, false).unwrap();
     assert_eq!((again.records, again.skipped, again.sections), (0, 5, 0));
     let changed = parse_text("# Experience\nTutor\n- Taught physics.\n# Skills\nAutoCAD");
     assert_eq!(
         already_there(&c, &changed).unwrap(),
         [vec![There::Changed], vec![There::Same]]
     );
-    assert_eq!(add_imported(&c, &changed).unwrap().records, 1);
+    assert_eq!(add_imported(&c, &changed, false).unwrap().records, 1);
 }
 
 /// A minimal zip: `[Content_Types].xml` stored, the document and its styles deflated.
@@ -232,7 +232,7 @@ fn marks_on_lines_of_their_own() {
     assert_eq!(parsed[0].records, [rec("Tutor", &["did x", "did y"])]);
     assert_eq!(parsed[1].title, "Awards");
     let c = db::open_in_memory().unwrap();
-    add_imported(&c, &parsed).unwrap();
+    add_imported(&c, &parsed, false).unwrap();
     assert_eq!(
         already_there(&c, &parsed).unwrap(),
         [[There::Same], [There::Same]]
@@ -246,7 +246,7 @@ fn dates_in_a_section_of_skills_go_in_the_note() {
     let parsed = parse_text(
         "# Certificates\nFirst aid, Sep 2025 – Jun 2026\nWelding: level 2, May 2026 - now",
     );
-    add_imported(&c, &parsed).unwrap();
+    add_imported(&c, &parsed, false).unwrap();
     let saved = skills(&c, id).unwrap();
     assert_eq!(saved[0].name, "First aid");
     assert_eq!(saved[0].note.as_deref(), Some("Sep 2025 – Jun 2026"));
@@ -330,7 +330,7 @@ fn an_import_can_be_taken_back() {
     let c = crate::db::open_in_memory().unwrap();
     let text = "# Experience\nIntern, Firm Jun 2024 - Aug 2024\n- Drew plans\nTutor Sep 2023 - Jan 2024\n- Taught\n\n# Skills\n- AutoCAD\n- Python\n";
     let parsed = parse_text(text);
-    let report = add_imported(&c, &parsed).unwrap();
+    let report = add_imported(&c, &parsed, false).unwrap();
     assert_eq!((report.sections, report.records), (2, 4));
     // one was edited since: it stays, and its section with it
     let kept = &report.added.entries[0];

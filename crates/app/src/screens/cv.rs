@@ -68,6 +68,8 @@ struct Shown {
     roles: Vec<Entry>,
     files: Vec<Attachment>,
     used: Vec<Application>,
+    /// The records of the same month, or without dates: its order among them can be changed.
+    alike: Vec<i64>,
 }
 
 /// A blank form on the right instead of the chosen thing.

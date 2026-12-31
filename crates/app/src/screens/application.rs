@@ -30,8 +30,6 @@ pub use export::ExportSheet;
 pub struct ApplicationPage {
     id: i64,
     app: Option<Application>,
-    /// Chips the user removed; the match runs without them.
-    removed: Vec<String>,
     found: Match,
     ticked: HashSet<i64>,
     show_unrelated: bool,
@@ -41,10 +39,10 @@ pub struct ApplicationPage {
     picking: Option<Vec<Letter>>,
     files: Vec<Attachment>,
     folder: Option<PathBuf>,
-    /// Title, organisation, deadline, subject line.
-    fields: [Entity<InputState>; 4],
-    /// The advert, the recipient's address block.
-    areas: [Entity<TextareaState>; 2],
+    /// Title, organisation, deadline, subject line, the page to apply on.
+    fields: [Entity<InputState>; 5],
+    /// The advert, the recipient's address block, notes.
+    areas: [Entity<TextareaState>; 3],
     editing: bool,
     kind: usize,
     status: usize,
@@ -78,18 +76,19 @@ impl ApplicationPage {
             "Organisation",
             "Deadline, e.g. 11 Dec or 2026-12-11 17:00",
             "Subject line; blank prints \u{201c}Application for\u{201d} and the title",
+            "The page to apply on, e.g. https://careers.example.com",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         let areas = [
             "Paste the advert: what they ask for",
             "The cover letter's address block, one line each",
+            "Notes for yourself: interview, contacts, what is still missing",
         ]
         .map(|ph| cx.new(|cx| TextareaState::new(window, cx).placeholder(ph)));
         guard(cx, Self::leaving);
         let mut me = Self {
             id,
             app: None,
-            removed: Vec::new(),
             found: Match::default(),
             ticked: HashSet::new(),
             show_unrelated: false,
@@ -128,7 +127,7 @@ impl ApplicationPage {
             let keywords: Vec<String> =
                 cv::advert_keywords(app.description.as_deref().unwrap_or_default())
                     .into_iter()
-                    .filter(|k| !self.removed.contains(k))
+                    .filter(|k| !app.left_out.contains(k))
                     .collect();
             self.found = cv::match_records(&conn, &keywords)?;
             self.ticked = cv::application_entries(&conn, id)?.into_iter().collect();
@@ -154,6 +153,12 @@ impl ApplicationPage {
         }
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    /// Leaves words out of the match, or puts them all back with an empty list.
+    fn leave_out(&mut self, words: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let r = cv::set_left_out(&db(cx), self.id, words);
+        self.done(r, window, cx);
     }
 
     fn set_status(&mut self, status: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -264,6 +269,10 @@ impl Render for ApplicationPage {
                     )
                     .child(ui::muted(detail, &t).truncate()),
             )
+            .children(a.url.clone().map(|url| {
+                ui::ghost("a-page", Some("link"), "Open the page", &t)
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }))
             .child(
                 ui::ghost("a-edit", Some("pen"), "Edit", &t)
                     .on_click(cx.listener(|this, _, w, cx| this.open_form(w, cx))),
@@ -341,6 +350,10 @@ impl Render for ApplicationPage {
             .flex()
             .flex_col()
             .gap(px(10.))
+            .when_some(a.notes.clone(), |d, notes| {
+                d.child(ui::label("Notes", &t))
+                    .child(ui::panel(&t).px(px(12.)).py(px(10.)).child(notes))
+            })
             .child(self.letters_card(&t, cx))
             .child(ui::label(format!("Files · {}", self.files.len()), &t))
             .child(super::cv::files_panel(

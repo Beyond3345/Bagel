@@ -49,9 +49,11 @@ impl ApplicationPage {
                     .cursor_pointer()
                     .child(k.clone())
                     .child(ui::icon(assets::course_icon("cross"), 10., green))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.removed.push(word.clone());
-                        this.load(cx);
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        let Some(app) = &this.app else { return };
+                        let mut words = app.left_out.clone();
+                        words.push(word.clone());
+                        this.leave_out(&words, w, cx);
                     })),
             );
         }
@@ -70,24 +72,20 @@ impl ApplicationPage {
             .child(ui::muted(text, t).max_h(px(110.)).overflow_hidden())
             .child(chips)
             .children(self.missing(t, cx))
-            .when(!self.removed.is_empty(), |p| {
+            .when(!a.left_out.is_empty(), |p| {
                 p.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            ui::muted(format!("Removed: {}", self.removed.join(", ")), t)
+                            ui::muted(format!("Removed: {}", a.left_out.join(", ")), t)
                                 .flex_grow(1.)
                                 .truncate(),
                         )
                         .child(
-                            ui::ghost("put-back", None, "Put back", t).on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.removed.clear();
-                                    this.load(cx);
-                                },
-                            )),
+                            ui::ghost("put-back", None, "Put back", t)
+                                .on_click(cx.listener(|this, _, w, cx| this.leave_out(&[], w, cx))),
                         ),
                 )
             })

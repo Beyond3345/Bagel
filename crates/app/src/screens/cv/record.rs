@@ -70,6 +70,7 @@ impl CvPage {
         let entry = cv::entry(&conn, id)?;
         Ok(Shown {
             section: cv::section(&conn, entry.section_id)?,
+            alike: cv::alike(&conn, &entry)?,
             roles: cv::roles(&conn, id)?,
             files: cv::attachments(&conn, FileOwner::Entry(id))?,
             used: cv::used_in(&conn, entry.parent_id.unwrap_or(id), false)?,
@@ -342,6 +343,18 @@ impl CvPage {
                             )
                             .child(ui::muted(detail, t).truncate()),
                     )
+                    .when(s.alike.len() > 1, |d| {
+                        let arrow = |key: &'static str, glyph, name, up| {
+                            ui::icon_ghost(key, glyph, name, t).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let r = cv::shift_entry(&db(cx), id, up);
+                                    this.keep(r, cx);
+                                },
+                            ))
+                        };
+                        d.child(arrow("r-up", "chu", "Move up in its month", true))
+                            .child(arrow("r-down", "chd", "Move down in its month", false))
+                    })
                     .when_some(e.parent_id, |d, parent| {
                         d.child(
                             ui::ghost("to-parent", Some("chu"), "Newest role", t).on_click(

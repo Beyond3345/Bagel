@@ -80,9 +80,12 @@ fn sample(c: &Connection) -> (i64, i64) {
 #[test]
 fn latex_data_file_follows_the_contract() {
     let c = db::open_in_memory().unwrap();
-    assert!(document(&c, None, today()).is_err(), "no profile yet");
+    assert!(
+        document(&c, None, today(), Printing::default()).is_err(),
+        "no profile yet"
+    );
     sample(&c);
-    let doc = document(&c, None, today()).unwrap();
+    let doc = document(&c, None, today(), Printing::default()).unwrap();
     assert_eq!(doc.counts(), (2, 1, 1));
     assert_eq!(doc.sections.len(), 3, "the empty section is left out");
     let tex = render::latex(&doc, None);
@@ -148,7 +151,10 @@ fn latex_escapes_special_characters_and_passes_chinese() {
         },
     )
     .unwrap();
-    let tex = render::latex(&document(&c, None, today()).unwrap(), None);
+    let tex = render::latex(
+        &document(&c, None, today(), Printing::default()).unwrap(),
+        None,
+    );
     assert!(tex.contains(
         r"\newcommand{\cvheadline}{R\&D 100\% \#1 \$5 a\_b \{x\} \textasciitilde{} \textasciicircum{} \textbackslash{} 土木工程}"
     ));
@@ -192,6 +198,7 @@ fn first_export_copies_the_style_later_ones_rewrite_only_the_data() {
         style: None,
         application: None,
         today: today(),
+        print: Printing::default(),
     };
 
     let data = export(&c, &job).unwrap();
@@ -267,6 +274,7 @@ fn a_spectrum_style_folder_is_copied_without_overwriting() {
             style: Some(&style),
             application: None,
             today: today(),
+            print: Printing::default(),
         },
     )
     .unwrap();
@@ -292,7 +300,8 @@ fn a_spectrum_style_folder_is_copied_without_overwriting() {
                 format: Format::Latex,
                 style: Some(&missing),
                 application: None,
-                today: today()
+                today: today(),
+                print: Printing::default(),
             }
         )
         .is_err()
@@ -323,6 +332,7 @@ fn an_application_typst_export_with_its_cover_letter() {
         style: None,
         application: Some(app),
         today: today(),
+        print: Printing::default(),
     };
     let data = export(&c, &job).unwrap();
     for f in [

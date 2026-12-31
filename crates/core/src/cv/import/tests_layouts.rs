@@ -388,6 +388,7 @@ fn an_import_keeps_the_files_order() {
     add_imported(
         &c,
         &parse_text("# Awards\nFirst\nSecond\nThird\nA, May 2025\nB, May 2025"),
+        false,
     )
     .unwrap();
     let id = sections(&c).unwrap()[0].id;
@@ -404,7 +405,7 @@ fn a_changed_record_is_known_again() {
     use There::{Changed, No, Same};
     let c = db::open_in_memory().unwrap();
     let file = "# Work\nTutor, HKU, May 2025\n- Taught\n\nHelper\n- a\n\nHelper\n- b\n# Skills\nEnglish: IELTS 7";
-    add_imported(&c, &parse_text(file)).unwrap();
+    add_imported(&c, &parse_text(file), false).unwrap();
     // the place goes into its own field
     let id = sections(&c).unwrap()[0].id;
     let tutor = entries(&c, id).unwrap().remove(0);
@@ -426,6 +427,11 @@ fn a_changed_record_is_known_again() {
     let more = file.replace("# Skills", "\nHelper\n- c\n# Skills");
     assert_eq!(there(&more), [vec![Same, Same, Same, No], vec![Same]]);
     // one that differs can still be added
-    assert_eq!(add_imported(&c, &parse_text(&changed)).unwrap().records, 2);
+    assert_eq!(
+        add_imported(&c, &parse_text(&changed), false)
+            .unwrap()
+            .records,
+        2
+    );
     assert_eq!(skills(&c, sections(&c).unwrap()[1].id).unwrap().len(), 2);
 }

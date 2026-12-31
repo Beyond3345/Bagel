@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use bagel_core::cv::{self, Imported, There};
+use bagel_core::cv::{self, Imported, There, Top};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, ExternalPaths, FocusHandle, FontWeight, InteractiveElement as _,
@@ -26,6 +26,11 @@ pub struct ImportSheet {
     focus: FocusHandle,
     file: Option<PathBuf>,
     parsed: Vec<Imported>,
+    /// The name and contact lines that the profile lacks, and whether to add them.
+    top: Top,
+    add_top: bool,
+    /// Move what follows a title's first comma to the place.
+    places: bool,
     /// For each record of `parsed`: what the CV has of it.
     there: Vec<Vec<There>>,
     /// For each record of `parsed`: add it.
@@ -47,6 +52,9 @@ impl ImportSheet {
             focus,
             file: None,
             parsed: Vec::new(),
+            top: Top::default(),
+            add_top: true,
+            places: false,
             there: Vec::new(),
             on: Vec::new(),
             shown: None,
@@ -75,8 +83,12 @@ impl ImportSheet {
     }
 
     fn read(&mut self, file: PathBuf, cx: &mut Context<Self>) {
-        let read = cv::parse_file(&file)
-            .and_then(|p| cv::already_there(&db(cx), &p).map(|there| (p, there)));
+        self.top = Top::default();
+        let read = cv::parse_file(&file).and_then(|mut p| {
+            let top = cv::take_top(&mut p);
+            self.top = cv::top_news(&db(cx), &top)?;
+            cv::already_there(&db(cx), &p).map(|there| (p, there))
+        });
         match read {
             Ok((parsed, there)) => {
                 self.on = there
@@ -118,8 +130,17 @@ impl ImportSheet {
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
-        match cv::add_imported(&db(cx), &self.chosen()) {
-            Ok(r) => {
+        let conn = db(cx);
+        let top = if self.add_top {
+            self.top.clone()
+        } else {
+            Top::default()
+        };
+        let lines = top.contacts.len() + usize::from(top.name.is_some());
+        let done = cv::add_imported(&conn, &self.chosen(), self.places)
+            .and_then(|r| Ok((r, cv::add_top(&conn, &top)?)));
+        match done {
+            Ok((r, top)) => {
                 let into = match r.sections {
                     0 => String::new(),
                     n => format!(" and {}", count(n, "new section")),
@@ -129,17 +150,23 @@ impl ImportSheet {
                     0 => String::new(),
                     n => format!(" {} in your CV already.", count(n, "record")),
                 };
-                let what = format!("Added {}{into}", count(r.records, "record"));
+                let profile = match lines {
+                    0 => String::new(),
+                    n => format!(", and {} to your profile", count(n, "line")),
+                };
+                let what = format!("Added {}{into}{profile}", count(r.records, "record"));
                 cx.emit(Nav::Say(format!("{what}.{skipped}").into()));
                 let added = r.added;
                 crate::undo::offer(what, cx, move |conn| {
-                    Ok(match cv::remove_imported(conn, &added)? {
-                        0 => None,
-                        n => Some(format!(
-                            "Undone, except {} changed since.",
-                            count(n, "record")
-                        )),
-                    })
+                    Ok(
+                        match cv::remove_imported(conn, &added)? + cv::remove_top(conn, &top)? {
+                            0 => None,
+                            n => Some(format!(
+                                "Undone, except {} changed since.",
+                                count(n, "item")
+                            )),
+                        },
+                    )
                 });
                 cx.emit(Closed(true));
             }
@@ -177,6 +204,50 @@ impl Render for ImportSheet {
             .sum();
         let (amber, _) = t.hue(Hue::Amber);
         let mut preview = div().flex().flex_col().gap(px(8.));
+        let mine: Vec<&str> = (self.top.name.iter().map(String::as_str))
+            .chain(self.top.contacts.iter().map(|(_, text)| &**text))
+            .collect();
+        let profile = !mine.is_empty();
+        if profile {
+            let on = self.add_top;
+            preview = preview.child(ui::label("Your profile", &t)).child(
+                ui::panel(&t).child(
+                    ui::row(&t, true)
+                        .id("imp-top")
+                        .map(|d| ui::check(d, on, "Name and contact lines", &t))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(t.subtle))
+                        .child(tick(on))
+                        .child(div().min_w_0().flex_1().child(mine.join(" · ")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.add_top ^= true;
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        let mut all = self.parsed.iter().flat_map(|s| &s.records);
+        if let Some((title, place)) = all.find_map(cv::ImportedRecord::split_place) {
+            let on = self.places;
+            preview = preview.child(
+                div()
+                    .id("imp-places")
+                    .map(|d| ui::check(d, on, "Places after the first comma", &t))
+                    .min_h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .child(tick(on))
+                    .child(div().min_w_0().flex_1().child(format!(
+                        "What follows the first comma is the place: \u{201c}{title}\u{201d} at \u{201c}{place}\u{201d}"
+                    )))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.places ^= true;
+                        cx.notify();
+                    })),
+            );
+        }
         for (i, s) in self.parsed.iter().enumerate() {
             let mut p = ui::panel(&t);
             let n = s.records.len();
@@ -317,7 +388,10 @@ impl Render for ImportSheet {
                 ))
             })
             .when(
-                self.file.is_some() && self.parsed.is_empty() && self.problem.is_none(),
+                self.file.is_some()
+                    && self.parsed.is_empty()
+                    && !profile
+                    && self.problem.is_none(),
                 |d| d.child(ui::muted("Nothing to import was found in that file.", &t)),
             )
             .when(check > 0, |d| {
@@ -378,7 +452,7 @@ impl Render for ImportSheet {
                         .flex_grow(1.)
                         .truncate(),
                     )
-                    .when(records > 0, |d| {
+                    .when(records > 0 || (profile && self.add_top), |d| {
                         d.child(
                             ui::button("imp-add", Some("plus"), "Add to CV", &t)
                                 .on_click(cx.listener(|this, _, _, cx| this.add(cx))),

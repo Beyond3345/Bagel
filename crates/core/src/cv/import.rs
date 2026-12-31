@@ -20,6 +20,9 @@ mod docx;
 mod headings;
 mod lines;
 mod records;
+mod top;
+
+pub use top::{AddedTop, Top, add_top, news, remove_top, take_top};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedRecord {
@@ -29,6 +32,15 @@ pub struct ImportedRecord {
     /// `YYYY-MM` or `present`.
     pub ends: Option<String>,
     pub lines: Vec<String>,
+}
+
+impl ImportedRecord {
+    /// The title's words after its first comma as a place, for a record that may have one.
+    pub fn split_place(&self) -> Option<(&str, &str)> {
+        let (title, place) = self.title.split_once([',', '，'])?;
+        let (title, place) = (title.trim(), place.trim());
+        (self.starts.is_some() && !title.is_empty() && !place.is_empty()).then_some((title, place))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -270,7 +282,9 @@ pub fn already_there(conn: &Connection, parsed: &[Imported]) -> Result<Vec<Vec<T
 
 /// Adds what was parsed, except what the CV has already. A section of the same name (case ignored)
 /// is reused; others are added to the main column, as skills under a skills heading.
-pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportReport> {
+///
+/// With `places`, what follows the first comma in a dated record's title becomes its place.
+pub fn add_imported(conn: &Connection, parsed: &[Imported], places: bool) -> Result<ImportReport> {
     let tx = conn.unchecked_transaction()?;
     let there = already_there(&tx, parsed)?;
     let mut report = ImportReport::default();
@@ -314,11 +328,14 @@ pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportRepo
         // Records without dates, or of one month, are shown newest first: added from the last to
         // the first, they keep the file's order.
         for r in new.into_iter().rev() {
+            let split = r.split_place().filter(|_| places);
+            let (title, place) = split.map_or((&*r.title, None), |(t, p)| (t, Some(p.to_owned())));
             let new = add_entry(
                 &tx,
                 id,
                 &EntryInput {
-                    title: r.title.clone(),
+                    title: title.to_owned(),
+                    place,
                     starts: r.starts.clone(),
                     ends: r.ends.clone(),
                     bullets: r.lines.clone(),

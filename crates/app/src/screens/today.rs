@@ -39,7 +39,8 @@ pub struct Today {
     week: Vec<Assessment>,
     grades: Vec<(Course, Option<f64>)>,
     /// Applications in planning or drafting due within 30 days, or overdue.
-    deadlines: Vec<bagel_core::cv::Application>,
+    /// Each with the number of its reference letters still to come.
+    deadlines: Vec<(usize, bagel_core::cv::Application)>,
     gpa: Option<(String, String)>,
     working: Vec<Working>,
     classes: Vec<bagel_core::timetable::Class>,
@@ -118,7 +119,14 @@ impl Today {
 
     fn read_deadlines(&mut self, cx: &mut Context<Self>) {
         match bagel_core::cv::upcoming_deadlines(&db(cx), self.now.date(), 30) {
-            Ok(due) => self.deadlines = due,
+            Ok(due) => {
+                let conn = db(cx);
+                let waiting = |a: &bagel_core::cv::Application| {
+                    let letters = bagel_core::cv::application_letters(&conn, a.id);
+                    letters.map_or(0, |l| l.iter().filter(|l| l.status != "received").count())
+                };
+                self.deadlines = due.into_iter().map(|a| (waiting(&a), a)).collect();
+            }
             Err(e) => self.problem = Some(e.into()),
         }
     }

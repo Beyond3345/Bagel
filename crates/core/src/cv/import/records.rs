@@ -307,6 +307,17 @@ pub(super) fn read(items: Vec<Item>) -> Vec<ImportedRecord> {
     filling.out
 }
 
+/// "Python, Excel, Word" is three skills. A line with a note or a longer part is one.
+fn several(line: &str) -> Vec<&str> {
+    let parts: Vec<&str> = line.split([',', '、', '|', ';']).map(str::trim).collect();
+    let short = |p: &&str| !p.is_empty() && p.split_whitespace().count() <= 3;
+    if parts.len() > 2 && parts.iter().all(short) && !line.contains([':', '：', '(', '（']) {
+        parts
+    } else {
+        vec![line]
+    }
+}
+
 /// The lines under a skills heading: each is one skill, with its dates still in it.
 pub(super) fn skills(items: Vec<Item>) -> Vec<ImportedRecord> {
     let plain = |text: &str| ImportedRecord {
@@ -316,7 +327,9 @@ pub(super) fn skills(items: Vec<Item>) -> Vec<ImportedRecord> {
     let mut filling = Filling::default();
     for Item { line, starts } in items {
         if starts || line.mark == Mark::None {
-            filling.push(plain(&line.text));
+            for skill in several(&line.text) {
+                filling.push(plain(skill));
+            }
         } else {
             filling.bullet(line, plain);
         }

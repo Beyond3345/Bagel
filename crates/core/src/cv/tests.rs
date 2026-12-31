@@ -444,3 +444,28 @@ fn save_a_graded_assessment_as_a_record() {
     assert_eq!(e.assessment_id, Some(report));
     assert!(save_assessment(&c, report, projects).is_err(), "saved once");
 }
+
+#[test]
+fn records_of_one_month_keep_your_order() {
+    let c = db::open_in_memory().unwrap();
+    let awards = add_section(&c, "Awards", "entries", false).unwrap();
+    let [old, a, b, d] = [
+        ("Old", "2025-01"),
+        ("A", "2026-06"),
+        ("B", "2026-06"),
+        ("D", "2026-06"),
+    ]
+    .map(|(title, starts)| add_entry(&c, awards, &record(title, starts, None)).unwrap());
+    let shown = || -> Vec<i64> { entries(&c, awards).unwrap().iter().map(|e| e.id).collect() };
+    let first = shown();
+    assert_eq!(first[3], old);
+    let mut june = vec![a, b, d];
+    june.sort_unstable_by(|x, y| y.cmp(x));
+    assert_eq!(first[..3], june);
+    shift_entry(&c, june[2], true).unwrap();
+    assert_eq!(shown()[..3], [june[0], june[2], june[1]]);
+    // never past another month, whichever way
+    shift_entry(&c, june[1], false).unwrap();
+    shift_entry(&c, old, true).unwrap();
+    assert_eq!(shown(), [june[0], june[2], june[1], old]);
+}

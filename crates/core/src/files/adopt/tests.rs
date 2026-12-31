@@ -762,7 +762,9 @@ fn the_agent_guide_matches_bagel() {
     assert!(f.problems.is_empty(), "{:?}", f.problems);
     assert!(f.name.is_some() && f.credits.is_some() && f.target.is_some() && f.grade.is_some());
     assert!(f.icon.is_some() && f.hue.is_some() && f.places.len() == 4);
-    let cv = crate::cv::parse_text(&block("cv example"));
+    let mut cv = crate::cv::parse_text(&block("cv example"));
+    let top = crate::cv::take_top(&mut cv);
+    assert_eq!((top.name.is_some(), top.contacts.len()), (true, 2));
     let read: Vec<_> = (cv.iter())
         .map(|s| (s.title.as_str(), s.records.len()))
         .collect();

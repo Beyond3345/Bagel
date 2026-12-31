@@ -180,7 +180,7 @@ impl Today {
     pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.deadlines.len();
         let mut p = ui::panel(t);
-        for (i, a) in self.deadlines.iter().enumerate() {
+        for (i, (letters, a)) in self.deadlines.iter().enumerate() {
             let id = a.id;
             let due = a
                 .due
@@ -199,6 +199,11 @@ impl Today {
                     )
                 }
             });
+            let when = match letters {
+                0 => when,
+                1 => format!("{when} · 1 letter to come"),
+                n => format!("{when} · {n} letters to come"),
+            };
             let (word, hue) = if late {
                 ("Overdue".to_owned(), Some(Hue::Red))
             } else {
