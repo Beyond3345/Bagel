@@ -11,8 +11,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, hsla, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, hsla, px,
 };
 
 use super::{ago, registry, short_path};
@@ -274,30 +274,21 @@ impl LinkSheet {
     }
 
     fn choose(files: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files,
-            directories: !files,
-            multiple: true,
-            prompt: Some("Link".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                let kind = if files { "file" } else { "folder" };
-                match paths.as_slice() {
-                    [] => {}
-                    [one] => {
-                        let kind = this.kind_for(kind);
-                        this.name_step(&kind, one.clone(), None, None, window, cx);
-                    }
-                    many => this.link_all(kind, many, cx),
+        let me = cx.weak_entity();
+        crate::pick::many(files, "Link", window, cx, move |paths, window, cx| {
+            let kind = if files { "file" } else { "folder" };
+            let used = me.update(cx, |this, cx| match paths.as_slice() {
+                [] => {}
+                [one] => {
+                    let kind = this.kind_for(kind);
+                    this.name_step(&kind, one.clone(), None, None, window, cx);
                 }
-            })
-            .ok();
-        })
-        .detach();
+                many => this.link_all(kind, many, cx),
+            });
+            if used.is_err() {
+                crate::pick::unused(window, cx);
+            }
+        });
     }
 
     fn naming_body(n: &Naming, t: &crate::theme::BagelTheme) -> gpui_kit::Div {

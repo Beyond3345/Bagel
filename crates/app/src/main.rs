@@ -19,6 +19,7 @@ mod lock_screen;
 mod menu;
 mod motion;
 mod palette;
+mod pick;
 mod restore;
 mod root;
 mod screens;

@@ -9,8 +9,8 @@ use bagel_core::cv::{self, Imported, There};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
-    Window, div, hsla, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
+    px,
 };
 
 use super::show::month;
@@ -53,44 +53,28 @@ impl ImportSheet {
     }
 
     fn choose(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Read".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let read = cv::parse_file(&file)
-                    .and_then(|p| cv::already_there(&db(cx), &p).map(|there| (p, there)));
-                match read {
-                    Ok((parsed, there)) => {
-                        this.on = there
-                            .iter()
-                            .map(|s| s.iter().map(|t| *t == There::No).collect())
-                            .collect();
-                        (this.parsed, this.there) = (parsed, there);
-                        this.problem = None;
-                    }
-                    Err(e) => {
-                        this.parsed.clear();
-                        this.on.clear();
-                        this.there.clear();
-                        this.problem = Some(e.into());
-                    }
+        crate::pick::here(true, "Read", window, cx, |this, file, _, cx| {
+            let read = cv::parse_file(&file)
+                .and_then(|p| cv::already_there(&db(cx), &p).map(|there| (p, there)));
+            match read {
+                Ok((parsed, there)) => {
+                    this.on = there
+                        .iter()
+                        .map(|s| s.iter().map(|t| *t == There::No).collect())
+                        .collect();
+                    (this.parsed, this.there) = (parsed, there);
+                    this.problem = None;
                 }
-                this.file = Some(file);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => {
+                    this.parsed.clear();
+                    this.on.clear();
+                    this.there.clear();
+                    this.problem = Some(e.into());
+                }
+            }
+            this.file = Some(file);
+            cx.notify();
+        });
     }
 
     /// What is ticked.

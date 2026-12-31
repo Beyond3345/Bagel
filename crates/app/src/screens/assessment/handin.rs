@@ -10,7 +10,7 @@ use bagel_core::courses;
 use bagel_core::handin::{self, Check, HandIn, Staged};
 use bagel_core::{Error, Result};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, PathPromptOptions, Subscription, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 
 use super::AssessmentPage;
 use crate::hand_browser;
@@ -188,20 +188,10 @@ impl AssessmentPage {
         self.problem = None;
     }
 
-    fn choose_other(cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
+    fn choose_other(window: &Window, cx: &mut Context<Self>) {
+        crate::pick::here(true, "Choose", window, cx, |this, p, _, cx| {
+            this.choose(&p, cx);
         });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            if let Some(p) = p.into_iter().next() {
-                this.update(cx, |this, cx| this.choose(&p, cx)).ok();
-            }
-        })
-        .detach();
     }
 
     fn check_link(&mut self, cx: &mut Context<Self>) {

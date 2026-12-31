@@ -8,8 +8,7 @@ use bagel_core::files::{self, Folder};
 use bagel_core::links::{self, Owner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::CoursePage;
@@ -87,24 +86,10 @@ impl CoursePage {
     }
 
     fn pick_file(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(true, "Choose", window, cx, |this, p, _, cx| {
+            this.pending_file = Some(p);
+            cx.notify();
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                this.pending_file = Some(p);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn put(&mut self, move_it: bool, cx: &mut Context<Self>) {

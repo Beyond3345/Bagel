@@ -81,6 +81,17 @@ pub(super) fn click(name: &'static str, window: &mut VisualTestContext) {
     window.simulate_click(at, Modifiers::default());
 }
 
+/// Lets what unfolds finish: until then it has no height to click in. It runs on both clocks.
+pub(super) fn settle(window: &mut VisualTestContext) {
+    for _ in 0..3 {
+        let step = std::time::Duration::from_millis(100);
+        std::thread::sleep(step);
+        window.executor().advance_clock(step);
+        window.update(|window, _| window.refresh());
+        window.run_until_parked();
+    }
+}
+
 fn quitting(window: &mut VisualTestContext) -> bool {
     window.update(|_, cx| cx.has_global::<Quitting>())
 }

@@ -56,20 +56,43 @@ impl Shell {
         }
     }
 
-    /// Data changed outside the page (another device, or Undo): reload, and rebuild the open screen from the new data, unless
-    /// something open there would be lost. The status bar then offers "Reload". Settings stays: it
-    /// reads the data on every frame, and would lose the sync code just shown and any question.
+    /// Data changed outside the page (another device, or Undo): the lists here and the open page
+    /// are read again, unless something open on it would be lost. The status bar then offers
+    /// "Reload". Settings stays: it reads the data on every frame, and would lose the sync code
+    /// just shown and any question.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload(cx);
-        let Some(route) = self.route.filter(|r| *r != Route::Settings) else {
+        if self.route.is_none_or(|r| r == Route::Settings) {
             return;
-        };
+        }
         let typing = window.context_stack().iter().any(|c| c.contains("Input"));
         if typing || cx.default_global::<Busy>().0 {
             self.stale = true;
             return cx.notify();
         }
-        self.replace(route, None, window, cx);
+        Self::settled(window, cx, |me, window, cx| {
+            let Some(route) = me.route.filter(|r| *r != Route::Settings) else {
+                return;
+            };
+            let kept = me
+                .read_again
+                .clone()
+                .is_some_and(|again| again(me.term, window, cx));
+            if !kept {
+                return me.open(route, None, window, cx);
+            }
+            me.stale = false;
+            cx.notify();
+        });
+    }
+
+    /// "Reload": the page in place if nothing on it is open, else new from its start.
+    fn reload_page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.default_global::<Busy>().0 {
+            self.go(route, window, cx);
+        } else {
+            self.refresh(window, cx);
+        }
     }
 
     pub(super) fn crumb(&self, cx: &App) -> SharedString {
@@ -253,8 +276,11 @@ impl Shell {
             })
             .when_some(self.route.filter(|_| self.stale), |s, route| {
                 s.child(
-                    link("reload", "sync", "This page has changed · Reload".into(), t)
-                        .on_click(cx.listener(move |this, _, w, cx| this.go(route, w, cx))),
+                    link("reload", "sync", "This page has changed · Reload".into(), t).on_click(
+                        cx.listener(move |this, _, w, cx| {
+                            this.reload_page(route, w, cx);
+                        }),
+                    ),
                 )
             })
             .when_some(crate::undo::offered(cx), |s, (what, n)| {

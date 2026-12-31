@@ -49,7 +49,7 @@ pub use tabs::{day, letter_tag, status_tag};
 
 use super::application::ExportSheet;
 use crate::form::Unsaved;
-use crate::shell::{CvAt, Nav, Route, db};
+use crate::shell::{CvAt, Nav, Page, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
 
@@ -125,6 +125,22 @@ pub struct CvPage {
 }
 
 impl EventEmitter<Nav> for CvPage {}
+
+impl Page for CvPage {
+    fn read_again(&mut self, _: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        // a blank form with nothing typed in it stays too
+        if self.new.is_none() && self.leave(window, cx) {
+            let at = match self.at {
+                CvAt::Record(id) if cv::entry(&db(cx), id).is_err() => CvAt::Records,
+                at => at,
+            };
+            self.choose(at, window, cx);
+        }
+        true
+    }
+}
 
 /// The top of every CV screen: the four tabs, always in the same place, and any problem, which
 /// stays in view however far the page is scrolled. `inside` is a page within the tab (one
@@ -351,8 +367,8 @@ impl CvPage {
         self.mark(Part::Main, cx);
         match new {
             New::Choose => {}
-            // Place comes first there
-            New::Record(_) | New::Role(_) => self.focus_field(1, window, cx),
+            // Place comes first there; a role shows none
+            New::Record(_) => self.focus_field(1, window, cx),
             _ => self.focus_field(0, window, cx),
         }
         cx.notify();

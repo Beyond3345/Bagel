@@ -18,7 +18,7 @@ use super::library::{kind_icon, kind_name, views};
 use super::{heading, main_column};
 use crate::form::{self, Unsaved};
 use crate::screens::cv::Left;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -40,6 +40,14 @@ pub struct ReferencesPage {
 }
 
 impl EventEmitter<Nav> for ReferencesPage {}
+
+impl Page for ReferencesPage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        true
+    }
+}
 
 impl ReferencesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

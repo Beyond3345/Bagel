@@ -110,9 +110,29 @@ pub enum Nav {
     GoSay(Route, SharedString),
 }
 
+/// A page the shell shows.
+pub trait Page: Render + EventEmitter<Nav> {
+    /// The data was changed by Undo or another computer: reads it again and keeps the place, that
+    /// is the tab, the search, what is unfolded and how far it is scrolled. `false` builds the page
+    /// new, as when what it shows is gone. Never called with something unsaved in it.
+    /// `term` is the one chosen in the sidebar.
+    fn read_again(
+        &mut self,
+        _term: Option<i64>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+}
+
+type ReadAgain = Rc<dyn Fn(Option<i64>, &mut Window, &mut App) -> bool>;
+
 pub struct Shell {
     route: Option<Route>,
     screen: AnyView,
+    /// `Page::read_again` of the screen.
+    read_again: Option<ReadAgain>,
     term: Option<i64>,
     terms: Vec<Term>,
     courses: Vec<Course>,
@@ -135,6 +155,7 @@ impl Shell {
         let mut shell = Self {
             route: None,
             screen: cx.new(|_| Blank).into(),
+            read_again: None,
             term: None,
             terms: Vec::new(),
             courses: Vec::new(),
@@ -210,12 +231,7 @@ impl Shell {
         self.route
     }
 
-    fn show<V: Render + EventEmitter<Nav>>(
-        &mut self,
-        view: &Entity<V>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn show<V: Page>(&mut self, view: &Entity<V>, window: &mut Window, cx: &mut Context<Self>) {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
             Nav::At(route) => this.route = Some(*route),
@@ -236,6 +252,10 @@ impl Shell {
         self.subscriptions.truncate(1);
         self.subscriptions.push(sub);
         self.screen = view.clone().into();
+        let page = view.clone();
+        self.read_again = Some(Rc::new(move |term, window, cx| {
+            page.update(cx, |page, cx| page.read_again(term, window, cx))
+        }));
         cx.notify();
     }
 
@@ -276,11 +296,22 @@ impl Shell {
         if self.route.is_none() {
             return self.open(route, start, window, cx);
         }
+        Self::settled(window, cx, move |me, window, cx| {
+            me.open(route, start, window, cx);
+        });
+    }
+
+    /// `then`, once a field being typed in has saved.
+    fn settled(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let me = cx.entity();
         window.defer(cx, move |window, cx| {
             save_typed(window, cx);
             window.defer(cx, move |window, cx| {
-                me.update(cx, |me, cx| me.open(route, start, window, cx));
+                me.update(cx, |me, cx| then(me, window, cx));
             });
         });
     }
@@ -336,7 +367,7 @@ impl Shell {
                 let v = cx.new(|cx| CoursesPage::new(term, window, cx));
                 v.update(cx, |v, cx| match start {
                     Some(Start::NewCourse) => v.new_course(window, cx),
-                    Some(Start::ImportTimetable) => CoursesPage::import_timetable(cx),
+                    Some(Start::ImportTimetable) => CoursesPage::import_timetable(window, cx),
                     _ => {}
                 });
                 self.show(&v, window, cx);

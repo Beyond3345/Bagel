@@ -142,6 +142,11 @@ pub fn form_waiting(cx: &App) -> bool {
         .is_some_and(|k| !k.waiting.is_empty())
 }
 
+/// The person chose to lose them.
+pub fn drop_waiting(cx: &mut App) {
+    cx.default_global::<Kept>().waiting.clear();
+}
+
 impl LibraryPage {
     /// Has the page before this one save first: the shell makes the new page before it drops the old.
     /// True when that page was open on the same `item` and left a form, as when synced changes rebuild

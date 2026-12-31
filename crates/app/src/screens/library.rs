@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 
 use crate::assets;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 use detail::UsedIn;
@@ -76,6 +76,22 @@ pub struct LibraryPage {
 }
 
 impl EventEmitter<Nav> for LibraryPage {}
+
+impl Page for LibraryPage {
+    fn read_again(&mut self, _: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        if let Some(id) = self.selected.as_ref().map(|it| it.id) {
+            if library::item(&db(cx), id).is_ok() {
+                self.select(id, window, cx);
+            } else {
+                self.put_notes_aside(cx);
+                self.selected = None;
+            }
+        }
+        true
+    }
+}
 
 impl LibraryPage {
     pub fn new(item: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {

@@ -19,7 +19,7 @@ use gpui_kit::{
 use super::courses::average;
 use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -49,6 +49,18 @@ pub struct Today {
 }
 
 impl EventEmitter<Nav> for Today {}
+
+impl Page for Today {
+    fn read_again(&mut self, term: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.now = chrono::Local::now().naive_local();
+        self.read_deadlines(cx);
+        // another term is another page
+        let same = term.is_some() && term == self.term.as_ref().map(|t| t.id);
+        cx.notify();
+        same && term.is_some_and(|id| self.load(id, cx).is_ok())
+    }
+}
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -453,8 +465,9 @@ mod tests {
 
     #[test]
     fn the_time_shows_unless_it_is_the_end_of_the_day() {
-        let d = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
-        assert_eq!(due_text(d("2026-12-09T23:59")), "Wed 9 Dec");
-        assert_eq!(due_text(d("2026-12-09T17:00")), "Wed 9 Dec 17:00");
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let at = |h, m| due_text(day.and_hms_opt(h, m, 0).unwrap());
+        assert_eq!(at(23, 59), short_date(day));
+        assert_eq!(at(17, 0), format!("{} 17:00", short_date(day)));
     }
 }

@@ -22,7 +22,7 @@ use gpui_kit::{
 use super::files::registry;
 use super::main_column;
 use crate::hand_browser;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{self, Appearance, BagelTheme, ColourStyle};
 use crate::ui::{self, Problem};
 pub use grades::{grade_changes, scale_question};
@@ -80,6 +80,8 @@ pub struct SettingsPage {
 }
 
 impl EventEmitter<Nav> for SettingsPage {}
+
+impl Page for SettingsPage {}
 
 impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

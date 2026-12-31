@@ -11,8 +11,8 @@ use chrono::NaiveDateTime;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, px,
 };
 
 use crate::root::{Change, DataDir, SYNC_JOIN, SYNC_KEEP, change, lock_words};
@@ -118,21 +118,7 @@ impl RestoreSheet {
     }
 
     fn browse(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| this.pick(p, window, cx))
-                .ok();
-        })
-        .detach();
+        crate::pick::here(true, "Choose", window, cx, Self::pick);
     }
 
     fn pick(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

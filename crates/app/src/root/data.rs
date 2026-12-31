@@ -20,6 +20,7 @@ use gpui_kit::{
 use super::open_error::{OpenError, TryAgain};
 use super::told::{Closed, Told};
 use super::{Locked, Root};
+use crate::screens::library::keep;
 use crate::shell::{Db, Shell};
 use crate::ui;
 
@@ -87,6 +88,15 @@ pub fn say(text: String, window: &mut Window, cx: &mut App) {
     with_root(window, cx, |root, _, cx| {
         if let Some(shell) = &root.shell {
             shell.update(cx, |s, cx| s.say(text, cx));
+        }
+    });
+}
+
+/// Shows the open page as the data is now.
+pub fn reload(window: &mut Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        if let Some(shell) = &root.shell {
+            shell.update(cx, |s, cx| s.refresh(window, cx));
         }
     });
 }
@@ -307,6 +317,22 @@ impl Root {
     fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.working.is_some() {
             return;
+        }
+        // encrypting keeps the same data, so a form that waits for it is still right
+        if matches!(change, Change::Restore { .. }) && keep::form_waiting(cx) {
+            return self.ask(
+                "Restore",
+                "A form in the Library isn't saved",
+                "Restoring a backup loses what you typed in it. Choose Cancel to keep it: the Library shows it when you open it.",
+                window,
+                cx,
+                move |this, restore, window, cx| {
+                    if restore {
+                        keep::drop_waiting(cx);
+                        this.change(change, window, cx);
+                    }
+                },
+            );
         }
         let busy = "Bagel is still using your data file. Nothing was changed. Wait a moment, then try again.";
         if self.data.backing_up {

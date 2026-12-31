@@ -5,8 +5,8 @@ use bagel_core::cv::{self, CONTACT_KINDS, Contact, Profile};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::confirm::second_click;
@@ -187,26 +187,11 @@ impl CvPage {
             self.keep(r, cx);
             return;
         }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use as photo".into()),
+        let me = cx.weak_entity();
+        crate::pick::one(true, "Use as photo", window, cx, move |file, window, cx| {
+            let r = cv::set_photo(&db(cx), Some(&file));
+            crate::pick::done(&me, r, window, cx, |this, r, _, cx| this.keep(r, cx));
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let r = cv::set_photo(&db(cx), Some(&file));
-                this.keep(r, cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 
     #[allow(clippy::too_many_lines)] // the profile form and its contact lines, read top to bottom

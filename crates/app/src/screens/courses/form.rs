@@ -4,8 +4,8 @@ use bagel_core::courses::{self, CourseInput};
 use bagel_core::{Error, grades, import, study, timetable};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 
 use super::{CoursesPage, Form};
@@ -173,7 +173,7 @@ impl CoursesPage {
         cx.notify();
     }
 
-    pub(super) fn import(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn import(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(term) = self.current else {
             return self.fail(
                 Error::Rule(
@@ -182,84 +182,52 @@ impl CoursesPage {
                 cx,
             );
         };
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(dirs))) = paths.await else {
-                return;
-            };
-            let Some(dir) = dirs.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                match import::legacy(&db(cx), &dir, term) {
-                    Ok(r) => {
-                        let text = format!(
-                            "Imported {} and {}; skipped {}.",
-                            count(r.courses, "course"),
-                            count(r.assessments, "assessment"),
-                            r.skipped.len()
-                        );
-                        cx.emit(Nav::Say(text.into()));
-                        this.load(cx);
-                        cx.emit(Nav::Changed);
-                    }
-                    Err(e) => this.fail(e, cx),
+        crate::pick::here(false, "Import", window, cx, move |this, dir, _, cx| {
+            match import::legacy(&db(cx), &dir, term) {
+                Ok(r) => {
+                    let text = format!(
+                        "Imported {} and {}; skipped {}.",
+                        count(r.courses, "course"),
+                        count(r.assessments, "assessment"),
+                        r.skipped.len()
+                    );
+                    cx.emit(Nav::Say(text.into()));
+                    this.load(cx);
+                    cx.emit(Nav::Changed);
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => this.fail(e, cx),
+            }
+            cx.notify();
+        });
     }
 
     /// Replaces the class timetable with the classes in an .ics file.
-    pub fn import_timetable(cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let today = chrono::Local::now().date_naive();
-                let r = std::fs::read_to_string(&file)
-                    .map_err(Error::from)
-                    .and_then(|text| timetable::import(&db(cx), &text, today));
-                match r {
-                    Ok((n, skipped)) => {
-                        let more = if skipped > 0 {
-                            format!("; left out {}", count(skipped, "other event"))
-                        } else {
-                            String::new()
-                        };
-                        cx.emit(Nav::Say(
-                            format!(
-                                "Imported {n} class{}{more}.",
-                                if n == 1 { "" } else { "es" }
-                            )
-                            .into(),
-                        ));
-                        cx.emit(Nav::Changed);
-                    }
-                    Err(e) => this.fail(e, cx),
+    pub fn import_timetable(window: &Window, cx: &mut Context<Self>) {
+        crate::pick::here(true, "Import", window, cx, |this, file, _, cx| {
+            let today = chrono::Local::now().date_naive();
+            let r = std::fs::read_to_string(&file)
+                .map_err(Error::from)
+                .and_then(|text| timetable::import(&db(cx), &text, today));
+            match r {
+                Ok((n, skipped)) => {
+                    let more = if skipped > 0 {
+                        format!("; left out {}", count(skipped, "other event"))
+                    } else {
+                        String::new()
+                    };
+                    cx.emit(Nav::Say(
+                        format!(
+                            "Imported {n} class{}{more}.",
+                            if n == 1 { "" } else { "es" }
+                        )
+                        .into(),
+                    ));
+                    cx.emit(Nav::Changed);
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => this.fail(e, cx),
+            }
+            cx.notify();
+        });
     }
 
     /// Under a term's form: Remove for an empty term, else what to do first.

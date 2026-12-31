@@ -14,7 +14,7 @@ use gpui_kit::{
 use super::cv::{Left, guard};
 use super::{heading, main_column, short_date};
 use crate::form::{self, Unsaved};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::ui::{self, Problem, hue_of};
 
 pub struct ProjectsPage {
@@ -29,6 +29,15 @@ pub struct ProjectsPage {
 }
 
 impl EventEmitter<Nav> for ProjectsPage {}
+
+impl Page for ProjectsPage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        cx.notify();
+        true
+    }
+}
 
 impl ProjectsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

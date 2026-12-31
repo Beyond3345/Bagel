@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bagel_core::{files, links, settings};
 use gpui_kit::{
-    Context, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    Context, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{Opt, SettingsPage, opt};
@@ -162,35 +161,21 @@ impl SettingsPage {
 
     /// Picks the base folder; `organise` turns organising on with it.
     fn choose_base(organise: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, move |this, p, _, cx| {
+            let conn = db(cx);
+            let on = organise.unwrap_or(files::organising(&conn).unwrap_or(false));
+            let old = settings::get(&conn, settings::BASE_FOLDER).ok().flatten();
+            let ask = old.is_some_and(|o| Path::new(&o) != p && Path::new(&o).is_dir())
+                && links::in_base(&conn).unwrap_or(0) > 0;
+            if ask {
+                this.problem = None;
+                this.new_base = Some(NewBase {
+                    folder: p,
+                    organise: on,
+                });
+                return cx.notify();
+            }
+            this.use_base(&p, on, true, cx);
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let conn = db(cx);
-                let on = organise.unwrap_or(files::organising(&conn).unwrap_or(false));
-                let old = settings::get(&conn, settings::BASE_FOLDER).ok().flatten();
-                let ask = old.is_some_and(|o| Path::new(&o) != p && Path::new(&o).is_dir())
-                    && links::in_base(&conn).unwrap_or(0) > 0;
-                if ask {
-                    this.problem = None;
-                    this.new_base = Some(NewBase {
-                        folder: p,
-                        organise: on,
-                    });
-                    return cx.notify();
-                }
-                this.use_base(&p, on, true, cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 }

@@ -204,7 +204,7 @@ impl AssessmentPage {
             .gap(px(4.))
             .child(ui::label("Which file are you handing in?", t))
             .child(list.child(
-                add_row(other, t).on_click(cx.listener(|_, _, _, cx| Self::choose_other(cx))),
+                add_row(other, t).on_click(cx.listener(|_, _, w, cx| Self::choose_other(w, cx))),
             ))
     }
 
@@ -261,7 +261,11 @@ impl AssessmentPage {
 mod tests {
     #[test]
     fn a_stored_time_reads_as_a_date() {
-        assert_eq!(super::when("2026-12-03T14:05"), "3 Dec at 14:05");
+        let year = chrono::Datelike::year(&chrono::Local::now());
+        assert_eq!(
+            super::when(&format!("{year}-12-03T14:05")),
+            "3 Dec at 14:05"
+        );
         assert_eq!(super::when("soon"), "soon");
     }
 }

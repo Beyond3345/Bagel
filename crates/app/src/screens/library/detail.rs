@@ -339,9 +339,16 @@ impl LibraryPage {
         let Some(id) = self.selected.as_ref().map(|it| it.id) else {
             return;
         };
-        Self::pick_file(window, cx, move |this, path, window, cx| {
-            match set_file(&db(cx), id, &path) {
-                Ok(()) if this.mode == Mode::View => this.select(id, window, cx),
+        let me = cx.weak_entity();
+        crate::pick::one(true, "Choose", window, cx, move |path, window, cx| {
+            let r = set_file(&db(cx), id, &path);
+            crate::pick::done(&me, r, window, cx, move |this, r, window, cx| match r {
+                // another item may be shown by now
+                Ok(()) if this.mode == Mode::View => {
+                    if let Some(shown) = this.selected.as_ref().map(|it| it.id) {
+                        this.select(shown, window, cx);
+                    }
+                }
                 Ok(()) => {
                     // a form opened while choosing stays, and saves this file too
                     if this.mode == Mode::Edit(id) {
@@ -353,7 +360,7 @@ impl LibraryPage {
                     this.problem = Some(e.into());
                     cx.notify();
                 }
-            }
+            });
         });
     }
 }

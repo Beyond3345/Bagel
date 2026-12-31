@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{count, final_words, heading, main_column, percent};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem, hue_of};
 
@@ -41,6 +41,15 @@ pub struct CoursesPage {
 }
 
 impl EventEmitter<Nav> for CoursesPage {}
+
+impl Page for CoursesPage {
+    fn read_again(&mut self, term: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        cx.notify();
+        term == self.current
+    }
+}
 
 impl CoursesPage {
     pub fn new(current: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -397,11 +406,11 @@ impl Render for CoursesPage {
             .flex_wrap()
             .child(
                 ui::ghost("import", Some("folder"), "Import from the old app", &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                    .on_click(cx.listener(|this, _, w, cx| this.import(w, cx))),
             )
             .child(
                 ui::ghost("timetable", Some("cal"), "Import timetable", &t)
-                    .on_click(cx.listener(|_, _, _, cx| Self::import_timetable(cx))),
+                    .on_click(cx.listener(|_, _, w, cx| Self::import_timetable(w, cx))),
             )
             .child(
                 ui::ghost("add-term", Some("plus"), "Add term", &t).on_click(cx.listener(

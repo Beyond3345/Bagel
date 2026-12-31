@@ -21,7 +21,7 @@ use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
 use crate::form::Unsaved;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 pub use export::ExportSheet;
@@ -56,6 +56,17 @@ pub struct ApplicationPage {
 }
 
 impl EventEmitter<Nav> for ApplicationPage {}
+
+impl Page for ApplicationPage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        if cv::application(&db(cx), self.id).is_err() {
+            return false;
+        }
+        self.problem = None;
+        self.load(cx);
+        true
+    }
+}
 
 impl ApplicationPage {
     pub fn new(id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {

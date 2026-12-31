@@ -24,7 +24,7 @@ mod steps;
 use super::cv::{self, Left};
 use super::main_column;
 use crate::form::Unsaved;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::ui::{self, Problem};
 
 const STEPS: [&str; 5] = ["Folder", "Terms", "Courses", "Other folders", "Organising"];
@@ -120,6 +120,14 @@ pub struct ImportFolder {
 
 impl EventEmitter<Nav> for ImportFolder {}
 
+impl Page for ImportFolder {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        // only the chosen folder so far, and that isn't in the data
+        cx.notify();
+        true
+    }
+}
+
 impl ImportFolder {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let conn = db(cx);
@@ -204,27 +212,16 @@ impl ImportFolder {
     }
 
     pub(super) fn choose(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            // another folder has other terms and courses: start again from the first question
+            this.root = Some(p);
+            this.forget();
+            this.step = 0;
+            this.reading = false;
+            this.problem = None;
+            this.settle(cx);
+            cx.notify();
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            this.update(cx, |this, cx| {
-                // another folder has other terms and courses: start again from the first question
-                this.root = p.into_iter().next();
-                this.forget();
-                this.step = 0;
-                this.reading = false;
-                this.problem = None;
-                this.settle(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn forget(&mut self) {

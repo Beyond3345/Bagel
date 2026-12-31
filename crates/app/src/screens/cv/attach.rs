@@ -2,9 +2,7 @@
 //! Open and Remove, and "Attach a file". Open shows a read-only copy in a private folder.
 
 use bagel_core::cv::{self, Attachment, FileOwner};
-use gpui_kit::{
-    Context, Div, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _, Window,
-};
+use gpui_kit::{Context, Div, ParentElement as _, StatefulInteractiveElement as _, Window};
 
 use super::{ask_first, size};
 use crate::screens::files::add_row;
@@ -98,24 +96,11 @@ pub fn files_panel<V: 'static>(
     }
     p.child(
         add_row("Attach a file", t).on_click(cx.listener(move |_, _, window, cx| {
-            let paths = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: Some("Attach".into()),
+            let me = cx.weak_entity();
+            crate::pick::many(true, "Attach", window, cx, move |paths, window, cx| {
+                let r = cv::attach_files(&db(cx), owner, &paths);
+                crate::pick::done(&me, r, window, cx, done);
             });
-            cx.spawn_in(window, async move |this, cx| {
-                let Ok(Ok(Some(paths))) = paths.await else {
-                    return;
-                };
-                this.update_in(cx, |this, window, cx| {
-                    let conn = db(cx);
-                    let r = cv::attach_files(&conn, owner, &paths);
-                    done(this, r, window, cx);
-                })
-                .ok();
-            })
-            .detach();
         })),
     )
 }

@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bagel_core::{backup, files, settings, sync};
 use gpui_kit::{
-    App, Context, ParentElement as _, PathPromptOptions, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    App, Context, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::super::{Opt, SettingsPage};
@@ -169,20 +168,9 @@ impl SettingsPage {
     }
 
     fn choose_folder(code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            this.sync_with(p, code, cx);
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.sync_with(p, code, cx)).ok();
-        })
-        .detach();
     }
 
     /// Returns whether it worked; the page shows why when it didn't.

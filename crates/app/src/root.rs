@@ -23,9 +23,11 @@ mod click_tests;
 mod data;
 mod open_error;
 #[cfg(test)]
+mod place_tests;
+#[cfg(test)]
 mod quit_tests;
 mod told;
-pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, say, tell};
+pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, reload, say, tell};
 pub use told::Told;
 
 /// The folder of `bagel.db` and the lock file, for screens that read the lock's state.
