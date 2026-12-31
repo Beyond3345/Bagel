@@ -299,6 +299,7 @@ pub fn sync_project_bibs(
         conn,
         assessment_id,
         uses: &uses,
+        files: &files,
         index: bib_index(conn)?,
         given: Vec::new(),
         now: HashSet::new(),
@@ -339,6 +340,7 @@ struct Reading<'a> {
     assessment_id: i64,
     /// As they were before it.
     uses: &'a [InBib],
+    files: &'a [File],
     index: Vec<Known>,
     given: Vec<Given<'a>>,
     /// The items whose entry was read.
@@ -404,6 +406,22 @@ impl<'a> Reading<'a> {
             .collect();
         copies.sort_unstable();
         copies.dedup();
+        // the same work in an earlier file: listed there, and a copy it had of its own joins that
+        let earlier = |g: &&Given| g.file != at && bibtex::same_work(g.ident, ident);
+        if let Some(g) = self.given.iter().find(earlier) {
+            let (had, entry, name) = (g.item, g.entry, &self.files[g.file].name);
+            copies.push(had);
+            copies.sort_unstable();
+            copies.dedup();
+            self.now.extend(&copies);
+            for twin in &copies[1..] {
+                self.fold(copies[0], *twin)?;
+            }
+            if copies.len() > 1 && !f.again && self.given.iter().any(|g| g.item == copies[0]) {
+                self.list(copies[0], entry, name)?;
+            }
+            return Ok(());
+        }
         let under_key: Vec<Known> = of.into_iter().map(|(_, k)| k).collect();
         let in_file = f.entries.as_deref().unwrap_or_default();
         let found = (copies.first().copied())
@@ -421,7 +439,7 @@ impl<'a> Reading<'a> {
             self.out.added += 1;
             let id = save_entry(self.conn, e, None)?;
             self.index.push(Known::new(id, e));
-            self.list(id, e, f)?;
+            self.list(id, e, &f.name)?;
             id
         };
         self.given.push(Given {
@@ -431,8 +449,12 @@ impl<'a> Reading<'a> {
             file: at,
         });
         self.now.insert(id);
-        for twin in copies.into_iter().filter(|c| *c != id) {
-            self.fold(id, twin)?;
+        copies.retain(|c| *c != id);
+        for twin in &copies {
+            self.fold(id, *twin)?;
+        }
+        if !copies.is_empty() && !f.again {
+            self.list(id, e, &f.name)?; // the twin's use may say what the file said before
         }
         Ok(())
     }
@@ -457,12 +479,12 @@ impl<'a> Reading<'a> {
             self.index.retain(|k| k.id != id);
             self.index.push(Known::new(id, e));
         }
-        self.list(id, e, f)
+        self.list(id, e, &f.name)
     }
 
-    fn list(&mut self, id: i64, e: &Entry, f: &File) -> Result<()> {
+    fn list(&mut self, id: i64, e: &Entry, file: &str) -> Result<()> {
         self.touched.insert(id);
-        record_bib_use(self.conn, id, self.assessment_id, e, &f.name)
+        record_bib_use(self.conn, id, self.assessment_id, e, file)
     }
 
     /// Makes two copies of one work into one, unless each has a file.

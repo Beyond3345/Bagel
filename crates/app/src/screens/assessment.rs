@@ -321,6 +321,7 @@ impl Render for AssessmentPage {
             .child(action);
         let (status, status_hue) = match a.status.as_str() {
             "graded" => ("Graded", Some(Hue::Emerald)),
+            "submitted" if c.is_project() => ("Done", Some(Hue::Purple)),
             "submitted" => ("Submitted", Some(Hue::Purple)),
             _ => ("Pending", Some(Hue::Blue)),
         };

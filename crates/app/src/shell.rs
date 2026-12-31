@@ -474,7 +474,16 @@ impl Shell {
                         });
                         crate::screens::files::open_in_spectrum(path.clone(), say, cx);
                     }
-                    Some(Act::Open(path, false)) => cx.open_with_system(path),
+                    Some(Act::Open(path, false)) => {
+                        let me = cx.entity();
+                        let say =
+                            move |text, cx: &mut App| me.update(cx, |this, cx| this.say(text, cx));
+                        // the shell is in the middle of this update
+                        let path = path.clone();
+                        cx.defer(move |cx| {
+                            crate::screens::files::open_path(&path, say, cx);
+                        });
+                    }
                     None => {}
                 }
                 cx.notify();

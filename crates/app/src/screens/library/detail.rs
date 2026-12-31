@@ -243,14 +243,20 @@ impl LibraryPage {
                 );
             } else {
                 let (a, b) = (path.clone(), path);
+                let say = crate::screens::files::say_on(&cx.entity());
+                let say_too = say.clone();
                 row = row
                     .child(
-                        ui::ghost("open-file", None, "Open", t)
-                            .on_click(move |_, _, cx| cx.open_with_system(&a)),
+                        ui::ghost("open-file", None, "Open", t).on_click(move |_, _, cx| {
+                            crate::screens::files::open_path(&a, &say, cx);
+                        }),
                     )
                     .child(
-                        ui::ghost("reveal-file", Some("folder"), "Show", t)
-                            .on_click(move |_, _, cx| cx.reveal_path(&b)),
+                        ui::ghost("reveal-file", Some("folder"), "Show", t).on_click(
+                            move |_, _, cx| {
+                                crate::screens::files::show_path(&b, &say_too, cx);
+                            },
+                        ),
                     );
             }
             rows.push(row);

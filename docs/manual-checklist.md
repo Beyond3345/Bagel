@@ -82,6 +82,10 @@ Use a copy of your University folder.
 - [ ] Drag another file onto the page and paste one copied in Finder: both are refused, and the window says why.
 - [ ] Choose the file, then press ⌘W before the page changes: Bagel asks. After the next page has loaded it closes without asking. ⌘Q asks while the window is open.
 - [ ] Hand in again on a submitted assessment: the kept copy is replaced when you mark it submitted. Undo brings the earlier one back.
+- [ ] Give the page the file, then press Open hand-in page for another assessment before the page changes: Bagel says that a file may still be uploading, and the window stays.
+- [ ] Export the file again while its hand-in window is open: the panel says that the page has the older version. The window's title says when the copy was made.
+- [ ] Mark an assessment not submitted, then submitted again without the hand-in window: the line says "Last handed in through Bagel". "I didn't hand it in" removes the copy from `hand-in`, and Show the copy opens a file that can't be saved over.
+- [ ] Link a Scrivener project through Choose files: it links as a folder.
 - [ ] Lock Bagel with the window open: it closes, and unlocking leads back to the same panel. With the idle lock at 5 min, an open window keeps Bagel unlocked.
 - [ ] A page's own question box takes ⌘V, Return and Escape. Settings › Security › Forget sign-ins makes the next page ask you to sign in.
 - [ ] A Pages, Keynote or Numbers file: the message says how to export a PDF.

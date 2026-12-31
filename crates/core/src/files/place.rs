@@ -44,6 +44,12 @@ pub fn placing(
     sub: &str,
     move_it: bool,
 ) -> Result<Placing> {
+    if file.is_dir() {
+        return Err(Error::Rule(format!(
+            "{} is really a folder, so Bagel can't copy or move it. Move it into the course folder in your file manager, then link it there.",
+            file.file_name().unwrap_or_default().to_string_lossy()
+        )));
+    }
     let Some(dir) = ensure_course(conn, course_id)? else {
         return Err(Error::Rule(
             "Bagel isn't organising a University folder. Turn it on in Settings › Files.".into(),

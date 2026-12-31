@@ -4,7 +4,7 @@
 //! The same naming step edits a link. Nothing is copied; Spectrum's list is only read.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::spectrum::Project;
@@ -45,6 +45,8 @@ pub struct LinkSheet {
     /// Paths already linked somewhere, with where: "Linked to Lab report 1".
     linked: Vec<(PathBuf, String)>,
     search: Entity<InputState>,
+    /// Some of several were linked: the page reads its links again however the sheet closes.
+    added: bool,
     problem: Option<Problem>,
     original: bool,
     /// A tag every new link gets (the course page's Course guide, Lectures...).
@@ -106,6 +108,7 @@ impl LinkSheet {
             projects,
             linked,
             search,
+            added: false,
             problem,
             original: false,
             preset: None,
@@ -162,9 +165,11 @@ impl LinkSheet {
         self
     }
 
-    /// A project or folder on a course is its notes.
-    fn kind_for(&self, kind: &str) -> String {
+    /// A project or folder on a course is its notes. A document that is really a folder (a Mac
+    /// shows Scrivener's as a file) links as a folder.
+    fn kind_for(&self, kind: &str, path: &Path) -> String {
         match (self.owner, kind) {
+            (_, "file") if path.is_dir() => "folder".into(),
             (Owner::Course(_), "spectrum" | "folder") => "notes".into(),
             (_, k) => k.into(),
         }
@@ -237,9 +242,8 @@ impl LinkSheet {
         }
     }
 
-    #[allow(clippy::unused_self)] // an action of the form
     fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(SheetClosed(false));
+        cx.emit(SheetClosed(self.added));
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -274,23 +278,33 @@ impl LinkSheet {
 
     /// Several files or folders at once: each is linked under its own name, no naming step.
     fn link_all(&mut self, kind: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let kind = self.kind_for(kind);
         let conn = db(cx);
-        let failed: Vec<String> = paths
-            .iter()
-            .filter_map(|p| {
-                links::add_link(&conn, self.owner, &kind, p, None)
-                    .and_then(|id| match self.preset {
+        let had = links::links(&conn, self.owner).unwrap_or_default();
+        let mut failed = Vec::new();
+        for p in paths {
+            // linked before, perhaps by the first try of this: that is what was asked for
+            if had.iter().any(|l| links::same_place(&l.path, p)) {
+                continue;
+            }
+            let done = links::add_link(&conn, self.owner, &self.kind_for(kind, p), p, None)
+                .and_then(|id| {
+                    self.added = true;
+                    match self.preset {
                         Some(tag) => links::set_label(&conn, id, None, &[tag.to_owned()]),
                         None => Ok(()),
-                    })
-                    .err()
-                    .map(|e| e.to_string())
-            })
-            .collect();
+                    }
+                });
+            if let Err(e) = done {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                failed.push(format!("{name}: {e}"));
+            }
+        }
         if failed.is_empty() {
             cx.emit(SheetClosed(true));
         } else {
+            if self.added {
+                failed.push("The others are linked.".into());
+            }
             self.problem = Some(bagel_core::Error::Rule(failed.join(" ")).into());
             cx.notify();
         }
@@ -312,7 +326,7 @@ impl LinkSheet {
                 match paths.as_slice() {
                     [] => {}
                     [one] => {
-                        let kind = this.kind_for(kind);
+                        let kind = this.kind_for(kind, one);
                         this.name_step(&kind, one.clone(), None, None, window, cx);
                     }
                     many => this.link_all(kind, many, cx),
@@ -408,7 +422,7 @@ impl Render for LinkSheet {
                     .child(
                         ui::button(("link", i), None, "Link", &t).on_click(cx.listener(
                             move |this, _, window, cx| {
-                                let kind = this.kind_for("spectrum");
+                                let kind = this.kind_for("spectrum", &path);
                                 this.name_step(
                                     &kind,
                                     path.clone(),
@@ -445,7 +459,7 @@ impl Render for LinkSheet {
                     .border_b_1()
                     .border_color(t.line)
                     .child(div().flex_grow(1.).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(heading))
-                    .child(ui::ghost("cancel", None, "Cancel", &t).on_click(cx.listener(|_, _, _, cx| cx.emit(SheetClosed(false))))),
+                    .child(ui::ghost("cancel", None, "Cancel", &t).on_click(cx.listener(|this, _, w, cx| this.close(w, cx)))),
             )
             .when_some(self.naming.as_ref(), |c, n| {
                 let editing = n.editing.is_some();

@@ -18,6 +18,8 @@ pub const CHINESE: [&str; 4] = ["講義", "習題課", "作業", "實驗"];
 
 /// A Synology encrypted shared folder reportedly allows 143 bytes per name; 80 leaves room.
 const MAX_NAME_BYTES: usize = 80;
+/// What encrypted drives still take.
+const MAX_FILE_BYTES: usize = 143;
 /// Windows' 260-character limit (without long paths), less room for a file name.
 pub const WARN_PATH: usize = 240;
 /// OneDrive's limit for a whole path.
@@ -27,6 +29,24 @@ pub const MAX_PATH: usize = 400;
 /// names (`AUX`, `com1.txt`) get a `_`, names sync drives refuse or skip are changed, and the
 /// result is at most 80 bytes. Full-width punctuation and every script are kept.
 pub fn folder_name(raw: &str) -> String {
+    clean(raw, MAX_NAME_BYTES)
+}
+
+/// The same for a file, whose name may be longer; one too long is cut before its ending.
+fn clean_file(raw: &str) -> String {
+    let name = nfc(raw);
+    let (stem, ext) = match name.rfind('.') {
+        // an ending is short: "Dr. Example's notes on everything" has none
+        Some(i) if name.len() > MAX_FILE_BYTES && i > 0 && name.len() - i <= 12 => {
+            (&name[..i], &name[i..])
+        }
+        _ => return clean(&name, MAX_FILE_BYTES),
+    };
+    let ext = clean(&ext[1..], ext.len());
+    format!("{}.{ext}", clean(stem, MAX_FILE_BYTES - ext.len() - 1))
+}
+
+fn clean(raw: &str, most: usize) -> String {
     let mut s: String = nfc(raw)
         .chars()
         .map(|c| {
@@ -48,8 +68,8 @@ pub fn folder_name(raw: &str) -> String {
             None => break,
         }
     }
-    if s.len() > MAX_NAME_BYTES {
-        let mut end = MAX_NAME_BYTES;
+    if s.len() > most {
+        let mut end = most;
         while !s.is_char_boundary(end) {
             end -= 1;
         }
@@ -82,9 +102,9 @@ fn tidy(s: &str) -> String {
     s.trim().trim_end_matches(['.', ' ']).trim().to_string()
 }
 
-/// The cleaned name when `name` would break a rule, for "Rename so it syncs everywhere?".
+/// The cleaned name when a file's `name` would break a rule, for "Rename so it syncs everywhere?".
 pub fn name_problem(name: &str) -> Option<String> {
-    let clean = folder_name(name);
+    let clean = clean_file(name);
     (clean != nfc(name)).then_some(clean)
 }
 

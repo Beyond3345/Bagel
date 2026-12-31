@@ -6,14 +6,14 @@ use crate::db;
 
 const NONE: [&str; 0] = [];
 
-fn temp(name: &str) -> PathBuf {
+pub(super) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-handin-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn file(path: &Path, text: &str, secs_ago: u64) -> PathBuf {
+pub(super) fn file(path: &Path, text: &str, secs_ago: u64) -> PathBuf {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
     let f = std::fs::File::options().write(true).open(path).unwrap();
@@ -44,7 +44,7 @@ fn task(c: &Connection, course: i64, title: &str) -> i64 {
 }
 
 /// A database with CIVL2101ABC (Assignment 1, 2 and 12) and MATH2150ABC.
-fn setup() -> (Connection, i64, [i64; 3]) {
+pub(super) fn setup() -> (Connection, i64, [i64; 3]) {
     let c = db::open_in_memory().unwrap();
     let term = courses::add_term(&c, "Year 2", "Semester 1", None, None).unwrap();
     let civl = course(&c, term, "CIVL2101ABC");

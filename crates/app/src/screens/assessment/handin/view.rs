@@ -10,10 +10,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::{AssessmentPage, Out, Panel, forget};
+use super::{AssessmentPage, Out, Panel, drop_copy};
 use crate::screens::cv::show::size;
 use crate::screens::day_month;
-use crate::screens::files::{add_row, ago, short_path};
+use crate::screens::files::{add_row, ago, open_path, say_on, short_path, show_path};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
@@ -49,23 +49,33 @@ impl AssessmentPage {
     ) -> Option<Div> {
         let (name, at) = self.handin.info.handed.as_ref()?;
         let pending = self.a.as_ref().is_some_and(|a| a.status == "pending");
-        let verb = if pending {
-            "Last handed in"
+        let verb = if pending || self.handin.info.before {
+            "Last handed in through Bagel:"
         } else {
             "Handed in"
         };
+        let say = say_on(&cx.entity());
         Some(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(12.))
                 .child(ui::muted(format!("{verb} {name} on {}", when(at)), t))
+                .when(self.handin.kept.is_none(), |d| {
+                    d.child(ui::muted(
+                        "The copy isn't on this computer, or was changed.",
+                        t,
+                    ))
+                })
                 .when_some(self.handin.kept.clone(), |d, copy| {
                     d.child(
                         ui::text_action("show-copy", "Show the copy", t)
                             .flex_none()
                             .text_size(px(11.5))
-                            .on_click(move |_, _, cx| cx.reveal_path(&copy)),
+                            .on_click(move |_, _, cx| {
+                                show_path(&copy, &say, cx);
+                            }),
                     )
                 })
                 // while pending, the page's own Hand in button does this
@@ -89,11 +99,12 @@ impl AssessmentPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let id = self.a.as_ref().map_or(0, |a| a.id);
-        let staged = cx
-            .try_global::<Out>()
+        let out = cx.try_global::<Out>();
+        let staged = out
             .and_then(|o| o.staged.get(&id))
-            .map(|(s, _)| s.name.clone());
-        let open = if panel.copying {
+            .map(|s| (s.name.clone(), s.outdated()));
+        let copying = out.is_some_and(|o| o.copying.contains(&id));
+        let open = if copying {
             "Copying the file…"
         } else {
             "Open hand-in page"
@@ -120,7 +131,7 @@ impl AssessmentPage {
                     .gap(px(8.))
                     .child(
                         ui::button("open-page", Some("ext"), open, t)
-                            .when(panel.copying, |b| b.opacity(0.5))
+                            .when(copying, |b| b.opacity(0.5))
                             .on_click(cx.listener(|this, _, _, cx| this.open_page(false, cx))),
                     )
                     .child(
@@ -133,8 +144,14 @@ impl AssessmentPage {
                             .on_click(cx.listener(|this, _, w, cx| this.toggle_handin(w, cx))),
                     ),
             )
-            .when_some(staged, |p, name| {
-                p.child(
+            .when_some(staged, |p, (name, outdated)| {
+                p.when(outdated, |p| {
+                    p.child(caution(
+                        format!("{name} was changed after Bagel copied it, so the page has the older version. To hand in the new one, open the hand-in page again."),
+                        t,
+                    ))
+                })
+                .child(
                     div()
                         .pt(px(10.))
                         .border_t_1()
@@ -156,7 +173,7 @@ impl AssessmentPage {
                         .child(
                             ui::ghost("not-handed", None, "I didn't hand it in", t).on_click(
                                 cx.listener(move |_, _, _, cx| {
-                                    forget(id, cx);
+                                    drop_copy(id, cx);
                                     cx.notify();
                                 }),
                             ),
@@ -211,6 +228,7 @@ impl AssessmentPage {
     fn chosen_file(c: &Check, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let folder = c.path.parent().map_or_default(short_path);
         let open = c.path.clone();
+        let say = say_on(&cx.entity());
         let bytes = size(i64::try_from(c.size).unwrap_or(i64::MAX));
         div()
             .flex()
@@ -239,8 +257,11 @@ impl AssessmentPage {
                             )),
                     )
                     .child(
-                        ui::button("check-file", None, "Open and check", t)
-                            .on_click(move |_, _, cx| cx.open_with_system(&open)),
+                        ui::button("check-file", None, "Open and check", t).on_click(
+                            move |_, _, cx| {
+                                open_path(&open, &say, cx);
+                            },
+                        ),
                     )
                     .child(
                         ui::ghost("change-file", None, "Change", t).on_click(cx.listener(

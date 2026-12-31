@@ -29,8 +29,29 @@ struct Working {
     link: Link,
     name: String,
     glyph: (&'static str, Hue),
-    /// Where it belongs, and "main.tex edited 40 min ago".
-    detail: String,
+    /// Where it belongs.
+    place: String,
+    /// Its newest file, whose age is counted when drawn.
+    newest: Option<links::FileTime>,
+}
+
+impl Working {
+    /// "Lab report · main.tex edited 40 min ago".
+    fn detail(&self) -> String {
+        let fresh = match (&self.newest, self.link.missing) {
+            (_, true) => "not found. Open it to relink".to_owned(),
+            (Some(f), _) if self.link.kind == "file" => format!("edited {}", ago(f.modified)),
+            (Some(f), _) => format!(
+                "{} edited {}",
+                f.path
+                    .file_name()
+                    .map_or_default(|n| n.to_string_lossy().into_owned()),
+                ago(f.modified)
+            ),
+            (None, _) => "empty".to_owned(),
+        };
+        format!("{} · {fresh}", self.place)
+    }
 }
 
 type Newest = (String, (&'static str, Hue), Link, Option<links::FileTime>);
@@ -225,22 +246,11 @@ impl Today {
                     Owner::Assessment(id) => courses::assessment(&conn, id).ok().map(|a| a.title),
                 }
                 .unwrap_or_default();
-                let fresh = match (&newest, l.missing) {
-                    (_, true) => "not found".to_owned(),
-                    (Some(f), _) if l.kind == "file" => format!("edited {}", ago(f.modified)),
-                    (Some(f), _) => format!(
-                        "{} edited {}",
-                        f.path
-                            .file_name()
-                            .map_or_default(|n| n.to_string_lossy().into_owned()),
-                        ago(f.modified)
-                    ),
-                    (None, _) => "empty".to_owned(),
-                };
                 Working {
                     name,
                     glyph,
-                    detail: format!("{place} · {fresh}"),
+                    place,
+                    newest,
                     link: l,
                 }
             })

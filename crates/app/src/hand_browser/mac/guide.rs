@@ -310,6 +310,10 @@ define_class!(
 );
 
 impl Guide {
+    pub(super) fn uploading(&self) -> bool {
+        self.ivars().uploading.get()
+    }
+
     pub(super) fn new(mtm: MainThreadMarker, file: &Path, home: &NSURL) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(GuideState {
             file: file.to_path_buf(),

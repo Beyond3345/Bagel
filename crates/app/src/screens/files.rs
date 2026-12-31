@@ -3,6 +3,7 @@
 //! "not found" with Relink. Shared by Assessment, Course and Today.
 
 mod facts;
+mod open;
 mod place;
 pub mod sheet;
 
@@ -25,6 +26,7 @@ use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 use facts::Fact;
 pub use facts::glyph;
+pub use open::{open_path, say_on, show_path};
 pub use place::place_then;
 use sheet::{LinkSheet, SheetClosed};
 
@@ -213,6 +215,8 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
             .child(remove_button(id, l, false, t, refresh));
     }
     let row = row.child(name_and_detail(l, name, detail(l, fact), placed, t));
+    let (link_id, say_gone) = (l.id, say.clone());
+    let (gone, shown) = (refresh.clone(), refresh.clone());
     let spectrumish = l.kind == "spectrum" || (l.kind == "notes" && l.spectrum_id.is_some());
     let open: gpui_kit::AnyElement = if spectrumish {
         let p = path.clone();
@@ -222,7 +226,12 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
     } else {
         let p = path.clone();
         ui::ghost(("open", id), None, "Open", t)
-            .on_click(move |_, _, cx| cx.open_with_system(&p))
+            .on_click(move |_, _, cx| {
+                // gone: the row then says so, with Relink
+                if !open_path(&p, |text, cx| say(text, cx), cx) {
+                    gone(link_id, Ok(()), cx);
+                }
+            })
             .into_any_element()
     };
     let owned = l.from_course.is_none();
@@ -239,7 +248,11 @@ fn link_row(l: &Link, row: Row, t: &BagelTheme) -> Div {
         .child(
             ui::icon_ghost(("reveal", id), "folder", "Show in its folder", t)
                 .px(px(0.))
-                .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                .on_click(move |_, _, cx| {
+                    if !show_path(&path, |text, cx| say_gone(text, cx), cx) {
+                        shown(link_id, Ok(()), cx);
+                    }
+                }),
         )
         .child(remove_button(
             id,

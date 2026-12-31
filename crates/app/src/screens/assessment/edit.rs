@@ -250,8 +250,13 @@ impl AssessmentPage {
                     .text_size(px(12.))
                     .text_color(red)
                     .child(format!(
-                        "Remove this {what}? Its steps{} and links go too.",
-                        if project { "" } else { ", mark" }
+                        "Remove this {what}? Its steps{}, links{} go too.",
+                        if project { "" } else { ", mark" },
+                        if self.handin.info.handed.is_some() {
+                            ", references and hand-in record"
+                        } else {
+                            " and references"
+                        }
                     )),
             )
             .child(

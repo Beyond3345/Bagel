@@ -16,6 +16,9 @@ use sha2::{Digest as _, Sha256};
 use crate::links::{self, Owner};
 use crate::{Error, Result, courses};
 
+mod page;
+pub use page::{parse_url, same_page, set_url};
+
 /// What a linked folder is searched for: finished documents and archives first, then code.
 const TYPES: [&str; 12] = [
     "pdf", "docx", "pptx", "xlsx", "zip", "7z", "tar", "gz", "ipynb", "pages", "key", "numbers",
@@ -41,6 +44,8 @@ pub struct HandIn {
     pub handed: Option<(String, String)>,
     /// The handed-in file's SHA-256.
     pub sha: Option<String>,
+    /// It was submitted again since, not through Bagel: this is not that file.
+    pub before: bool,
 }
 
 /// A chosen file and what looks wrong with it.
@@ -59,17 +64,28 @@ pub struct Staged {
     pub path: PathBuf,
     pub name: String,
     pub sha: String,
+    /// The file it was made from, and that file's time and size then.
+    pub from: PathBuf,
+    was: (Option<SystemTime>, u64),
+}
+
+impl Staged {
+    /// Whether the original was changed after the copy was made. One that is gone hasn't.
+    pub fn outdated(&self) -> bool {
+        std::fs::metadata(&self.from).is_ok_and(|m| (m.modified().ok(), m.len()) != self.was)
+    }
 }
 
 pub fn get(conn: &Connection, id: i64) -> Result<HandIn> {
     Ok(conn.query_row(
-        "SELECT submit_url, handed_file, handed_at, handed_sha FROM assessments WHERE id = ?1",
+        "SELECT submit_url, handed_file, handed_at, handed_sha, handed_before FROM assessments WHERE id = ?1",
         [id],
         |r| {
             Ok(HandIn {
                 url: r.get(0)?,
                 handed: r.get::<_, Option<String>>(1)?.zip(r.get(2)?),
                 sha: r.get(3)?,
+                before: r.get(4)?,
             })
         },
     )?)
@@ -87,14 +103,15 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<Vec<PathBuf>> {
             out.push(l.path);
         } else {
             found.extend(
-                links::walk(&l.path)
+                links::walk_built(&l.path)
                     .into_iter()
-                    .map(|(p, m)| (outermost(&l.path, p), m))
-                    .filter(|(p, _)| {
+                    .map(|(p, m, built)| (outermost(&l.path, p), m, built))
+                    .filter(|(p, _, built)| {
                         let x = ext(p);
-                        (TYPES.contains(&x.as_str()) || CODE.contains(&x.as_str()))
-                            && !scratch(&file_name(p))
-                    }),
+                        // code that a program wrote isn't what anyone hands in
+                        TYPES.contains(&x.as_str()) || (!built && CODE.contains(&x.as_str()))
+                    })
+                    .map(|(p, m, _)| (p, m)),
             );
         }
     }
@@ -131,11 +148,6 @@ fn apple(p: &Path) -> Option<&'static str> {
 fn ext(p: &Path) -> String {
     p.extension()
         .map_or_default(|e| e.to_string_lossy().to_lowercase())
-}
-
-/// Office's lock files (`~$report.docx`) and the system's own.
-fn scratch(name: &str) -> bool {
-    name.starts_with(['.', '~'])
 }
 
 /// Letters in lower case and whole numbers between bars, so "Assignment 1" and `assignment_01`
@@ -284,7 +296,7 @@ fn newer(path: &Path, modified: SystemTime) -> Vec<String> {
             continue;
         };
         let (name, x) = (file_name(&p), ext(&p));
-        if m <= modified || scratch(&name) {
+        if m <= modified || links::scratch(&name) {
             continue;
         }
         let is_source = mine == "pdf"
@@ -358,7 +370,8 @@ pub fn kept(data_dir: &Path, id: i64, handed: &HandIn) -> Option<PathBuf> {
 /// change what is handed in. An earlier copy there goes only once the new one is complete, and the
 /// kept copy of an earlier hand-in is not touched.
 pub fn stage(data_dir: &Path, id: i64, file: &Path) -> Result<Staged> {
-    ready(file)?;
+    // before the copy: a change while it is made shows too
+    let meta = ready(file)?;
     let dir = folder(data_dir, id);
     if let (Ok(f), Ok(d)) = (file.canonicalize(), data_dir.join("hand-in").canonicalize())
         && f.starts_with(d)
@@ -371,9 +384,9 @@ pub fn stage(data_dir: &Path, id: i64, file: &Path) -> Result<Staged> {
     let incoming = dir.with_extension("new");
     clear(&incoming)?;
     std::fs::create_dir_all(&incoming)?;
-    let copied = std::fs::copy(file, incoming.join(&name))
+    let copied = copy(file, &incoming.join(&name))
         .map_err(|e| Error::file(file, "copied", &e))
-        .and_then(|_| hash(&incoming.join(&name)));
+        .and_then(|()| hash(&incoming.join(&name)));
     let sha = match copied {
         Ok(sha) => sha,
         Err(e) => {
@@ -387,81 +400,56 @@ pub fn stage(data_dir: &Path, id: i64, file: &Path) -> Result<Staged> {
         path: dir.join(&name),
         name,
         sha,
+        from: file.to_path_buf(),
+        was: (meta.modified().ok(), meta.len()),
     })
 }
 
+/// "I didn't hand it in": the waiting copy goes. Kept ones stay.
+pub fn unstage(data_dir: &Path, id: i64) -> Result<()> {
+    Ok(clear(&folder(data_dir, id))?)
+}
+
+/// The bytes alone: a file locked in Finder or read-only would give a copy that can't be removed.
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(from)?;
+    std::io::copy(&mut from, &mut std::fs::File::create(to)?)?;
+    Ok(())
+}
+
 fn clear(dir: &Path) -> std::io::Result<()> {
-    if dir.exists() {
-        std::fs::remove_dir_all(dir)?;
+    if !dir.exists() {
+        return Ok(());
     }
-    Ok(())
+    std::fs::remove_dir_all(dir).or_else(|_| {
+        free(dir);
+        std::fs::remove_dir_all(dir)
+    })
 }
 
-/// The hand-in page as typed: `https://` is added when left out, anything but https is refused,
-/// since the page asks for the university password. A link with a name before the host
-/// (`https://moodle.example.edu@elsewhere.com`) only looks like the university's, so it is refused.
-pub fn parse_url(text: &str) -> Result<String> {
-    let s = text.trim();
-    let (scheme, rest) = s
-        .split_once("://")
-        .filter(|(x, _)| x.chars().all(|c| c.is_ascii_alphabetic()))
-        .unwrap_or(("https", s));
-    let scheme = scheme.to_ascii_lowercase();
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (host, path) = rest.split_at(end);
-    let host = host.to_lowercase();
-    let (name, port) = host
-        .split_once(':')
-        .map_or((host.as_str(), None), |(n, p)| (n, Some(p)));
-    // debug builds take a page served on this computer, for testing
-    let local = cfg!(debug_assertions) && scheme == "http" && name == "localhost" && port.is_some();
-    if scheme == "http" && !local {
-        return Err(Error::Rule(
-            "This link starts with http://, which is not safe for a password. Copy the https:// link of the hand-in page."
-                .into(),
-        ));
+/// Takes away what stops a copy from being removed: the lock an older Bagel copied along, and on
+/// Windows the read-only mark of a kept one.
+fn free(dir: &Path) {
+    if cfg!(target_os = "macos") {
+        let _ = std::process::Command::new("/usr/bin/chflags")
+            .args(["-R", "nouchg"])
+            .arg(dir)
+            .status();
     }
-    let labels: Vec<&str> = name.split('.').collect();
-    let real = labels.len() > 1
-        && labels
-            .iter()
-            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-'))
-        && labels[labels.len() - 1].starts_with(char::is_alphabetic);
-    if !(local || (scheme == "https" && real))
-        || port.is_some_and(|p| p.parse::<u16>().is_err())
-        || path.contains(|c: char| c.is_whitespace() || c.is_control())
-    {
-        return Err(Error::Rule(
-            "Paste the link of the hand-in page, for example https://moodle.example.edu/mod/assign/view.php?id=1."
-                .into(),
-        ));
+    #[cfg(windows)]
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if let Ok(mut may) = e.metadata().map(|m| m.permissions()) {
+            may.set_readonly(false);
+            let _ = std::fs::set_permissions(e.path(), may);
+        }
     }
-    Ok(format!("{scheme}://{host}{path}"))
-}
-
-/// Keeps the hand-in page.
-pub fn set_url(conn: &Connection, id: i64, url: &str) -> Result<()> {
-    conn.execute(
-        "UPDATE assessments SET submit_url = ?2 WHERE id = ?1",
-        params![id, url],
-    )?;
-    Ok(())
-}
-
-/// Another assessment handed in on this same page: most likely the wrong link.
-pub fn same_page(conn: &Connection, id: i64, url: &str) -> Result<Option<String>> {
-    let mut st =
-        conn.prepare("SELECT title FROM assessments WHERE submit_url = ?1 AND id <> ?2 LIMIT 1")?;
-    Ok(st
-        .query_map(params![url, id], |r| r.get(0))?
-        .next()
-        .transpose()?)
 }
 
 /// The student saw the page accept the file: keeps the copy, records it and marks the assessment
 /// submitted. One that already has a mark keeps it. Older kept copies go only after the
 /// database names the new one, so a failure at any point leaves the record and its file agreeing.
-pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> Result<()> {
+/// Returns where the kept copy is; `staged` may be that copy already, after an Undo.
+pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> Result<PathBuf> {
     courses::assessment(conn, id)?; // removed meanwhile: nothing is copied
     let before = get(conn, id)?.sha;
     let all = kept_folder(data_dir, id);
@@ -475,13 +463,18 @@ pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> R
                 staged.name
             )));
         }
+        clear(&dir)?; // what an interrupted copy left, or a changed one
         std::fs::create_dir_all(&dir)?;
-        let _ = std::fs::remove_file(&copy); // what an interrupted copy left
-        std::fs::copy(&staged.path, &copy)?;
+        self::copy(&staged.path, &copy)?;
+        // opened to look at, it can't be saved over by accident
+        if let Ok(mut may) = std::fs::metadata(&copy).map(|m| m.permissions()) {
+            may.set_readonly(true);
+            let _ = std::fs::set_permissions(&copy, may);
+        }
     }
     let at = chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string();
     conn.execute(
-        "UPDATE assessments SET handed_file = ?2, handed_at = ?3, handed_sha = ?4, \
+        "UPDATE assessments SET handed_file = ?2, handed_at = ?3, handed_sha = ?4, handed_before = 0, \
          status = CASE status WHEN 'pending' THEN 'submitted' ELSE status END WHERE id = ?1",
         params![id, staged.name, at, staged.sha],
     )?;
@@ -493,8 +486,10 @@ pub fn record(conn: &Connection, data_dir: &Path, id: i64, staged: &Staged) -> R
         }
     }
     let _ = clear(&folder(data_dir, id));
-    Ok(())
+    Ok(copy)
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_copies;

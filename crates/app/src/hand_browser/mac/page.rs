@@ -98,6 +98,10 @@ define_class!(
 );
 
 impl PageView {
+    pub(super) fn uploading(&self) -> bool {
+        self.ivars().guide.uploading()
+    }
+
     pub(super) fn new(
         mtm: MainThreadMarker,
         frame: NSRect,

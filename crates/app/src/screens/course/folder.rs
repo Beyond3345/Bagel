@@ -250,6 +250,11 @@ impl CoursePage {
         );
         let warn = files::name_problem(&name)
             .map(|clean| format!("“{name}” may not sync to every drive; {clean} would."));
+        let sub = subs.get(self.sub).map_or_default(|s| files::folder_name(s));
+        let long = match files::check_path(&dir.join(sub).join(&name)) {
+            Ok(warn) => warn,
+            Err(e) => Some(e.to_string()),
+        };
         bar.child(
             div()
                 .flex()
@@ -276,6 +281,6 @@ impl CoursePage {
                     )),
                 ),
         )
-        .when_some(warn, |b, w| b.child(ui::muted(w, t)))
+        .children([warn, long].into_iter().flatten().map(|w| ui::muted(w, t)))
     }
 }

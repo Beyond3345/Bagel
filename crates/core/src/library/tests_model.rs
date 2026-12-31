@@ -225,8 +225,8 @@ impl World {
                 return Err(format!("search: {:?} not found", i.title));
             }
         }
-        let lost =
-            |n: &&String| self.dbs.len() == 1 && !all.iter().any(|i| i.notes.as_ref() == Some(*n));
+        let has = |i: &Item, n: &str| i.notes.as_ref().is_some_and(|x| x.contains(n));
+        let lost = |n: &&String| self.dbs.len() == 1 && !all.iter().any(|i| has(i, n));
         match self.notes.iter().find(lost) {
             Some(n) => Err(format!("notes: {n:?} is lost")),
             None => Ok(()),
