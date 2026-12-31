@@ -1,11 +1,12 @@
 //! The form's choices: the kind, the course, and where a file goes in the course's folder.
 
+use bagel_core::courses::Course;
 use bagel_core::library::KINDS;
 use bagel_core::{files, links};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    Context, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::{LibraryPage, kind_icon, kind_name};
@@ -13,78 +14,120 @@ use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
 
+/// A round chip, `el` saying what sort of control it is; `hue` colours the one chosen.
+pub(super) fn chip(
+    el: Stateful<Div>,
+    on: bool,
+    icon: Option<SharedString>,
+    hue: Option<(Hsla, Hsla)>,
+    name: impl Into<SharedString>,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    let (k, fill) = hue.unwrap_or((t.text, t.subtle));
+    el.flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(9.))
+        .min_h(px(28.))
+        .rounded(px(99.))
+        .border_1()
+        .text_size(px(11.5))
+        .cursor_pointer()
+        .when(on, |s| {
+            s.bg(fill)
+                .border_color(if hue.is_some() { k } else { t.line_strong })
+                .text_color(k)
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!on, |s| {
+            s.border_color(t.line)
+                .text_color(t.mute)
+                .hover(|s| s.bg(t.subtle))
+        })
+        .children(icon.map(|i| ui::icon(i, 12., if on { k } else { t.mute })))
+        .child(name.into())
+}
+
+/// The kinds to choose one of; `pick` gets its place in `KINDS`.
+pub(super) fn kind_chips<V: 'static>(
+    chosen: usize,
+    t: &BagelTheme,
+    cx: &mut Context<V>,
+    pick: fn(&mut V, usize),
+) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(KINDS.iter().enumerate().map(|(i, k)| {
+            let el = ui::choice(div().id(("kind", i)), i == chosen, kind_name(k), t);
+            chip(el, i == chosen, Some(kind_icon(k)), None, kind_name(k), t).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    pick(this, i);
+                    cx.notify();
+                },
+            ))
+        }))
+}
+
+/// A course's chip, in its hue when chosen.
+pub(super) fn course_pick(
+    el: Stateful<Div>,
+    on: bool,
+    c: &Course,
+    name: String,
+    t: &BagelTheme,
+) -> Stateful<Div> {
+    let hue = t.hue(ui::hue_of(c.hue.as_deref()));
+    let icon = crate::assets::course_icon(c.icon_or_default());
+    chip(el, on, Some(icon), Some(hue), name, t)
+}
+
 impl LibraryPage {
     pub(super) fn kinds(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .children(KINDS.iter().enumerate().map(|(i, k)| {
-                let on = i == self.kind;
-                ui::choice(div().id(("kind", i)), on, kind_name(k), t)
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .px(px(9.))
-                    .min_h(px(28.))
-                    .rounded(px(99.))
-                    .border_1()
-                    .text_size(px(11.5))
-                    .cursor_pointer()
-                    .when(on, |s| {
-                        s.bg(t.subtle)
-                            .border_color(t.line_strong)
-                            .text_color(t.text)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!on, |s| {
-                        s.border_color(t.line)
-                            .text_color(t.mute)
-                            .hover(|s| s.bg(t.subtle))
-                    })
-                    .child(ui::icon(
-                        kind_icon(k),
-                        12.,
-                        if on { t.text } else { t.mute },
+        kind_chips(self.kind, t, cx, |this, i| this.kind = i)
+    }
+
+    /// The kinds the Library has, above the list, when there is more than one: one narrows the list
+    /// to it, and lets go at a second click.
+    pub(super) fn kind_filter(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let has = |k: &str| {
+            self.groups
+                .iter()
+                .any(|g| g.items.iter().any(|i| i.kind == k))
+        };
+        let kinds: Vec<&'static str> = KINDS.into_iter().filter(|k| has(k)).collect();
+        (kinds.len() > 1).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(kinds.into_iter().enumerate().map(|(i, k)| {
+                    let on = self.only == Some(k);
+                    let el = ui::check(div().id(("only", i)), on, kind_name(k), t);
+                    chip(el, on, Some(kind_icon(k)), None, kind_name(k), t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.only = (!on).then_some(k);
+                            this.shown = crate::screens::more::FIRST;
+                            cx.notify();
+                        },
                     ))
-                    .child(kind_name(k))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.kind = i;
-                        cx.notify();
-                    }))
-            }))
+                }))
+        })
     }
 
     pub(super) fn course_picker(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut row = div().flex().flex_wrap().gap(px(6.));
         let none_on = self.form_courses.is_empty();
+        let none = ui::choice(div().id("course-none"), none_on, "No course", t);
         row = row.child(
-            ui::choice(div().id("course-none"), none_on, "No course", t)
-                .flex()
-                .items_center()
-                .px(px(9.))
-                .min_h(px(28.))
-                .rounded(px(99.))
-                .border_1()
-                .text_size(px(11.5))
-                .cursor_pointer()
-                .when(none_on, |s| {
-                    s.bg(t.subtle)
-                        .border_color(t.line_strong)
-                        .text_color(t.text)
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!none_on, |s| {
-                    s.border_color(t.line)
-                        .text_color(t.mute)
-                        .hover(|s| s.bg(t.subtle))
-                })
-                .child("No course")
-                .on_click(cx.listener(|this, _, _, cx| {
+            chip(none, none_on, None, None, "No course", t).on_click(cx.listener(
+                |this, _, _, cx| {
                     this.form_courses.clear();
                     this.file_action = 0;
                     cx.notify();
-                })),
+                },
+            )),
         );
         for c in &self.all_courses {
             let cid = c.id;
@@ -92,48 +135,19 @@ impl LibraryPage {
             if c.is_project() && c.archived && !on {
                 continue;
             }
-            let (k, fill) = t.hue(ui::hue_of(c.hue.as_deref()));
+            let id = ("course-pick", u64::try_from(cid).unwrap_or_default());
+            let el = ui::check(div().id(id), on, self.name(cid), t);
             row = row.child(
-                ui::check(
-                    div().id(("course-pick", u64::try_from(cid).unwrap_or_default())),
-                    on,
-                    self.name(cid),
-                    t,
-                )
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .px(px(9.))
-                .min_h(px(28.))
-                .rounded(px(99.))
-                .border_1()
-                .text_size(px(11.5))
-                .cursor_pointer()
-                .when(on, |s| {
-                    s.bg(fill)
-                        .border_color(k)
-                        .text_color(k)
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!on, |s| {
-                    s.border_color(t.line)
-                        .text_color(t.mute)
-                        .hover(|s| s.bg(t.subtle))
-                })
-                .child(ui::icon(
-                    crate::assets::course_icon(c.icon_or_default()),
-                    12.,
-                    if on { k } else { t.mute },
-                ))
-                .child(self.name(cid))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if on {
-                        this.form_courses.retain(|c| *c != cid);
-                    } else {
-                        this.form_courses.push(cid);
-                    }
-                    cx.notify();
-                })),
+                course_pick(el, on, c, self.name(cid), t).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if on {
+                            this.form_courses.retain(|c| *c != cid);
+                        } else {
+                            this.form_courses.push(cid);
+                        }
+                        cx.notify();
+                    },
+                )),
             );
         }
         row

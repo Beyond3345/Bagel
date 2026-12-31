@@ -9,20 +9,25 @@ use crate::bibtex;
 use crate::links::{self, Owner, with_scheme};
 use crate::{Error, Result, pick, search};
 
+mod about;
 mod bib;
 mod doubles;
 mod file;
 mod follow;
+mod merge;
 mod renew;
 mod view;
 
+pub use about::{cited_as, web_page};
 pub use bib::{
-    InProject, Pasted, add_reference_to_project, cannot_read, paste_bibtex, save_item, set_bibtex,
+    InProject, Pasted, add_reference_as, add_reference_to_project, cannot_read, other_key,
+    paste_bibtex, save_item, set_bibtex,
 };
 pub(crate) use doubles::{hand_over, join_uses};
 pub(crate) use file::{own_file, set_own_file};
 pub use follow::{Synced, forget_bib_reads, sync_project_bib, sync_project_bibs};
 pub(crate) use follow::{leave_project, look_again};
+pub use merge::{add_files, merge, remove_added};
 pub(crate) use renew::renew_old;
 pub use view::{
     CourseGroup, Filter, Reference, by_course, matching, only_by_assessments, reference_count,
@@ -436,17 +441,7 @@ pub fn remove_use(conn: &Connection, item_id: i64, owner: Owner) -> Result<()> {
 /// Rewrites an item's search text: its own fields plus where it is used.
 pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
     let it = item(conn, item_id)?;
-    let mut text = vec![it.title.clone(), it.kind.replace('_', " ")];
-    text.extend(it.creators.clone());
-    text.extend(it.year.map(|y| y.to_string()));
-    text.extend(it.keywords.iter().cloned());
-    text.extend(it.notes.clone());
-    text.extend(
-        it.bibtex
-            .as_deref()
-            .and_then(|b| bibtex::parse(b).into_iter().next())
-            .map(|e| e.key),
-    );
+    let mut text = about::search_text(&it);
     let mut st = conn.prepare_cached(
         "SELECT c.code, c.name, a.title, u.cite_key FROM library_uses u \
          LEFT JOIN assessments a ON a.id = u.assessment_id \
@@ -458,12 +453,6 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     text.extend(names.into_iter().flatten().flatten());
-    // "Godel" finds Gödel too
-    let folded = [Some(&it.title), it.creators.as_ref()]
-        .into_iter()
-        .flatten()
-        .map(|s| bibtex::normalise_title(s));
-    text.extend(folded.collect::<Vec<_>>());
     search::index(conn, "library", item_id, &text.join(" "))
 }
 
@@ -497,6 +486,8 @@ mod tests;
 mod tests_bib;
 #[cfg(test)]
 mod tests_follow;
+#[cfg(test)]
+mod tests_merge;
 #[cfg(test)]
 mod tests_model;
 #[cfg(test)]

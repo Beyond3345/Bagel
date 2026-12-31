@@ -49,7 +49,7 @@ fn num(v: f64) -> String {
 }
 
 /// "CIVL2101 · due Fri 11 Dec · pending", "CIVL2101 · graded 70 / 100".
-fn use_detail(u: &UsedIn) -> String {
+fn use_detail(it: &Item, u: &UsedIn) -> String {
     let mut parts: Vec<String> = u.at.course_code.iter().cloned().collect();
     if let Some(a) = &u.assessment {
         if let Some(s) = a.score {
@@ -63,6 +63,9 @@ fn use_detail(u: &UsedIn) -> String {
     }
     if let (Some(file), false) = (&u.at.bib_file, u.at.in_bib) {
         parts.push(format!("removed from {file} · kept in Library"));
+    }
+    if let Some(other) = library::cited_as(it, &u.at) {
+        parts.push(format!("cites it as {other}"));
     }
     parts.join(" · ")
 }
@@ -126,7 +129,7 @@ impl LibraryPage {
             .child(head)
             .child(tags)
             .child(ui::label("Used in", t))
-            .child(self.used_panel(t, cx))
+            .child(self.used_panel(it, t, cx))
             .child(ui::label("Where to find it", t))
             .child(self.where_panel(it, t, cx))
             .child(ui::label("Your notes", t))
@@ -137,9 +140,16 @@ impl LibraryPage {
                         .child(Textarea::new(&self.notes).appearance(false).h_full()),
                 ),
             )
+            .child(
+                div().flex().px(px(6.)).child(
+                    ui::text_action("same-as", "Same as another item…", t)
+                        .text_size(px(11.5))
+                        .on_click(cx.listener(|this, _, w, cx| this.open_same(w, cx))),
+                ),
+            )
     }
 
-    fn used_panel(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn used_panel(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         if self.used_in.is_empty() {
             return ui::panel(t).child(ui::row(t, true).child(ui::muted(
                 "Not used in any work yet. Pick a course with Edit, or add it from a course's Library tab.",
@@ -173,7 +183,7 @@ impl LibraryPage {
                         .id(("use", key))
                         .flex_grow(1.)
                         .min_w_0()
-                        .child(ui::title_detail(title.clone(), use_detail(u), t))
+                        .child(ui::title_detail(title.clone(), use_detail(it, u), t))
                         .when_some(to, |d, to| {
                             ui::press(d, title, t)
                                 .cursor_pointer()
@@ -196,7 +206,7 @@ impl LibraryPage {
 
     fn where_panel(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut rows: Vec<Div> = Vec::new();
-        if let Some(url) = it.url.clone() {
+        if let Some(url) = library::web_page(it) {
             let open = url.clone();
             rows.push(
                 div()

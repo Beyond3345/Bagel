@@ -305,7 +305,7 @@ impl LibraryPage {
         };
         let [title, creators, year, url, keywords] = &self.fields;
         let file_text = self.file.as_ref().map_or_else(
-            || "No file linked. The file stays where it is; Bagel only links it.".to_owned(),
+            || "No file linked. Files stay where they are; Bagel only links them.".to_owned(),
             |f| f.display().to_string(),
         );
         let file_row = div()
@@ -315,14 +315,8 @@ impl LibraryPage {
             .child(ui::ui_icon("file", 15., t.faint))
             .child(ui::muted(file_text, t).flex_grow(1.).truncate())
             .child(
-                ui::button("choose-file", Some("folder"), "Choose file", t).on_click(cx.listener(
-                    |_, _, w, cx| {
-                        Self::pick_file(w, cx, |this, path, _, cx| {
-                            this.file = Some(path);
-                            cx.notify();
-                        });
-                    },
-                )),
+                ui::button("choose-file", Some("folder"), "Choose file", t)
+                    .on_click(cx.listener(|this, _, w, cx| this.choose_files(w, cx))),
             )
             .when(self.file.is_some(), |r| {
                 r.child(

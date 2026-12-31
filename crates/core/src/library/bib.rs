@@ -5,8 +5,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
-    ItemInput, add_item, edit_item, in_a_bib, item, join_keywords, merge_keywords, opt, reindex,
-    update_item,
+    Item, ItemInput, add_item, edit_item, in_a_bib, item, join_keywords, merge_keywords, opt,
+    reindex, update_item,
 };
 use crate::bibtex::{self, Broken, Entry, Identity};
 use crate::{Error, Result};
@@ -382,6 +382,51 @@ pub fn add_reference_to_project(
     assessment_id: i64,
     bib: &Path,
 ) -> Result<InProject> {
+    add_reference_as(conn, item_id, assessment_id, bib, None)
+}
+
+/// When the project uses the item's citation key for another work: a key like it that is free there,
+/// for `add_reference_as`.
+pub fn other_key(
+    conn: &Connection,
+    item_id: i64,
+    assessment_id: i64,
+    bib: &Path,
+) -> Result<Option<String>> {
+    let Some(entry) = entry_of(&item(conn, item_id)?) else {
+        return Ok(None);
+    };
+    let known = Known::new(item_id, &entry);
+    let there = bibtex::parse(&bibtex::read(bib)?);
+    let is = |x: &Entry| x.key.eq_ignore_ascii_case(&entry.key);
+    if !there.iter().any(is) || there.iter().any(|x| known.is(x, &bibtex::identity(x))) {
+        return Ok(None);
+    }
+    // the project's other files have keys too
+    let mut st = conn.prepare(
+        "SELECT cite_key FROM library_uses WHERE assessment_id = ?1 AND cite_key IS NOT NULL",
+    )?;
+    let mut keys: Vec<String> = st
+        .query_map([assessment_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    keys.extend(there.into_iter().map(|e| e.key));
+    let used = |k: &str| keys.iter().any(|x| x.eq_ignore_ascii_case(k));
+    Ok(Some(bibtex::free_key(&entry.key, used)))
+}
+
+fn entry_of(it: &Item) -> Option<Entry> {
+    bibtex::parse(it.bibtex.as_deref()?).into_iter().next()
+}
+
+/// `add_reference_to_project` with `key` in place of the entry's own, in the project alone: the item
+/// keeps its entry.
+pub fn add_reference_as(
+    conn: &Connection,
+    item_id: i64,
+    assessment_id: i64,
+    bib: &Path,
+    key: Option<&str>,
+) -> Result<InProject> {
     crate::courses::assessment(conn, assessment_id)?;
     // appending would make a moved project's old folder again
     if !bib.parent().is_some_and(Path::is_dir) {
@@ -391,16 +436,13 @@ pub fn add_reference_to_project(
         )));
     }
     let it = item(conn, item_id)?;
-    let Some(entry) = it
-        .bibtex
-        .as_deref()
-        .and_then(|b| bibtex::parse(b).into_iter().next())
-    else {
+    let Some(entry) = entry_of(&it) else {
         return Err(Error::Rule(format!(
             "'{}' has no BibTeX entry, so it cannot go into a .bib. Add one with Edit in the Library first.",
             it.title
         )));
     };
+    let entry = key.map_or_else(|| entry.clone(), |key| bibtex::with_key(&entry, key));
     let file = file_name(bib);
     let existing = bibtex::parse(&bibtex::read(bib)?);
     let known = Known::new(item_id, &entry);
@@ -413,7 +455,7 @@ pub fn add_reference_to_project(
     {
         return Err(Error::Rule(format!(
             "{file} already has a different entry with the key {}. Change the key in this item's BibTeX \
-             (Library > Edit), or the other one in Spectrum, then add it again.",
+             (Library > Edit) or the other one in Spectrum, or add it under another key.",
             entry.key
         )));
     } else {

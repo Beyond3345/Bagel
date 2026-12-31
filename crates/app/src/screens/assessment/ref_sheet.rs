@@ -43,6 +43,8 @@ pub struct RefSheet {
     /// Something went in although the rest of a paste didn't: the page has to reload on Cancel too.
     added: bool,
     problem: Option<Problem>,
+    /// The project uses this item's key for another work: the item, and a key that is free.
+    taken: Option<(i64, String)>,
     original: bool,
     _sub: Subscription,
 }
@@ -87,6 +89,7 @@ impl RefSheet {
             unsaved: Unsaved::default(),
             added: false,
             problem,
+            taken: None,
             original: false,
             _sub: sub,
         }
@@ -94,10 +97,20 @@ impl RefSheet {
 
     /// Into the project's `.bib` when there is one, else a use kept in Bagel. Returns the key to
     /// cite, and what to say about it.
-    fn add(&self, item_id: i64, cx: &Context<Self>) -> bagel_core::Result<(String, String)> {
+    fn add(
+        &mut self,
+        item_id: i64,
+        key: Option<&str>,
+        cx: &Context<Self>,
+    ) -> bagel_core::Result<(String, String)> {
         let conn = db(cx);
         if let Some(bib) = target(self.aid, cx)? {
-            let r = library::add_reference_to_project(&conn, item_id, self.aid, &bib)?;
+            let done = library::add_reference_as(&conn, item_id, self.aid, &bib, key);
+            if done.is_err() && self.taken.is_none() {
+                let free = library::other_key(&conn, item_id, self.aid, &bib)?;
+                self.taken = free.map(|k| (item_id, k));
+            }
+            let r = done?;
             let say = r.lacks.map_or_default(|parent| {
                 format!(
                     "Added {}. It takes details from {parent}, which isn't in the project or the Library: add that entry too.",
@@ -127,6 +140,22 @@ impl RefSheet {
         }
     }
 
+    /// "Add as hibbeler2017-2": the key that was free, for the one whose own is taken. Then the
+    /// rest of what was pasted.
+    fn add_as(&mut self, cx: &mut Context<Self>) {
+        let Some((id, key)) = self.taken.take() else {
+            return;
+        };
+        let r = self.add(id, Some(&key), cx).map(|(_, say)| say);
+        self.added |= r.is_ok();
+        if r.is_ok() && !self.paste.read(cx).value().trim().is_empty() {
+            self.problem = None;
+            self.add_pasted(cx);
+        } else {
+            self.finish(r, cx);
+        }
+    }
+
     /// Whether something is pasted in it; then it asks about it.
     pub fn asks(&mut self, cx: &mut Context<Self>) -> bool {
         let empty = self.paste.read(cx).value().trim().is_empty();
@@ -148,6 +177,7 @@ impl RefSheet {
     }
 
     fn add_pasted(&mut self, cx: &mut Context<Self>) {
+        self.taken = None;
         let text = self.paste.read(cx).value().to_string();
         let r = self.add_entries(&text, cx);
         self.finish(r, cx);
@@ -172,7 +202,7 @@ impl RefSheet {
             if listed.contains(id) {
                 continue;
             }
-            match self.add(*id, cx) {
+            match self.add(*id, None, cx) {
                 Ok((key, say)) => {
                     self.added = true;
                     if !say.is_empty() {
@@ -241,7 +271,8 @@ impl Render for RefSheet {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    let r = this.add(id, cx).map(|(_, say)| say);
+                                    this.taken = None;
+                                    let r = this.add(id, None, cx).map(|(_, say)| say);
                                     this.finish(r, cx);
                                 },
                             )),
@@ -344,6 +375,14 @@ impl Render for RefSheet {
                     .border_color(t.line)
                     .when_some(self.problem.as_ref(), |c, p| {
                         c.child(ui::error_box("ref-err", p, self.original, &t, toggle))
+                    })
+                    .when_some(self.taken.as_ref(), |c, (_, key)| {
+                        c.child(
+                            div().flex().child(
+                                ui::button("add-as", Some("plus"), &format!("Add as {key}"), &t)
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_as(cx))),
+                            ),
+                        )
                     })
                     .child(
                         div().flex().justify_end().child(

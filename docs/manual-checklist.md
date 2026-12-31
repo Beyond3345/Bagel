@@ -113,6 +113,10 @@ Use a copy of your University folder.
 - [ ] Move the project in Spectrum: its link follows. Unlink the project: its references stay and can be edited and deleted.
 - [ ] Reuse a citation key for another work: both references are kept.
 - [ ] Make the `.bib` unreadable: the page says so and still lists the saved references. Make it readable and Sync now: the message goes.
+- [ ] Two items for one book: "Same as another item…" puts the likeliest first, says what moves, and leaves one item with both notes. Undo brings both back.
+- [ ] Drop three PDFs and a folder on the Library list: the list shades, then shows the files with titles, and says that folders are left out. Add, then Undo: they go, the files stay. Choose several files in Add: the same list, with the form's kind and course.
+- [ ] Choose a kind above the list, search as well, and choose it again: the list narrows and comes back. In References, sort four ways, copy a key and Copy all shown, at 860×520 too.
+- [ ] A reference with only a DOI has Open link. Add one whose key the project uses for another work: "Add as …-2" adds it.
 - [ ] Relink an item whose file is missing, and delete an item: the question about its file is right.
 - [ ] Rename and move steps; long ones wrap.
 

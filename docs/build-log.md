@@ -236,3 +236,11 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - `library_uses.entry` keeps the entry as each project has it. What each computer needs to look at again is a mark on its own `bib_read.` setting.
 - A link follows its Spectrum project when Spectrum moves it. A link made with Choose folder learns its project only where Spectrum's list agrees, so a copied folder stays what it is.
 - `library/tests_model.rs` is a random student who edits files and items on one or two computers. `BAGEL_SEEDS=1000` runs more of it.
+
+## Library: merge, several files, sort and copy (1 January 2027)
+- "Same as another item…" under an item's notes makes two items one: uses, notes and keywords move, and what the open one lacks. Undo takes them apart. It is refused while one project has an entry for each, because the next read would bring the second back.
+- Several files chosen in Add, or files dropped on the list, open a short list with their titles, one kind and one course. They are linked where they are.
+- Kind chips above the list show only the kinds the Library has. References sort by title, author, year or newest; the key under a title copies it, and "Copy all shown" copies every entry found.
+- An item without a link opens its DOI, arXiv number, or the address under `howpublished` or `note`. That link is read from the entry each time and not saved, so a corrected DOI is followed.
+- When a project uses the key for another work, "Add as smith2020-2" adds the entry under a free key there. The Library keeps its own key.
+- `crates/core/src/bibtex/bib-cases.json` holds cases that every program writing to the same `.bib` should read alike: pairs of entries with the answer a person would give, and how authors and DOIs are read.

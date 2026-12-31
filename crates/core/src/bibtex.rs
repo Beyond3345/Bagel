@@ -90,12 +90,7 @@ pub fn parse_typed(text: &str, taken: &[String]) -> Vec<Entry> {
             let mut keys = taken.iter().chain(all.iter().map(|e| &e.key));
             keys.any(|t| t.eq_ignore_ascii_case(k))
         };
-        let mut key = base.clone();
-        let mut n = 2;
-        while used(&key) {
-            key = format!("{base}-{n}");
-            n += 1;
-        }
+        let key = free_key(&base, used);
         let e = &mut all[i];
         if let Some(open) = e.raw.find(['{', '(']) {
             let rest = e.raw[open + 1..].trim_start();
@@ -105,6 +100,29 @@ pub fn parse_typed(text: &str, taken: &[String]) -> Vec<Entry> {
         e.key = key;
     }
     all
+}
+
+/// `base`, or with the first number that makes it free: `hibbeler2017-2`.
+pub(crate) fn free_key(base: &str, used: impl Fn(&str) -> bool) -> String {
+    let mut key = base.to_owned();
+    let mut n = 2;
+    while used(&key) {
+        key = format!("{base}-{n}");
+        n += 1;
+    }
+    key
+}
+
+/// The entry under another key, else to the letter as it is.
+pub(crate) fn with_key(e: &Entry, key: &str) -> Entry {
+    let mut e = e.clone();
+    if let Some(at) = e.raw.find(['{', '(']).map(|open| open + 1)
+        && let Some(from) = e.raw[at..].find(&e.key).map(|k| at + k)
+    {
+        e.raw.replace_range(from..from + e.key.len(), key);
+        key.clone_into(&mut e.key);
+    }
+    e
 }
 
 /// Every entry, those without a key too (their key is empty), and what couldn't be read.
@@ -423,5 +441,7 @@ fn squash(s: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cases;
 #[cfg(test)]
 mod tests_target;
