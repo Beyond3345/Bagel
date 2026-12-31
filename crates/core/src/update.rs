@@ -1,4 +1,4 @@
-//! The updater, Bagel's only network calls: the latest release's signed `latest.json`, and the
+//! The updater, Bagel's only network calls besides the hand-in window: the latest release's signed `latest.json`, and the
 //! installer it names, checked against the SHA-256 the signed file gives. Nothing about the user
 //! is sent. The manifest and its signature come from `cargo xtask make-manifest` and
 //! `sign-manifest`; the public key is compiled in from `assets/update-key.pub` (see build.rs).
@@ -14,8 +14,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The release page, for "See what's new" and for builds without a signing key.
-pub const RELEASES: &str = "https://github.com/Beyond3345/Bagel/releases/latest";
+/// The page with every release, betas too.
+pub const RELEASES: &str = "https://github.com/Beyond3345/Bagel/releases";
 const LATEST: &str = "https://github.com/Beyond3345/Bagel/releases/latest/download/latest.json";
 const PUBLIC_KEY: Option<&str> = option_env!("BAGEL_UPDATE_PUB");
 /// A connection that sends nothing for this long has stalled.
@@ -98,21 +98,58 @@ fn fetch(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Ask GitHub for the latest release. `Ok(None)` means this build is up to date.
-pub fn check() -> Result<Option<Release>> {
+/// What a check found.
+#[derive(Debug, Clone)]
+pub enum Answer {
+    Newer(Release),
+    UpToDate,
+    /// Nothing to install, and why: the release page has the rest.
+    Nothing(String),
+}
+
+/// Ask GitHub for the latest release.
+pub fn check() -> Result<Answer> {
     let key = PUBLIC_KEY.ok_or_else(|| Error::Rule("This build has no update key.".into()))?;
     check_at(LATEST, key)
 }
 
-fn check_at(url: &str, key: &str) -> Result<Option<Release>> {
+fn check_at(url: &str, key: &str) -> Result<Answer> {
     let agent = agent(STALL);
-    // no full release yet (only drafts and betas), or one without an update file: nothing to offer
-    let Some(manifest) = fetch(&agent, url)? else {
-        return Ok(None);
+    // no full release yet (only drafts and betas), or one without an update file
+    let manifest = fetch(&agent, url)?;
+    let Some(manifest) = manifest else {
+        return Ok(answer(CURRENT, None));
     };
     let sig = fetch(&agent, &format!("{url}.sig"))?.unwrap_or_default();
     let release = verify(&manifest, &sig, key)?;
-    Ok(newer(CURRENT, &release.version).then_some(release))
+    Ok(answer(CURRENT, Some(release)))
+}
+
+/// What the latest release means for `current`. Betas aren't offered: only full releases have a
+/// fixed address, so a beta is never called the latest version.
+fn answer(current: &str, latest: Option<Release>) -> Answer {
+    let beta = parts(current).is_some_and(|v| !v.1);
+    match latest {
+        Some(r) if newer(current, &r.version) && r.asset().is_some() => Answer::Newer(r),
+        Some(r) if newer(current, &r.version) => Answer::Nothing(format!(
+            "Bagel {} is out, but not yet for this system.",
+            r.version
+        )),
+        _ if beta => Answer::Nothing(format!(
+            "No full release newer than Bagel {current} is out. Newer betas are on the release page."
+        )),
+        Some(_) => Answer::UpToDate,
+        None => {
+            Answer::Nothing("Bagel couldn't find update information. See the release page.".into())
+        }
+    }
+}
+
+/// Whether the installer fits the way this Bagel was installed: on Linux it is a .deb, which is
+/// no use to whoever unpacked the .tar.gz.
+pub fn installs_here() -> bool {
+    !cfg!(target_os = "linux")
+        || std::env::current_exe().is_ok_and(|exe| exe == Path::new("/usr/bin/bagel"))
 }
 
 /// Check the signature over the exact bytes, then read them.
@@ -426,9 +463,36 @@ mod tests {
     }
 
     #[test]
-    fn no_full_release_yet_means_up_to_date() {
+    fn no_update_file_is_not_called_up_to_date() {
         let gone = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let url = serve(gone.to_vec(), Duration::ZERO);
-        assert!(check_at(&url, "").unwrap().is_none());
+        assert!(matches!(check_at(&url, "").unwrap(), Answer::Nothing(_)));
+        let release = |version: &str, target: &str| {
+            let asset = Asset {
+                url: String::new(),
+                sha256: String::new(),
+                size: 1,
+            };
+            Some(Release {
+                version: version.into(),
+                assets: HashMap::from([(target.to_owned(), asset)]),
+                ..Release::default()
+            })
+        };
+        let text = |a| match a {
+            Answer::Nothing(t) => t,
+            a => panic!("{a:?}"),
+        };
+        assert!(text(answer("1.0.0", None)).contains("couldn't find"));
+        assert!(text(answer("1.0.0-beta.3", None)).contains("Newer betas"));
+        assert!(text(answer("1.0.0", release("1.1.0", "elsewhere"))).contains("not yet for this"));
+        assert!(matches!(
+            answer("1.0.0", release("1.0.0", TARGET)),
+            Answer::UpToDate
+        ));
+        assert!(matches!(
+            answer("1.0.0-beta.3", release("1.0.0", TARGET)),
+            Answer::Newer(_)
+        ));
     }
 }

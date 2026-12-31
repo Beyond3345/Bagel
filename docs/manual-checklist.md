@@ -5,8 +5,8 @@ in order of what a mistake would cost: stop and report if anything in parts 1 to
 Tick each one and note what you saw.
 
 Since beta 3 the code has changed a lot (`docs/build-log.md`, "Audit fixes and improvements"), and
-**none of it has been run in the app yet**. Automatic tests cover the rules behind most of it, on
-macOS only.
+only its main screens, the lock, encryption, a restore and the folder import have been looked at in
+the running app, on macOS with made-up data. Automatic tests cover the rules behind most of the rest.
 
 **Try it without risk.** Use made-up data in a folder of its own, at the smallest size and a large one:
 
@@ -144,7 +144,8 @@ Use a copy of your University folder.
 
 ## 11. Windows and Linux
 
-Nothing since beta 1 has been compiled or run there.
+Nothing since beta 1 has been run there. The Windows code was type-checked from a Mac on 26 December
+2026, not linked; the Linux code since then hasn't been compiled.
 
 - [ ] Windows: `cargo build` and `cargo test --workspace` pass (needs the MSVC build tools and Strawberry Perl). Linux: the same.
 - [ ] Restore a backup and turn encryption on, once on each.
@@ -160,8 +161,9 @@ Nothing since beta 1 has been compiled or run there.
 
 ## 12. Release
 
+- [ ] First raise the version in `Cargo.toml` and rewrite `docs/release-notes.md`, whose first line names it: the first job stops the release when tag, version and notes don't agree. Raise the version again right after the release.
 - [ ] Next version tag (it uses GitHub Actions minutes): all three jobs pass, and the draft has the installers, `latest.json` and `latest.json.sig`.
-- [ ] Updater, from an older version to a newer signed test release: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
+- [ ] Updater, from an older version to a newer signed one. Betas aren't offered, so this first happens with a full release, from a build whose version is set lower: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
 - [ ] Cut the network during a download: after about 30 seconds the status bar says so, with Try again. Starting offline shows nothing in the status bar.
 - [ ] Developer ID: `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
 - [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …`, then package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes, and the DMG opens on a second Mac without a warning.

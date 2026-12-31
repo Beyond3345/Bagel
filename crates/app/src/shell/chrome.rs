@@ -238,10 +238,13 @@ impl Shell {
             ))
             .when_some(crate::sync::notice(cx), |s, n| {
                 let look = n.ends_with(crate::sync::LOOK);
+                let update = n == crate::sync::UPDATE;
                 s.child(link("sync", "sync", n, t).on_click(cx.listener(
                     move |this, _, window, cx| {
                         if look {
                             this.open_settings("Sync", window, cx);
+                        } else if update {
+                            this.open_settings("About", window, cx);
                         } else {
                             crate::sync::now(cx);
                         }

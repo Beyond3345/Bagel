@@ -40,6 +40,7 @@ pub fn package() -> Result<()> {
         root().join("assets/logo/bagel.icns"),
         contents.join("Resources/bagel.icns"),
     )?;
+    crate::licences::write(&contents.join("Resources"))?;
     std::fs::write(contents.join("Info.plist"), info_plist()?)?;
 
     match &identity {

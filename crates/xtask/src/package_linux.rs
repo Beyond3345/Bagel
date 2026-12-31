@@ -1,4 +1,5 @@
-//! `package-linux`: `dist/Bagel-<v>-x86_64-linux.tar.gz` (the binary, `bagel.desktop`, `bagel.png`)
+//! `package-linux`: `dist/Bagel-<v>-x86_64-linux.tar.gz` (the binary, the desktop file, `bagel.png`
+//! and the licences)
 //! and, when `dpkg-deb` is installed, `dist/bagel_<v>_amd64.deb`. The binary is built for the host,
 //! so this runs on `x86_64` Linux.
 
@@ -8,6 +9,8 @@ use anyhow::{Result, ensure};
 
 use crate::{VERSION, build_release, dist, found, root, run};
 
+/// Named after the window's app id, or the desktop can't match the window to its icon.
+const DESKTOP_FILE: &str = "com.beyond3345.bagel.desktop";
 const DESKTOP: &str = "[Desktop Entry]
 Type=Application
 Name=Bagel
@@ -16,6 +19,7 @@ Exec=bagel
 Icon=bagel
 Terminal=false
 Categories=Education;Office;
+StartupWMClass=com.beyond3345.bagel
 ";
 
 pub fn package() -> Result<()> {
@@ -35,7 +39,8 @@ pub fn package() -> Result<()> {
     std::fs::create_dir_all(&folder)?;
     std::fs::copy(&exe, folder.join("bagel"))?;
     std::fs::copy(&icon, folder.join("bagel.png"))?;
-    std::fs::write(folder.join("bagel.desktop"), DESKTOP)?;
+    std::fs::write(folder.join(DESKTOP_FILE), DESKTOP)?;
+    crate::licences::write(&folder)?;
     let tar = dist()?.join(format!("{name}.tar.gz"));
     run(Command::new("tar")
         .arg("-czf")
@@ -54,6 +59,7 @@ pub fn package() -> Result<()> {
         "DEBIAN",
         "usr/bin",
         "usr/share/applications",
+        "usr/share/doc/bagel",
         "usr/share/icons/hicolor/512x512/apps",
     ] {
         std::fs::create_dir_all(deb.join(dir))?;
@@ -63,7 +69,14 @@ pub fn package() -> Result<()> {
         &icon,
         deb.join("usr/share/icons/hicolor/512x512/apps/bagel.png"),
     )?;
-    std::fs::write(deb.join("usr/share/applications/bagel.desktop"), DESKTOP)?;
+    std::fs::write(
+        deb.join("usr/share/applications").join(DESKTOP_FILE),
+        DESKTOP,
+    )?;
+    let doc = deb.join("usr/share/doc/bagel");
+    crate::licences::write(&doc)?;
+    // the name Debian looks for
+    std::fs::copy(doc.join("LICENSE"), doc.join("copyright"))?;
     // ponytail: Depends is GPUI's usual runtime libraries, not computed; dpkg-shlibdeps if one is missed.
     // Debian sorts 1.0.0-beta.1 after 1.0.0; 1.0.0~beta.1 sorts before it
     let deb_version = VERSION.replacen('-', "~", 1);
@@ -77,7 +90,7 @@ Maintainer: Beyond3345
 Homepage: https://github.com/Beyond3345/Bagel
 Section: education
 Priority: optional
-Depends: libc6, libfontconfig1, libfreetype6, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+Depends: libc6, libfontconfig1, libfreetype6, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0, xdg-utils
 Description: Courses, assessments, references and CV for university students
 "
         ),

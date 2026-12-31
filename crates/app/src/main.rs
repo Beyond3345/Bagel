@@ -45,12 +45,42 @@ fn data_dir() -> anyhow::Result<std::path::PathBuf> {
     Ok(dir)
 }
 
+/// A message box from the system, for when Bagel has no window to say it in. The text goes in as an
+/// argument or a variable, never as part of a script.
+fn say(text: &str) {
+    use std::process::Command;
+    let shown = if cfg!(target_os = "macos") {
+        Command::new("osascript")
+            .args(["-e", "on run argv", "-e"])
+            .arg("display alert \"Bagel can't start\" message (item 1 of argv) as critical")
+            .args(["-e", "end run", text])
+            .status()
+    } else if cfg!(windows) {
+        Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command"])
+            .arg("Add-Type -AssemblyName PresentationFramework; [void][Windows.MessageBox]::Show($env:BAGEL_SAY, 'Bagel')")
+            .env("BAGEL_SAY", text)
+            .status()
+    } else {
+        Command::new("zenity")
+            .args(["--error", "--no-markup", "--title=Bagel", "--text"])
+            .arg(text)
+            .status()
+    };
+    if let Err(err) = shown {
+        tracing::error!(%err, "can't show the message");
+    }
+}
+
 fn main() {
     tracing_subscriber::fmt().with_env_filter("info").init();
     let dir = match data_dir() {
         Ok(d) => d,
         Err(err) => {
             tracing::error!(%err, "can't find Bagel's data folder");
+            say(&format!(
+                "Bagel can't make the folder for its data.\n\n{err:#}"
+            ));
             std::process::exit(1);
         }
     };
@@ -81,6 +111,7 @@ fn main() {
             cx.spawn(async move |cx| {
                 if let Err(err) = opened.await {
                     tracing::error!(%err, "can't open the window");
+                    say(&format!("Bagel can't open its window. The graphics driver may be missing or too old.\n\n{err:#}"));
                     cx.update(|cx| cx.quit());
                 }
             })

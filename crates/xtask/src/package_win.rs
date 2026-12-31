@@ -12,6 +12,8 @@ use anyhow::{Result, ensure};
 use crate::{VERSION, build_release, dist, found, run};
 
 pub fn package() -> Result<()> {
+    // the script packs what is in this folder
+    crate::licences::write(&dist()?.join("licences"))?;
     let iss = dist()?.join("bagel.iss");
     std::fs::write(&iss, script())?;
     eprintln!("wrote {}", iss.display());
@@ -54,8 +56,7 @@ fn sign(file: &Path) -> Result<()> {
     }
 }
 
-/// Paths are relative to the script in `dist/`. A per-user install by default (no admin prompt),
-/// so the updater can run the next setup silently (`/VERYSILENT`).
+/// Paths are relative to the script in `dist/`. A per-user install by default (no admin prompt).
 fn script() -> String {
     let numeric = crate::numeric_version();
     format!(
@@ -92,6 +93,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "..\target\release\bagel.exe"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "..\assets\logo\bagel.ico"; DestDir: "{{app}}"; Flags: ignoreversion
+Source: "licences\*"; DestDir: "{{app}}"; Flags: ignoreversion
 
 [Icons]
 Name: "{{autoprograms}}\Bagel"; Filename: "{{app}}\bagel.exe"; IconFilename: "{{app}}\bagel.ico"

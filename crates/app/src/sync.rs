@@ -97,6 +97,8 @@ pub fn now(cx: &mut App) {
 
 /// Ends a notice that needs a look at Settings › Sync, where a click on it goes.
 pub const LOOK: &str = " · see Settings › Sync";
+/// This version is too old for what another computer wrote; a click opens Settings › About.
+pub const UPDATE: &str = "Update Bagel to keep syncing";
 
 /// The status bar's words, when sync is on: the first thing that is wrong, or when it last synced.
 pub fn notice(cx: &App) -> Option<SharedString> {
@@ -119,7 +121,7 @@ pub fn notice(cx: &App) -> Option<SharedString> {
             return see("Changes are missing");
         }
         if r.update_needed {
-            return Some("Update Bagel to keep syncing".into());
+            return Some(UPDATE.into());
         }
         if !r.late.is_empty() {
             return see("Some changes haven't arrived");

@@ -5,6 +5,7 @@
 //! - `package-linux`: a `.tar.gz` and, when `dpkg-deb` is present, a `.deb`.
 //! - `make-manifest`, `sign-manifest`, `update-key`: the updater's `latest.json` and its signature.
 
+mod licences;
 mod manifest;
 mod package_linux;
 #[cfg(target_os = "macos")]

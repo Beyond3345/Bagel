@@ -2,7 +2,7 @@
 //! then downloads and opens the installer only when asked. The status bar and Settings › About
 //! show the state.
 
-use bagel_core::update::{self, Release};
+use bagel_core::update::{self, Answer, Release};
 use gpui_kit::{App, AppContext, Context, Entity, Global, SharedString};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +20,8 @@ pub enum State {
     Idle,
     Checking,
     UpToDate,
+    /// Nothing to install, and why.
+    Nothing(String),
     Available(Release),
     /// Bytes so far, out of the release's size.
     Downloading(Release, u64),
@@ -62,7 +64,10 @@ pub fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             let busy = me.update(cx, |u, cx| {
-                let busy = !matches!(u.state, State::Idle | State::UpToDate | State::Failed(_));
+                let busy = !matches!(
+                    u.state,
+                    State::Idle | State::UpToDate | State::Nothing(_) | State::Failed(_)
+                );
                 if !busy {
                     u.state = State::Checking;
                     cx.notify();
@@ -109,7 +114,7 @@ impl Updates {
                 .failed
                 .as_ref()
                 .map(|r| format!("Bagel {} didn't download · Try again", r.version).into()),
-            State::Idle | State::Checking | State::UpToDate => None,
+            State::Idle | State::Checking | State::UpToDate | State::Nothing(_) => None,
         }
     }
 
@@ -118,17 +123,18 @@ impl Updates {
         match &self.state {
             State::Available(r) | State::Downloading(r, _) | State::Ready(r, _) => Some(r),
             State::Failed(_) => self.failed.as_ref(),
-            State::Idle | State::Checking | State::UpToDate => None,
+            State::Idle | State::Checking | State::UpToDate | State::Nothing(_) => None,
         }
     }
 
-    fn settle(&mut self, r: bagel_core::Result<Option<Release>>, cx: &mut Context<Self>) {
+    fn settle(&mut self, r: bagel_core::Result<Answer>, cx: &mut Context<Self>) {
         if r.is_ok() {
             self.failed = None;
         }
         self.state = match r {
-            Ok(Some(release)) => State::Available(release),
-            Ok(None) => State::UpToDate,
+            Ok(Answer::Newer(release)) => State::Available(release),
+            Ok(Answer::UpToDate) => State::UpToDate,
+            Ok(Answer::Nothing(why)) => State::Nothing(why),
             Err(e) => State::Failed(e.to_string()),
         };
         cx.notify();
@@ -156,7 +162,7 @@ impl Updates {
                 Some(r) => self.download(&r, cx),
                 None => self.check(cx),
             },
-            State::Idle | State::UpToDate => self.check(cx),
+            State::Idle | State::UpToDate | State::Nothing(_) => self.check(cx),
         }
     }
 
@@ -195,7 +201,7 @@ impl Updates {
     }
 
     fn download(&mut self, release: &Release, cx: &mut Context<Self>) {
-        let Some(asset) = release.asset().cloned() else {
+        let Some(asset) = release.asset().filter(|_| update::installs_here()).cloned() else {
             cx.open_url(update::RELEASES);
             return;
         };

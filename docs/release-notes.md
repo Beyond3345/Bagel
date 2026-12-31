@@ -14,6 +14,9 @@
 - Sync between computers: update every computer to beta 3 before they sync again.
 
 **Installing**
-- **Mac** (Apple silicon): open the .dmg and drag Bagel to Applications. This beta isn't notarised yet, so the first time, right-click Bagel › Open, then Open.
+- **Mac** (Apple silicon): quit Bagel if it is open, open the .dmg and drag Bagel to Applications. This beta isn't notarised yet, so macOS stops it the first time:
+  - macOS 15 and later: open Bagel once and close the warning. Then go to System Settings › Privacy & Security, scroll down and press **Open Anyway**.
+  - macOS 14: right-click Bagel › Open, then Open.
+- After an update, macOS may ask again whether Bagel may use your folders, and for your Mac password for Bagel's keychain entry. It sees each beta as a new app until Bagel is signed with an Apple developer identity.
 
-**Updating from an earlier beta.** Download the .dmg below and drag Bagel to Applications, replacing the old one; your data stays where it is. Betas don't offer each other as updates: Bagel's update check only sees full releases, and will offer 1.0.0 when it's out.
+**Updating from an earlier beta.** Quit Bagel first. Then download the .dmg below and drag Bagel to Applications, replacing the old one; your data stays where it is. Betas don't offer each other as updates: Bagel's update check only sees full releases, and will offer 1.0.0 when it's out.

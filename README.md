@@ -56,6 +56,7 @@ cargo xtask package-mac     # or package-win / package-linux: installers in dist
 
 ## Docs
 
+- [`docs/agent-folder-guide.md`](docs/agent-folder-guide.md): for users: give it to an AI agent, and it prepares your university folder for Bagel's import.
 - [`docs/sync-plan.md`](docs/sync-plan.md): the organised folder and sync design, and the plan for phones.
 - [`docs/build-log.md`](docs/build-log.md): what each phase built and how it was checked.
 - [`docs/manual-checklist.md`](docs/manual-checklist.md): checks a person still has to run.

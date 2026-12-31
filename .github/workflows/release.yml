@@ -17,7 +17,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # a few seconds, before three long builds: the version and the notes belong to this tag
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Version and release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_NAME" != "v$v" ]; then echo "The tag is $GITHUB_REF_NAME, Cargo.toml says $v"; exit 1; fi
+          name="Bagel $(echo "$v" | sed 's/-beta\./ beta /')."
+          if ! head -1 docs/release-notes.md | grep -qF "$name"; then echo "docs/release-notes.md must begin with $name"; exit 1; fi
+
   build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
@@ -28,8 +44,8 @@ jobs:
           - os: windows-latest
             package: package-win
             files: dist/*-setup.exe
-          # 22.04: an older glibc, so the binary also runs on older distributions
-          - os: ubuntu-22.04
+          # the oldest image GitHub keeps: its glibc decides which distributions can run the binary
+          - os: ubuntu-24.04
             package: package-linux
             files: |
               dist/*.deb
@@ -59,7 +75,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: Package
         run: cargo --locked xtask ${{ matrix.package }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ runner.os }}
           path: ${{ matrix.files }}
@@ -69,7 +85,7 @@ jobs:
     # a manual run only builds and tests; a tag also makes the draft release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       # no build cache here: this job handles the signing key
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -81,7 +97,7 @@ jobs:
       # built before the key is given out, so no dependency's code compiles while it is there
       - name: Build xtask
         run: cargo build --locked -p xtask
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
@@ -94,7 +110,7 @@ jobs:
         env:
           BAGEL_UPDATE_KEY: ${{ secrets.BAGEL_UPDATE_KEY }}
         run: ./target/debug/xtask sign-manifest dist/latest.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: manifest
           path: |
@@ -105,7 +121,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: manifest
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -113,7 +129,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true

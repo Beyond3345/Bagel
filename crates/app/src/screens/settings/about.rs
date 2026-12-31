@@ -13,6 +13,16 @@ use crate::theme::BagelTheme;
 use crate::ui;
 use crate::update::{State, Updates};
 
+/// Where the installers put the licence texts; none in a build run from the source.
+fn licences() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let here = exe.parent()?;
+    ["../Resources", "", "../share/doc/bagel"]
+        .iter()
+        .map(|d| here.join(d).join("THIRD-PARTY.txt"))
+        .find(|f| f.is_file())
+}
+
 impl SettingsPage {
     pub(super) fn about(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
         let dir = cx.global::<crate::root::DataDir>().0.clone();
@@ -28,6 +38,14 @@ impl SettingsPage {
             Self::updates(t, cx),
         ];
         out.extend(Self::whats_new(cx));
+        out.extend(licences().map(|file| {
+            opt(
+                "Licences",
+                "Bagel's own licence, and those of the software it is built from.",
+                ui::ghost("licences", Some("file"), "Open", t)
+                    .on_click(move |_, _, cx| cx.open_with_system(&file)),
+            )
+        }));
         out.push(opt(
             "Data folder",
             short_path(&dir),
@@ -76,6 +94,12 @@ impl SettingsPage {
                 format!("Bagel {CURRENT} is the latest version."),
                 act("Check now"),
             ),
+            State::Nothing(why) => (
+                why.clone(),
+                ui::button("update", Some("ext"), "Release page", t)
+                    .on_click(|_, _, cx| cx.open_url(RELEASES))
+                    .into_any_element(),
+            ),
             State::Available(r) => (
                 format!("Bagel {} is available. You have {CURRENT}.", r.version),
                 act("Download"),
@@ -87,6 +111,18 @@ impl SettingsPage {
                         let u = u.clone();
                         move |_, _, cx| u.update(cx, Updates::cancel)
                     })
+                    .into_any_element(),
+            ),
+            // Finder can't replace a Bagel that is open
+            State::Ready(..) if cfg!(target_os = "macos") => (
+                "Downloaded and checked. Open the installer, quit Bagel, then drag the new Bagel to Applications; your data stays where it is.".into(),
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(act("Open installer"))
+                    .child(ui::ghost("update-quit", None, "Quit Bagel", t).on_click(
+                        |_, window, cx| window.dispatch_action(Box::new(crate::menu::Quit), cx),
+                    ))
                     .into_any_element(),
             ),
             State::Ready(..) => (
