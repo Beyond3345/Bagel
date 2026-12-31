@@ -129,7 +129,10 @@ pub fn classes_between(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Res
 /// The classes of the first day after `day` that has any.
 pub fn next_classes(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
     let next: Option<String> = conn.query_row(
-        "SELECT min(starts) FROM classes WHERE substr(starts, 1, 10) > ?1",
+        &format!(
+            "SELECT min(starts) FROM classes WHERE substr(starts, 1, 10) > ?1 AND {}",
+            current::only(conn)?
+        ),
         [day.format("%Y-%m-%d").to_string()],
         |r| r.get(0),
     )?;

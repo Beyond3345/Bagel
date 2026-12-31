@@ -9,8 +9,10 @@ use crate::{Error, Result};
 
 mod average;
 mod band;
+mod sheet;
 pub use average::{Before, Retakes, before, cumulative, gpa, retakes, set_before, set_retakes};
 pub use band::{add_band, remove_band, rename_band, set_band};
+pub use sheet::spreadsheet;
 
 /// The grading system, or `None` before the first run.
 pub fn scale(conn: &Connection) -> Result<Option<Scale>> {

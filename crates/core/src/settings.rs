@@ -27,6 +27,8 @@ pub const COMPACTED: &str = "backup.compacted";
 pub const CV_FOLDER: &str = "ui.cv_folder";
 /// "1" while the sidebar is hidden on this computer.
 pub const NO_SIDEBAR: &str = "ui.no_sidebar";
+/// "1" once Today's line about backups on this disk was closed.
+pub const BACKUP_LINE: &str = "ui.backup_line";
 /// The folders answered "Skip" in the last import here, their paths one a line.
 pub const IMPORT_SKIPPED: &str = "ui.import_skipped";
 /// "1" when Bagel organises the base folder into term and course folders.

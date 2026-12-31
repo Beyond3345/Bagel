@@ -27,7 +27,7 @@ mod keys_tests;
 mod lock_tests;
 mod open_error;
 #[cfg(test)]
-mod place_tests;
+pub(crate) mod place_tests;
 #[cfg(test)]
 pub(crate) mod quit_tests;
 #[cfg(test)]

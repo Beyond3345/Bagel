@@ -1,8 +1,10 @@
 //! Courses, by year and term: GPA tiles, the newest year open, older years one row per term.
 
+mod deadlines;
 mod finals;
 mod form;
 mod list;
+mod more;
 #[cfg(test)]
 mod tests;
 mod timetable;
@@ -33,6 +35,8 @@ enum Form {
     EditTerm(i64),
     /// The final grades of a term.
     Grades(i64),
+    /// The deadlines found in a calendar file.
+    Deadlines,
 }
 
 pub struct CoursesPage {
@@ -46,6 +50,10 @@ pub struct CoursesPage {
     inputs: [Entity<InputState>; 6],
     /// The courses in the final-grades form, each with its field.
     finals: Vec<(Course, Entity<InputState>)>,
+    /// The deadlines in the open calendar file.
+    dues: Vec<deadlines::Found>,
+    /// The row of rarer actions is open.
+    more: bool,
     /// The course the open form added last.
     added: Option<(i64, String)>,
     problem: Option<Problem>,
@@ -79,6 +87,8 @@ impl CoursesPage {
             form: Form::None,
             inputs,
             finals: Vec::new(),
+            dues: Vec::new(),
+            more: false,
             added: None,
             problem: None,
             scroll: ScrollHandle::new(),
@@ -261,12 +271,12 @@ impl Render for CoursesPage {
         let head = heading("Courses", "", &t)
             .flex_wrap()
             .child(
-                ui::ghost("import", Some("folder"), "Import from the old app", &t)
-                    .on_click(cx.listener(|this, _, w, cx| this.import(w, cx))),
-            )
-            .child(
-                ui::ghost("timetable", Some("cal"), "Import timetable", &t)
-                    .on_click(cx.listener(|_, _, w, cx| Self::import_timetable(w, cx))),
+                ui::ghost("more", Some("chd"), "More", &t)
+                    .aria_expanded(self.more)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.more = !this.more;
+                        cx.notify();
+                    })),
             )
             .child(
                 ui::ghost("add-term", Some("plus"), "Add term", &t).on_click(cx.listener(
@@ -319,7 +329,10 @@ impl Render for CoursesPage {
             .id("courses")
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .child(head.children(self.timetable_question(&t, cx)))
+            .child(
+                head.when(self.more, |h| h.child(Self::more_row(&t, cx)))
+                    .children(self.timetable_question(&t, cx)),
+            )
             .when(self.form != Form::None, |c| {
                 c.child(self.form_view(&t, window, cx))
             })

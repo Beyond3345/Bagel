@@ -68,6 +68,26 @@ pub fn done<V: 'static>(
     crate::root::reload(window, cx);
 }
 
+/// Asks where to save a new file called `name`, then hands the place to `then`.
+pub fn save<V: 'static>(
+    name: &str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    then: impl FnOnce(&mut V, PathBuf, &mut Window, &mut Context<V>) + 'static,
+) {
+    let home = std::env::home_dir().unwrap_or_default();
+    let path = cx.prompt_for_new_path(&home.join("Downloads"), Some(name));
+    cx.spawn_in(window, async move |this, cx| {
+        let Ok(Ok(Some(path))) = path.await else {
+            return;
+        };
+        if (this.update_in(cx, |this, window, cx| then(this, path, window, cx))).is_err() {
+            cx.update(unused).ok();
+        }
+    })
+    .detach();
+}
+
 /// What asked for the choice is closed.
 pub fn unused(window: &mut Window, cx: &mut App) {
     let what = "What you chose wasn't used, because its page or window was closed. Open it again and choose once more.";

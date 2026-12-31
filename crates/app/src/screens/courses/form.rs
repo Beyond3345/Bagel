@@ -61,6 +61,9 @@ impl CoursesPage {
             let fields: Vec<_> = self.finals.iter().map(|(_, i)| i.clone()).collect();
             return form::values(&fields, cx);
         }
+        if self.form == Form::Deadlines {
+            return self.dues.iter().map(|d| d.typed(cx)).collect();
+        }
         form::values(&self.inputs, cx)
     }
 
@@ -138,6 +141,7 @@ impl CoursesPage {
         let result = match self.form {
             Form::None => return,
             Form::Grades(_) => return self.save_grades(cx),
+            Form::Deadlines => return self.save_deadlines(cx),
             Form::Course(term) => {
                 let bands = study::bands(&conn).unwrap_or_default();
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
@@ -337,6 +341,7 @@ impl CoursesPage {
         let (title, names): (String, &[&str]) = match self.form {
             Form::None => return div(),
             Form::Grades(term) => return self.grades_view(term, t, cx),
+            Form::Deadlines => return self.deadlines_view(t, cx),
             Form::Course(term) => {
                 let name = self
                     .terms

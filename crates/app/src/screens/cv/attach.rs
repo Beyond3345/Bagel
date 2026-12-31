@@ -50,21 +50,10 @@ fn save_one<V: 'static>(
     cx: &mut Context<V>,
     done: Done<V>,
 ) {
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = cx.prompt_for_new_path(&home.join("Downloads"), Some(name));
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(Some(path))) = path.await else {
-            return;
-        };
-        let saved = this.update_in(cx, |this, window, cx| {
-            let r = cv::save_attachment(&db(cx), id, &path);
-            done(this, r, window, cx);
-        });
-        if saved.is_err() {
-            cx.update(crate::pick::unused).ok();
-        }
-    })
-    .detach();
+    crate::pick::save(name, window, cx, move |this, path, window, cx| {
+        let r = cv::save_attachment(&db(cx), id, &path);
+        done(this, r, window, cx);
+    });
 }
 
 fn save_all<V: 'static>(owner: FileOwner, window: &mut Window, cx: &mut Context<V>, done: Done<V>) {

@@ -82,3 +82,52 @@ fn final_grades_of_a_term_and_a_second_attempt(cx: &mut TestAppContext) {
         assert_eq!(courses::attempts(&db(cx), &c).unwrap()[0].0.id, course);
     });
 }
+
+/// A learning site's file: one new deadline and one that is in Bagel at another time.
+#[gpui_kit::test]
+fn deadlines_from_a_calendar_file(cx: &mut TestAppContext) {
+    let (root, mut window, id) = bagel(cx, "courses-dues");
+    let window = &mut window;
+    let (course, was) = window.update(|_, cx| {
+        let a = courses::assessment(&db(cx), id).unwrap();
+        (courses::course(&db(cx), a.course_id).unwrap(), a)
+    });
+    let event = |uid: &str, title: &str, day: u32| {
+        let code = &course.code;
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:209901{day:02}T090000Z\r\nDTEND:209901{day:02}T090000Z\r\nSUMMARY:{title} [{code}]\r\nEND:VEVENT\r\n"
+        )
+    };
+    let text = format!(
+        "BEGIN:VCALENDAR\r\n{}{}END:VCALENDAR\r\n",
+        event("a", "Essay on arches", 5),
+        event("b", &was.title, 9)
+    );
+    let file = std::env::temp_dir().join(format!("bagel-dues-{}.ics", std::process::id()));
+    std::fs::write(&file, text).unwrap();
+    let list = |window: &mut gpui_kit::VisualTestContext| {
+        window.update(|_, cx| courses::assessments(&db(cx), course.id).unwrap())
+    };
+    let before = list(window);
+    go(&root, Route::Courses, window);
+    click("More", window);
+    window.run_until_parked();
+    click("Add deadlines from a calendar file", window);
+    crate::root::place_tests::choose(file.clone(), window);
+    click("Add 2", window);
+    window.run_until_parked();
+    let after = list(window);
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(after.iter().any(|a| a.title == "Essay on arches"));
+    assert_ne!(
+        after.iter().find(|a| a.id == id).unwrap().due_at(),
+        was.due_at()
+    );
+    window.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.with_shell(cx, |shell, cx| shell.undo_last(window, cx));
+        });
+    });
+    assert_eq!(list(window), before, "undone, both");
+    let _ = std::fs::remove_file(file);
+}

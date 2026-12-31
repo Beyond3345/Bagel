@@ -1,5 +1,8 @@
 //! Today's smaller panels: the week ahead, today's classes, application deadlines and grades so far.
 
+use bagel_core::rusqlite::Connection;
+use bagel_core::settings;
+use bagel_core::timetable::{self, Class};
 use chrono::Duration;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -10,7 +13,7 @@ use gpui_kit::{
 use super::{Today, days_left, percent, short_date};
 use crate::assets;
 use crate::screens::{at_time, files};
-use crate::shell::{Nav, Route};
+use crate::shell::{Nav, Route, Start, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, hue_of};
 
@@ -144,10 +147,97 @@ impl Today {
         }))
     }
 
-    /// The classes on today's timetable: time, title and room, in the course's colour.
-    pub(super) fn classes(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
-        let n = self.classes.len();
-        ui::panel(t).children(self.classes.iter().enumerate().map(|(i, c)| {
+    /// Says once that a lost computer takes the backups with it.
+    pub(super) fn backup_line(t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        ui::panel(t).flex_none().child(
+            ui::row(t, true)
+                .child(ui::ui_icon("info", 15., t.faint))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(ui::muted("Your backups are on this computer only.", t)),
+                )
+                .child(
+                    ui::ghost("backup-folder", Some("folder"), "Choose a folder", t).on_click(
+                        cx.listener(|_, _, _, cx| {
+                            cx.emit(Nav::Start(Route::Settings, Start::BackUp));
+                        }),
+                    ),
+                )
+                .child(
+                    ui::ghost("backup-close", None, "Not now", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            let r = settings::set(&db(cx), settings::BACKUP_LINE, Some("1"));
+                            this.problem = r.err().map(Into::into);
+                            this.backups_here = false;
+                            cx.notify();
+                        },
+                    )),
+                ),
+        )
+    }
+
+    pub(super) fn read_week_classes(&self, conn: &Connection) -> bagel_core::Result<Vec<Class>> {
+        let today = self.now.date();
+        timetable::classes_between(conn, today, today + Duration::days(6))
+    }
+
+    /// Today's classes or, unfolded, those of seven days; else when the next one is.
+    pub(super) fn classes_part(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Vec<Div> {
+        let week = self.week_classes.as_ref();
+        if week.is_none() && self.classes.is_empty() && self.next_classes.is_empty() {
+            return Vec::new();
+        }
+        let head = if week.is_some() {
+            "Classes in the next 7 days"
+        } else if self.classes.is_empty() {
+            "Classes"
+        } else {
+            "Classes today"
+        };
+        let fold = if week.is_some() {
+            "Only today"
+        } else {
+            "Next 7 days"
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(ui::label(head, t))
+            .child(ui::ghost("class-week", None, fold, t).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.week_classes = if this.week_classes.is_some() {
+                        None
+                    } else {
+                        match this.read_week_classes(&db(cx)) {
+                            Ok(list) => Some(list),
+                            Err(e) => {
+                                this.problem = Some(e.into());
+                                None
+                            }
+                        }
+                    };
+                    cx.notify();
+                },
+            )));
+        let list = week.unwrap_or(&self.classes);
+        let mut out = vec![head];
+        if !list.is_empty() {
+            out.push(self.classes(list, t, cx));
+        }
+        if week.is_none() {
+            out.extend(self.next_class(t, cx));
+        }
+        out
+    }
+
+    /// Classes of one day or more: time, title and room, in the course's colour.
+    fn classes(&self, list: &[Class], t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        let n = list.len();
+        let days = self.week_classes.is_some();
+        ui::panel(t).children(list.iter().enumerate().map(|(i, c)| {
             let (_, icon, hue) = c.course_id.map_or_else(
                 || (String::new(), "cal".to_owned(), Hue::Blue),
                 |id| self.identity(id),
@@ -157,7 +247,10 @@ impl Today {
             } else {
                 ui::badge_at(assets::ui_icon("cal"), hue, 24., t)
             };
-            let time = format!("{}–{}", c.starts.format("%H:%M"), c.ends.format("%H:%M"));
+            let mut time = format!("{}–{}", c.starts.format("%H:%M"), c.ends.format("%H:%M"));
+            if days {
+                time = format!("{} {time}", c.starts.format("%a %-d"));
+            }
             let past = c.ends < self.now;
             ui::row(t, i + 1 == n)
                 .id(("class", i))
@@ -172,7 +265,7 @@ impl Today {
                 })
                 .child(
                     div()
-                        .w(px(84.))
+                        .w(px(if days { 128. } else { 84. }))
                         .flex_none()
                         .text_size(px(12.))
                         .text_color(t.mute)
@@ -188,7 +281,7 @@ impl Today {
     }
 
     /// With no class left today: when the next one is, and how many more that day has.
-    pub(super) fn next_class(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+    fn next_class(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
         let c = self.next_classes.first()?;
         let course = (c.course_id).filter(|id| self.courses.contains_key(id));
         let name = course.map_or_else(|| c.title.clone(), |id| self.identity(id).0);

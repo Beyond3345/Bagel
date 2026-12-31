@@ -13,7 +13,7 @@ use bagel_core::links::{self, Link, Owner};
 use bagel_core::next::{self, DoNext};
 use bagel_core::rusqlite::Connection;
 use bagel_core::steps::{self, Step};
-use bagel_core::{calendar, grades, study, timetable};
+use bagel_core::{calendar, grades, settings, study, timetable};
 use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -58,6 +58,10 @@ pub struct Today {
     classes: Vec<timetable::Class>,
     /// The next day's with classes, when today has none left.
     next_classes: Vec<timetable::Class>,
+    /// The classes of the next seven days, while that list is open.
+    week_classes: Option<Vec<timetable::Class>>,
+    /// The backups are on this disk only, and the line that says so wasn't closed.
+    backups_here: bool,
     /// "2 of 5 steps · next: draft the method", by assessment.
     steps: HashMap<i64, String>,
     /// The term of courses shown from another one, by course.
@@ -122,6 +126,8 @@ impl Today {
             reading: None,
             classes: Vec::new(),
             next_classes: Vec::new(),
+            week_classes: None,
+            backups_here: false,
             steps: HashMap::new(),
             elsewhere: HashMap::new(),
             add: None,
@@ -244,6 +250,10 @@ impl Today {
         self.read_working(links::term_links(&conn, term_id)?, cx);
         self.classes = timetable::classes_on(&conn, self.now.date())?;
         self.read_next_classes(&conn)?;
+        if self.week_classes.is_some() {
+            self.week_classes = Some(self.read_week_classes(&conn)?);
+        }
+        self.backups_here = !list.is_empty() && backups_here(&conn)?;
         self.courses = list
             .into_iter()
             .chain(courses::projects(&conn)?)
@@ -434,6 +444,13 @@ impl Today {
     }
 }
 
+/// No backup folder was chosen, so they are beside the data; a shared folder has a copy elsewhere.
+fn backups_here(conn: &Connection) -> bagel_core::Result<bool> {
+    Ok(settings::get(conn, settings::BACKUP_FOLDER)?.is_none()
+        && settings::get(conn, settings::BACKUP_LINE)?.is_none()
+        && !bagel_core::sync::is_on(conn)?)
+}
+
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
@@ -458,13 +475,8 @@ impl Render for Today {
                     .on_click(cx.listener(|this, _, w, cx| this.toggle_add(w, cx))),
             );
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.));
-        if !self.classes.is_empty() {
-            left = left
-                .child(ui::label("Classes today", &t))
-                .child(self.classes(&t, cx));
-        }
         left = left
-            .children(self.next_class(&t, cx))
+            .children(self.classes_part(&t, cx))
             .children(self.ungraded_term(&t, cx));
         for (past, word, n) in [
             (false, "Overdue", self.list.overdue.len()),
@@ -515,6 +527,7 @@ impl Render for Today {
                 m.child(ui::error_box("today-err", p, self.original, &t, toggle))
             })
             .children(add.map(|row| div().flex_none().child(row)))
+            .when(self.backups_here, |m| m.child(Self::backup_line(&t, cx)))
             .child(self.week_strip(narrow, &t, cx))
             .child(
                 div()

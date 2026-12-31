@@ -56,7 +56,7 @@ fn an_assessment_is_added_from_today(cx: &mut TestAppContext) {
 fn an_exam_sat_is_done_and_a_long_list_is_folded(cx: &mut TestAppContext) {
     let (root, mut window, id) = bagel(cx, "today-exam");
     let window = &mut window;
-    window.simulate_resize(size(px(1600.), px(1000.)));
+    window.simulate_resize(size(px(1600.), px(1200.)));
     let course = window.update(|_, cx| courses::assessment(&db(cx), id).unwrap().course_id);
     let exam = add(window, course, "exam", "Exam", "2026-12-02 14:00");
     for n in 1..=9 {
@@ -122,4 +122,27 @@ fn a_due_date_is_picked_with_the_arrow_keys(cx: &mut TestAppContext) {
         list.into_iter().find(|a| a.title == "Quiz 1").unwrap().due
     });
     assert_eq!(due, "2099-02-13T23:59");
+}
+
+fn shown(window: &mut gpui_kit::VisualTestContext, name: &'static str) -> Option<()> {
+    window.debug_bounds(name).map(|_| ())
+}
+
+#[gpui_kit::test]
+fn a_week_of_classes_and_the_line_about_backups(cx: &mut TestAppContext) {
+    let (root, mut window, _) = bagel(cx, "today-week");
+    let window = &mut window;
+    window.update(|_, cx| {
+        let day = chrono::Local::now().date_naive() + chrono::Duration::days(2);
+        let sql = "INSERT INTO classes (title, starts, ends) VALUES ('Lecture', ?1, ?2)";
+        let at = |h| format!("{day}T{h}:00");
+        db(cx).execute(sql, [at("09"), at("10")]).unwrap();
+    });
+    go(&root, Route::Today, window);
+    click("Next 7 days", window);
+    assert!(shown(window, "Only today").is_some());
+    click("Not now", window);
+    go(&root, Route::Today, window);
+    assert!(shown(window, "Not now").is_none());
+    assert!(shown(window, "Next 7 days").is_some());
 }

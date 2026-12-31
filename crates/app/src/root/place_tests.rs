@@ -43,7 +43,7 @@ fn file(name: &str) -> PathBuf {
     file
 }
 
-fn choose(file: PathBuf, window: &mut VisualTestContext) {
+pub fn choose(file: PathBuf, window: &mut VisualTestContext) {
     window.simulate_path_prompt_response(move |_| Some(vec![file]));
     window.run_until_parked();
 }

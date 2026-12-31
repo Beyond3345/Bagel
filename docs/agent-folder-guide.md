@@ -371,7 +371,7 @@ band: A 86 4.0
 | Y1T2   | Year 1 | Semester 2 | 2026-01-12 | 2026-05-16 | 2026-05-04 | 2026-05-16 |
 
 # To do by hand in Bagel, after the import:
-# - Import the timetable: Courses > Import timetable, "Calendar/timetable.ics"
+# - Import the timetable: Courses > More > Import timetable, "Calendar/timetable.ics"
 # - Robocon: answer Competition; deadline 2026-05-30, importance High
 # - ELEC1010SEF: add https://example.edu/elec1010 as a Library item and use it in the course
 # Check: university GPA 3.45 for Year 1. Courses 10, assessments 42, linked files 61.
