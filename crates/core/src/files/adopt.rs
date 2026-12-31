@@ -13,6 +13,7 @@ use crate::{Result, settings};
 
 mod course_file;
 pub use course_file::*;
+mod names;
 mod row;
 pub use row::FileRow;
 mod setup_file;
@@ -30,13 +31,17 @@ pub struct Found {
     pub file: Option<FileText>,
 }
 
-/// A `Y<year>T<term>` folder and what is inside it.
+/// A term's folder and what is inside it.
 #[derive(Clone, Debug)]
 pub struct FoundTerm {
+    /// Relative to the root: `Y1T1`, or in a year's folder `Year 1/Semester 1`. Empty for course
+    /// folders that stand at the top.
     pub folder: String,
     pub year: u32,
     pub term: u32,
     pub inside: Vec<Found>,
+    /// What the year's and the term's own folders are called.
+    pub names: Option<(String, String)>,
 }
 
 impl FoundTerm {
@@ -90,40 +95,30 @@ pub(super) fn dirs(path: &Path) -> Vec<String> {
 /// Whether there is something to import: a term folder with a folder in it, or `bagel-setup.txt`.
 /// Asked before `turn_on`, which makes term and course folders of its own.
 pub fn worth_reading(root: &Path) -> bool {
-    root.join(SETUP_FILE).is_file()
-        || (dirs(root).iter().filter(|n| term_name(n).is_some()))
-            .any(|n| !dirs(&root.join(n)).is_empty())
+    root.join(SETUP_FILE).is_file() || (names::terms(root).0.iter()).any(|t| !t.inside.is_empty())
 }
 
-/// Reads the folder's first two levels, which can take a while on a cloud drive. Files are ignored, except Bagel's own two.
+/// The folders in a term's folder.
+fn inside(root: &Path, term: &str) -> Vec<Found> {
+    let dir = root.join(term);
+    dirs(&dir)
+        .into_iter()
+        .map(|folder| Found {
+            code: course_code(&folder),
+            file: read_text(&dir.join(&folder).join(COURSE_FILE)),
+            folder,
+        })
+        .collect()
+}
+
+/// Reads the folder's first levels, which can take a while on a cloud drive. Files are ignored, except Bagel's own two.
 pub fn scan(root: &Path) -> Scan {
-    let mut scan = Scan {
+    let (terms, others) = names::terms(root);
+    Scan {
+        terms,
+        others,
         setup: read_setup_file(root),
-        ..Scan::default()
-    };
-    for name in dirs(root) {
-        match term_name(&name) {
-            Some((year, term)) => {
-                let inside = dirs(&root.join(&name))
-                    .into_iter()
-                    .map(|folder| Found {
-                        code: course_code(&folder),
-                        file: read_text(&root.join(&name).join(&folder).join(COURSE_FILE)),
-                        folder,
-                    })
-                    .collect();
-                scan.terms.push(FoundTerm {
-                    folder: name,
-                    year,
-                    term,
-                    inside,
-                });
-            }
-            None => scan.others.push(name),
-        }
     }
-    scan.terms.sort_by_key(|t| (t.year, t.term));
-    scan
 }
 
 /// The answers to the import's questions.
@@ -232,7 +227,7 @@ impl Added {
 
 /// Subfolders whose name means lectures or tutorials, linked with that tag so the course page's
 /// Lectures and Tutorials tabs find them.
-fn tag_for(name: &str) -> Option<&'static str> {
+pub(super) fn tag_for(name: &str) -> Option<&'static str> {
     [links::LECTURES, links::TUTORIALS]
         .into_iter()
         .find(|tag| links::means(tag, name))
@@ -253,7 +248,7 @@ fn link_folder(conn: &Connection, owner: Owner, path: &Path, tag: Option<&str>) 
 }
 
 /// One name for a folder, whatever the case and the Unicode form the disk hands back.
-fn same_name(a: &str, b: &str) -> bool {
+pub(super) fn same_name(a: &str, b: &str) -> bool {
     nfc(a).to_lowercase() == nfc(b).to_lowercase()
 }
 
@@ -317,6 +312,8 @@ fn add_term(
         problems: added.problems[before..].to_vec(),
         courses: Vec::new(),
     };
+    // a term's folder in the University folder has one name, so one in a year's folder is linked
+    let ours = ours && !t.folder.is_empty() && !t.folder.contains('/');
     let mut moves = Vec::new();
     moves.extend(adopt_folder(
         conn, "terms", term, &plan.root, &t.folder, ours,

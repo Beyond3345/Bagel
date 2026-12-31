@@ -6,7 +6,7 @@ use std::path::Path;
 use chrono::NaiveDate;
 use rusqlite::Connection;
 
-use super::{Added, course_file, is_second, term_name};
+use super::{Added, FoundTerm, course_file, is_second, term_name};
 use crate::courses::{self, TermInput};
 use crate::grades::{Band, Scale, parse_number, wrong_order};
 use crate::{Error, Result, study};
@@ -50,10 +50,10 @@ pub struct TermDates {
 }
 
 impl SetupFile {
-    /// The line for a term's folder (`Y2T1`, `y2 t1`).
-    pub fn term(&self, folder: &str) -> Option<&SetupTerm> {
-        let term = term_name(folder).filter(|_| !is_second(folder))?;
-        self.terms.iter().find(|t| t.term == term)
+    /// The line for a term's folder: `Y2T1` is also `y2 t1` or `Year 2/Semester 1`.
+    pub fn term(&self, t: &FoundTerm) -> Option<&SetupTerm> {
+        let named = !t.folder.is_empty() && !is_second(&t.folder);
+        (self.terms.iter()).find(|line| named && line.term == (t.year, t.term))
     }
 }
 

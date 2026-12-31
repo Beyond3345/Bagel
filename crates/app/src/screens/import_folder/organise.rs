@@ -30,6 +30,9 @@ impl ImportFolder {
             ),
             None => ("Yes, organise it", "No, just link the folders".to_owned()),
         };
+        // a term's folder in a year's folder, or no term's at all
+        let apart =
+            (self.terms.iter()).any(|t| t.found.folder.is_empty() || t.found.folder.contains('/'));
         let why = match &elsewhere {
             Some(home) if self.organise => format!(
                 "New files go here from now on, and courses you already have get new folders here. {home} is left as it is, with the files in it."
@@ -37,6 +40,7 @@ impl ImportFolder {
             Some(home) => format!(
                 "The imported courses and projects link to their folders here. New files you add still go to {home}."
             ),
+            None if self.organise && apart => "Bagel makes its own folder for each term (Y1T1), and new files go there. The folders you have stay where they are, linked to their courses.".to_owned(),
             None if self.organise => "New terms and courses you add get a folder here, and Add file on a course puts files in it. Existing folders keep their names.".to_owned(),
             None => "Each course and project links to its folder where it is. You can turn organising on later in Settings.".to_owned(),
         };

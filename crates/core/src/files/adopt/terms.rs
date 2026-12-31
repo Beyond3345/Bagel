@@ -162,7 +162,7 @@ pub(super) fn homes(conn: &Connection, root: &Path) -> Result<Vec<(i64, PathBuf)
             continue;
         }
         let path = links::link(conn, link)?.path;
-        if links::strip_base(root, &path).is_some_and(|rest| rest.len() == 2) {
+        if links::strip_base(root, &path).is_some_and(|rest| (1..=3).contains(&rest.len())) {
             out.push((course, path));
         }
     }

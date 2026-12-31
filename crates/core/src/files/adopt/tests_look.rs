@@ -34,6 +34,7 @@ fn found(folder: &str) -> FoundTerm {
         year,
         term,
         inside: vec![],
+        names: None,
     }
 }
 
@@ -210,7 +211,7 @@ fn term_folder_names() {
     }
     let s = parse_setup_file("| Y1T1 | Year 1 | Autumn | | | | |\n| Y1T1 (2) | a | b | | | | |\n");
     assert_eq!((s.terms.len(), s.problems.len()), (1, 1));
-    assert!(s.term("Y1T1 2025-26").is_some() && s.term("Y1T1 (2)").is_none());
+    assert!(s.term(&found("Y1T1 2025-26")).is_some() && s.term(&found("Y1T1 (2)")).is_none());
 }
 
 #[test]
@@ -364,4 +365,63 @@ fn organising_again_leaves_course_folders_as_they_are() {
     // choosing the subfolders is another matter
     crate::files::fill_all(&c).unwrap();
     assert_eq!(dirs(&root.join("Y1T1/ELEC 1010SEF")).len(), 5);
+}
+
+#[test]
+fn folders_in_peoples_own_words_are_imported_where_they_are() {
+    let root = temp(
+        "own-words",
+        &[
+            "Year 1/Semester 1/COMP1080/Lectures",
+            "Year 1/Semester 2/MATH 1013",
+            "Year 1/Clubs",
+            "Year 2 Sem 1/ELEC2010",
+            "PHYS1001",
+            "Photos",
+        ],
+    );
+    write(
+        &root,
+        SETUP_FILE,
+        "| Y1T2 | Year 1 | Spring | 2026-01-12 | 2026-05-20 | | |\n",
+    );
+    let s = scan(&root);
+    let seen: Vec<_> = (s.terms.iter())
+        .map(|t| (t.folder.as_str(), t.year, t.term, t.inside.len()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Year 1/Semester 1", 1, 1, 1),
+            ("Year 1/Semester 2", 1, 2, 1),
+            ("Year 2 Sem 1", 2, 1, 1),
+            ("", 1, 1, 1),
+        ]
+    );
+    assert_eq!(s.others, ["Photos", "Year 1/Clubs"]);
+    let setup = s.setup.unwrap();
+    assert!(setup.term(&s.terms[1]).is_some() && setup.term(&s.terms[3]).is_none());
+    for organise in [false, true] {
+        let c = db::open_in_memory().unwrap();
+        let mut p = plan(&root, "Year 1/Semester 1", &["COMP1080"], organise);
+        let mut top = plan(&root, "", &["PHYS1001"], organise).terms.remove(0);
+        top.name = "Semester 2".into();
+        p.terms.push(top);
+        assert_eq!(import(&c, &p).unwrap().courses, 2);
+        let mut linked = Vec::new();
+        for id in crate::files::ids(&c, "SELECT id FROM links").unwrap() {
+            linked.push(links::link(&c, id).unwrap().path);
+        }
+        for f in [
+            "Year 1/Semester 1/COMP1080",
+            "Year 1/Semester 1/COMP1080/Lectures",
+            "PHYS1001",
+        ] {
+            assert!(linked.contains(&root.join(f)), "{f} in {linked:?}");
+        }
+        // the folder Bagel makes when it organises is another one
+        assert_eq!(root.join("Y1T1/COMP1080").is_dir(), organise);
+        assert!(root.join("Year 1/Semester 1/COMP1080").is_dir());
+        assert_eq!(import(&c, &p).unwrap().courses, 0, "known when read again");
+    }
 }

@@ -303,7 +303,7 @@ impl LibraryPage {
         if links::inside(&dir, &file) || files::gone(&conn, course).ok()?.is_some() {
             return None;
         }
-        let subs = files::subfolders(&conn).ok()?;
+        let subs = files::course_subfolders(&conn, course).ok()?;
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.)).child(
             div()
                 .flex_grow(1.)

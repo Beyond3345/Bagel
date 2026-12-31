@@ -101,7 +101,7 @@ impl CoursePage {
         };
         let conn = db(cx);
         let id = self.id();
-        let placing = files::subfolders(&conn).and_then(|subs| {
+        let placing = files::course_subfolders(&conn, id).and_then(|subs| {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
             files::placing(&conn, &file, id, &sub, move_it)
         });
@@ -134,7 +134,6 @@ impl CoursePage {
             // no name is chosen for its folder while the University folder is away
             Err(e) => return ui::panel(t).p(px(10.)).child(ui::muted(e.to_string(), t)),
         };
-        let subs = files::subfolders(&conn).unwrap_or_default();
         let code = self.course.as_ref().map(|c| files::folder_name(&c.code));
         let current = dir.file_name().map(|n| n.to_string_lossy().into_owned());
         // an adopted folder such as "ELEC 1010SEF" is the same code; only a real change asks, and
@@ -216,6 +215,7 @@ impl CoursePage {
         let Some(file) = self.pending_file.as_ref() else {
             return bar;
         };
+        let subs = files::course_subfolders(&conn, self.id()).unwrap_or_default();
         let name = file
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());

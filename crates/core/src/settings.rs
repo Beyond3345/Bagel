@@ -27,6 +27,8 @@ pub const COMPACTED: &str = "backup.compacted";
 pub const CV_FOLDER: &str = "ui.cv_folder";
 /// "1" while the sidebar is hidden on this computer.
 pub const NO_SIDEBAR: &str = "ui.no_sidebar";
+/// The folders answered "Skip" in the last import here, their paths one a line.
+pub const IMPORT_SKIPPED: &str = "ui.import_skipped";
 /// "1" when Bagel organises the base folder into term and course folders.
 pub const ORGANISE: &str = "files.organise";
 /// The subfolders made in every course folder, as a JSON list of names.

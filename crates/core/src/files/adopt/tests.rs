@@ -581,17 +581,21 @@ fn a_setup_file_gives_terms_their_dates_and_the_grading() {
         "grade: B+\ntarget: A\n| Quiz | 10% | 5 Oct |\n",
     )
     .unwrap();
-    let setup = scan(&root).setup.unwrap();
+    let found = scan(&root);
+    let setup = found.setup.unwrap();
     // the second term's exams end after it: named before the import, and only they are left out
     assert_eq!(setup.problems.len(), 1, "{:?}", setup.problems);
-    assert_eq!(setup.term("Y1T1").unwrap().name.as_deref(), Some("Autumn"));
+    assert_eq!(
+        setup.term(&found.terms[0]).unwrap().name.as_deref(),
+        Some("Autumn")
+    );
     let c = db::open_in_memory().unwrap();
     let mut p = plan(&root, "Y1T1", &["COMP1080"], false);
     p.terms
         .extend(plan(&root, "Y1T2", &["COMP2000"], false).terms);
     p.terms[1].name = "Term 2".into();
-    for t in &mut p.terms {
-        t.dates = setup.term(&t.folder).unwrap().dates;
+    for (t, found) in p.terms.iter_mut().zip(&found.terms) {
+        t.dates = setup.term(found).unwrap().dates;
     }
     p.grading = setup.grading;
     let added = import(&c, &p).unwrap();

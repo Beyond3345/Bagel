@@ -157,9 +157,9 @@ impl LibraryPage {
     }
 
     pub(super) fn file_placement(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, code) = self.file_course(cx)?;
+        let (course, code) = self.file_course(cx)?;
         let conn = db(cx);
-        let subs = files::subfolders(&conn).unwrap_or_default();
+        let subs = files::course_subfolders(&conn, course).unwrap_or_default();
         let me_act = cx.entity();
         let me_sub = cx.entity();
         let mut box_row = div()

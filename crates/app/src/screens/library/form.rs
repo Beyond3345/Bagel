@@ -70,7 +70,7 @@ impl LibraryPage {
         let conn = db(cx);
         // a form that can't be saved is said before its file is copied
         let placing = self.draft(cx).input().and_then(|_| {
-            let subs = files::subfolders(&conn)?;
+            let subs = files::course_subfolders(&conn, course)?;
             let sub = subs.get(self.file_sub).cloned().unwrap_or_default();
             files::placing(&conn, &src, course, &sub, self.file_action == 2)
         });

@@ -8,7 +8,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::{CourseQ, ImportFolder, OTHER, TermQ};
+use super::{CourseQ, ImportFolder, OTHER, OtherQ, TermQ};
 use crate::shell::db;
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -31,7 +31,7 @@ impl ImportFolder {
             .gap(px(10.))
             .child(question("Which folder holds your university work?", t))
             .child(ui::muted(
-                "Bagel reads its term folders (Y1T1, Y1T2, Y2T1…) and the folders inside them. Nothing is moved or renamed.",
+                "Bagel reads its term folders (Y1T1, or Year 1 with Semester 1 in it) and the course folders inside them. Nothing is moved or renamed.",
                 t,
             ))
             .child(
@@ -66,14 +66,29 @@ impl ImportFolder {
             .gap(px(10.))
             .child(question("What is each term called?", t))
             .child(ui::muted(
-                "Bagel suggests names from the folder names. A term already in Bagel with the same year and name is used, not added twice. Dates come from bagel-setup.txt when the folder has one, or can be set later on the Courses page.",
+                "Bagel suggests names from the folder names. A term already in Bagel with the same year and name is used, not added twice. Dates are optional, but only a term with dates can be the current one. They come from bagel-setup.txt when the folder has one.",
                 t,
             ))
             .children(self.setup_notes(t, cx));
         for (i, q) in self.terms.iter().enumerate() {
             col = col.child(self.term_row(i, q, t, cx));
+            if !q.dated() {
+                let date = |what: &str, i| {
+                    let field = div().w(px(116.)).child(Input::new(i));
+                    [ui::muted(what.to_owned(), t), field]
+                };
+                col = col.child(
+                    div()
+                        .pl(px(TERM + 8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(date("Starts", &q.starts))
+                        .children(date("Ends", &q.ends)),
+                );
+            }
             for d in &q.dates_text {
-                col = col.child(div().pl(px(98.)).child(ui::muted(d.clone(), t)));
+                col = col.child(div().pl(px(TERM + 8.)).child(ui::muted(d.clone(), t)));
             }
         }
         col
@@ -83,10 +98,10 @@ impl ImportFolder {
     fn term_row(&self, i: usize, q: &TermQ, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let row = div().flex().flex_wrap().items_center().gap(px(8.)).child(
             div()
-                .w(px(90.))
+                .w(px(TERM))
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(q.found.folder.clone()),
+                .child(q.short()),
         );
         let switch = |label: String, other: bool, cx: &mut Context<Self>| {
             ui::ghost(("which-term", i), None, &label, t).on_click(cx.listener(
@@ -217,17 +232,18 @@ impl ImportFolder {
                 |_, _| {},
             ));
         }
+        let hidden = |c: &CourseQ| c.quiet || (c.before && !c.add);
         for (ti, term) in self.terms.iter().enumerate() {
             let rows: Vec<_> = self
                 .courses
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| c.term == ti)
+                .filter(|(_, c)| c.term == ti && (self.unfold || !hidden(c)))
                 .collect();
             if rows.is_empty() {
                 continue;
             }
-            col = col.child(ui::label(term.found.folder.clone(), t));
+            col = col.child(ui::label(term.short(), t));
             col = col.child(headings(true, t));
             for (ci, c) in rows {
                 let me = cx.entity();
@@ -263,6 +279,8 @@ impl ImportFolder {
                 }
             }
         }
+        let n = self.courses.iter().filter(|c| hidden(c)).count();
+        let mut col = col.children(self.fold(n, "already in Bagel or skipped before", t, cx));
         if self.courses.is_empty() {
             col = col.child(ui::muted(
                 "No folder names look like course codes. The next step asks about every folder.",
@@ -270,6 +288,24 @@ impl ImportFolder {
             ));
         }
         col
+    }
+
+    /// "4 folders already in Bagel": the ones an import again has nothing to ask about.
+    fn fold(
+        &self,
+        n: usize,
+        what: &str,
+        t: &BagelTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::Stateful<Div>> {
+        let text = format!("{} {what}", crate::screens::count(n, "folder"));
+        let glyph = if self.unfold { "chd" } else { "chr" };
+        (n > 0).then(|| {
+            ui::ghost("fold", Some(glyph), &text, t).on_click(cx.listener(|this, _, _, cx| {
+                this.unfold = !this.unfold;
+                cx.notify();
+            }))
+        })
     }
 
     fn others_step(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
@@ -282,7 +318,9 @@ impl ImportFolder {
                 "A society, project or competition runs across terms: it gets deadlines without weights and links to its folders. A folder that appears in several terms becomes one project with all of them. Skip anything that isn't for Bagel.",
                 t,
             ));
-        for (oi, o) in self.others.iter().enumerate() {
+        let hidden = |o: &&OtherQ| o.before && o.answer == 0;
+        let shown = self.others.iter().enumerate();
+        for (oi, o) in shown.filter(|(_, o)| self.unfold || !hidden(o)) {
             let me = cx.entity();
             // a course is inside a term
             let inside = o.places.iter().all(|p| p.course.is_some());
@@ -294,10 +332,8 @@ impl ImportFolder {
                 .places
                 .iter()
                 .map(|p| {
-                    p.term.map_or_else(
-                        || "top level".to_owned(),
-                        |i| self.terms[i].found.folder.clone(),
-                    )
+                    p.term
+                        .map_or_else(|| "top level".to_owned(), |i| self.terms[i].short())
                 })
                 .collect();
             col = col.child(
@@ -354,6 +390,8 @@ impl ImportFolder {
                 }
             }
         }
+        let n = self.others.iter().filter(hidden).count();
+        let mut col = col.children(self.fold(n, "skipped before", t, cx));
         if self.others.is_empty() {
             col = col.child(ui::muted(
                 "Every folder is a course. Nothing else to ask.",
@@ -363,6 +401,18 @@ impl ImportFolder {
         col
     }
 }
+
+impl TermQ {
+    /// Its folder, in a narrow place.
+    fn short(&self) -> String {
+        match self.found.folder.as_str() {
+            "" => "At the top".to_owned(),
+            f => f.to_owned(),
+        }
+    }
+}
+
+const TERM: f32 = 130.;
 
 /// Widths of a course row, which fits the smallest window's 586 px on one line.
 const ANSWER: f32 = 96.;
@@ -423,7 +473,8 @@ pub(super) fn dates_line(d: &adopt::TermDates) -> Option<String> {
         (None, Some(e)) => Some(format!("Ends {}", day(e))),
         (None, None) => None,
     };
-    let exams = (d.exams).map(|(s, e)| format!("exams {} to {}", day(s), day(e)));
+    let word = if term.is_some() { "exams" } else { "Exams" };
+    let exams = (d.exams).map(|(s, e)| format!("{word} {} to {}", day(s), day(e)));
     let parts: Vec<String> = term.into_iter().chain(exams).collect();
     (!parts.is_empty()).then(|| parts.join(", "))
 }

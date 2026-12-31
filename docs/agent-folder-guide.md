@@ -128,15 +128,19 @@ University/                       the folder the user chooses in Bagel (any name
   粵語/
 ```
 
-Bagel reads exactly two levels: the folders at the top, and the folders inside each term folder. A
-course any deeper (`Y1/T1/ELEC 1010SEF`) is not found, so flatten it to `Y1T1/ELEC 1010SEF`. Hidden
-folders (starting with `.`) and loose files are ignored.
+Bagel reads the folders at the top and the folders inside each term folder, and one level more where the
+terms stand in year folders. Hidden folders (starting with `.`) and loose files are ignored.
 
 ### Term folders
 
 - Name them `Y<year>T<term>`: `Y1T1`, `Y2T3`. `y1 t1`, `Y1-T1` and `Y1_T1` work too.
 - Numbers may follow after a space (`Y1T1 2025-26`), words may not: `Y1T1 old` is not a term. `Y1T1 (2)` is
   a second term at the same place; it can't have a line in `bagel-setup.txt`, so prefer `Y1T2`.
+- Other names are read too, when they say nothing but the year and the term: `Year 1/Semester 1/ELEC 1010SEF`,
+  `Year 1 Sem 2`, `2nd year/Fall`, `2025-26/Term 1`, `大一/上學期`. With calendar years, the earliest is
+  year 1. Course folders at the top of the folder, in no term, come as one term the user names. So nothing
+  *has* to be renamed. Prefer `Y1T1` all the same when Bagel is to organise the folder: a term in a
+  year's folder is linked where it is, and Bagel makes a `Y1T1` of its own for new files.
 - Two folders must not end up with the same year and name: the import stops and asks for another name.
 - The year is the year of study (1, 2, 3), not the calendar year. The term is its place in that year.
 - Bagel suggests a name for each: `Year 1` with `Semester 1` when no year has more than two terms,
@@ -589,7 +593,8 @@ clicks the icon beside its name.
 
 ### Check before you finish
 
-- [ ] Every term folder is only `Y<year>T<term>`, and every course is directly inside one.
+- [ ] Every term folder is `Y<year>T<term>`, or one of the other names in section 3, and every course is
+  directly inside one.
 - [ ] Every course folder has a `bagel-course.txt` in UTF-8 with only the field names of section 4.
 - [ ] No year or term name is only a number such as `25` or `2510` (section 6).
 - [ ] `bagel-setup.txt` has a line for every term, with exams inside the term, and only the lines of
@@ -604,7 +609,8 @@ clicks the icon beside its name.
 
 ### Running it again later
 
-Import the folder again, or use **Read bagel-course.txt** on the page of a course in an organised
+An import again lists what is new; courses with nothing new and folders skipped the last time are under a
+line that opens. Import the folder again, or use **Read bagel-course.txt** on the page of a course in an organised
 folder. Bagel only adds what the course doesn't have: assessments with a new title, a score where there
 is none, files not yet linked, and a target, final grade, icon, colour or term dates when there are none. It never changes a
 weight, date, mark, grade, icon or colour already in Bagel; correct those in Bagel. A course the user
@@ -643,6 +649,9 @@ the section too.
 
 ### History
 
+- **1 January 2027 (after 1.0.0-beta.3):** term folders in people's own words, also inside year folders, and
+  course folders in no term are read; the Terms step has fields for dates; an import again shows what is
+  new. The user can choose their own course subfolders. Classes that repeat every day are read in full.
 - **31 December 2026 (after 1.0.0-beta.3):** new section 7: how to prepare a CV that Bagel reads well, and
   the import of applications from `bagel-applications.txt`, with their link and notes.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in

@@ -146,3 +146,38 @@ fn files_are_carried_side_by_side_and_can_go_back() {
     assert!(dests[1].exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_file_goes_into_a_folder_the_course_has() {
+    let dir = std::env::temp_dir().join(format!("bagel-own-subs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let uni = dir.join("uni");
+    for sub in ["Lecture Notes", "Week 1. Intro.", "labs"] {
+        std::fs::create_dir_all(uni.join("Y1T1/COMP1080").join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("a.pdf"), "x").unwrap();
+    let c = db::open_in_memory().unwrap();
+    let term = courses::add_term(&c, "Year 1", "Semester 1", None, None).unwrap();
+    let input = CourseInput {
+        code: "COMP1080".into(),
+        name: "Programming".into(),
+        credits: 3.0,
+        ..CourseInput::default()
+    };
+    let id = courses::add_course(&c, term, &input).unwrap();
+    turn_on(&c, &uni, &ENGLISH.map(String::from)).unwrap();
+    let subs = course_subfolders(&c, id).unwrap();
+    assert_eq!(
+        subs,
+        [
+            "Lecture Notes",
+            "Tutorials",
+            "Assignments",
+            "labs",
+            "Week 1. Intro."
+        ]
+    );
+    let at = place(&c, &dir.join("a.pdf"), id, &subs[4], false).unwrap();
+    assert_eq!(at, uni.join("Y1T1/COMP1080/Week 1. Intro./a.pdf"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

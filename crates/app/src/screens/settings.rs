@@ -86,7 +86,9 @@ pub struct SettingsPage {
     /// A grading system picked but not yet confirmed.
     scale_pending: Option<Scale>,
     /// Subfolder names picked but not yet confirmed: 1 is Chinese.
-    subs_pending: Option<usize>,
+    /// The course subfolders chosen, before they are made; and the ones typed.
+    subs_pending: Option<Vec<String>>,
+    own_subs: Option<Entity<InputState>>,
     safety: safety::Safety,
     sync: syncing::SyncFields,
     /// A University folder chosen while the old one still exists: asking whether it moved.
@@ -135,6 +137,7 @@ impl SettingsPage {
             bands_due: false,
             scale_pending: None,
             subs_pending: None,
+            own_subs: None,
             safety: safety::Safety::default(),
             sync,
             new_base: None,

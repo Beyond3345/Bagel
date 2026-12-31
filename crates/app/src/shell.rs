@@ -97,6 +97,8 @@ pub enum Start {
     NewCourse,
     ImportTimetable,
     NewAssessment,
+    /// Setup with the terms of the year after the latest.
+    NewYear,
     BackUp,
     /// Shows this term from then on.
     Term(i64),
@@ -342,7 +344,7 @@ impl Shell {
         self.content.contains_focused(window, cx)
     }
 
-    fn go_and(
+    pub(crate) fn go_and(
         &mut self,
         route: Route,
         start: Option<Start>,
@@ -472,7 +474,10 @@ impl Shell {
                 self.show(&v, window, cx);
             }
             Route::Setup => {
-                let v = cx.new(|cx| Setup::again(window, cx));
+                let v = cx.new(|cx| match start {
+                    Some(Start::NewYear) => Setup::new_year(window, cx),
+                    _ => Setup::again(window, cx),
+                });
                 self.show(&v, window, cx);
             }
             Route::ImportFolder => {

@@ -7,7 +7,7 @@ use bagel_core::courses;
 use bagel_core::cv::{self, FileOwner};
 use bagel_core::library::{self, ItemInput};
 use bagel_core::links::{self, Owner};
-use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 
 use super::Root;
 use super::quit_tests::{bagel, click, go, settle};
@@ -312,4 +312,59 @@ fn restoring_asks_about_a_form_left_in_the_library(cx: &mut TestAppContext) {
     window.run_until_parked();
     assert!(waiting(window));
     window.debug_bounds("Home").expect("nothing was closed");
+}
+
+/// Folders in the person's own words, imported twice: the second time only what is new is listed.
+#[gpui_kit::test]
+fn an_import_again_shows_what_is_new(cx: &mut TestAppContext) {
+    let (root, mut window, _) = bagel(cx, "again");
+    let window = &mut window;
+    window.simulate_resize(size(px(BIG.0), px(BIG.1)));
+    let uni = std::env::temp_dir().join(format!("bagel-again-uni-{}", std::process::id()));
+    let make = |dir: &str| std::fs::create_dir_all(uni.join(dir)).unwrap();
+    for dir in ["COMP1080", "Linear Algebra", "Clubs"] {
+        make(&format!("Year 1/Semester 2/{dir}"));
+    }
+    let steps = |n: usize, window: &mut VisualTestContext| {
+        for _ in 0..n {
+            press("Next", window);
+        }
+    };
+    let courses = |window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            let conn = db(cx);
+            let terms = courses::terms(&conn).unwrap();
+            let term = terms.iter().find(|t| t.name == "Semester 2").unwrap();
+            courses::courses(&conn, term.id).unwrap().len()
+        })
+    };
+    go(&root, Route::ImportFolder, window);
+    press("Choose folder", window);
+    choose(uni.clone(), window);
+    steps(3, window);
+    assert!(window.debug_bounds("1 folder skipped before").is_none());
+    // the first of the two, in the order of the folders: Clubs, Linear Algebra
+    let answer = window.debug_bounds("Course").expect("the answer");
+    window.simulate_click(answer.center(), Modifiers::default());
+    window.run_until_parked();
+    steps(1, window);
+    press("Import", window);
+    assert_eq!(courses(window), 2);
+
+    make("Year 1/Semester 2/COMP2090");
+    go(&root, Route::ImportFolder, window);
+    press("Choose folder", window);
+    choose(uni.clone(), window);
+    steps(2, window);
+    window
+        .debug_bounds("1 folder already in Bagel or skipped before")
+        .expect("the course it has");
+    steps(1, window);
+    window
+        .debug_bounds("1 folder skipped before")
+        .expect("the other one");
+    steps(1, window);
+    press("Import", window);
+    assert_eq!(courses(window), 3);
+    let _ = std::fs::remove_dir_all(uni);
 }

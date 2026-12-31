@@ -40,8 +40,11 @@ struct TermQ {
     known: Option<Term>,
     /// The user says it is another term than `known`.
     other: bool,
+    /// Its first and last day, from bagel-setup.txt until something else is typed.
+    starts: Entity<InputState>,
+    ends: Entity<InputState>,
     /// From bagel-setup.txt.
-    dates: adopt::TermDates,
+    exams: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
     /// The dates the term will have, and which are kept or refused.
     dates_text: Vec<String>,
 }
@@ -71,6 +74,10 @@ struct CourseQ {
     known: Option<adopt::Known>,
     /// What the file adds, and what of it can't be used.
     notes: Vec<String>,
+    /// Bagel has it, and there is nothing new to say about it.
+    quiet: bool,
+    /// Skipped in an import before this one.
+    before: bool,
 }
 
 struct Place {
@@ -80,6 +87,8 @@ struct Place {
     path: String,
     /// For the answer "Course"; `None` at the top level.
     course: Option<CourseQ>,
+    /// Bagel has a course with this code in this term.
+    have: bool,
 }
 
 /// A folder name that isn't a course code, with every place it appears (`Kickstart` in two terms).
@@ -88,14 +97,19 @@ struct OtherQ {
     places: Vec<Place>,
     /// Index into `OTHER`.
     answer: usize,
+    /// Skipped in an import before this one.
+    before: bool,
 }
 
+#[allow(clippy::struct_excessive_bools)] // each is an answer or a state of its own
 pub struct ImportFolder {
     root: Option<PathBuf>,
     step: usize,
     terms: Vec<TermQ>,
     courses: Vec<CourseQ>,
     others: Vec<OtherQ>,
+    /// The folders with nothing new, and those skipped before, are listed too.
+    unfold: bool,
     /// The names of the terms Bagel has.
     have: Vec<(String, String)>,
     /// Course files that are there but can't be read, with the reason.
@@ -149,6 +163,7 @@ impl ImportFolder {
             terms: Vec::new(),
             courses: Vec::new(),
             others: Vec::new(),
+            unfold: false,
             have: Vec::new(),
             unread: Vec::new(),
             grading: None,
@@ -170,7 +185,10 @@ impl ImportFolder {
     }
 
     fn answers(&self, cx: &App) -> Vec<String> {
-        let terms = self.terms.iter().flat_map(|t| [&t.year, &t.name]);
+        let terms = self
+            .terms
+            .iter()
+            .flat_map(|t| [&t.year, &t.name, &t.starts, &t.ends]);
         let courses = self
             .all_courses()
             .flat_map(|c| [&c.code, &c.name, &c.credits]);
@@ -234,6 +252,7 @@ impl ImportFolder {
         self.terms.clear();
         self.courses.clear();
         self.others.clear();
+        self.unfold = false;
         self.unread.clear();
         self.grading = None;
         self.setup_problems.clear();
@@ -247,8 +266,11 @@ impl ImportFolder {
             if y.is_empty() || n.is_empty() {
                 return Err(Error::Rule(format!(
                     "Name the year and term for {}.",
-                    t.found.folder
+                    t.label()
                 )));
+            }
+            if let Err(e) = t.dates(cx) {
+                return Err(Error::Rule(format!("{}: {e}", t.label())));
             }
             let called = format!("{y} · {n}");
             // `Y1T1` and `Y1-T1` are one term written twice
@@ -257,7 +279,8 @@ impl ImportFolder {
             if let Some((_, first)) = twice {
                 return Err(Error::Rule(format!(
                     "{} and {} are both called {called}. Give one of them another year or name.",
-                    first.folder, t.found.folder
+                    first.folder,
+                    t.label()
                 )));
             }
             had.push((called, &t.found));
@@ -326,6 +349,7 @@ impl ImportFolder {
     fn import(&mut self, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let plan = self.plan(4, cx)?;
         let added = adopt::import(&db(cx), &plan)?;
+        self.remember_skipped(cx);
         self.done = Some(added);
         self.settle(cx);
         cx.emit(Nav::Changed);
@@ -334,6 +358,33 @@ impl ImportFolder {
 }
 
 impl TermQ {
+    /// Its folder.
+    fn label(&self) -> String {
+        match self.found.folder.as_str() {
+            "" => "the course folders at the top".to_owned(),
+            f => f.to_owned(),
+        }
+    }
+
+    /// Bagel has it with both dates, which stay.
+    fn dated(&self) -> bool {
+        let known = self.known.as_ref().filter(|_| !self.other);
+        known.is_some_and(|k| k.starts.is_some() && k.ends.is_some())
+    }
+
+    fn dates(&self, cx: &App) -> bagel_core::Result<adopt::TermDates> {
+        let value = |i: &Entity<InputState>| i.read(cx).value();
+        let (starts, ends) = super::term_dates(&value(&self.starts), &value(&self.ends))?;
+        if starts.zip(ends).is_some_and(|(s, e)| e < s) {
+            return Err(Error::Rule("the end date is before the start.".into()));
+        }
+        Ok(adopt::TermDates {
+            starts,
+            ends,
+            exams: self.exams,
+        })
+    }
+
     /// Its year and name as they will be in Bagel.
     fn called(&self, cx: &App) -> (String, String) {
         let value = |i: &Entity<InputState>| i.read(cx).value().trim().to_owned();

@@ -480,7 +480,7 @@ pub use clean::*;
 pub(crate) use home::found_in;
 pub use home::{away, choose_folder, gone, plain_name, stray_folders, unknown};
 pub use merge::{merge_course, merge_term, twin};
-pub use place::{Placing, move_back, place, placing, undo_place};
+pub use place::{Placing, course_subfolders, move_back, place, placing, undo_place};
 pub use relocate::move_course;
 use relocate::relocate;
 

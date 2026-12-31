@@ -203,8 +203,13 @@ impl SettingsPage {
         let mut out = vec![
             opt(
                 "Terms",
-                "Add, rename or re-date terms and their exam periods on the Courses page.",
-                div(),
+                "Add, rename or re-date terms and their exam periods on the Courses page. A new year has the same terms, 52 weeks later.",
+                ui::button("new-year", Some("cal"), "Start a new year", t).on_click(cx.listener(
+                    |_, _, _, cx| {
+                        use crate::shell::{Nav, Route, Start};
+                        cx.emit(Nav::Start(Route::Setup, Start::NewYear));
+                    },
+                )),
             ),
             opt(
                 "Setup",

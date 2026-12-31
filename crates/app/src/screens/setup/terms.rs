@@ -125,6 +125,36 @@ fn dates(starts: &str, ends: &str) -> (Option<NaiveDate>, Option<NaiveDate>) {
     (start, term_dates(starts, ends).map_or(None, |d| d.1))
 }
 
+/// `Year 2` after `Year 1`, `2026-27` after `2025-26`, `大二` after `大一`; empty when the name has no
+/// number to go on from.
+pub(super) fn year_after(year: &str) -> String {
+    const CHINESE: &str = "一二三四五六七八";
+    let next = |digits: &str| match digits {
+        // 1999-00 comes after 1998-99
+        "99" => "00".to_owned(),
+        _ => format!(
+            "{:0width$}",
+            digits.parse::<u32>().map_or(0, |n| n.saturating_add(1)),
+            width = digits.len()
+        ),
+    };
+    let mut out = String::new();
+    let mut digits = String::new();
+    for c in year.chars().chain(['\0']) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        if !digits.is_empty() {
+            out += &next(&std::mem::take(&mut digits));
+        }
+        let at = CHINESE.chars().position(|n| n == c);
+        let later = at.and_then(|at| CHINESE.chars().nth(at + 1));
+        out.extend(later.or(Some(c)).filter(|c| *c != '\0'));
+    }
+    if out == year { String::new() } else { out }
+}
+
 /// A term's row for the year after: 52 weeks later, on the same weekdays. Exam periods move too
 /// much to guess.
 fn next_year(row: &[String]) -> Vec<String> {
@@ -241,6 +271,20 @@ mod tests {
         assert_eq!(spaced[0][1], "2026-09-01");
         assert_eq!(spaced[1][0], "Semester 3");
         assert_ne!(spaced[1][1], "");
+    }
+
+    #[test]
+    fn the_name_of_the_next_year() {
+        for (year, next) in [
+            ("Year 1", "Year 2"),
+            ("Year 9", "Year 10"),
+            ("2025-26", "2026-27"),
+            ("1998/99", "1999/00"),
+            ("大一", "大二"),
+            ("Freshman", ""),
+        ] {
+            assert_eq!(year_after(year), next);
+        }
     }
 
     #[test]

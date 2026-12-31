@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use bagel_core::links::{self, Fit};
 use bagel_core::{files, settings};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    Context, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AppContext as _, Context, Entity, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::{Opt, SettingsPage, opt};
@@ -29,20 +31,34 @@ impl SettingsPage {
         let base = settings::get(&conn, settings::BASE_FOLDER).ok().flatten();
         let on = files::organising(&conn).unwrap_or(false);
         let subs = files::subfolders(&conn).unwrap_or_default();
-        let chinese = subs.first().map(String::as_str) == Some(files::CHINESE[0]);
+        let is = |list: [&str; 4]| subs.iter().map(String::as_str).eq(list);
+        let which = match () {
+            () if self.own_subs.is_some() => 2,
+            () if is(files::ENGLISH) => 0,
+            () if is(files::CHINESE) => 1,
+            () => 2,
+        };
         let folder_about = base.as_deref().map_or_else(
             || "Choose the folder your university work lives in, such as one inside OneDrive. Links inside it still work on another computer.".to_owned(),
             |b| format!("{}. Links inside it are stored relative to it, so they work on another computer.", short_path(Path::new(b))),
         );
         let mode = Self::pick(cx, |this, i, window, cx| this.organise(i == 1, window, cx));
-        let names = Self::pick(cx, |this, i, _, cx| {
-            this.subs_pending = Some(i);
+        let names = Self::pick(cx, |this, i, window, cx| {
+            this.own_subs = None;
+            this.subs_pending = match i {
+                0 => Some(files::ENGLISH.map(String::from).to_vec()),
+                1 => Some(files::CHINESE.map(String::from).to_vec()),
+                _ => {
+                    this.type_subs(window, cx);
+                    None
+                }
+            };
             cx.notify();
         });
         let mut out = vec![
             opt(
                 "Import a folder",
-                "Already keep your work in term folders (Y1T1, Y1T2…)? Bagel reads them and asks what each folder is: courses, societies, projects. Nothing is moved.",
+                "Already keep your work in folders for each term or course? Bagel reads them and asks what each folder is: courses, societies, projects. Nothing is moved.",
                 ui::button("import-folder", Some("folder"), "Import a folder", t).on_click(
                     cx.listener(|_, _, _, cx| {
                         cx.emit(crate::shell::Nav::Go(crate::shell::Route::ImportFolder));
@@ -83,24 +99,79 @@ impl SettingsPage {
                 ),
                 div().flex().child(ui::seg(
                     "subs",
-                    &["English", "中文"],
-                    usize::from(chinese),
+                    &["English", "中文", "My own"],
+                    which,
                     t,
                     names,
                 )),
             ),
         ];
-        out.extend(self.subs_pending.map(|i| Self::subs_question(i, t, cx)));
+        out.extend((self.own_subs.as_ref()).map(|field| Self::own_subs_field(field, t, cx)));
+        out.extend((self.subs_pending.as_ref()).map(|list| Self::subs_question(list, t, cx)));
         out
     }
 
+    /// The field for subfolders of the user's own, with the ones there are now.
+    fn type_subs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = files::subfolders(&db(cx)).unwrap_or_default().join(", ");
+        let field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Lectures, Seminars, Readings")
+                .default_value(now)
+        });
+        field.update(cx, |i, cx| i.focus(window, cx));
+        self.own_subs = Some(field);
+    }
+
+    fn own_subs_field(field: &Entity<InputState>, t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        let read = field.clone();
+        let mut o = opt(
+            "Your own subfolders",
+            "Separate the names with commas. The Lectures and Tutorials tabs of a course show the folders whose name starts with those words; the others are on its Notes and files tab.",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .pt(px(6.))
+                .child(div().flex_1().min_w(px(220.)).child(Input::new(field)))
+                .child(
+                    ui::ghost("own-subs-cancel", None, "Cancel", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.own_subs = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    ui::button("own-subs-ok", None, "Use these", t).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let typed = read.read(cx).value().to_string();
+                            let list: Vec<String> = typed
+                                .split([',', '，', '、', ';', '\n'])
+                                .map(str::trim)
+                                .filter(|n| !n.is_empty())
+                                .map(files::folder_name)
+                                .collect();
+                            if list.is_empty() {
+                                let e = "Give at least one name.".to_owned();
+                                return this.done(Err(bagel_core::Error::Rule(e)), cx);
+                            }
+                            this.problem = None;
+                            this.own_subs = None;
+                            this.subs_pending = Some(list);
+                            cx.notify();
+                        },
+                    )),
+                ),
+        );
+        o.stack = true;
+        o
+    }
+
     /// The folders are made in every course at once, and Bagel doesn't take them away again.
-    fn subs_question(pick: usize, t: &BagelTheme, cx: &Context<Self>) -> Opt {
-        let list = if pick == 1 {
-            files::CHINESE
-        } else {
-            files::ENGLISH
-        };
+    fn subs_question(list: &[String], t: &BagelTheme, cx: &Context<Self>) -> Opt {
+        let chosen = list.to_vec();
         opt(
             "Change the subfolders?",
             format!(
@@ -123,7 +194,7 @@ impl SettingsPage {
                         move |this, _, _, cx| {
                             this.subs_pending = None;
                             let conn = db(cx);
-                            let r = files::set_subfolders(&conn, &list.map(String::from))
+                            let r = files::set_subfolders(&conn, &chosen)
                                 .and_then(|()| files::fill_all(&conn));
                             this.done(r, cx);
                         },

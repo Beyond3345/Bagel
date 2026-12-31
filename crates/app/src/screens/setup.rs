@@ -52,6 +52,8 @@ pub struct Setup {
     original: bool,
     /// Run again from Settings: the answers start from what Bagel has, and nothing is deleted.
     again: bool,
+    /// The page it was opened from.
+    back: Route,
     unsaved: Unsaved,
     /// The rows and the grading system as `unsaved` has them: only a change to them is saved.
     opened: (Vec<Vec<String>>, usize),
@@ -93,6 +95,7 @@ impl Setup {
             problem: None,
             original: false,
             again: false,
+            back: Route::Settings,
             unsaved: Unsaved::default(),
             opened: Default::default(),
             _year_typed: typed,
@@ -143,6 +146,24 @@ impl Setup {
         s
     }
 
+    /// "Start a new year": the latest year's terms a year later, under the next year's name.
+    pub fn new_year(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut s = Self::again(window, cx);
+        if s.ids.is_empty() {
+            return s;
+        }
+        s.back = Route::Courses;
+        let name = terms::year_after(&s.ids_year);
+        s.year.update(cx, |i, cx| {
+            i.set_value(name, window, cx);
+            i.focus(window, cx);
+        });
+        s.turn_year(window, cx);
+        // nothing typed yet: leaving asks nothing
+        s.unsaved = Unsaved::opened(s.answers(cx));
+        s
+    }
+
     fn answers(&self, cx: &App) -> Vec<String> {
         let mut v = form::values(self.rows[..self.terms()].as_flattened(), cx);
         v.push(self.year.read(cx).value().to_string());
@@ -165,7 +186,7 @@ impl Setup {
     /// way back.
     fn escape(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.again {
-            cx.emit(Nav::Go(Route::Settings));
+            cx.emit(Nav::Go(self.back));
         }
     }
 
@@ -182,11 +203,21 @@ impl Setup {
 
     /// Back to the answers it opened with.
     fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        *self = if self.again {
+        *self = if self.back == Route::Courses {
+            Self::new_year(window, cx)
+        } else if self.again {
             Self::again(window, cx)
         } else {
             Self::new(window, cx)
         };
+    }
+
+    fn title(&self) -> &'static str {
+        match (self.again, self.after.is_some()) {
+            (true, true) => "A new year",
+            (true, false) => "Setup again",
+            _ => "Welcome to Bagel",
+        }
     }
 
     /// How many terms the year has: two semesters, three trimesters, or the user's count.
@@ -274,7 +305,7 @@ impl Setup {
             }
             Ok(_) if self.again => {
                 cx.emit(Nav::Changed);
-                cx.emit(Nav::Go(Route::Settings));
+                cx.emit(Nav::Go(self.back));
             }
             Ok(_) => cx.emit(Nav::Go(Route::Today)),
             Err(e) => {
@@ -382,7 +413,7 @@ impl Render for Setup {
             .max_w_full()
             .p(px(20.))
             .gap(px(16.))
-            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(if self.again { "Setup again" } else { "Welcome to Bagel" }))
+            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(self.title()))
             .child(ui::muted(
                 if self.again {
                     "Change the terms, the grading system or the folder. A term you rename or re-date keeps its courses and marks. Another name for the year adds that year's terms. Nothing is deleted."
@@ -436,7 +467,7 @@ impl Render for Setup {
                     .when(self.again, |r| {
                         r.child(ui::ghost("cancel-setup", None, "Cancel", &t).on_click(cx.listener(|this, _, _, cx| {
                             this.settle(cx);
-                            cx.emit(Nav::Go(Route::Settings));
+                            cx.emit(Nav::Go(this.back));
                         })))
                     })
                     .child(

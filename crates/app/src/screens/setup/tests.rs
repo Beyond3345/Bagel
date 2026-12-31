@@ -4,7 +4,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use crate::root::Root;
 use crate::root::quit_tests::{bagel, click, go};
-use crate::shell::{Route, db};
+use crate::shell::{Route, Start, db};
 
 /// Year, name, start, end and exam start of every term.
 fn terms(window: &mut VisualTestContext) -> Vec<[String; 5]> {
@@ -76,4 +76,33 @@ fn escape_asks_before_it_drops_answers(cx: &mut TestAppContext) {
     click("Discard changes", window);
     window.simulate_keystrokes("escape");
     assert_eq!(at(&root, window), Some(Route::Settings));
+}
+
+#[gpui_kit::test]
+fn a_new_year_is_one_button(cx: &mut TestAppContext) {
+    let (root, mut window, _) = bagel(cx, "new-year");
+    let window = &mut window;
+    window.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.with_shell(cx, |shell, cx| {
+                shell.go_and(Route::Setup, Some(Start::NewYear), window, cx);
+            });
+        });
+    });
+    window.run_until_parked();
+    // nothing typed: leaving asks nothing
+    go(&root, Route::Today, window);
+    assert_eq!(at(&root, window), Some(Route::Today));
+    window.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.with_shell(cx, |shell, cx| {
+                shell.go_and(Route::Setup, Some(Start::NewYear), window, cx);
+            });
+        });
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    assert_eq!(at(&root, window), Some(Route::Courses));
+    let next = ["Year 2", "Semester 1", "2027-08-31", "2027-12-21", ""];
+    assert_eq!(terms(window)[1], next);
 }

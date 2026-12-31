@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use rusqlite::Connection;
 
-use super::{check_path, ensure_course, folder_name};
+use super::{adopt, check_path, course_dir, ensure_course, folder_name, subfolders};
 use crate::{Error, Result, links};
 
 /// A file on its way into a course's folder. From another drive, or kept online only, it can take a
@@ -36,6 +36,31 @@ pub fn place(
     Ok(dest)
 }
 
+/// Where a file can go in a course's folder: the subfolders from Settings, each as the course has it
+/// (`Lecture Notes` for Lectures), then the others that are there.
+pub fn course_subfolders(conn: &Connection, course_id: i64) -> Result<Vec<String>> {
+    let set = subfolders(conn)?;
+    let Some(dir) = course_dir(conn, course_id)? else {
+        return Ok(set);
+    };
+    let there = adopt::dirs(&dir);
+    let mut out: Vec<String> = Vec::new();
+    for name in set {
+        let same = there.iter().find(|d| adopt::same_name(d, &name));
+        let alike = || {
+            let tag = adopt::tag_for(&name)?;
+            there.iter().find(|d| adopt::tag_for(d) == Some(tag))
+        };
+        let name = same.or_else(alike).cloned().unwrap_or(name);
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    let more: Vec<String> = there.into_iter().filter(|d| !out.contains(d)).collect();
+    out.extend(more);
+    Ok(out)
+}
+
 /// The first of `place`'s three steps: `carry` and `keep` follow.
 pub fn placing(
     conn: &Connection,
@@ -52,7 +77,12 @@ pub fn placing(
     Ok(Placing {
         given: file.to_path_buf(),
         file: links::base(conn)?.map_or_else(|| file.to_path_buf(), |b| links::through(&b, file)),
-        dir: dir.join(folder_name(sub)),
+        // one that is there keeps its name, whatever Bagel would call it
+        dir: if dir.join(sub).is_dir() {
+            dir.join(sub)
+        } else {
+            dir.join(folder_name(sub))
+        },
         move_it,
     })
 }

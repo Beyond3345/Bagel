@@ -7,8 +7,8 @@ use bagel_core::dates::Year;
 use bagel_core::files::{self, adopt};
 use bagel_core::grades::Band;
 use bagel_core::rusqlite::Connection;
-use bagel_core::study;
 use bagel_core::{Error, grades};
+use bagel_core::{settings, study};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, Window};
 
@@ -26,7 +26,7 @@ impl ImportFolder {
     ) -> bagel_core::Result<()> {
         if scan.terms.is_empty() {
             return Err(Error::Rule(
-                "No term folders here. Bagel looks for folders named like Y1T1 or Y2T1 (year, then term).".into(),
+                "No term or course folders here. Bagel looks for folders named like Y1T1, Year 1/Semester 1 or COMP1080.".into(),
             ));
         }
         self.forget();
@@ -40,9 +40,12 @@ impl ImportFolder {
         self.organise = self.home.is_some() && self.stands != adopt::Root::Other;
         let terms = courses::terms(&conn)?;
         let word = term_word(&terms, &scan);
+        let skipped = skipped(&conn);
         self.have = (terms.into_iter()).map(|t| (t.year, t.name)).collect();
         let projects = courses::projects(&conn)?;
-        let other = |name: &str, place: Place, others: &mut Vec<OtherQ>| {
+        let other = |place: Place, others: &mut Vec<OtherQ>| {
+            // `Year 1/Clubs` is called Clubs
+            let name = place.path.rsplit('/').next().unwrap_or_default().to_owned();
             let answer = projects
                 .iter()
                 .find(|p| p.name.to_lowercase() == name.to_lowercase())
@@ -51,42 +54,69 @@ impl ImportFolder {
             match others.iter_mut().find(|o| o.name == name) {
                 Some(o) => o.places.push(place),
                 None => others.push(OtherQ {
-                    name: name.to_owned(),
+                    before: answer == 0 && skipped.contains(&name),
+                    name,
                     places: vec![place],
                     answer,
                 }),
             }
         };
         for (ti, ft) in scan.terms.into_iter().enumerate() {
-            let file = setup.term(&ft.folder).cloned().unwrap_or_default();
+            let file = setup.term(&ft).cloned().unwrap_or_default();
             let named = file.year.is_some() || file.name.is_some();
-            let known = adopt::known_term(&conn, root, &ft, named)?;
+            let top = ft.folder.is_empty();
+            let known = if top {
+                None
+            } else {
+                adopt::known_term(&conn, root, &ft, named)?
+            };
+            let have = known.as_ref().map(|k| courses::courses(&conn, k.id));
+            let have = have.transpose()?.unwrap_or_default();
             for f in &ft.inside {
-                let path = format!("{}/{}", ft.folder, f.folder);
+                let path = path(&ft.folder, &f.folder);
                 if let Some(Err(why)) = &f.file {
                     self.unread
                         .push(format!("{path}/{}: {why}.", adopt::COURSE_FILE));
                 }
-                let q = course_question(ti, f, window, cx);
+                let mut q = course_question(ti, f, window, cx);
+                q.before = skipped.contains(&path);
+                q.add = !q.before;
                 if f.code.is_some() {
                     self.courses.push(q);
                 } else {
+                    let code = courses::normalise_code(&f.folder);
                     let place = Place {
                         term: Some(ti),
                         path,
                         course: Some(q),
+                        have: have.iter().any(|c| c.code == code),
                     };
-                    other(&f.folder, place, &mut self.others);
+                    other(place, &mut self.others);
                 }
             }
-            let year = file.year.unwrap_or_else(|| format!("Year {}", ft.year));
-            let name = file.name.unwrap_or_else(|| format!("{word} {}", ft.term));
+            // course folders at the top say nothing about their term
+            let (year, name) = match &ft.names {
+                Some(own) => own.clone(),
+                None if top => Default::default(),
+                None => (format!("Year {}", ft.year), format!("{word} {}", ft.term)),
+            };
+            let year = file.year.unwrap_or(year);
+            let name = file.name.unwrap_or(name);
+            let mut date = |d: Option<chrono::NaiveDate>| {
+                let v = d.map_or_default(|d| d.format("%Y-%m-%d").to_string());
+                cx.new(|cx| {
+                    (InputState::new(window, cx).placeholder("YYYY-MM-DD")).default_value(v)
+                })
+            };
+            let (starts, ends) = (date(file.dates.starts), date(file.dates.ends));
             self.terms.push(TermQ {
                 known,
                 other: false,
-                year: input(year, window, cx),
-                name: input(name, window, cx),
-                dates: file.dates,
+                year: hinted("Year 1", year, window, cx),
+                name: hinted("Semester 1", name, window, cx),
+                starts,
+                ends,
+                exams: file.dates.exams,
                 dates_text: Vec::new(),
                 found: ft,
             });
@@ -94,10 +124,17 @@ impl ImportFolder {
         for name in scan.others {
             let place = Place {
                 term: None,
-                path: name.clone(),
+                path: name,
                 course: None,
+                have: false,
             };
-            other(&name, place, &mut self.others);
+            other(place, &mut self.others);
+        }
+        // answered "Course" before: its file may have something new
+        for o in self.others.iter_mut().filter(|o| o.answer == 0) {
+            if o.places.iter().all(|p| p.have) {
+                (o.answer, o.before) = (1, false);
+            }
         }
         drop(conn);
         self.look(0, cx)
@@ -110,21 +147,28 @@ impl ImportFolder {
             .root
             .clone()
             .ok_or_else(|| Error::Rule("Choose the folder first.".into()))?;
-        let mut terms: Vec<adopt::PlanTerm> = self
-            .terms
-            .iter()
-            .map(|t| adopt::PlanTerm {
+        let mut terms = Vec::new();
+        for t in &self.terms {
+            let sure = step >= 1;
+            let or = |v: String, stand_in: &str| match v.as_str() {
+                "" if !sure => stand_in.to_owned(),
+                _ => v,
+            };
+            terms.push(adopt::PlanTerm {
                 folder: t.found.folder.clone(),
                 term: match &t.known {
                     Some(k) if !t.other => adopt::Which::Is(k.id),
                     _ => adopt::Which::Named,
                 },
-                year: value(&t.year),
-                name: value(&t.name),
-                dates: t.dates,
+                year: or(value(&t.year), "Year 1"),
+                name: or(value(&t.name), "Not named yet"),
+                dates: match t.dates(cx) {
+                    Err(e) if sure => return Err(e),
+                    dates => dates.unwrap_or_default(),
+                },
                 courses: Vec::new(),
-            })
-            .collect();
+            });
+        }
         let course = |c: &CourseQ, sure: bool| {
             let code = Some(value(&c.code))
                 .filter(|v| !v.is_empty() || sure)
@@ -196,12 +240,17 @@ impl ImportFolder {
         let term =
             |i: usize, terms: &[TermQ]| (seen.iter()).find(|s| s.folder == terms[i].found.folder);
         for i in 0..self.terms.len() {
-            let text = term(i, &self.terms)
-                .filter(|_| self.terms[i].dates != adopt::TermDates::default())
-                .map(|s| {
-                    let line = super::steps::dates_line(&s.dates).into_iter();
-                    line.chain(s.problems.iter().cloned()).collect()
-                });
+            let q = &self.terms[i];
+            let given = q.dates(cx).is_ok_and(|d| d != adopt::TermDates::default());
+            let text = term(i, &self.terms).filter(|_| given).map(|s| {
+                let mut dates = s.dates;
+                if !q.dated() {
+                    // those are in the fields
+                    (dates.starts, dates.ends) = (None, None);
+                }
+                let line = super::steps::dates_line(&dates).into_iter();
+                line.chain(s.problems.iter().cloned()).collect()
+            });
             self.terms[i].dates_text = text.unwrap_or_default();
         }
         let places = self.others.iter_mut().flat_map(|o| &mut o.places);
@@ -210,9 +259,22 @@ impl ImportFolder {
             let seen = term(q.term, &self.terms)
                 .and_then(|t| t.courses.iter().find(|c| c.folder == q.folder));
             q.known = seen.and_then(|s| s.known.clone());
+            q.quiet = seen
+                .is_some_and(|s| s.known.is_some() && s.news.is_empty() && s.problems.is_empty());
             q.notes = seen.map_or_else(Vec::new, |s| notes(s, q.file.as_ref()));
         }
         Ok(())
+    }
+
+    /// So that the next import here lists them under a fold.
+    pub(super) fn remember_skipped(&self, cx: &App) {
+        let courses = (self.courses.iter().filter(|c| !c.add))
+            .map(|c| path(&self.terms[c.term].found.folder, &c.folder));
+        let others = self.others.iter().filter(|o| o.answer == 0);
+        let all: Vec<String> = courses.chain(others.map(|o| o.name.clone())).collect();
+        if let Err(e) = settings::set(&db(cx), settings::IMPORT_SKIPPED, Some(&all.join("\n"))) {
+            tracing::error!(original = e.original(), "the skipped folders aren't kept");
+        }
     }
 
     /// After an answer that changes what is shown on the same step.
@@ -224,6 +286,30 @@ impl ImportFolder {
             .map(Into::into);
         cx.notify();
     }
+}
+
+/// Relative to the root; `term` is empty for course folders at the top.
+fn path(term: &str, folder: &str) -> String {
+    if term.is_empty() {
+        folder.to_owned()
+    } else {
+        format!("{term}/{folder}")
+    }
+}
+
+/// The folders skipped in the last import on this computer.
+fn skipped(conn: &Connection) -> Vec<String> {
+    (settings::get(conn, settings::IMPORT_SKIPPED).ok().flatten())
+        .map_or_default(|all| all.lines().map(str::to_owned).collect())
+}
+
+fn hinted(
+    hint: &'static str,
+    v: String,
+    window: &mut Window,
+    cx: &mut Context<ImportFolder>,
+) -> Entity<InputState> {
+    cx.new(|cx| (InputState::new(window, cx).placeholder(hint)).default_value(v))
 }
 
 fn input(v: String, window: &mut Window, cx: &mut Context<ImportFolder>) -> Entity<InputState> {
@@ -256,6 +342,8 @@ fn course_question(
         file: f.file.clone(),
         known: None,
         notes: Vec::new(),
+        quiet: false,
+        before: false,
     }
 }
 
