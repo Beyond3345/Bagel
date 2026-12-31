@@ -257,7 +257,7 @@ fn two_spellings_of_one_code_are_one_course() {
 
 #[test]
 fn reading_a_course_file_again_only_adds() {
-    let root = temp("again", &["Y1T1/ELEC1010/Labs"]);
+    let root = temp("readagain", &["Y1T1/ELEC1010/Labs"]);
     let c = db::open_in_memory().unwrap();
     let write = |text: &str| std::fs::write(root.join("Y1T1/ELEC1010/bagel-course.txt"), text);
     write("target: 80\n| Quiz 1 | 10% | 2027-10-01 | 8/10 |\n| Quiz 2 | 10% | 2027-11-01 | | Labs |\n")

@@ -27,6 +27,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
+use super::add_row::AddRow;
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{cv, final_words, main_column};
 use crate::form::{self, Unsaved};
@@ -70,9 +71,7 @@ pub struct CoursePage {
     course: Option<Course>,
     list: Vec<Assessment>,
     standing: Option<Standing>,
-    kind: Option<usize>,
-    add: [Entity<InputState>; 4],
-    due_cal: Option<crate::calendar::CalendarState>,
+    add: Entity<AddRow>,
     edit: [Entity<InputState>; 5],
     paste: Entity<TextareaState>,
     /// What the text in `paste` becomes.
@@ -106,12 +105,9 @@ pub struct CoursePage {
     pulse: Option<i64>,
     /// The kind chosen in a project's edit panel, an index into `PROJECT_KINDS`.
     project_kind: usize,
-    /// The importance picked for a new project deadline, an index into `next::IMPORTANCE`.
-    importance: usize,
     subs: Vec<gpui_kit::Subscription>,
-    /// The open panel's fields as they were, and the same for the add row.
+    /// The open panel's fields as they were.
     unsaved: Unsaved,
-    adding: Unsaved,
 }
 
 impl EventEmitter<Nav> for CoursePage {}
@@ -135,25 +131,8 @@ impl CoursePage {
         let input = |ph: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(ph))
         };
-        let project = courses::course(&db(cx), id).is_ok_and(|c| c.is_project());
-        let add = [
-            input(
-                if project {
-                    "Deadline, e.g. Round 1 submission"
-                } else {
-                    "Title, e.g. Quiz 3"
-                },
-                window,
-                cx,
-            ),
-            input("Weight %", window, cx),
-            input("Due, e.g. 11 Dec", window, cx),
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(forms::DUE_TIME)
-                    .default_value(forms::DUE_TIME)
-            }),
-        ];
+        let course = courses::course(&db(cx), id).ok();
+        let add = cx.new(|cx| AddRow::new(course, Vec::new(), window, cx));
         let wam = bagel_core::study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam);
         let (target, last) = if wam {
             ("80", "Final mark")
@@ -164,6 +143,7 @@ impl CoursePage {
         let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
         let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![
+            cx.subscribe(&add, |this, _, added, cx| this.on_added(added, cx)),
             cx.subscribe(&lib_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&paste, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
@@ -175,9 +155,7 @@ impl CoursePage {
             course: None,
             list: Vec::new(),
             standing: None,
-            kind: None,
             add,
-            due_cal: None,
             edit,
             paste,
             pasted: paste::Shown::default(),
@@ -203,12 +181,9 @@ impl CoursePage {
             moving: false,
             pulse: None,
             project_kind: 0,
-            importance: 1,
             subs,
             unsaved: Unsaved::default(),
-            adding: Unsaved::default(),
         };
-        me.adding = Unsaved::opened(form::values(&me.add, cx));
         me.load(id, cx);
         cv::guard(cx, Self::leaving);
         me
@@ -290,7 +265,6 @@ impl Render for CoursePage {
             || self.pending_read.is_some()
             || self.confirm_remove.is_some()
             || !self.trials.is_empty()
-            || self.adding.changed(&form::values(&self.add, cx))
         {
             crate::shell::busy(cx);
         }
@@ -452,7 +426,7 @@ impl Render for CoursePage {
             .when(self.tab == Tab::Assessments, |m| {
                 m.child(self.table(narrow, &t, cx))
                     .children(self.trying(&t, cx))
-                    .child(self.add_row(&t, cx))
+                    .child(self.add.clone())
                     .children(self.each_grade(&bands, &t, cx))
             })
             .when(self.tab == Tab::Lectures, |m| {

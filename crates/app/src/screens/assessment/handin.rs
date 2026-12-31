@@ -46,10 +46,10 @@ pub(super) fn forget(id: i64, cx: &mut App) {
 
 /// Every "Mark submitted" goes through here, so a copy that is out is always recorded with it.
 pub fn set_status(id: i64, status: &str, cx: &mut App) -> Result<()> {
-    let project = courses::assessment(&db(cx), id)
-        .and_then(|a| courses::course(&db(cx), a.course_id))?
-        .is_project();
-    let what = match (status, project) {
+    let a = courses::assessment(&db(cx), id)?;
+    // a deadline or an exam is done, not submitted
+    let done = a.takes_place() || courses::course(&db(cx), a.course_id)?.is_project();
+    let what = match (status, done) {
         ("pending", true) => "Marked not done",
         ("pending", false) => "Marked not submitted",
         (_, true) => "Marked done",

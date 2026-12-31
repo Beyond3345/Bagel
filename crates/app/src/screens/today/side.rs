@@ -176,6 +176,40 @@ impl Today {
         }))
     }
 
+    /// With no class left today: when the next one is, and how many more that day has.
+    pub(super) fn next_class(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let c = self.next_classes.first()?;
+        let course = (c.course_id).filter(|id| self.courses.contains_key(id));
+        let name = course.map_or_else(|| c.title.clone(), |id| self.identity(id).0);
+        let place = c.location.as_ref().map_or_default(|l| format!(", {l}"));
+        let more = match self.next_classes.len() - 1 {
+            0 => String::new(),
+            n => format!(" · {n} more that day"),
+        };
+        let text = format!(
+            "Next class: {} · {name} {}–{}{place}{more}",
+            short_date(c.starts.date()),
+            c.starts.format("%H:%M"),
+            c.ends.format("%H:%M"),
+        );
+        Some(
+            ui::panel(t).child(
+                ui::row(t, true)
+                    .id("next-class")
+                    .when_some(course, |r, id| {
+                        ui::press(r, text.clone(), t)
+                            .cursor_pointer()
+                            .hover(|r| r.bg(t.subtle))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(Nav::Go(Route::Course(id)));
+                            }))
+                    })
+                    .child(ui::ui_icon("cal", 15., t.faint))
+                    .child(ui::muted(text, t).truncate()),
+            ),
+        )
+    }
+
     /// Applications still being prepared that are due in the next 30 days or overdue.
     pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.deadlines.len();

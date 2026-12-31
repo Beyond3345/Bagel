@@ -70,7 +70,10 @@ impl CoursePage {
             let (status, hue) = match a.status.as_str() {
                 "graded" => ("Graded", Some(Hue::Emerald)),
                 "submitted" if project => ("Done", Some(Hue::Emerald)),
+                "submitted" if a.takes_place() => ("Done", Some(Hue::Purple)),
                 "submitted" => ("Submitted", Some(Hue::Purple)),
+                // an exam sat isn't late
+                _ if a.takes_place() && a.due_at().is_some_and(|d| d < now) => ("Past", None),
                 _ if a.due_at().is_some_and(|d| d < now) => ("Overdue", Some(Hue::Red)),
                 _ if a.due_at().is_some_and(|d| (d - now).num_days() < 7) => {
                     ("Pending", Some(Hue::Blue))

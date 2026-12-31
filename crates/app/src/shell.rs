@@ -106,8 +106,6 @@ pub enum Nav {
     At(Route),
     /// `Go`, with something started there.
     Start(Route, Start),
-    /// The palette, with this typed in it.
-    Search(&'static str),
     /// It is another day: perhaps in another term.
     NewDay,
     /// Data changed: reload the sidebar and status bar.
@@ -231,7 +229,6 @@ impl Shell {
         let sub = cx.subscribe_in(view, window, |this, _, nav: &Nav, window, cx| match nav {
             Nav::Go(route) => this.go(*route, window, cx),
             Nav::Start(route, start) => this.go_and(*route, Some(*start), window, cx),
-            Nav::Search(typed) => this.open_palette_with(typed, window, cx),
             Nav::NewDay => {
                 let before = this.term;
                 this.reload(cx);
@@ -417,10 +414,6 @@ impl Shell {
     }
 
     pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with("", window, cx);
-    }
-
-    fn open_palette_with(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.route.is_none() {
             return;
         }
@@ -435,7 +428,7 @@ impl Shell {
             .filter(|c| here.is_none_or(|id| id == c.id))
             .map(|c| (c.id, c.short().to_owned()))
             .collect();
-        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), typed, window, cx));
+        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), window, cx));
         let sub = cx.subscribe_in(
             &palette,
             window,

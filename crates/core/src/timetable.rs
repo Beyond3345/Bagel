@@ -102,6 +102,16 @@ pub fn classes_on(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The classes of the first day after `day` that has any.
+pub fn next_classes(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
+    let next: Option<String> = conn.query_row(
+        "SELECT min(starts) FROM classes WHERE substr(starts, 1, 10) > ?1",
+        [day.format("%Y-%m-%d").to_string()],
+        |r| r.get(0),
+    )?;
+    next.map_or_else(|| Ok(Vec::new()), |s| classes_on(conn, time(&s).date()))
+}
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

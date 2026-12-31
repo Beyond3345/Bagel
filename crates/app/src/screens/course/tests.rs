@@ -2,7 +2,7 @@
 
 use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
 
-use crate::root::quit_tests::{bagel, click, go};
+use crate::root::quit_tests::{bagel, click, go, opened};
 use crate::shell::{Route, db};
 
 fn titles(window: &mut VisualTestContext) -> Vec<(String, String)> {
@@ -12,14 +12,6 @@ fn titles(window: &mut VisualTestContext) -> Vec<(String, String)> {
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         rows.map(Result::unwrap).collect()
     })
-}
-
-/// Lets a panel's opening motion end: what it hasn't revealed yet takes no click.
-fn opened(window: &mut VisualTestContext) {
-    window.run_until_parked();
-    window.executor().advance_clock(crate::motion::BASE);
-    window.update(|window, _| window.refresh());
-    window.run_until_parked();
 }
 
 #[gpui_kit::test]

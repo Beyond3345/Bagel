@@ -1,5 +1,6 @@
 //! The screens the shell shows. Each emits `Nav` to move or to report a change.
 
+pub mod add_row;
 pub mod application;
 pub mod assessment;
 pub mod course;
@@ -112,10 +113,13 @@ pub fn at_time(due: NaiveDateTime) -> String {
     }
 }
 
-/// "Today", "Tomorrow" or "3 days".
+/// "5 h" or "40 min" on the day itself, else "Tomorrow" or "3 days".
 pub fn days_left(due: NaiveDateTime, now: NaiveDateTime) -> String {
     match (due.date() - now.date()).num_days() {
-        0 => "Today".into(),
+        0 => match (due - now).num_minutes().max(1) {
+            m @ ..60 => format!("{m} min"),
+            m => format!("{} h", m / 60),
+        },
         1 => "Tomorrow".into(),
         n => format!("{n} days"),
     }
@@ -218,7 +222,7 @@ mod tests {
 
     #[test]
     fn labels() {
-        let d = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
+        let d = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap();
         assert_eq!(
             days_left(d("2026-12-09T23:59"), d("2026-12-08T10:00")),
             "Tomorrow"
@@ -227,6 +231,10 @@ mod tests {
             days_left(d("2026-12-11T09:00"), d("2026-12-08T10:00")),
             "3 days"
         );
+        for (now, left) in [("09:00", "14 h"), ("23:19", "40 min"), ("23:59", "1 min")] {
+            let now = d(&format!("2026-12-09T{now}"));
+            assert_eq!(days_left(d("2026-12-09T23:59"), now), left);
+        }
         let this = chrono::Local::now().date_naive();
         assert_eq!(day_month(this), this.format("%-d %b").to_string());
         assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");

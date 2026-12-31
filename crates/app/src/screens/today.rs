@@ -1,26 +1,34 @@
-//! Today: the week strip, overdue work, the Do next ranking, application deadlines and grades so
+//! Today: the week strip, the add row, overdue work, the Do next ranking, application deadlines and grades so
 //! far.
 
 mod side;
+#[cfg(test)]
+mod tests;
+mod work;
 
 use std::collections::HashMap;
 
 use bagel_core::courses::{self, Assessment, Course, Term};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::next::{self, DoNext};
-use bagel_core::{calendar, grades, study};
+use bagel_core::rusqlite::Connection;
+use bagel_core::steps::{self, Step};
+use bagel_core::{calendar, grades, study, timetable};
 use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
+    px, relative,
 };
 
+use super::add_row::{AddRow, Added};
 use super::courses::average;
+use super::cv::Left;
 use super::files::{self, ago};
-use super::{days_left, due_text, heading, main_column, percent, short_date};
+use super::{days_left, heading, main_column, percent, short_date};
 use crate::shell::{Nav, Route, Start, db};
-use crate::theme::{BagelTheme, Hue};
+use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 
 /// A line of "Continue working", read once: drawing must not read folders.
@@ -43,7 +51,19 @@ pub struct Today {
     deadlines: Vec<(usize, bagel_core::cv::Application)>,
     gpa: Option<(String, String)>,
     working: Vec<Working>,
-    classes: Vec<bagel_core::timetable::Class>,
+    classes: Vec<timetable::Class>,
+    /// The next day's with classes, when today has none left.
+    next_classes: Vec<timetable::Class>,
+    /// "2 of 5 steps · next: draft the method", by assessment.
+    steps: HashMap<i64, String>,
+    /// The term of courses shown from another one, by course.
+    elsewhere: HashMap<i64, String>,
+    /// The open add row.
+    add: Option<(Entity<AddRow>, Subscription)>,
+    /// The assessment just added: its icon pops once.
+    pulse: Option<i64>,
+    /// All of Do next shows.
+    all: bool,
     now: NaiveDateTime,
     problem: Option<Problem>,
     original: bool,
@@ -52,6 +72,14 @@ pub struct Today {
 impl EventEmitter<Nav> for Today {}
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// "2 of 5 steps · next: draft the method".
+fn steps_text(steps: &[Step]) -> String {
+    let done = steps.iter().filter(|s| s.done).count();
+    let next = steps.iter().find(|s| !s.done);
+    let next = next.map_or_default(|s| format!(" · next: {}", s.text));
+    format!("{done} of {} steps{next}", steps.len())
+}
 
 impl Today {
     pub fn new(term_id: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -65,6 +93,12 @@ impl Today {
             gpa: None,
             working: Vec::new(),
             classes: Vec::new(),
+            next_classes: Vec::new(),
+            steps: HashMap::new(),
+            elsewhere: HashMap::new(),
+            add: None,
+            pulse: None,
+            all: false,
             now: chrono::Local::now().naive_local(),
             problem: None,
             original: false,
@@ -85,6 +119,7 @@ impl Today {
             }
         })
         .detach();
+        super::cv::guard(cx, Self::leaving);
         me
     }
 
@@ -106,6 +141,10 @@ impl Today {
                 cx.emit(Nav::NewDay);
             }
             self.load_again(cx);
+        } else if self.next_classes.is_empty()
+            && let Err(e) = self.read_next_classes(&db(cx))
+        {
+            self.problem = Some(e.into());
         }
         cx.notify();
     }
@@ -127,13 +166,14 @@ impl Today {
     /// Without a term there are still the projects' deadlines and the classes.
     fn load(&mut self, term: Option<i64>, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
-        self.term = (courses::terms(&conn)?.into_iter()).find(|t| Some(t.id) == term);
+        let terms = courses::terms(&conn)?;
+        self.term = terms.iter().find(|t| Some(t.id) == term).cloned();
         // no term has the id 0
         let term_id = term.unwrap_or_default();
         let list = courses::courses(&conn, term_id)?;
         self.list = next::do_next(&conn, term_id, self.now)?;
         let end = self.now.date() + Duration::days(7);
-        self.week = courses::term_assessments(&conn, term_id)?
+        self.week = courses::to_do(&conn, term_id, self.now)?
             .into_iter()
             .filter(|a| {
                 a.status == "pending"
@@ -190,12 +230,42 @@ impl Today {
                 }
             })
             .collect();
-        self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
+        self.classes = timetable::classes_on(&conn, self.now.date())?;
+        self.read_next_classes(&conn)?;
         self.courses = list
             .into_iter()
             .chain(courses::projects(&conn)?)
             .map(|c| (c.id, c))
             .collect();
+        self.elsewhere.clear();
+        let (late, ranked) = (&self.list.overdue, self.list.ranked.iter());
+        let work = (late.iter().chain(&self.list.past)).chain(ranked.map(|r| &r.assessment));
+        for id in work.chain(&self.week).map(|a| a.course_id) {
+            if self.courses.contains_key(&id) {
+                continue;
+            }
+            let c = courses::course(&conn, id)?;
+            if let Some(t) = terms.iter().find(|t| Some(t.id) == c.term_id) {
+                self.elsewhere.insert(id, t.name.clone());
+            }
+            self.courses.insert(id, c);
+        }
+        self.steps.clear();
+        for id in self.list.ranked.iter().map(|r| r.assessment.id) {
+            let steps = steps::steps(&conn, id)?;
+            if !steps.is_empty() {
+                self.steps.insert(id, steps_text(&steps));
+            }
+        }
+        Ok(())
+    }
+
+    fn read_next_classes(&mut self, conn: &Connection) -> bagel_core::Result<()> {
+        self.next_classes = if self.classes.iter().all(|c| c.ends < self.now) {
+            timetable::next_classes(conn, self.now.date())?
+        } else {
+            Vec::new()
+        };
         Ok(())
     }
 
@@ -212,34 +282,59 @@ impl Today {
         cx.notify();
     }
 
-    /// Projects are in `courses` too, and need no term.
-    fn no_courses(&self) -> bool {
-        self.courses.values().all(Course::is_project)
-    }
-
-    /// To the term's only course, else the palette lists "Add assessment to" each.
-    fn add_assessment(&self) -> Nav {
-        let mut courses = self.courses.values().filter(|c| !c.is_project());
-        match (courses.next(), courses.next()) {
-            (None, _) => Nav::Start(Route::Courses, Start::NewCourse),
-            (Some(c), None) => Nav::Start(Route::Course(c.id), Start::NewAssessment),
-            _ => Nav::Search("Add assessment"),
+    /// Opens the add row, or closes it. The term's courses come first, then the projects.
+    fn toggle_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add.is_some() {
+            self.close_add(cx);
+            return;
         }
+        if self.grades.is_empty() {
+            return cx.emit(Nav::Start(Route::Courses, Start::NewCourse));
+        }
+        let mut choices: Vec<Course> = self.grades.iter().map(|(c, _)| c.clone()).collect();
+        let mut projects: Vec<_> = (self.courses.values())
+            .filter(|c| c.is_project() && !c.archived)
+            .cloned()
+            .collect();
+        projects.sort_by(|a, b| a.name.cmp(&b.name));
+        choices.extend(projects);
+        let row = cx.new(|cx| AddRow::new(None, choices, window, cx));
+        row.update(cx, |row, cx| row.focus(window, cx));
+        let sub = cx.subscribe(&row, |this, _, added, cx| match added {
+            Added::Yes(id) => {
+                this.pulse = Some(*id);
+                this.reload(cx);
+                if let Ok(a) = courses::assessment(&db(cx), *id) {
+                    let (code, _, _) = this.identity(a.course_id);
+                    cx.emit(Nav::Say(format!("Added {} to {code}", a.title).into()));
+                }
+            }
+            Added::No => {}
+            Added::Escape => {
+                this.close_add(cx);
+            }
+        });
+        self.add = Some((row, sub));
+        cx.notify();
     }
 
-    /// "COMP1080 · Quiz · 10%", or "Kickstart · Deadline" for a project's.
-    fn detail(&self, code: &str, a: &Assessment, kind: bool) -> String {
-        if self
-            .courses
-            .get(&a.course_id)
-            .is_some_and(Course::is_project)
-        {
-            let (word, _) = bagel_core::next::IMPORTANCE[bagel_core::next::importance(a.weight)];
-            format!("{code} · Deadline · {word}")
-        } else if kind {
-            format!("{code} · {} · {}%", ui::kind_word(&a.kind), a.weight)
+    /// Closes the add row, or it asks about what is typed in it. `false` means it asks.
+    fn close_add(&mut self, cx: &mut Context<Self>) -> bool {
+        let row = self.add.as_ref().map(|(row, _)| row.clone());
+        let closes = row.is_none_or(|row| row.update(cx, AddRow::may_close));
+        if closes {
+            self.add = None;
+        }
+        cx.notify();
+        closes
+    }
+
+    /// Before another page replaces this one.
+    fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        if self.close_add(cx) {
+            Left::Unchanged
         } else {
-            format!("{code} · {}%", a.weight)
+            Left::Stay
         }
     }
 
@@ -255,117 +350,13 @@ impl Today {
             },
         )
     }
-
-    fn overdue(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (red, _) = t.hue(Hue::Red);
-        let n = self.list.overdue.len();
-        ui::panel(t).children(self.list.overdue.iter().enumerate().map(|(i, a)| {
-            let (code, _, _) = self.identity(a.course_id);
-            let project = (self.courses.get(&a.course_id)).is_some_and(Course::is_project);
-            let id = a.id;
-            let was = a
-                .due_at()
-                .map_or_default(|d| format!("was due {}", due_text(d)));
-            ui::row(t, i + 1 == n)
-                .child(ui::ui_icon("alert", 15., red))
-                .child(open_title(
-                    id,
-                    &a.title,
-                    self.detail(&code, a, false),
-                    t,
-                    cx,
-                ))
-                .child(div().text_size(px(11.5)).text_color(red).child(was))
-                .child(
-                    ui::button(
-                        ("submit", u64::try_from(id).unwrap_or_default()),
-                        None,
-                        if project {
-                            "Mark done"
-                        } else {
-                            "Mark submitted"
-                        },
-                        t,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let done = super::assessment::handin::set_status(id, "submitted", cx);
-                        this.reload(cx);
-                        if let Err(e) = done {
-                            this.problem = Some(e.into());
-                        }
-                    })),
-                )
-        }))
-    }
-
-    fn ranked(&self, t: &BagelTheme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let n = self.list.ranked.len();
-        let mut p = ui::panel(t);
-        if n == 0 {
-            let text = if !self.list.overdue.is_empty() {
-                "Nothing else to come."
-            } else if self.term.is_none() {
-                "Nothing pending."
-            } else {
-                "Nothing pending in this term. Add assessments on a course page."
-            };
-            p = p.child(ui::row(t, true).child(ui::muted(text, t)));
-        }
-        p.children(self.list.ranked.iter().enumerate().map(|(i, r)| {
-            let a = &r.assessment;
-            let (code, icon, hue) = self.identity(a.course_id);
-            let due = a.due_at().unwrap_or(self.now);
-            ui::row(t, i + 1 == n)
-                .child(
-                    div()
-                        .w(px(18.))
-                        .flex_none()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.faint)
-                        .child((i + 1).to_string()),
-                )
-                .child(ui::badge(&icon, hue, 24., t))
-                .child(open_title(
-                    a.id,
-                    &a.title,
-                    self.detail(&code, a, true),
-                    t,
-                    cx,
-                ))
-                .child(ui::tag(days_left(due, self.now), None, t))
-                .child(
-                    div()
-                        .w(px(100.))
-                        .flex_none()
-                        .text_size(px(11.5))
-                        .text_color(t.mute)
-                        .child(due_text(due)),
-                )
-        }))
-    }
-}
-
-/// A clickable title and detail that opens the assessment.
-fn open_title(
-    id: i64,
-    title: &str,
-    detail: String,
-    t: &BagelTheme,
-    cx: &mut Context<Today>,
-) -> impl IntoElement + use<> {
-    div()
-        .id(("open", u64::try_from(id).unwrap_or_default()))
-        .map(|d| ui::press(d, title.to_owned(), t))
-        .flex_grow(1.)
-        .min_w_0()
-        .cursor_pointer()
-        .child(ui::title_detail(title.to_owned(), detail, t))
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Assessment(id)))))
 }
 
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.add.is_some() {
+            crate::shell::busy(cx);
+        }
         let t = ui::theme(cx);
         // below this the two columns are too narrow for a title and its detail: stack them
         let narrow = window.viewport_size().width < px(1000.);
@@ -385,7 +376,7 @@ impl Render for Today {
             .when_some(exams, |h, n| h.child(ui::tag(n, Some(Hue::Amber), &t)))
             .child(
                 ui::button("add", Some("plus"), "Add assessment", &t)
-                    .on_click(cx.listener(|this, _, _, cx| cx.emit(this.add_assessment()))),
+                    .on_click(cx.listener(|this, _, w, cx| this.toggle_add(w, cx))),
             );
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.));
         if !self.classes.is_empty() {
@@ -393,13 +384,16 @@ impl Render for Today {
                 .child(ui::label("Classes today", &t))
                 .child(self.classes(&t, cx));
         }
-        if !self.list.overdue.is_empty() {
-            left = left
-                .child(ui::label(
-                    format!("Overdue · {}", self.list.overdue.len()),
-                    &t,
-                ))
-                .child(self.overdue(&t, cx));
+        left = left.children(self.next_class(&t, cx));
+        for (past, word, n) in [
+            (false, "Overdue", self.list.overdue.len()),
+            (true, "Took place", self.list.past.len()),
+        ] {
+            if n > 0 {
+                left = left
+                    .child(ui::label(format!("{word} · {n}"), &t))
+                    .child(self.behind(past, &t, cx));
+            }
         }
         left = left
             .child(ui::label(
@@ -423,6 +417,8 @@ impl Render for Today {
             .child(self.continue_working(&t, cx))
             .child(ui::label("Grades so far · the line marks your target", &t))
             .child(self.grades(&t));
+        let add = self.add.as_ref().map(|(row, _)| row.clone());
+        let add = add.map(|row| crate::motion::reveal("add-reveal", row, window, cx));
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
             me.update(cx, |this, cx| {
@@ -437,6 +433,7 @@ impl Render for Today {
             .when_some(self.problem.as_ref(), |m, p| {
                 m.child(ui::error_box("today-err", p, self.original, &t, toggle))
             })
+            .children(add.map(|row| div().flex_none().child(row)))
             .child(self.week_strip(&t, cx))
             .child(
                 div()
@@ -448,7 +445,7 @@ impl Render for Today {
                     .child(left)
                     .child(right),
             )
-            .when(self.no_courses() && self.term.is_some(), |m| {
+            .when(self.grades.is_empty() && self.term.is_some(), |m| {
                 m.child(
                     ui::panel(&t)
                         .p(px(16.))

@@ -81,6 +81,14 @@ pub(crate) fn click(name: &'static str, window: &mut VisualTestContext) {
     window.simulate_click(at, Modifiers::default());
 }
 
+/// Lets a panel's opening motion end: what it hasn't revealed yet takes no click.
+pub(crate) fn opened(window: &mut VisualTestContext) {
+    window.run_until_parked();
+    window.executor().advance_clock(crate::motion::BASE);
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+}
+
 fn quitting(window: &mut VisualTestContext) -> bool {
     window.update(|_, cx| cx.has_global::<Quitting>())
 }
