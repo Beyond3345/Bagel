@@ -198,8 +198,29 @@ impl SettingsPage {
         if !problems.is_empty() {
             out.push(opt("Needs attention", problems.join("\n"), div()));
         }
-        let code = self.sync.shown.clone();
+        out.push(self.add_device(t, cx));
+        out.push(stacked(
+            "Devices",
+            "Each device's sync files are deleted once every device here has read them. Remove a device you no longer use, so it stops holding them back; it can join again later.",
+            self.devices(t, cx),
+        ));
         out.push(opt(
+            "Sync is not a backup",
+            "What is deleted here is deleted on your other computers too, and without any of them the sync folder doesn't give your data back. Choose a backup folder as well, best in a cloud drive.",
+            ui::ghost("sync-backup", None, "Backup settings", t).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.pane = BACKUP;
+                    cx.notify();
+                },
+            )),
+        ));
+        out.extend(self.history(t, window, cx));
+        out
+    }
+
+    fn add_device(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Opt {
+        let code = self.sync.shown.clone();
+        opt(
             "Add a device",
             code.as_ref().map_or_else(
                 || "Writes a fresh copy of everything to the sync folder and shows the sync code. On the other computer choose Join and type it.".to_owned(),
@@ -223,24 +244,7 @@ impl SettingsPage {
                         cx.write_to_clipboard(ClipboardItem::new_string(c.clone()));
                     }))
                 }),
-        ));
-        out.push(stacked(
-            "Devices",
-            "Each device's sync files are deleted once every device here has read them. Remove a device you no longer use, so it stops holding them back; it can join again later.",
-            self.devices(t, cx),
-        ));
-        out.push(opt(
-            "Sync is not a backup",
-            "What is deleted here is deleted on your other computers too, and without any of them the sync folder doesn't give your data back. Choose a backup folder as well, best in a cloud drive.",
-            ui::ghost("sync-backup", None, "Backup settings", t).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.pane = BACKUP;
-                    cx.notify();
-                },
-            )),
-        ));
-        out.extend(self.history(t, window, cx));
-        out
+        )
     }
 
     /// This computer, then each other one with when it last synced, when its changes last
