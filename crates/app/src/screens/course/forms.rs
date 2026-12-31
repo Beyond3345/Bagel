@@ -38,6 +38,8 @@ impl CoursePage {
     /// Ready to type a new assessment ("Add assessment" in the palette).
     pub fn new_assessment(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.add[0].update(cx, |s, cx| s.focus(window, cx));
+        // the add row is under the table: focusing it doesn't scroll there
+        self.scroll.scroll_to_bottom();
     }
 
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {

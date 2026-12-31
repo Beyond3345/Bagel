@@ -371,6 +371,7 @@ band: A 86 4.0
   `Term 2510`, which stop the import.
 - **Dates** are `YYYY-MM-DD`, always with the year. **Ends must include the exams:** Bagel refuses an
   exam period outside its term. Exams need both a first and a last day.
+  A term without Ends counts as the current one until the next term starts.
 - **Everything else goes in `#` comments,** which Bagel ignores: what the user must do by hand, the
   figures to compare afterwards, and what is still missing. No other lines are allowed.
 
@@ -518,7 +519,8 @@ the section too.
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
   are listed, and credits can be given for any folder answered Course. More words give an assessment's
-  kind (section 4), and classes find their course in more ways (section 6).
+  kind (section 4), and classes find their course in more ways (section 6). A
+  term without an end date is current until the next one starts.
 - **27 December 2026 (after 1.0.0-beta.3):** the import now reads term names, dates and exam periods and
   the grading system from `bagel-setup.txt`, and icon, colour, course guide, notes, lectures and tutorials
   from `bagel-course.txt`. Paths outside the course folder are refused.

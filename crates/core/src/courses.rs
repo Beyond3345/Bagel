@@ -8,11 +8,13 @@ use crate::links::Owner;
 use crate::{Error, Result, dates, library, search, timetable};
 
 mod final_grade;
+mod names;
 mod projects;
 mod terms;
-use final_grade::decided;
 pub(crate) use final_grade::is_note;
+use final_grade::{decided, submitted_by_grade};
 pub use final_grade::{save_course, set_final_grade};
+pub use names::names;
 pub use projects::*;
 pub use terms::*;
 
@@ -329,9 +331,9 @@ fn other_weights(conn: &Connection, course_id: i64, except: Option<i64>) -> Resu
 }
 
 pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) -> Result<i64> {
-    let project = course(conn, course_id)?.is_project();
+    let course = course(conn, course_id)?;
     let due = check_assessment(a)?;
-    if !project {
+    if !course.is_project() {
         grades::check_weight(&other_weights(conn, course_id, None)?, a.weight)?;
     }
     let new_id = crate::db::new_id();
@@ -350,6 +352,9 @@ pub fn add_assessment(conn: &Connection, course_id: i64, a: &AssessmentInput) ->
     )?;
     let id = new_id;
     search::index(conn, "assessment", id, a.title.trim())?;
+    if course.grade.is_some() {
+        submitted_by_grade(conn, id, None)?;
+    }
     Ok(id)
 }
 

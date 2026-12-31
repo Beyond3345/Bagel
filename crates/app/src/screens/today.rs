@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use bagel_core::courses::{self, Assessment, Course, Term};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::next::{self, DoNext};
-use bagel_core::{grades, study};
+use bagel_core::{calendar, grades, study};
 use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -19,7 +19,7 @@ use gpui_kit::{
 use super::courses::average;
 use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Route, Start, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -77,9 +77,7 @@ impl Today {
         };
         // applications have no term, so they show between terms too
         me.read_deadlines(cx);
-        if let Some(id) = term_id
-            && let Err(e) = me.load(id, cx)
-        {
+        if let Err(e) = me.load(term_id, cx) {
             me.problem = Some(e.into());
         }
         // Today is often the page left open overnight. The wall clock is compared, not the time
@@ -107,14 +105,13 @@ impl Today {
             .ranked
             .iter()
             .any(|r| r.assessment.due_at().is_some_and(|d| d < now));
-        if new_day {
-            self.read_deadlines(cx);
-        }
-        if (new_day || passed)
-            && let Some(id) = self.term.as_ref().map(|t| t.id)
-            && let Err(e) = self.load(id, cx)
-        {
-            self.problem = Some(e.into());
+        if new_day || passed {
+            self.problem = None;
+            if new_day {
+                self.read_deadlines(cx);
+                cx.emit(Nav::NewDay);
+            }
+            self.load_again(cx);
         }
         cx.notify();
     }
@@ -126,9 +123,12 @@ impl Today {
         }
     }
 
-    fn load(&mut self, term_id: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
+    /// Without a term there are still the projects' deadlines and the classes.
+    fn load(&mut self, term: Option<i64>, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
-        self.term = courses::terms(&conn)?.into_iter().find(|t| t.id == term_id);
+        self.term = (courses::terms(&conn)?.into_iter()).find(|t| Some(t.id) == term);
+        // no term has the id 0
+        let term_id = term.unwrap_or_default();
         let list = courses::courses(&conn, term_id)?;
         self.list = next::do_next(&conn, term_id, self.now)?;
         let end = self.now.date() + Duration::days(7);
@@ -198,14 +198,32 @@ impl Today {
         Ok(())
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.term.as_ref().map(|t| t.id)
-            && let Err(e) = self.load(id, cx)
-        {
+    fn load_again(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = self.load(self.term.as_ref().map(|t| t.id), cx) {
             self.problem = Some(e.into());
         }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.load_again(cx);
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    /// Projects are in `courses` too, and need no term.
+    fn no_courses(&self) -> bool {
+        self.courses.values().all(Course::is_project)
+    }
+
+    /// To the term's only course, else the palette lists "Add assessment to" each.
+    fn add_assessment(&self) -> Nav {
+        let mut courses = self.courses.values().filter(|c| !c.is_project());
+        match (courses.next(), courses.next()) {
+            (None, _) => Nav::Start(Route::Courses, Start::NewCourse),
+            (Some(c), None) => Nav::Start(Route::Course(c.id), Start::NewAssessment),
+            _ => Nav::Search("Add assessment"),
+        }
     }
 
     /// "COMP1080 · Quiz · 10%", or "Kickstart · Deadline" for a project's.
@@ -271,10 +289,11 @@ impl Today {
                         t,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(e) = super::assessment::handin::set_status(id, "submitted", cx) {
+                        let done = super::assessment::handin::set_status(id, "submitted", cx);
+                        this.reload(cx);
+                        if let Err(e) = done {
                             this.problem = Some(e.into());
                         }
-                        this.reload(cx);
                     })),
                 )
         }))
@@ -284,10 +303,14 @@ impl Today {
         let n = self.list.ranked.len();
         let mut p = ui::panel(t);
         if n == 0 {
-            p = p.child(ui::row(t, true).child(ui::muted(
-                "Nothing pending in this term. Add assessments on a course page.",
-                t,
-            )));
+            let text = if !self.list.overdue.is_empty() {
+                "Nothing else to come."
+            } else if self.term.is_none() {
+                "Nothing pending."
+            } else {
+                "Nothing pending in this term. Add assessments on a course page."
+            };
+            p = p.child(ui::row(t, true).child(ui::muted(text, t)));
         }
         p.children(self.list.ranked.iter().enumerate().map(|(i, r)| {
             let a = &r.assessment;
@@ -348,11 +371,7 @@ impl Render for Today {
         // below this the two columns are too narrow for a title and its detail: stack them
         let narrow = window.viewport_size().width < px(1000.);
         let detail = self.term.as_ref().map_or_else(String::new, |term| {
-            let week = term
-                .starts
-                .map(|s| (self.now.date() - s).num_days() / 7 + 1)
-                .filter(|w| *w > 0);
-            match week {
+            match calendar::week_of(term.starts, term.ends, self.now.date()) {
                 Some(w) => format!("{} · {} · week {w}", term.year, term.name),
                 None => format!("{} · {}", term.year, term.name),
             }
@@ -360,14 +379,14 @@ impl Render for Today {
         let exams = self
             .term
             .as_ref()
-            .and_then(|term| bagel_core::calendar::exam_note(term.exams, self.now.date()));
+            .and_then(|term| calendar::exam_note(term.exams, self.now.date()));
         let head = heading(self.now.format("%A %-d %B").to_string(), detail, &t)
             // the year, term and week go whole to a second line rather than cut short
             .flex_wrap()
             .when_some(exams, |h, n| h.child(ui::tag(n, Some(Hue::Amber), &t)))
             .child(
                 ui::button("add", Some("plus"), "Add assessment", &t)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses)))),
+                    .on_click(cx.listener(|this, _, _, cx| cx.emit(this.add_assessment()))),
             );
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.));
         if !self.classes.is_empty() {
@@ -430,7 +449,7 @@ impl Render for Today {
                     .child(left)
                     .child(right),
             )
-            .when(self.courses.is_empty() && self.term.is_some(), |m| {
+            .when(self.no_courses() && self.term.is_some(), |m| {
                 m.child(
                     ui::panel(&t)
                         .p(px(16.))
@@ -438,7 +457,9 @@ impl Render for Today {
                         .child(ui::muted("No courses in this term yet.", &t))
                         .child(div().flex().child(
                             ui::button("add-course", Some("plus"), "Add a course", &t).on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses))),
+                                cx.listener(|_, _, _, cx| {
+                                    cx.emit(Nav::Start(Route::Courses, Start::NewCourse));
+                                }),
                             ),
                         )),
                 )

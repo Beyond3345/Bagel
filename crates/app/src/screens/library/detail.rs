@@ -109,7 +109,7 @@ impl LibraryPage {
                 new
             })
             .filter_map(|c| self.courses.get(&c))
-            .map(|c| course_chip(c, t));
+            .map(|c| course_chip(c, self.name(c.id), t));
         let tags = div()
             .flex()
             .flex_wrap()

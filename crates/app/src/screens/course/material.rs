@@ -16,6 +16,9 @@ use crate::shell::{Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
+/// Library items shown at once in the picker.
+const SHOWN: usize = 12;
+
 impl CoursePage {
     pub(super) fn open_library_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.all_library = bagel_core::library::items(&db(cx)).unwrap_or_default();
@@ -119,7 +122,6 @@ impl CoursePage {
                         .iter()
                         .any(|k| k.to_lowercase().contains(&query))
             })
-            .take(12)
             .collect();
         let picker = ui::panel(t).p(px(12.)).gap(px(8.)).child(
             div()
@@ -148,9 +150,16 @@ impl CoursePage {
                 t,
             ));
         }
-        let count = choices.len();
+        let found = choices.len();
+        let count = found.min(SHOWN);
+        let more = (found > count).then(|| {
+            ui::muted(
+                format!("The first {count} of {found} are shown. Type to find others."),
+                t,
+            )
+        });
         let mut list = ui::panel(t);
-        for (idx, it) in choices.into_iter().enumerate() {
+        for (idx, it) in choices.into_iter().take(SHOWN).enumerate() {
             let item_id = it.id;
             let sub = [
                 it.creators.clone(),
@@ -180,6 +189,6 @@ impl CoursePage {
                     ),
             );
         }
-        picker.child(list)
+        picker.child(list).children(more)
     }
 }

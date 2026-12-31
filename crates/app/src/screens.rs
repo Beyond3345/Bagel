@@ -97,7 +97,7 @@ pub fn day_month(d: NaiveDate) -> String {
     d.format(form).to_string()
 }
 
-/// "Tomorrow", "3 days", "Today", or "5 h" when due within the day.
+/// "Today", "Tomorrow" or "3 days".
 pub fn days_left(due: NaiveDateTime, now: NaiveDateTime) -> String {
     match (due.date() - now.date()).num_days() {
         0 => "Today".into(),

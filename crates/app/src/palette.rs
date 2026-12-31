@@ -67,11 +67,15 @@ impl Palette {
     pub fn new(
         courses: Vec<(i64, String)>,
         here: bool,
+        typed: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or run a command"));
-        input.update(cx, |s, cx| s.focus(window, cx));
+        input.update(cx, |s, cx| {
+            s.set_value(typed.to_owned(), window, cx);
+            s.focus(window, cx);
+        });
         let sub = cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
             InputEvent::PressEnter { .. } => this.choose(this.selected, cx),
             InputEvent::Change => {
@@ -159,6 +163,8 @@ impl Palette {
         let q = self.input.read(cx).value().trim().to_lowercase();
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);
+        let names = courses::names(&conn).unwrap_or_default();
+        let name = |course: i64| names.get(&course).cloned().unwrap_or_default();
         for hit in search::search(&conn, &q)
             .unwrap_or_default()
             .into_iter()
@@ -175,13 +181,15 @@ impl Palette {
                     area: if c.is_project() {
                         ui::project_word(&c.kind).into()
                     } else {
-                        "Course".into()
+                        // a course taken twice says which one: "Course · Year 2 Semester 1"
+                        let name = name(c.id);
+                        let term = name.strip_prefix(&c.code).unwrap_or_default();
+                        format!("Course{term}")
                     },
                     act: Act::Go(Route::Course(c.id)),
                 }),
                 "assessment" => courses::assessment(&conn, hit.row_id).ok().map(|a| {
-                    let code = courses::course(&conn, a.course_id)
-                        .map_or_default(|c| c.short().to_owned());
+                    let code = name(a.course_id);
                     Item {
                         icon: crate::assets::course_icon(ui::kind_icon(&a.kind)),
                         title: a.title,

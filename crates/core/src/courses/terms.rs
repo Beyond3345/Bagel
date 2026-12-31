@@ -51,6 +51,12 @@ pub fn latest_year(terms: &[Term]) -> Option<&str> {
     dated.or(terms.last()).map(|t| t.year.as_str())
 }
 
+/// The term to show when none is chosen: the current one, else the first.
+pub fn default_term(terms: &[Term], today: NaiveDate) -> Option<i64> {
+    let dates: Vec<_> = terms.iter().map(|t| (t.id, t.starts, t.ends)).collect();
+    crate::calendar::current_term(&dates, today).or(terms.first().map(|t| t.id))
+}
+
 /// What the term form and the first run send.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TermInput {

@@ -97,7 +97,7 @@ impl LibraryPage {
                 ui::check(
                     div().id(("course-pick", u64::try_from(cid).unwrap_or_default())),
                     on,
-                    c.short().to_owned(),
+                    self.name(cid),
                     t,
                 )
                 .flex()
@@ -125,7 +125,7 @@ impl LibraryPage {
                     12.,
                     if on { k } else { t.mute },
                 ))
-                .child(c.short().to_owned())
+                .child(self.name(cid))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if on {
                         this.form_courses.retain(|c| *c != cid);

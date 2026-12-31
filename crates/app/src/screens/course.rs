@@ -271,8 +271,11 @@ impl Render for CoursePage {
                 format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
             ]
         } else {
+            let terms = courses::terms(&db(cx)).unwrap_or_default();
+            let term = terms.iter().find(|t| Some(t.id) == c.term_id);
             [
                 Some(c.code.clone()),
+                term.map(|t| format!("{} {}", t.year, t.name)),
                 Some(super::credits(c.credits)),
                 c.target
                     .map(|tg| format!("target {}", grades::target_label(tg, &bands))),

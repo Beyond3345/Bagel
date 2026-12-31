@@ -1,6 +1,7 @@
 //! Courses, by year and term: GPA tiles, the newest year open, older years one row per term.
 
 mod form;
+mod list;
 
 use std::collections::HashSet;
 
@@ -28,7 +29,9 @@ enum Form {
 }
 
 pub struct CoursesPage {
+    /// The term chosen in the sidebar; while that is the calendar's own, `load` follows it.
     current: Option<i64>,
+    follows: bool,
     terms: Vec<(Term, Vec<Course>)>,
     so_far: std::collections::HashMap<i64, Option<f64>>,
     open: HashSet<i64>,
@@ -47,6 +50,7 @@ impl CoursesPage {
         let inputs = [0; 6].map(|_| cx.new(|cx| InputState::new(window, cx)));
         let mut me = Self {
             current,
+            follows: current.is_none(),
             terms: Vec::new(),
             so_far: std::collections::HashMap::new(),
             open: HashSet::new(),
@@ -58,6 +62,7 @@ impl CoursesPage {
             unsaved: crate::form::Unsaved::default(),
         };
         me.load(cx);
+        me.follows = me.current == me.default_term();
         super::cv::guard(cx, Self::leaving);
         me
     }
@@ -70,6 +75,11 @@ impl CoursesPage {
                 .map(|t| Ok((courses::courses(&conn, t.id)?, t)))
                 .map(|r: bagel_core::Result<_>| r.map(|(c, t)| (t, c)))
                 .collect::<bagel_core::Result<_>>()?;
+            let known = self.terms.iter().any(|(t, _)| Some(t.id) == self.current);
+            if self.follows || !known {
+                self.current = self.default_term();
+                self.follows = true;
+            }
             for c in self.terms.iter().flat_map(|(_, c)| c) {
                 self.so_far
                     .insert(c.id, courses::standing(&conn, c.id)?.so_far);
@@ -79,6 +89,12 @@ impl CoursesPage {
         if let Err(e) = result {
             self.problem = Some(e.into());
         }
+    }
+
+    /// The term Bagel shows by itself, as `Shell::reload` finds it.
+    fn default_term(&self) -> Option<i64> {
+        let terms: Vec<Term> = self.terms.iter().map(|(t, _)| t.clone()).collect();
+        courses::default_term(&terms, chrono::Local::now().date_naive())
     }
 
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
@@ -105,6 +121,8 @@ impl CoursesPage {
         };
         let cumulative = study::gpa(&conn, &all).ok().flatten();
         let projected = cumulative.as_ref().is_some_and(|(_, g)| g.projected);
+        let this_term = study::gpa(&conn, &current).ok().flatten();
+        let estimate = this_term.as_ref().is_none_or(|(_, g)| g.projected);
         let word = study::scale(&conn)
             .ok()
             .flatten()
@@ -148,216 +166,21 @@ impl CoursesPage {
                 t,
             ))
             .child(tile(
-                "This term, projected".into(),
-                show(study::gpa(&conn, &current).ok().flatten()),
-                "from marks so far",
+                if estimate {
+                    "This term, projected"
+                } else {
+                    "This term"
+                }
+                .into(),
+                show(this_term),
+                if estimate {
+                    "from marks so far"
+                } else {
+                    "from final grades"
+                },
                 t,
             ))
     }
-
-    fn course_row(
-        &self,
-        c: &Course,
-        last: bool,
-        t: &BagelTheme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let id = c.id;
-        let result = c.grade.as_ref().map_or_else(
-            || {
-                self.so_far
-                    .get(&id)
-                    .copied()
-                    .flatten()
-                    .map_or("not yet".into(), |p| format!("{} so far", percent(p)))
-            },
-            |g| final_words(g),
-        );
-        div()
-            .id(("course", u64::try_from(id).unwrap_or_default()))
-            .map(|d| ui::press(d, format!("{} {}", c.code, c.name), t))
-            .cursor_pointer()
-            .hover(|s| s.bg(t.subtle))
-            .child(
-                ui::row(t, last)
-                    .py(px(6.))
-                    .child(ui::badge(
-                        c.icon.as_deref().unwrap_or("book"),
-                        hue_of(c.hue.as_deref()),
-                        24.,
-                        t,
-                    ))
-                    .child(
-                        div()
-                            .w(px(104.))
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(c.code.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_grow(1.)
-                            .min_w_0()
-                            .truncate()
-                            .child(c.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .w(px(74.))
-                            .flex_none()
-                            .text_size(px(11.5))
-                            .text_color(t.mute)
-                            .child(super::credits(c.credits)),
-                    )
-                    .child(
-                        div()
-                            .w(px(96.))
-                            .flex_none()
-                            .flex()
-                            .justify_end()
-                            .child(result),
-                    ),
-            )
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Course(id)))))
-    }
-
-    fn term_block(
-        &self,
-        term: &Term,
-        list: &[Course],
-        t: &BagelTheme,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let id = term.id;
-        let credits = grades::total(list.iter().map(|c| c.credits));
-        let mut facts = Vec::new();
-        if let (Some(s), Some(e)) = (term.starts, term.ends) {
-            facts.push(format!(
-                "{} to {}",
-                s.format("%-d %b"),
-                e.format("%-d %b %Y")
-            ));
-        }
-        if let Some((a, b)) = term.exams {
-            facts.push(format!(
-                "exams {} to {}",
-                a.format("%-d %b"),
-                b.format("%-d %b")
-            ));
-        }
-        if list.is_empty() {
-            facts.push("no courses yet".into());
-        } else {
-            facts.extend([count(list.len(), "course"), super::credits(credits)]);
-        }
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(term.name.clone()),
-            )
-            .when(Some(id) == self.current, |h| {
-                h.child(ui::tag("Current", Some(crate::theme::Hue::Blue), t))
-            })
-            .child(facts_line(facts, t))
-            .child(
-                ui::ghost(
-                    ("edit-term", u64::try_from(id).unwrap_or_default()),
-                    Some("pen"),
-                    "Edit",
-                    t,
-                )
-                .on_click(cx.listener(move |this, _, w, cx| this.edit_term(id, w, cx))),
-            )
-            .child(
-                ui::ghost(
-                    ("add-in", u64::try_from(id).unwrap_or_default()),
-                    Some("plus"),
-                    "Add course",
-                    t,
-                )
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    this.add_course(id, w, cx);
-                })),
-            );
-        let n = list.len();
-        let mut block = div().flex().flex_col().gap(px(8.)).child(head);
-        if n > 0 {
-            block = block.child(
-                ui::panel(t).children(
-                    list.iter()
-                        .enumerate()
-                        .map(|(i, c)| self.course_row(c, i + 1 == n, t, cx)),
-                ),
-            );
-        }
-        block
-    }
-
-    fn folded_term(
-        term: &Term,
-        list: &[Course],
-        is_last: bool,
-        t: &BagelTheme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let id = term.id;
-        let gpa = study::gpa(&db(cx), list)
-            .ok()
-            .flatten()
-            .map_or_else(String::new, |(s, g)| {
-                format!("{} {}", s.word(), average(s, &g))
-            });
-        let credits = grades::total(list.iter().map(|c| c.credits));
-        div()
-            .id(("fold", u64::try_from(id).unwrap_or_default()))
-            .map(|d| ui::press(d, format!("{} {}", term.year, term.name), t))
-            .cursor_pointer()
-            .child(
-                ui::row(t, is_last)
-                    .py(px(7.))
-                    .child(ui::ui_icon("chr", 15., t.faint))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(term.name.clone()),
-                    )
-                    .child(
-                        ui::muted(
-                            format!(
-                                "{} · {}",
-                                count(list.len(), "course"),
-                                super::credits(credits)
-                            ),
-                            t,
-                        )
-                        .flex_grow(1.),
-                    )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(gpa)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open.insert(id);
-                cx.notify();
-            }))
-    }
-}
-
-/// Facts with a dot between them. In a narrow window the line breaks between two, never inside one.
-fn facts_line(facts: Vec<String>, t: &BagelTheme) -> Div {
-    let last = facts.len().saturating_sub(1);
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_wrap()
-        .gap_x(px(4.))
-        .children(facts.into_iter().enumerate().map(|(i, fact)| {
-            let dot = if i < last { " ·" } else { "" };
-            ui::muted(format!("{fact}{dot}"), t).whitespace_nowrap()
-        }))
 }
 
 /// An average as its scale writes it: "72.7%" for WAM, "3.65" for a GPA.
@@ -438,7 +261,7 @@ impl Render for CoursesPage {
                 cx.notify();
             });
         };
-        // years in order of their first term; the newest is open
+        // years in order of their first term; the newest is open, and the one with the current term
         let mut years: Vec<(String, Vec<usize>)> = Vec::new();
         for (i, (term, _)) in self.terms.iter().enumerate() {
             match years.iter_mut().find(|(y, _)| *y == term.year) {
@@ -462,11 +285,12 @@ impl Render for CoursesPage {
             .child(self.tiles(&t, cx));
         for (y, (year, idx)) in years.iter().enumerate().rev() {
             let list: Vec<Course> = idx.iter().flat_map(|&i| self.terms[i].1.clone()).collect();
-            if Some(y) == newest {
+            let is_current = |i: &usize| Some(self.terms[*i].0.id) == self.current;
+            if Some(y) == newest || idx.iter().any(is_current) {
                 col = col.child(ui::label(year.clone(), &t));
                 for &i in idx {
                     let (term, list) = &self.terms[i];
-                    col = col.child(self.term_block(term, list, &t, cx));
+                    col = col.child(self.term_block(term, list, false, &t, cx));
                 }
             } else {
                 let credits = grades::total(list.iter().map(|c| c.credits));
@@ -485,8 +309,11 @@ impl Render for CoursesPage {
                 for (k, &i) in idx.iter().enumerate() {
                     let (term, list) = &self.terms[i];
                     if self.open.contains(&term.id) {
-                        folded = folded
-                            .child(div().p(px(10.)).child(self.term_block(term, list, &t, cx)));
+                        folded = folded.child(
+                            div()
+                                .p(px(10.))
+                                .child(self.term_block(term, list, true, &t, cx)),
+                        );
                     } else {
                         folded = folded.child(Self::folded_term(term, list, k + 1 == n, &t, cx));
                     }

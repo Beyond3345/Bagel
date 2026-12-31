@@ -338,10 +338,6 @@ pub(super) fn add_from_file(
                 Ok(aid) => {
                     added.assessments += 1;
                     added.news.push(row.to_string());
-                    if course.grade.is_some() {
-                        // the course is over: new work counts as handed in, the user's own stays
-                        courses::set_status(conn, aid, "submitted")?;
-                    }
                     aid
                 }
                 Err(e) => {

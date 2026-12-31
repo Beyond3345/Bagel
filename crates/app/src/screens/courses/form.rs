@@ -198,6 +198,7 @@ impl CoursesPage {
             this.update(cx, |this, cx| {
                 match import::legacy(&db(cx), &dir, term) {
                     Ok(r) => {
+                        this.problem = None;
                         let text = format!(
                             "Imported {} and {}.",
                             count(r.courses, "course"),
@@ -246,6 +247,7 @@ impl CoursesPage {
                     .and_then(|bytes| timetable::import(&db(cx), bytes, today));
                 match r {
                     Ok(did) => {
+                        this.problem = None;
                         cx.emit(Nav::Say(timetable_said(did).into()));
                         cx.emit(Nav::Changed);
                     }

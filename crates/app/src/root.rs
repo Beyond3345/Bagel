@@ -22,6 +22,8 @@ mod data;
 mod open_error;
 #[cfg(test)]
 mod quit_tests;
+#[cfg(test)]
+mod term_tests;
 mod told;
 pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, say, tell};
 pub use told::Told;
