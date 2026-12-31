@@ -29,6 +29,19 @@ pub fn parse_date(s: &str) -> bagel_core::Result<Option<NaiveDate>> {
     bagel_core::dates::parse_due(s).map(|d| NaiveDate::parse_from_str(&d[..10], "%Y-%m-%d").ok())
 }
 
+/// A term as the forms show it: year, name, start, end, and the exam period's two dates.
+pub fn term_texts(t: &bagel_core::courses::Term) -> [String; 6] {
+    let day = |d: Option<chrono::NaiveDate>| d.map_or_default(|d| d.format("%Y-%m-%d").to_string());
+    [
+        t.year.clone(),
+        t.name.clone(),
+        day(t.starts),
+        day(t.ends),
+        day(t.exams.map(|e| e.0)),
+        day(t.exams.map(|e| e.1)),
+    ]
+}
+
 /// A term as typed in `[name, starts, ends, exams from, exams to]`: both exam dates or neither.
 pub fn term_input(year: &str, v: &[String]) -> bagel_core::Result<bagel_core::courses::TermInput> {
     let field = |i: usize| v.get(i).map_or("", String::as_str);

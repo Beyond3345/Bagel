@@ -12,7 +12,7 @@ use super::{CoursesPage, Form};
 use crate::form::{self, Unsaved};
 use crate::screens::count;
 use crate::screens::cv::Left;
-use crate::screens::term_input;
+use crate::screens::{term_input, term_texts};
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -94,16 +94,7 @@ impl CoursesPage {
         let Some((term, _)) = self.terms.iter().find(|(t, _)| t.id == id) else {
             return;
         };
-        let day =
-            |d: Option<chrono::NaiveDate>| d.map_or_default(|d| d.format("%Y-%m-%d").to_string());
-        let values = [
-            term.year.clone(),
-            term.name.clone(),
-            day(term.starts),
-            day(term.ends),
-            day(term.exams.map(|e| e.0)),
-            day(term.exams.map(|e| e.1)),
-        ];
+        let values = term_texts(term);
         let ph = [
             "Year",
             "Name",
@@ -145,7 +136,13 @@ impl CoursesPage {
                 Ok(tx.commit()?)
             }),
             Form::EditTerm(id) => {
-                term_input(&v[0], &v[1..]).and_then(|t| courses::update_term(&conn, id, &t))
+                let now = form::values(&self.inputs, cx);
+                courses::terms(&conn).and_then(|terms| {
+                    let term = (terms.iter().find(|t| t.id == id))
+                        .ok_or_else(|| Error::Rule("That term no longer exists.".into()))?;
+                    let v = self.unsaved.over(&now, term_texts(term).into());
+                    courses::update_term(&conn, id, &term_input(&v[0], &v[1..])?)
+                })
             }
         };
         if let Err(e) = result {

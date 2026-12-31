@@ -38,7 +38,7 @@ fn a_reused_key_keeps_the_old_reference_and_its_notes() {
         "@article{ref1, title={Alpha beems}, author={Aa, B}, year={2001}}",
     );
     let old = items(&c).unwrap()[0].id;
-    set_notes(&c, old, "my notes on Alpha").unwrap();
+    set_notes(&c, old, "", "my notes on Alpha").unwrap();
 
     // a typo corrected under the same key: the same item
     let s = put(
@@ -234,7 +234,7 @@ fn a_bib_renamed_and_corrected_keeps_its_items() {
     let entry = |t: &str| format!("@article{{r, title={{{t}}}, author={{Aa, B}}, year={{2001}}}}");
     put(&c, truss, &old, &entry("Alpha beems"));
     let id = items(&c).unwrap()[0].id;
-    set_notes(&c, id, "mine").unwrap();
+    set_notes(&c, id, "", "mine").unwrap();
     std::fs::remove_file(&old).unwrap();
     let s = put(&c, truss, &new, &entry("Alpha beams"));
     assert_eq!((s.added, s.matched, s.removed), (0, 1, 0));
@@ -464,7 +464,7 @@ fn an_entry_two_computers_read_becomes_one_item() {
     // one with notes of its own stays
     let twin_2 = paste_twin(&c, truss, entry);
     assert_ne!(twin, twin_2);
-    set_notes(&c, twin_2, "Mine").unwrap();
+    set_notes(&c, twin_2, "", "Mine").unwrap();
     put(&c, truss, &bib, entry);
     assert_eq!(items(&c).unwrap().len(), 2);
     std::fs::remove_dir_all(dir).unwrap();

@@ -51,7 +51,7 @@ pub struct LibraryPage {
     kind: usize,
     file: Option<PathBuf>,
     /// Course to link this item to straight from the Add/Edit form.
-    form_course: Option<i64>,
+    form_courses: Vec<i64>,
     /// 0 = Link without moving, 1 = Copy to course folder, 2 = Move to course folder.
     file_action: usize,
     file_sub: usize,
@@ -107,9 +107,9 @@ impl LibraryPage {
                     this.find(cx);
                 }
             }),
-            cx.subscribe(&notes, |this, _, e: &InputEvent, cx| match e {
-                InputEvent::Change => this.save_notes_soon(cx),
-                InputEvent::Blur => this.save_notes(cx),
+            cx.subscribe_in(&notes, window, |this, _, e: &InputEvent, w, cx| match e {
+                InputEvent::Change => this.save_notes_soon(w, cx),
+                InputEvent::Blur => this.save_notes(w, cx),
                 _ => {}
             }),
         ];
@@ -128,7 +128,7 @@ impl LibraryPage {
             mode: Mode::View,
             kind: 0,
             file: None,
-            form_course: None,
+            form_courses: Vec::new(),
             file_action: 0,
             file_sub: 0,
             fields,
@@ -166,6 +166,7 @@ impl LibraryPage {
                     self.all_courses.push(c);
                 }
             }
+            self.all_courses.extend(courses::projects(&conn)?);
             for id in self.groups.iter().filter_map(|g| g.course_id) {
                 if let std::collections::hash_map::Entry::Vacant(e) = self.courses.entry(id) {
                     e.insert(courses::course(&conn, id)?);

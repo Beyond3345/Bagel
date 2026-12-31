@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use super::AssessmentPage;
+use crate::form;
 use crate::shell::db;
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -52,7 +53,12 @@ impl AssessmentPage {
         }
         let r = steps::rename_step(&db(cx), edit.id, &text);
         if r.is_err() {
-            self.step_edit = Some(edit);
+            let left = self.a.as_ref().map(|a| steps::steps(&db(cx), a.id));
+            match left {
+                // removed on another computer: a field that can't be saved would hold the page
+                Some(Ok(left)) if left.iter().all(|s| s.id != edit.id) => self.steps = left,
+                _ => self.step_edit = Some(edit),
+            }
         }
         self.done(r, cx);
     }
@@ -116,7 +122,13 @@ impl AssessmentPage {
         };
         let edit = self.step_edit.as_ref().filter(|e| e.id == id);
         let words = if let Some(e) = edit {
-            Input::new(&e.input).into_any_element()
+            let escape = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                this.step_edit = None;
+                cx.notify();
+            };
+            form::on_escape(div(), escape, cx)
+                .child(Input::new(&e.input))
+                .into_any_element()
         } else {
             let step = s.clone();
             ui::press(

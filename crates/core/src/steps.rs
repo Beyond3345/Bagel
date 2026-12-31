@@ -36,7 +36,8 @@ pub fn add_step(conn: &Connection, assessment_id: i64, text: &str) -> Result<i64
         "INSERT INTO steps (id, assessment_id, text, position)
          VALUES (?3, ?1, ?2, (SELECT coalesce(max(position), 0) + 1 FROM steps WHERE assessment_id = ?1))",
         params![assessment_id, text, new_id],
-    )?;
+    )
+    .map_err(|e| crate::courses::missing(e, "assessment"))?;
     Ok(new_id)
 }
 

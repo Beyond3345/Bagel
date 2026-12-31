@@ -221,11 +221,16 @@ impl LinkSheet {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(n) = &self.naming else { return };
-        let label = n.name.read(cx).value().to_string();
-        let tags = links::split_tags(Some(&n.tags.read(cx).value()));
+        let now = form::values(&[n.name.clone(), n.tags.clone()], cx);
         let conn = db(cx);
+        let set = |id, v: &[String]| {
+            links::set_label(&conn, id, Some(&v[0]), &links::split_tags(Some(&v[1])))
+        };
         let done = match n.editing {
-            Some(id) => links::set_label(&conn, id, Some(&label), &tags),
+            Some(id) => links::link(&conn, id).and_then(|l| {
+                let fresh = vec![l.label.unwrap_or_default(), l.tags.join(", ")];
+                set(id, &self.unsaved.over(&now, fresh))
+            }),
             None => links::add_link(
                 &conn,
                 self.owner,
@@ -233,7 +238,7 @@ impl LinkSheet {
                 &n.path,
                 n.spectrum_id.as_deref(),
             )
-            .and_then(|id| links::set_label(&conn, id, Some(&label), &tags)),
+            .and_then(|id| set(id, &now)),
         };
         match done {
             Ok(()) => cx.emit(SheetClosed(true)),

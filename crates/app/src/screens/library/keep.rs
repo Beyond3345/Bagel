@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bagel_core::library::{self, Item, ItemInput, KINDS};
+use bagel_core::links::Owner;
 use bagel_core::{Error, pick};
 use gpui_kit::{App, Context, Global, WeakEntity, Window};
 
@@ -22,7 +23,8 @@ pub(super) struct Draft {
     mode: Mode,
     kind: usize,
     file: Option<PathBuf>,
-    form_course: Option<i64>,
+    /// The courses and projects it is linked to.
+    form_courses: Vec<i64>,
     file_action: usize,
     file_sub: usize,
     fields: [String; 5],
@@ -40,16 +42,47 @@ impl Draft {
             mode: self.mode,
             kind: pick(now.kind, &was.kind, &self.kind),
             file: pick(now.file, &was.file, &self.file),
-            form_course: pick(now.form_course, &was.form_course, &self.form_course),
+            form_courses: {
+                let mut all = now.form_courses;
+                all.retain(|c| self.form_courses.contains(c) || !was.form_courses.contains(c));
+                let added = (self.form_courses.iter())
+                    .filter(|c| !was.form_courses.contains(c) && !all.contains(c))
+                    .copied()
+                    .collect::<Vec<_>>();
+                all.extend(added);
+                all
+            },
             file_action: self.file_action,
             file_sub: self.file_sub,
             fields: std::array::from_fn(|i| {
                 pick(now.fields[i].clone(), &was.fields[i], &self.fields[i])
             }),
-            notes: pick(now.notes, &was.notes, &self.notes),
+            notes: library::merge_notes(&now.notes, &was.notes, &self.notes),
             bibtex: if bib { self.bibtex } else { now.bibtex },
             bib_was: if bib { self.bib_was } else { now.bib_was },
         }
+    }
+
+    /// Links the item to the courses and projects chosen since the form was `opened`, and unlinks
+    /// those let go.
+    pub(super) fn save_courses(
+        &self,
+        conn: &bagel_core::rusqlite::Connection,
+        id: i64,
+        opened: Option<&Self>,
+    ) -> bagel_core::Result<()> {
+        let was = opened.map_or(&[][..], |d| &d.form_courses);
+        for old in was.iter().filter(|c| !self.form_courses.contains(c)) {
+            library::remove_use(conn, id, Owner::Course(*old))?;
+        }
+        let uses = library::uses(conn, id)?;
+        for new in self.form_courses.iter().filter(|c| !was.contains(c)) {
+            let linked = |u: &library::Use| u.assessment_id.is_none() && u.course_id == Some(*new);
+            if !uses.iter().any(linked) {
+                library::add_use(conn, id, Owner::Course(*new), None)?;
+            }
+        }
+        Ok(())
     }
 
     /// The item these fields make.
@@ -114,8 +147,8 @@ impl LibraryPage {
     /// True when that page was open on the same `item` and left a form, as when synced changes rebuild
     /// it: then the form is still the one being filled in, whatever it is for.
     pub(super) fn take_over(item: Option<i64>, cx: &mut Context<Self>) -> bool {
-        cv::guard(cx, |this, _, cx| {
-            this.save_notes(cx);
+        cv::guard(cx, |this, window, cx| {
+            this.save_notes(window, cx);
             Left::Unchanged
         });
         let me = cx.weak_entity();
@@ -226,11 +259,12 @@ impl LibraryPage {
                 .and_then(|i| KINDS.iter().position(|k| *k == i.kind))
                 .unwrap_or(0),
             file: it.and_then(|i| i.file.clone()),
-            form_course: it.and_then(|_| {
+            form_courses: it.map_or_default(|_| {
                 self.used_in
                     .iter()
-                    .find(|u| u.at.assessment_id.is_none())
-                    .and_then(|u| u.at.course_id)
+                    .filter(|u| u.at.assessment_id.is_none())
+                    .filter_map(|u| u.at.course_id)
+                    .collect()
             }),
             file_action: 0,
             file_sub: 0,
@@ -268,7 +302,7 @@ impl LibraryPage {
         self.mode = d.mode;
         self.kind = d.kind;
         self.file = d.file;
-        self.form_course = d.form_course;
+        self.form_courses = d.form_courses;
         self.file_action = d.file_action;
         self.file_sub = d.file_sub;
     }
@@ -278,7 +312,7 @@ impl LibraryPage {
             mode: self.mode,
             kind: self.kind,
             file: self.file.clone(),
-            form_course: self.form_course,
+            form_courses: self.form_courses.clone(),
             file_action: self.file_action,
             file_sub: self.file_sub,
             fields: self
@@ -315,35 +349,44 @@ impl LibraryPage {
         }
     }
 
-    /// Saves the notes if they changed; `None` when there was nothing to save.
-    fn keep_notes(&mut self, cx: &App) -> Option<bagel_core::Result<()>> {
+    /// Saves the notes if they changed, and returns them as saved: with the notes another computer
+    /// wrote meanwhile, if it did. `None` when there was nothing to save.
+    fn keep_notes(&mut self, cx: &App) -> Option<bagel_core::Result<String>> {
         let it = self.selected.as_mut()?;
         let text = self.notes.read(cx).value();
-        if text.trim() == it.notes.as_deref().unwrap_or_default().trim() {
+        let was = it.notes.as_deref().unwrap_or_default();
+        if text.trim() == was.trim() {
             return None;
         }
-        let r = library::set_notes(&db(cx), it.id, &text);
-        if r.is_ok() {
-            it.notes = Some(text.trim().to_owned()).filter(|n| !n.is_empty());
+        let r = library::set_notes(&db(cx), it.id, was, &text);
+        if let Ok(saved) = &r {
+            it.notes = Some(saved.clone()).filter(|n| !n.is_empty());
         }
         Some(r)
     }
 
-    pub(super) fn save_notes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.keep_notes(cx) {
             None => return,
-            Some(Ok(())) => cx.emit(Nav::Say("Notes saved.".into())),
+            Some(Ok(saved)) if saved != self.notes.read(cx).value().trim() => {
+                self.notes
+                    .update(cx, |s, cx| s.set_value(saved, window, cx));
+                cx.emit(Nav::Say(
+                    "Notes saved, with those from another computer below yours.".into(),
+                ));
+            }
+            Some(Ok(_)) => cx.emit(Nav::Say("Notes saved.".into())),
             Some(Err(e)) => self.problem = Some(e.into()),
         }
         cx.notify();
     }
 
     /// The notes changed: save them once the typing pauses.
-    pub(super) fn save_notes_soon(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_notes_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // replacing the task drops the one before it
-        self.saving = Some(cx.spawn(async move |this, cx| {
+        self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
-            this.update(cx, Self::save_notes).ok();
+            this.update_in(cx, Self::save_notes).ok();
         }));
     }
 }
@@ -358,7 +401,7 @@ mod tests {
             mode: Mode::Edit(1),
             kind: 0,
             file: None,
-            form_course: None,
+            form_courses: vec![1, 2],
             file_action: 0,
             file_sub: 0,
             fields: ["Soil", "Ann", "2017", "", "clay"].map(String::from),
@@ -368,13 +411,16 @@ mod tests {
         };
         let mut typed = was.clone();
         typed.fields[0] = "Soil mechanics".into();
+        typed.form_courses = vec![2, 3];
         // the other computer's change arrived while the form waited
         let mut now = was.clone();
         now.notes = "Long new notes".into();
+        now.form_courses.push(4);
         now.bibtex = "@book{b}".into();
         now.bib_was = "@book{b}".into();
         let back = typed.over(&was, now.clone());
         assert_eq!(back.fields[0], "Soil mechanics");
+        assert_eq!(back.form_courses, [2, 4, 3]);
         assert!(back.notes == now.notes && back.bibtex == now.bibtex);
         assert_eq!(back.bib_was, now.bib_was);
         assert_eq!(back.input().unwrap().year, Some(2017));

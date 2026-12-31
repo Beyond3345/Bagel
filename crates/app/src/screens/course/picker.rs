@@ -219,12 +219,16 @@ impl CoursePage {
         let picker = cx.new(|cx| Picker::new(&c, window, cx));
         let sub = cx.subscribe(&picker, |this, _, (icon, hue): &(String, Hue), cx| {
             if let Some(c) = this.course.clone() {
-                let input = CourseInput {
-                    icon: Some(icon.clone()),
-                    hue: Some(hue.slot().into()),
-                    ..courses::input_of(&c)
-                };
-                let r = courses::update_course(&db(cx), c.id, &input);
+                let conn = db(cx);
+                // read again: another computer may have changed the rest meanwhile
+                let r = courses::course(&conn, c.id).and_then(|c| {
+                    let input = CourseInput {
+                        icon: Some(icon.clone()),
+                        hue: Some(hue.slot().into()),
+                        ..courses::input_of(&c)
+                    };
+                    courses::update_course(&conn, c.id, &input)
+                });
                 this.picker = None;
                 this.done(r, cx);
             }

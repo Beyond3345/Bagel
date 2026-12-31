@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use bagel_core::files;
 use bagel_core::library;
-use bagel_core::links::Owner;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -23,7 +22,7 @@ impl LibraryPage {
     /// was left without saving.
     pub(super) fn open_form(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
-        self.save_notes(cx);
+        self.save_notes(window, cx);
         self.confirm_delete = false;
         let it = match mode {
             Mode::Edit(_) => self.selected.as_ref(),
@@ -57,21 +56,13 @@ impl LibraryPage {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.draft(cx);
         let conn = db(cx);
-        let target_course = self.form_course;
+        let file_course = self.file_course(cx).map(|c| c.0);
         let file_action = self.file_action;
         let file_sub = self.file_sub;
-        let prev_course = match self.mode {
-            Mode::Edit(_) => self
-                .used_in
-                .iter()
-                .find(|u| u.at.assessment_id.is_none())
-                .and_then(|u| u.at.course_id),
-            _ => None,
-        };
         let r = (|| -> bagel_core::Result<(i64, Option<String>)> {
             let mut input = draft.input()?;
             let mut placed: Option<(PathBuf, PathBuf, bool)> = None;
-            input.file = match (&self.file, target_course) {
+            input.file = match (&self.file, file_course) {
                 (Some(src), Some(cid)) if file_action > 0 && src.is_file() => {
                     let move_it = file_action == 2;
                     let subs = files::subfolders(&conn)?;
@@ -94,17 +85,7 @@ impl LibraryPage {
                 };
                 let (id, followed) =
                     library::save_item(&conn, editing, &input, &draft.bib_was, &draft.bibtex)?;
-                if prev_course != target_course {
-                    if let Some(old) = prev_course {
-                        library::remove_use(&conn, id, Owner::Course(old))?;
-                    }
-                    let linked = library::uses(&conn, id)?
-                        .iter()
-                        .any(|u| u.assessment_id.is_none() && u.course_id == target_course);
-                    if let Some(cid) = target_course.filter(|_| !linked) {
-                        library::add_use(&conn, id, Owner::Course(cid), None)?;
-                    }
-                }
+                draft.save_courses(&conn, id, editing.and(self.opened.as_ref()))?;
                 tx.commit()?;
                 Ok((id, followed))
             })();

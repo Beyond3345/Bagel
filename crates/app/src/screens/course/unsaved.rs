@@ -10,7 +10,7 @@ use crate::theme::BagelTheme;
 
 impl CoursePage {
     /// What the open panel holds now.
-    fn in_panel(&self, cx: &Context<Self>) -> Vec<String> {
+    pub(super) fn in_panel(&self, cx: &Context<Self>) -> Vec<String> {
         match self.panel {
             Panel::None => Vec::new(),
             Panel::Paste => vec![self.paste.read(cx).value().to_string()],

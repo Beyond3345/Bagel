@@ -70,7 +70,7 @@ fn items_validate_and_refuse_unknown_kinds() {
     assert_eq!(it.keywords, ["Steel", "design"]);
     update_item(&c, id, &input("slides", "Week 7: joints")).unwrap();
     assert_eq!(item(&c, id).unwrap().kind, "slides");
-    set_notes(&c, id, "  zero-force members  ").unwrap();
+    set_notes(&c, id, "", "  zero-force members  ").unwrap();
     assert_eq!(
         item(&c, id).unwrap().notes.as_deref(),
         Some("zero-force members")
@@ -293,7 +293,7 @@ fn a_form_saves_only_what_was_changed_in_it() {
     let id = add_item(&c, &slides).unwrap();
     let opened = input_of(&item(&c, id).unwrap());
     // another computer's notes arrive while the form is open
-    set_notes(&c, id, "Long new notes").unwrap();
+    set_notes(&c, id, "", "Long new notes").unwrap();
     let typed = ItemInput {
         title: "Week 7: joints".into(),
         ..opened.clone()
@@ -325,4 +325,52 @@ fn removed_work_no_longer_finds_its_items() {
     assert!(finds(&code));
     courses::remove_course(&c, course, true).unwrap();
     assert!(!finds(&code));
+}
+
+#[test]
+fn notes_typed_on_two_computers_are_both_kept() {
+    // only one side changed: that one
+    assert_eq!(merge_notes("a", "a", "a b"), "a b");
+    assert_eq!(merge_notes("a c", "a", "a "), "a c");
+    // one holds the other: nothing twice
+    assert_eq!(merge_notes("a b c", "a", "a b"), "a b c");
+    assert_eq!(merge_notes("a", "", "a b"), "a b");
+    let both = merge_notes("theirs", "a", "mine");
+    assert!(
+        both.starts_with("mine\n") && both.ends_with("\ntheirs"),
+        "{both}"
+    );
+    // typing goes on from both
+    assert_eq!(
+        merge_notes(&both, &both, &format!("{both}!")),
+        format!("{both}!")
+    );
+}
+
+#[test]
+fn adding_to_something_removed_meanwhile_says_so() {
+    let c = db::open_in_memory().unwrap();
+    let id = add_item(
+        &c,
+        &ItemInput {
+            title: "Soil".into(),
+            kind: "book".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let said = |r: Result<()>| r.unwrap_err().to_string();
+    let gone = "no longer exists";
+    assert!(said(add_use(&c, id, Owner::Course(7), None)).contains(gone));
+    assert!(said(crate::steps::add_step(&c, 7, "Read").map(|_| ())).contains(gone));
+    let dir = std::env::temp_dir();
+    let link = crate::links::add_link(&c, Owner::Assessment(7), "folder", &dir, None);
+    assert!(said(link.map(|_| ())).contains(gone));
+    let course = crate::courses::CourseInput {
+        code: "AA100".into(),
+        name: "Statics".into(),
+        credits: 3.0,
+        ..Default::default()
+    };
+    assert!(said(crate::courses::add_course(&c, 7, &course).map(|_| ())).contains("term"));
 }

@@ -149,6 +149,16 @@ pub(crate) fn unique(e: rusqlite::Error, message: &str) -> Error {
     Error::Sql(e)
 }
 
+/// Adding to something another computer removed meanwhile: says so; other errors pass through.
+pub(crate) fn missing(e: rusqlite::Error, what: &str) -> Error {
+    if let rusqlite::Error::SqliteFailure(f, _) = &e
+        && f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+    {
+        return Error::Rule(format!("That {what} no longer exists."));
+    }
+    Error::Sql(e)
+}
+
 // ---- courses
 
 /// `" comp 1080abc "` → `"COMP1080ABC"`.
@@ -185,7 +195,12 @@ pub fn add_course(conn: &Connection, term_id: i64, c: &CourseInput) -> Result<i6
         "INSERT INTO courses (id, term_id, code, name, credits, target, icon, hue) VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![term_id, code, c.name.trim(), c.credits, c.target, c.icon, c.hue, new_id],
     )
-    .map_err(|e| unique(e, &format!("Course '{code}' already exists in this term.")))?;
+    .map_err(|e| {
+        match unique(e, &format!("Course '{code}' already exists in this term.")) {
+            Error::Sql(e) => missing(e, "term"),
+            e => e,
+        }
+    })?;
     let id = new_id;
     search::index(conn, "course", id, &format!("{code} {}", c.name.trim()))?;
     Ok(id)
@@ -401,7 +416,7 @@ pub fn assessment(conn: &Connection, id: i64) -> Result<Assessment> {
         assessment_row,
     )
     .optional()?
-    .ok_or_else(|| Error::Rule(format!("Assessment {id} not found.")))
+    .ok_or_else(|| Error::Rule("That assessment no longer exists.".into()))
 }
 
 pub fn assessments(conn: &Connection, course_id: i64) -> Result<Vec<Assessment>> {
@@ -431,7 +446,7 @@ pub fn term_assessments(conn: &Connection, term_id: i64) -> Result<Vec<Assessmen
 pub fn remove_assessment(conn: &Connection, id: i64) -> Result<()> {
     let items = library::users(conn, Owner::Assessment(id))?;
     if conn.execute("DELETE FROM assessments WHERE id = ?1", [id])? == 0 {
-        return Err(Error::Rule(format!("Assessment {id} not found.")));
+        return Err(Error::Rule("That assessment no longer exists.".into()));
     }
     // they were found by its name too
     for i in items {

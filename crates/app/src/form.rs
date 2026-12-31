@@ -39,6 +39,17 @@ pub fn values(inputs: &[Entity<InputState>], cx: &gpui_kit::App) -> Vec<String> 
     inputs.iter().map(value).collect()
 }
 
+/// What a form saves, field by field: what was typed where `now` differs from `was`, as the form
+/// opened; else `fresh`, what is saved by now, which another computer may have changed meanwhile.
+pub fn over(was: &[String], now: &[String], fresh: Vec<String>) -> Vec<String> {
+    let typed = was.iter().zip(now);
+    fresh
+        .into_iter()
+        .zip(typed)
+        .map(|(fresh, (was, now))| bagel_core::pick(fresh, was, now))
+        .collect()
+}
+
 /// What an open form held when it opened, and whether it is asking about what changed since.
 #[derive(Default)]
 pub struct Unsaved {
@@ -49,6 +60,11 @@ pub struct Unsaved {
 impl Unsaved {
     pub fn opened(was: Vec<String>) -> Self {
         Self { was, asking: false }
+    }
+
+    /// See `over`.
+    pub fn over(&self, now: &[String], fresh: Vec<String>) -> Vec<String> {
+        over(&self.was, now, fresh)
     }
 
     pub fn changed(&self, now: &[String]) -> bool {
@@ -127,6 +143,13 @@ impl Unsaved {
 #[cfg(test)]
 mod tests {
     use super::Unsaved;
+
+    #[test]
+    fn a_form_saves_only_what_was_typed() {
+        let v = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let saved = super::over(&v("AA100 3 80"), &v("AA101 3 80"), v("AA100 4 90"));
+        assert_eq!(saved, v("AA101 4 90"));
+    }
 
     #[test]
     fn a_form_asks_only_about_what_changed() {

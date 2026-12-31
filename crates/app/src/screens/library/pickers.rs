@@ -57,7 +57,7 @@ impl LibraryPage {
 
     pub(super) fn course_picker(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut row = div().flex().flex_wrap().gap(px(6.));
-        let none_on = self.form_course.is_none();
+        let none_on = self.form_courses.is_empty();
         row = row.child(
             ui::choice(div().id("course-none"), none_on, "No course", t)
                 .flex()
@@ -81,20 +81,23 @@ impl LibraryPage {
                 })
                 .child("No course")
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.form_course = None;
+                    this.form_courses.clear();
                     this.file_action = 0;
                     cx.notify();
                 })),
         );
         for c in &self.all_courses {
             let cid = c.id;
-            let on = self.form_course == Some(cid);
+            let on = self.form_courses.contains(&cid);
+            if c.is_project() && c.archived && !on {
+                continue;
+            }
             let (k, fill) = t.hue(ui::hue_of(c.hue.as_deref()));
             row = row.child(
-                ui::choice(
+                ui::check(
                     div().id(("course-pick", u64::try_from(cid).unwrap_or_default())),
                     on,
-                    c.code.clone(),
+                    c.short().to_owned(),
                     t,
                 )
                 .flex()
@@ -122,9 +125,13 @@ impl LibraryPage {
                     12.,
                     if on { k } else { t.mute },
                 ))
-                .child(c.code.clone())
+                .child(c.short().to_owned())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.form_course = Some(cid);
+                    if on {
+                        this.form_courses.retain(|c| *c != cid);
+                    } else {
+                        this.form_courses.push(cid);
+                    }
                     cx.notify();
                 })),
             );
@@ -132,14 +139,25 @@ impl LibraryPage {
         row
     }
 
-    pub(super) fn file_placement(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
-        let cid = self.form_course?;
+    /// The course whose folder the file can go into: the first chosen one that has a folder. None
+    /// when the file already is in the folder of one of them.
+    pub(super) fn file_course(&self, cx: &gpui_kit::App) -> Option<(i64, String)> {
         let file = self.file.as_ref()?;
         let conn = db(cx);
-        let dir = files::course_dir(&conn, cid).ok()??;
-        if file.starts_with(&dir) {
+        let dirs: Vec<_> = (self.form_courses.iter())
+            .filter_map(|c| Some((*c, files::course_dir(&conn, *c).ok()??)))
+            .collect();
+        if dirs.iter().any(|(_, dir)| file.starts_with(dir)) {
             return None;
         }
+        let id = dirs.first()?.0;
+        let c = self.all_courses.iter().find(|c| c.id == id)?;
+        Some((id, c.short().to_owned()))
+    }
+
+    pub(super) fn file_placement(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
+        let (_, code) = self.file_course(cx)?;
+        let conn = db(cx);
         let subs = files::subfolders(&conn).unwrap_or_default();
         let me_act = cx.entity();
         let me_sub = cx.entity();
@@ -175,6 +193,9 @@ impl LibraryPage {
                     });
                 },
             ));
+        }
+        if self.file_action > 0 && self.form_courses.len() > 1 {
+            box_row = box_row.child(ui::muted(format!("of {code}"), t));
         }
         Some(box_row)
     }

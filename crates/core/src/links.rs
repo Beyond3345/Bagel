@@ -24,6 +24,13 @@ pub enum Owner {
 }
 
 impl Owner {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Course(_) => "course or project",
+            Self::Assessment(_) => "assessment",
+        }
+    }
+
     /// `(course_id, assessment_id)` as the tables store them.
     pub fn ids(self) -> (Option<i64>, Option<i64>) {
         match self {
@@ -222,7 +229,8 @@ pub fn add_link(
     conn.execute(
         "INSERT INTO links (id, course_id, assessment_id, kind, path, spectrum_id) VALUES (?6, ?1, ?2, ?3, ?4, ?5)",
         params![course, assessment, kind, stored, spectrum_id, new_id],
-    )?;
+    )
+    .map_err(|e| crate::courses::missing(e, owner.word()))?;
     reindex(conn, new_id)?;
     Ok(new_id)
 }

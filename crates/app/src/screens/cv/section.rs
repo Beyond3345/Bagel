@@ -251,7 +251,10 @@ impl CvPage {
     #[allow(clippy::too_many_lines)] // the section and its skills, read top to bottom
     pub(super) fn section_view(&self, id: i64, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let Some(sec) = self.sections.iter().find(|x| x.id == id) else {
-            return div().child(ui::muted("That section no longer exists.", t));
+            // what was typed in it can't be saved any more: a way to let it go
+            return div()
+                .child(ui::muted("That section no longer exists.", t))
+                .children(self.discard(t, cx));
         };
         let skills = sec.kind == "skills";
         let n = if skills {

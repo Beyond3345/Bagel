@@ -5,7 +5,6 @@ mod terms;
 
 use bagel_core::grades::Scale;
 use bagel_core::{Error, courses, files, links, study};
-use chrono::NaiveDate;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -16,11 +15,11 @@ use gpui_kit::{
 
 use crate::form::{self, Unsaved};
 use crate::screens::cv::{self, Left};
-use crate::screens::{settings, term_input};
+use crate::screens::{settings, term_input, term_texts};
 use crate::shell::{Nav, Route, db, remember_pane};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
-use terms::{Filled, ymd};
+use terms::Filled;
 
 const MAX_TERMS: usize = 6;
 const DATE_W: f32 = 108.;
@@ -48,6 +47,8 @@ pub struct Setup {
     /// Run again from Settings: the answers start from what Bagel has, and nothing is deleted.
     again: bool,
     unsaved: Unsaved,
+    /// The rows and the grading system as `unsaved` has them: only a change to them is saved.
+    opened: (Vec<Vec<String>>, usize),
 }
 
 impl EventEmitter<Nav> for Setup {}
@@ -76,6 +77,7 @@ impl Setup {
             original: false,
             again: false,
             unsaved: Unsaved::default(),
+            opened: Default::default(),
         };
         s.fill(false, window, cx);
         s.settle(cx);
@@ -110,16 +112,8 @@ impl Setup {
         s.ids_year.clone_from(&year);
         s.year
             .update(cx, |i, cx| i.set_value(year.clone(), window, cx));
-        let opt = |d: Option<NaiveDate>| d.map_or_default(ymd);
         for (row, t) in s.rows.iter().zip(&these) {
-            let values = [
-                t.name.clone(),
-                opt(t.starts),
-                opt(t.ends),
-                opt(t.exams.map(|e| e.0)),
-                opt(t.exams.map(|e| e.1)),
-            ];
-            for (input, v) in row.iter().zip(values) {
+            for (input, v) in row.iter().zip(term_texts(t).into_iter().skip(1)) {
                 input.update(cx, |i, cx| i.set_value(v, window, cx));
             }
         }
@@ -142,6 +136,8 @@ impl Setup {
     /// The answers now are saved, or let go: leaving asks only about later changes.
     fn settle(&mut self, cx: &App) {
         self.unsaved = Unsaved::opened(self.answers(cx));
+        let rows = self.rows.iter().map(|r| form::values(r, cx)).collect();
+        self.opened = (rows, self.scale);
     }
 
     /// Before another page replaces this one.
@@ -200,16 +196,20 @@ impl Setup {
                 "Choose the University folder, or keep files linked where they are.".into(),
             )),
         };
+        let terms = courses::terms(&db(cx)).unwrap_or_default();
         let result = folder.and_then(|folder| {
             self.rows[..self.terms()]
                 .iter()
                 .enumerate()
                 .map(|(i, row)| {
-                    let v = row.clone().map(|i| i.read(cx).value().to_string());
-                    let t = term_input(&year, &v)?;
+                    let mut v = form::values(row, cx);
                     // a term Bagel has may be without dates (an imported folder has none)
-                    let known = self.again && self.known(&year).get(i).is_some();
-                    if !known && (t.starts.is_none() || t.ends.is_none()) {
+                    let known = self.known(&year).get(i).filter(|_| self.again);
+                    if let Some(t) = terms.iter().find(|t| Some(&t.id) == known) {
+                        v = form::over(&self.opened.0[i], &v, term_texts(t)[1..].to_vec());
+                    }
+                    let t = term_input(&year, &v)?;
+                    if known.is_none() && (t.starts.is_none() || t.ends.is_none()) {
                         return Err(Error::Rule(format!(
                             "Give {} a start and an end date.",
                             t.name

@@ -55,7 +55,11 @@ impl Setup {
         cx: &Context<Self>,
     ) -> bagel_core::Result<()> {
         let conn = db(cx);
-        let scale = Scale::ALL[self.scale];
+        let mut scale = Scale::ALL[self.scale];
+        if self.again && self.scale == self.opened.1 {
+            // left as it was here, so another computer's choice stands
+            scale = study::scale(&conn)?.unwrap_or(scale);
+        }
         let year = terms.first().map_or_default(|t| t.year.clone());
         let ids = self.known(&year).to_vec();
         let mut saved = if !self.again && ids.is_empty() {

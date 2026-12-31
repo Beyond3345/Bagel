@@ -1,7 +1,7 @@
 //! The edit panel for an assessment and its save logic.
 
 use bagel_core::Error;
-use bagel_core::courses::{self, AssessmentInput, KINDS};
+use bagel_core::courses::{self, Assessment, AssessmentInput, KINDS};
 use bagel_core::{cv, grades};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,6 +19,26 @@ use crate::screens::files::HasFiles as _;
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
+
+fn kind(a: &Assessment) -> usize {
+    KINDS.iter().position(|k| *k == a.kind).unwrap_or(0)
+}
+
+/// The edit panel's fields for an assessment as it is saved.
+fn texts(a: &Assessment) -> [String; 5] {
+    let (date, time) = a
+        .due
+        .split_once('T')
+        .or_else(|| a.due.split_once(' '))
+        .unwrap_or((&a.due, "23:59"));
+    [
+        a.title.clone(),
+        a.weight.to_string(),
+        date.to_owned(),
+        time.to_owned(),
+        trim(a.max_score),
+    ]
+}
 
 impl AssessmentPage {
     /// "Save as CV record": into a section of records whose title mentions projects, else the
@@ -58,18 +78,10 @@ impl AssessmentPage {
             self.close_edit(cx);
             return;
         }
-        let (date, time) = a
-            .due
-            .split_once('T')
-            .or_else(|| a.due.split_once(' '))
-            .map_or_else(
-                || (a.due.clone(), "23:59".to_owned()),
-                |(d, t)| (d.to_owned(), t.to_owned()),
-            );
         self.confirm_remove = false;
         self.importance = bagel_core::next::importance(a.weight);
-        self.kind = KINDS.iter().position(|k| *k == a.kind).unwrap_or(0);
-        let values = [a.title, a.weight.to_string(), date, time, trim(a.max_score)];
+        self.kind = kind(&a);
+        let values = texts(&a);
         let edit = values.map(|v| cx.new(|cx| InputState::new(window, cx).default_value(v)));
         edit[0].update(cx, |s, cx| s.focus(window, cx));
         self.edit = Some(edit);
@@ -158,17 +170,27 @@ impl AssessmentPage {
     }
 
     fn save_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(a), Some(edit)) = (self.a.clone(), self.edit.clone()) else {
+        let (Some(a), true) = (self.a.clone(), self.edit.is_some()) else {
             return;
         };
-        let [title, weight, date, time, max] = edit.map(|i| i.read(cx).value().trim().to_owned());
+        let a = match courses::assessment(&db(cx), a.id) {
+            Ok(a) => a,
+            Err(e) => return self.done(Err(e), cx),
+        };
+        let mut fresh = texts(&a).to_vec();
+        fresh.push(bagel_core::next::importance(a.weight).to_string());
+        fresh.push(kind(&a).to_string());
+        let v = self.unsaved.over(&self.in_edit(cx), fresh);
+        let [title, weight, date, time, max, importance, kind] =
+            std::array::from_fn(|i| v.get(i).map_or_default(|v| v.trim().to_owned()));
+        let at = |s: &str| s.parse::<usize>().unwrap_or_default();
         let project = self
             .course
             .as_ref()
             .is_some_and(courses::Course::is_project);
         let r = (|| -> bagel_core::Result<()> {
             let weight = if project {
-                bagel_core::next::IMPORTANCE[self.importance].1
+                bagel_core::next::IMPORTANCE[at(&importance)].1
             } else {
                 grades::parse_weight(&weight)?
             };
@@ -188,7 +210,7 @@ impl AssessmentPage {
                     kind: if project {
                         a.kind
                     } else {
-                        KINDS[self.kind].into()
+                        KINDS[at(&kind)].into()
                     },
                     title,
                     weight,

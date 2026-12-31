@@ -1,6 +1,6 @@
 //! The add row, the edit panel and the pasted-table import, with their save logic.
 
-use bagel_core::courses::{self, AssessmentInput, CourseInput, KINDS, PROJECT_KINDS};
+use bagel_core::courses::{self, AssessmentInput, Course, CourseInput, KINDS, PROJECT_KINDS};
 use bagel_core::{Error, grades, import};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
@@ -17,6 +17,22 @@ use gpui_kit::prelude::FluentBuilder as _;
 
 /// The add row's time until another is typed.
 pub(super) const DUE_TIME: &str = "23:59";
+
+fn project_kind(c: &Course) -> usize {
+    PROJECT_KINDS.iter().position(|k| *k == c.kind).unwrap_or(0)
+}
+
+/// The edit panel's fields for a course as it is saved, then its place in `PROJECT_KINDS`.
+fn texts(c: &Course) -> Vec<String> {
+    vec![
+        c.code.clone(),
+        c.name.clone(),
+        c.credits.to_string(),
+        c.target.map_or_default(|t| t.to_string()),
+        c.grade.clone().unwrap_or_default(),
+        project_kind(c).to_string(),
+    ]
+}
 
 impl CoursePage {
     /// Ready to type a new assessment ("Add assessment" in the palette).
@@ -67,15 +83,8 @@ impl CoursePage {
         }
         self.confirm_remove = None;
         self.moving = false;
-        self.project_kind = PROJECT_KINDS.iter().position(|k| *k == c.kind).unwrap_or(0);
-        let values = [
-            c.code,
-            c.name,
-            c.credits.to_string(),
-            c.target.map_or_default(|t| t.to_string()),
-            c.grade.unwrap_or_default(),
-        ];
-        for (input, v) in self.edit.iter().zip(values) {
+        self.project_kind = project_kind(&c);
+        for (input, v) in self.edit.iter().zip(texts(&c)) {
             input.update(cx, |s, cx| s.set_value(v, window, cx));
         }
         self.show(Panel::Edit, window, cx);
@@ -83,14 +92,18 @@ impl CoursePage {
 
     pub(super) fn save_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.course.clone() else { return };
-        let [code, name, credits, target, grade] = self
-            .edit
-            .clone()
-            .map(|i| i.read(cx).value().trim().to_owned());
         let conn = db(cx);
+        let c = match courses::course(&conn, c.id) {
+            Ok(c) => c,
+            Err(e) => return self.done(Err(e), cx),
+        };
+        let v = self.unsaved.over(&self.in_panel(cx), texts(&c));
+        let [code, name, credits, target, grade] =
+            std::array::from_fn(|i| v.get(i).map_or_default(|v| v.trim().to_owned()));
         if c.is_project() {
+            let kind = v.get(5).and_then(|k| k.parse::<usize>().ok());
             let input = CourseInput {
-                code: PROJECT_KINDS[self.project_kind].into(),
+                code: PROJECT_KINDS[kind.unwrap_or_default()].into(),
                 name,
                 ..courses::input_of(&c)
             };

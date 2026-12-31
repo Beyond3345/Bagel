@@ -266,22 +266,43 @@ fn edit_item(conn: &Connection, id: i64, was: &ItemInput, now: &ItemInput) -> Re
         year: pick(it.year, &was.year, &now.year),
         url: pick(it.url, &was.url, &now.url),
         file: pick(it.file, &was.file, &now.file),
-        notes: pick(it.notes, &was.notes, &now.notes),
+        notes: Some(merge_notes(
+            it.notes.as_deref().unwrap_or_default(),
+            was.notes.as_deref().unwrap_or_default(),
+            now.notes.as_deref().unwrap_or_default(),
+        )),
         keywords: pick(it.keywords, &was.keywords, &now.keywords),
     };
     update_item(conn, id, &it)
 }
 
+/// Notes typed over `was`, when another computer may have changed what is `saved` meanwhile:
+/// both texts are kept.
+pub fn merge_notes(saved: &str, was: &str, now: &str) -> String {
+    let [saved, was, now] = [saved, was, now].map(str::trim);
+    if now != was && (saved == was || now.contains(saved)) {
+        now.into()
+    } else if now == was || saved.contains(now) {
+        saved.into()
+    } else {
+        format!("{now}\n\nFrom another computer:\n{saved}")
+    }
+}
+
 /// "Your notes": saves the notes alone, so an item whose linked file has gone can still be annotated.
-pub fn set_notes(conn: &Connection, id: i64, notes: &str) -> Result<()> {
+/// `was` is what the page showed before the typing. Returns the notes as saved (see `merge_notes`).
+pub fn set_notes(conn: &Connection, id: i64, was: &str, now: &str) -> Result<String> {
+    let saved = item(conn, id)?.notes.unwrap_or_default();
+    let notes = merge_notes(&saved, was, now);
     let n = conn.execute(
         "UPDATE library_items SET notes = ?2 WHERE id = ?1",
-        params![id, opt(Some(notes))],
+        params![id, opt(Some(&notes))],
     )?;
     if n == 0 {
         return Err(Error::Rule("That Library item no longer exists.".into()));
     }
-    reindex(conn, id)
+    reindex(conn, id)?;
+    Ok(notes)
 }
 
 /// The work and its `.bib` that still hold the item's entry, if one does.
@@ -380,7 +401,8 @@ pub fn add_use(
     conn.execute(
         "INSERT INTO library_uses (id, item_id, course_id, assessment_id, cite_key) VALUES (?5, ?1, ?2, ?3, ?4)",
         params![item_id, course, assessment, opt(cite_key), new_id],
-    )?;
+    )
+    .map_err(|e| crate::courses::missing(e, owner.word()))?;
     reindex(conn, item_id)
 }
 
