@@ -15,6 +15,7 @@ use gpui_kit::{
 use crate::form::{self, Unsaved};
 use crate::screens::files::short_path;
 use crate::shell::db;
+use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
 /// Emitted when the add sheet closes; `true` when something was added.
@@ -33,6 +34,8 @@ pub struct RefSheet {
     unsaved: Unsaved,
     /// Something went in although the rest of a paste didn't: the page has to reload on Cancel too.
     added: bool,
+    /// Library items added while something was pasted, which kept the sheet open.
+    done: Vec<i64>,
     problem: Option<Problem>,
     original: bool,
     _sub: Subscription,
@@ -67,6 +70,7 @@ impl RefSheet {
             paste,
             unsaved: Unsaved::default(),
             added: false,
+            done: Vec::new(),
             problem,
             original: false,
             _sub: sub,
@@ -155,6 +159,7 @@ impl Render for RefSheet {
             .take(SHOWN)
             .map(|i| {
                 let id = i.id;
+                let done = self.done.contains(&id);
                 let blocked = self.bib.is_some() && i.bibtex.is_none();
                 let detail = [
                     i.creators.clone(),
@@ -175,7 +180,8 @@ impl Render for RefSheet {
                         },
                         &t,
                     ))
-                    .when(!blocked, |r| {
+                    .when(done, |r| r.child(ui::tag("Added", Some(Hue::Green), &t)))
+                    .when(!blocked && !done, |r| {
                         r.child(
                             ui::button(
                                 ("add", u64::try_from(id).unwrap_or_default()),
@@ -186,6 +192,13 @@ impl Render for RefSheet {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     let r = this.add(id, cx);
+                                    if r.is_ok() && !this.paste.read(cx).value().trim().is_empty() {
+                                        // what is pasted isn't lost with the sheet
+                                        this.added = true;
+                                        this.done.push(id);
+                                        this.problem = None;
+                                        return cx.notify();
+                                    }
                                     this.finish(r, cx);
                                 },
                             )),

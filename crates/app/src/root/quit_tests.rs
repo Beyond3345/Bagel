@@ -3,7 +3,7 @@
 
 use bagel_core::courses::{AssessmentInput, CourseInput, TermInput};
 use bagel_core::{courses, grades::Scale, study};
-use gpui_kit::{Global, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{AppContext as _, Global, Modifiers, TestAppContext, VisualTestContext, px, size};
 
 use super::Root;
 use crate::menu::Quit;
@@ -57,8 +57,14 @@ pub(super) fn bagel(
         crate::menu::init(cx);
     });
     let at = dir.clone();
-    let (root, window) = cx.add_window_view(|window, cx| Root::new(at, window, cx));
-    let window = window.clone();
+    let mut root = None;
+    // inside the kit's root, as in the app: it moves the focus with Tab
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let made = cx.new(|cx| Root::new(at, window, cx));
+        root = Some(made.clone());
+        gpui_kit::base::Root::new(made, window, cx)
+    });
+    let (root, window) = (root.unwrap(), window.clone());
     window.simulate_resize(size(px(860.), px(520.)));
     window.run_until_parked();
     cx.on_quit(move || {

@@ -4,7 +4,8 @@ use bagel_core::courses::{self, AssessmentInput, Course, CourseInput, KINDS, PRO
 use bagel_core::{Error, grades, import};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::{CoursePage, Panel};
@@ -230,7 +231,9 @@ impl CoursePage {
             )
             .children(
                 self.adding
-                    .question(t, Self::clear_add, |this, _, _| this.adding.keep(), cx),
+                    .question(t, Self::clear_add, |this, _, _| this.adding.keep(), cx)
+                    // an open panel's question has buttons of the same names
+                    .map(|q| div().id("add-question").child(q)),
             )
     }
 

@@ -21,6 +21,8 @@ use crate::ui::OpenSheet;
 #[cfg(test)]
 mod click_tests;
 mod data;
+#[cfg(test)]
+mod keys_tests;
 mod open_error;
 #[cfg(test)]
 mod place_tests;
@@ -177,6 +179,7 @@ impl Root {
         if self.lock.is_some() {
             return self.quit_hand_in(window, cx);
         }
+        self.with_shell(cx, |shell, cx| shell.close_palette(window, cx));
         // a CV form that can't be saved stays and says why
         if cv::may_leave(window, cx) == cv::Left::Stay {
             return;

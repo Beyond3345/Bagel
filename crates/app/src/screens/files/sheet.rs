@@ -449,9 +449,10 @@ impl Render for LinkSheet {
                                 .gap(px(8.))
                                 .when(!editing, |d| {
                                     d.child(ui::ghost("back", None, "Back", &t).on_click(cx.listener(|this, _, _, cx| {
-                                        this.naming = None;
-                                        this.problem = None;
-                                        cx.notify();
+                                        if !this.asks(cx) {
+                                            this.naming = None;
+                                            this.problem = None;
+                                        }
                                     })))
                                 })
                                 .child(ui::button("save", Some("link"), if editing { "Save" } else { "Link" }, &t).on_click(cx.listener(|this, _, _, cx| this.save(cx)))),

@@ -2,6 +2,7 @@
 //! where to go with `Nav`; the shell owns the route, the chosen term and the sidebar's lists.
 
 mod chrome;
+mod searching;
 mod sidebar;
 
 use std::rc::Rc;
@@ -16,7 +17,7 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, Window, div, px,
 };
 
-use crate::palette::{Act, Chosen, Palette};
+use crate::palette::Palette;
 use crate::screens::cv::{Left, may_leave};
 use crate::screens::{
     application::ApplicationPage, assessment::AssessmentPage, course::CoursePage,
@@ -95,6 +96,8 @@ pub enum Start {
     ImportTimetable,
     NewAssessment,
     BackUp,
+    /// Shows this term from then on.
+    Term(i64),
 }
 
 /// What a screen asks of the shell.
@@ -147,6 +150,8 @@ pub struct Shell {
     records: i64,
     library: usize,
     palette: Option<(Entity<Palette>, Subscription)>,
+    /// What had the keyboard when it opened.
+    before_palette: Option<FocusHandle>,
     focus: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
@@ -170,6 +175,7 @@ impl Shell {
             records: 0,
             library: 0,
             palette: None,
+            before_palette: None,
             focus: cx.focus_handle(),
             subscriptions: vec![follow],
         };
@@ -227,6 +233,11 @@ impl Shell {
     pub fn term(&self) -> Option<&Term> {
         self.term
             .and_then(|id| self.terms.iter().find(|t| t.id == id))
+    }
+
+    #[cfg(test)]
+    pub fn searching(&self) -> bool {
+        self.palette.is_some()
     }
 
     #[cfg(test)]
@@ -345,6 +356,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // a page that stays shows its question, which the palette would cover
+        self.close_palette(window, cx);
+        self.term_menu = false;
         // the CV's forms save themselves first, or stay to say why they can't
         let left = may_leave(window, cx);
         if left == Left::Stay {
@@ -353,9 +367,12 @@ impl Shell {
         if self.route.is_none() {
             self.reload(cx);
         }
+        if let Some(Start::Term(id)) = start {
+            self.term = Some(id);
+            self.reload(cx);
+        }
         let (route, term) = (chrome::reachable(route, cx), self.term);
         self.route = Some(route);
-        self.term_menu = false;
         self.stale = false;
         window.focus(&self.focus, cx);
         if left == Left::Saved {
@@ -425,71 +442,6 @@ impl Shell {
                 let v = cx.new(|cx| ApplicationPage::new(id, window, cx));
                 self.show(&v, window, cx);
             }
-        }
-    }
-
-    pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.route.is_none() {
-            return;
-        }
-        if self.palette.is_some() {
-            return self.take_focus(window, cx);
-        }
-        let here = self.open_course(cx);
-        let courses: Vec<(i64, String)> = self
-            .courses
-            .iter()
-            .chain(&self.projects)
-            .filter(|c| here.is_none_or(|id| id == c.id))
-            .map(|c| (c.id, c.short().to_owned()))
-            .collect();
-        let palette = cx.new(|cx| Palette::new(courses, here.is_some(), window, cx));
-        let sub = cx.subscribe_in(
-            &palette,
-            window,
-            |this, _, Chosen(act): &Chosen, window, cx| {
-                this.palette = None;
-                this.take_focus(window, cx);
-                match act {
-                    Some(Act::Go(route)) => this.go(*route, window, cx),
-                    Some(Act::Start(route, start)) => {
-                        this.go_and(*route, Some(*start), window, cx);
-                    }
-                    Some(Act::Settings(pane)) => this.open_settings(pane, window, cx),
-                    Some(Act::SyncNow) if crate::sync::notice(cx).is_none() => {
-                        this.open_settings("Sync", window, cx);
-                    }
-                    Some(Act::SyncNow) => crate::sync::now(cx),
-                    Some(Act::LockNow) => {
-                        window.dispatch_action(Box::new(crate::menu::LockNow), cx);
-                    }
-                    Some(Act::ToggleSidebar) => this.sidebar = !this.sidebar,
-                    Some(Act::Open(path, true)) => {
-                        let me = cx.entity();
-                        let say: crate::screens::files::Say = std::rc::Rc::new(move |text, cx| {
-                            me.update(cx, |this, cx| {
-                                this.status = text.into();
-                                cx.notify();
-                            });
-                        });
-                        crate::screens::files::open_in_spectrum(path.clone(), say, cx);
-                    }
-                    Some(Act::Open(path, false)) => cx.open_with_system(path),
-                    None => {}
-                }
-                cx.notify();
-            },
-        );
-        self.palette = Some((palette, sub));
-        cx.notify();
-    }
-
-    /// The course or project the page showing belongs to.
-    fn open_course(&self, cx: &App) -> Option<i64> {
-        match self.route {
-            Some(Route::Course(c)) => Some(c),
-            Some(Route::Assessment(a)) => courses::assessment(&db(cx), a).ok().map(|a| a.course_id),
-            _ => None,
         }
     }
 }

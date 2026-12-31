@@ -38,7 +38,10 @@ pub fn watch(here: impl Fn(&App) -> Option<(AnyView, bool)> + 'static) -> impl I
         |_, _, _| (),
         move |_, (), window, _| {
             let at = here.clone();
-            window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                if phase.capture() {
+                    crate::form::remember_field(window, cx);
+                }
                 if phase.capture()
                     && e.click_count > 1
                     && let Some((page, palette)) = at(cx)

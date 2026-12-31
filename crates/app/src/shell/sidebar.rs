@@ -9,20 +9,19 @@ use gpui_kit::{
     linear_color_stop, linear_gradient, px,
 };
 
-use super::{CvAt, Route, Shell};
+use super::{CvAt, Route, Shell, Start};
 use crate::theme::BagelTheme;
 use crate::theme::Hue;
 use crate::ui::{self, hue_of};
 
 impl Shell {
     fn pick_term(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.term = Some(id);
-        self.reload(cx);
         let route = match self.route {
             Some(Route::Courses) => Route::Courses,
             _ => Route::Today,
         };
-        self.go(route, window, cx);
+        // set once the page may go: one that stays belongs to the term it was in
+        self.go_and(route, Some(Start::Term(id)), window, cx);
     }
 
     #[allow(clippy::too_many_lines)] // the sidebar's items, read top to bottom
