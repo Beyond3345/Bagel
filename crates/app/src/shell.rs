@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use bagel_core::courses::{self, Course, Term};
 use bagel_core::rusqlite::Connection;
-use bagel_core::study;
+use bagel_core::{settings, study};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -100,6 +100,8 @@ pub enum Start {
     BackUp,
     /// Shows this term from then on.
     Term(i64),
+    /// The page before this one: it leaves the list of those to go back to.
+    Back,
 }
 
 /// What a screen asks of the shell.
@@ -137,10 +139,15 @@ pub trait Page: Render + EventEmitter<Nav> {
     }
 }
 
+/// How many pages Back remembers.
+const MOST_BACK: usize = 50;
+
 type ReadAgain = Rc<dyn Fn(Option<i64>, &mut Window, &mut App) -> bool>;
 
 pub struct Shell {
     route: Option<Route>,
+    /// The pages before this one, the last at the end.
+    before: Vec<Route>,
     screen: AnyView,
     /// `Page::read_again` of the screen.
     read_again: Option<ReadAgain>,
@@ -167,6 +174,8 @@ pub struct Shell {
     /// What had the keyboard when it opened.
     before_palette: Option<FocusHandle>,
     focus: FocusHandle,
+    /// The page's own part of the window: Tab goes on from here after a page change.
+    content: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
 
@@ -175,6 +184,7 @@ impl Shell {
         let follow = cx.observe_window_appearance(window, |_, _, cx| BagelTheme::follow_system(cx));
         let mut shell = Self {
             route: None,
+            before: Vec::new(),
             screen: cx.new(|_| Blank).into(),
             read_again: None,
             term: None,
@@ -183,7 +193,7 @@ impl Shell {
             courses: Vec::new(),
             projects: Vec::new(),
             term_menu: false,
-            sidebar: true,
+            sidebar: !matches!(settings::get(&db(cx), settings::NO_SIDEBAR), Ok(Some(_))),
             side: ScrollHandle::new(),
             status: SharedString::default(),
             stale: false,
@@ -194,6 +204,7 @@ impl Shell {
             palette: None,
             before_palette: None,
             focus: cx.focus_handle(),
+            content: cx.focus_handle(),
             subscriptions: vec![follow],
         };
         window.focus(&shell.focus, cx);
@@ -315,6 +326,22 @@ impl Shell {
         }
     }
 
+    /// The page before this one.
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // one that was removed since can lead to the page showing
+        while self.before.last().is_some_and(|r| Some(*r) == self.route) {
+            self.before.pop();
+        }
+        if let Some(route) = self.before.last().copied() {
+            self.go_and(route, Some(Start::Back), window, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn page_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.content.contains_focused(window, cx)
+    }
+
     fn go_and(
         &mut self,
         route: Route,
@@ -402,9 +429,16 @@ impl Shell {
             self.reload(cx);
         }
         let (route, term) = (chrome::reachable(route, cx), self.term);
+        if start == Some(Start::Back) {
+            self.before.pop();
+        } else if let Some(was) = self.route.filter(|was| *was != route) {
+            self.before.push(was);
+            let over = self.before.len().saturating_sub(MOST_BACK);
+            self.before.drain(..over);
+        }
         self.route = Some(route);
         self.stale = false;
-        window.focus(&self.focus, cx);
+        window.focus(&self.content, cx);
         if left == Left::Saved {
             self.status = left.note();
         }
@@ -490,6 +524,7 @@ impl Render for Shell {
             .when(set_up && self.sidebar, |b| b.child(self.sidebar(&t, cx)))
             .child(
                 div()
+                    .track_focus(&self.content)
                     .flex_grow(1.)
                     .min_w_0()
                     .h_full()

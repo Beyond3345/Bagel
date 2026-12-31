@@ -25,6 +25,8 @@ pub const AUTO_BACKUP_TAG: &str = "backup.auto_tag";
 pub const COMPACTED: &str = "backup.compacted";
 /// The folder the full CV was exported to last.
 pub const CV_FOLDER: &str = "ui.cv_folder";
+/// "1" while the sidebar is hidden on this computer.
+pub const NO_SIDEBAR: &str = "ui.no_sidebar";
 /// "1" when Bagel organises the base folder into term and course folders.
 pub const ORGANISE: &str = "files.organise";
 /// The subfolders made in every course folder, as a JSON list of names.

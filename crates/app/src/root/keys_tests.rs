@@ -8,7 +8,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
 
 use super::Root;
 use super::quit_tests::{bagel, click, go, settle};
-use crate::menu::{GoProjects, OpenPalette, Quit};
+use crate::menu::{GoBack, GoProjects, OpenPalette, Quit};
 use crate::shell::{CvAt, Route, db};
 
 fn press(name: &'static str, window: &mut VisualTestContext) {
@@ -251,4 +251,38 @@ fn pasted_references_stay_when_another_is_added(cx: &mut TestAppContext) {
     assert_eq!(uses, 1);
     press("Add pasted", window);
     assert!(window.debug_bounds("Add pasted").is_none());
+}
+
+#[gpui_kit::test]
+fn back_goes_to_the_page_before(cx: &mut TestAppContext) {
+    let (root, mut window, assessment) = bagel(cx, "backkey");
+    let window = &mut window;
+    let course = course_of(assessment, window);
+    let back = |window: &mut VisualTestContext| {
+        window.dispatch_action(GoBack);
+        settle(window);
+        shown(&root, window)
+    };
+    let first = shown(&root, window);
+    assert_eq!(back(window), first, "nothing before the first page");
+    go(&root, Route::Courses, window);
+    go(&root, Route::Course(course), window);
+    go(&root, Route::Assessment(assessment), window);
+    assert_eq!(back(window), Some(Route::Course(course)));
+    assert_eq!(back(window), Some(Route::Courses));
+    go(&root, Route::Projects, window);
+    assert_eq!(back(window), Some(Route::Courses));
+    assert_eq!(back(window), first);
+    assert_eq!(back(window), first);
+}
+
+#[gpui_kit::test]
+fn tab_starts_in_the_page_after_a_change(cx: &mut TestAppContext) {
+    let (root, mut window, _) = bagel(cx, "tabpage");
+    let window = &mut window;
+    go(&root, Route::Projects, window);
+    window.simulate_keystrokes("tab");
+    window.run_until_parked();
+    let shell = root.read_with(window, |r, _| r.shell.clone().unwrap());
+    window.update(|window, cx| assert!(shell.read(cx).page_has_keyboard(window, cx)));
 }

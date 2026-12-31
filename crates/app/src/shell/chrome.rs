@@ -1,6 +1,6 @@
 //! The title bar (36 px, like Spectrum's) and the status bar (28 px).
 
-use bagel_core::{courses, cv, study};
+use bagel_core::{courses, cv, settings, study};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -185,6 +185,11 @@ impl Shell {
             .when(cfg!(target_os = "macos"), |r| r.pl(px(72.)))
             .when(set_up, |r| {
                 r.child(
+                    non_drag(ui::icon_ghost("back", "chl", "Back", t))
+                        .when(self.before.is_empty(), |b| b.opacity(0.4))
+                        .on_click(cx.listener(|this, _, w, cx| this.back(w, cx))),
+                )
+                .child(
                     non_drag(ui::ghost("home", Some("home"), "Home", t))
                         .on_click(cx.listener(|this, _, w, cx| this.go(Route::Today, w, cx))),
                 )
@@ -209,6 +214,10 @@ impl Shell {
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sidebar = !this.sidebar;
+                        let hidden = (!this.sidebar).then_some("1");
+                        if let Err(e) = settings::set(&db(cx), settings::NO_SIDEBAR, hidden) {
+                            tracing::error!(original = e.original(), "the sidebar isn't kept");
+                        }
                         cx.notify();
                     })),
                 )

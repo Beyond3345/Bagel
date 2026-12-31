@@ -117,6 +117,19 @@ impl Shell {
         for c in &self.courses {
             side = side.child(Self::side_course(c, course_on(c.id), t, cx));
         }
+        // one of another term, or an archived project, is listed while it is open
+        let elsewhere = open_course
+            .filter(|id| {
+                !self
+                    .courses
+                    .iter()
+                    .chain(&self.projects)
+                    .any(|c| c.id == *id)
+            })
+            .and_then(|id| courses::course(&crate::shell::db(cx), id).ok());
+        if let Some(c) = elsewhere.as_ref().filter(|c| !c.is_project()) {
+            side = side.child(Self::side_course(c, true, t, cx));
+        }
         side = side.child(
             nav_item(
                 "nav-projects",
@@ -131,6 +144,9 @@ impl Shell {
         );
         for c in &self.projects {
             side = side.child(Self::side_course(c, course_on(c.id), t, cx));
+        }
+        if let Some(c) = elsewhere.as_ref().filter(|c| c.is_project()) {
+            side = side.child(Self::side_course(c, true, t, cx));
         }
         side = side.child(self.library_item(t, cx)).child(
             nav_item(

@@ -30,6 +30,7 @@ gpui_kit::actions!(
         GoProjects,
         GoLibrary,
         GoCv,
+        GoBack,
         OpenPalette,
         Minimise,
         Zoom,
@@ -49,12 +50,26 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("cmd-alt-h", HideOthers, None),
             KeyBinding::new("cmd-m", Minimise, None),
             KeyBinding::new("cmd-z", Undo, None),
+            KeyBinding::new("cmd-1", GoToday, None),
+            KeyBinding::new("cmd-2", GoCourses, None),
+            KeyBinding::new("cmd-3", GoProjects, None),
+            KeyBinding::new("cmd-4", GoLibrary, None),
+            KeyBinding::new("cmd-5", GoCv, None),
+            KeyBinding::new("ctrl-cmd-l", LockNow, None),
+            KeyBinding::new("cmd-[", GoBack, None),
         ]);
     } else {
         cx.bind_keys([
             KeyBinding::new("ctrl-k", OpenPalette, None),
             KeyBinding::new("ctrl-,", OpenSettings, None),
             KeyBinding::new("ctrl-z", Undo, None),
+            KeyBinding::new("ctrl-1", GoToday, None),
+            KeyBinding::new("ctrl-2", GoCourses, None),
+            KeyBinding::new("ctrl-3", GoProjects, None),
+            KeyBinding::new("ctrl-4", GoLibrary, None),
+            KeyBinding::new("ctrl-5", GoCv, None),
+            KeyBinding::new("ctrl-alt-l", LockNow, None),
+            KeyBinding::new("alt-left", GoBack, None),
         ]);
         // Windows has Alt+F4, which the system turns into closing the window
         if cfg!(target_os = "linux") {
@@ -105,6 +120,9 @@ pub fn init(cx: &mut App) {
     });
     on(cx, |_: &About, root, window, cx| {
         root.with_shell(cx, |shell, cx| shell.open_settings("About", window, cx));
+    });
+    on(cx, |_: &GoBack, root, window, cx| {
+        root.with_shell(cx, |shell, cx| shell.back(window, cx));
     });
     go::<GoToday>(cx, Route::Today);
     go::<GoCourses>(cx, Route::Courses);
@@ -178,6 +196,7 @@ fn menus() -> [Menu; 4] {
         Menu::new("Go").items([
             MenuItem::action("Search or Run a Command", OpenPalette),
             item(),
+            MenuItem::action("Back", GoBack),
             MenuItem::action("Today", GoToday),
             MenuItem::action("Courses", GoCourses),
             MenuItem::action("Projects", GoProjects),
