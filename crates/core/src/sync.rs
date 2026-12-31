@@ -316,6 +316,8 @@ mod tests_copy;
 #[cfg(test)]
 mod tests_doubles;
 #[cfg(test)]
+mod tests_everything;
+#[cfg(test)]
 mod tests_folder;
 #[cfg(test)]
 mod tests_leftovers;

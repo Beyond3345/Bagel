@@ -61,7 +61,8 @@ fn own(conn: &Connection, t: &str, id: &Value) -> Result<()> {
     let (area, sql) = match t {
         "courses" => (
             "course",
-            "SELECT code || ' ' || name FROM courses WHERE id = ?1",
+            // a project's code is its name
+            "SELECT CASE WHEN term_id IS NULL THEN name ELSE code || ' ' || name END FROM courses WHERE id = ?1",
         ),
         "assessments" => ("assessment", "SELECT title FROM assessments WHERE id = ?1"),
         // gone rows took their search text with them (`search::install`)

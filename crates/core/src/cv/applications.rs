@@ -537,6 +537,13 @@ pub fn set_application_folder(conn: &Connection, application_id: i64, folder: &P
             "DELETE FROM link_local_paths WHERE link_id IN (SELECT id FROM links WHERE application_id = ?1)",
             [application_id],
         )?;
+        // found by its name in search, as on a computer that gets it by sync
+        let id = conn.query_row(
+            "SELECT id FROM links WHERE application_id = ?1",
+            [application_id],
+            |r| r.get(0),
+        )?;
+        links::reindex(conn, id)?;
         Ok(())
     })
 }
