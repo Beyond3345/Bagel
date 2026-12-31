@@ -44,9 +44,9 @@ impl LockScreen {
                 .placeholder("Password")
         });
         secret.update(cx, |s, cx| s.focus(window, cx));
-        let sub = cx.subscribe(&secret, |this, _, e: &InputEvent, cx| {
+        let sub = cx.subscribe_in(&secret, window, |this, _, e: &InputEvent, window, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
-                this.try_secret(cx);
+                this.try_secret(window, cx);
             }
         });
         let state = lock::lock_state(&dir).unwrap_or_default();
@@ -83,7 +83,7 @@ impl LockScreen {
         }
     }
 
-    fn try_secret(&mut self, cx: &mut Context<Self>) {
+    fn try_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -103,9 +103,16 @@ impl LockScreen {
                 lock::unlock_any(&dir, &text)
             }
         });
-        cx.spawn(async move |this, cx| {
-            let r = task.await.map_err(|e| e.to_string());
-            this.update(cx, |this, cx| this.done(r, cx)).ok();
+        cx.spawn_in(window, async move |this, cx| {
+            let r = task.await.map_err(|e| ui::plain(&e));
+            this.update_in(cx, |this, window, cx| {
+                if r.is_err() {
+                    // the next try replaces this one, and an arrow key still puts one slip right
+                    (this.secret).update(cx, |s, cx| s.select_all(window, cx));
+                }
+                this.done(r, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -185,7 +192,7 @@ impl Render for LockScreen {
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.to_field(window, cx);
-                            this.try_secret(cx);
+                            this.try_secret(window, cx);
                         })),
                     ),
             )

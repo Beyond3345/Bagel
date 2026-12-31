@@ -19,6 +19,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 
+use super::more;
 use crate::assets;
 use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -32,14 +33,19 @@ enum Mode {
     Edit(i64),
 }
 
+#[allow(clippy::struct_excessive_bools)] // each is a question or a state of its own
 pub struct LibraryPage {
     /// The item the page was opened on.
     opened_on: Option<i64>,
     groups: Vec<CourseGroup>,
     courses: HashMap<i64, Course>,
     all_courses: Vec<Course>,
+    /// What each is called here (`courses::names`).
+    names: HashMap<i64, String>,
     /// Open sections, by course; `None` is "No course".
     open: HashSet<Option<i64>>,
+    /// The most rows of one group shown at once.
+    shown: usize,
     /// Items matching the search, or `None` with an empty search.
     hits: Option<HashSet<i64>>,
     selected: Option<Item>,
@@ -68,6 +74,8 @@ pub struct LibraryPage {
     closing: crate::form::Unsaved,
     /// The form came back from a page that was left with unsaved changes.
     back: bool,
+    /// Save was clicked and the form's file is on its way to a course's folder.
+    placing: bool,
     /// Delete was clicked: asking before it goes.
     confirm_delete: bool,
     /// Saves the notes after a pause in typing.
@@ -122,6 +130,7 @@ impl LibraryPage {
             }),
             cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
+                    this.shown = more::FIRST;
                     this.find(cx);
                 }
             }),
@@ -136,6 +145,7 @@ impl LibraryPage {
             groups: Vec::new(),
             courses: HashMap::new(),
             all_courses: Vec::new(),
+            names: HashMap::new(),
             open: HashSet::new(),
             hits: None,
             selected: None,
@@ -157,6 +167,8 @@ impl LibraryPage {
             scroll: ScrollHandle::new(),
             closing: crate::form::Unsaved::default(),
             back: false,
+            placing: false,
+            shown: more::FIRST,
             confirm_delete: false,
             saving: None,
             problem: None,
@@ -178,6 +190,7 @@ impl LibraryPage {
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<()> {
             self.groups = library::by_course(&conn)?;
+            self.names = courses::names(&conn)?;
             self.all_courses.clear();
             for term in courses::terms(&conn)? {
                 for c in courses::courses(&conn, term.id)? {
@@ -198,6 +211,10 @@ impl LibraryPage {
             self.problem = Some(e.into());
         }
         self.find(cx);
+    }
+
+    fn name(&self, course: i64) -> String {
+        self.names.get(&course).cloned().unwrap_or_default()
     }
 
     fn find(&mut self, cx: &mut Context<Self>) {
@@ -294,7 +311,7 @@ impl LibraryPage {
             let gid = key.map_or(0, |k| u64::try_from(k).unwrap_or_default() + 1);
             let open = self.hits.is_some() || self.open.contains(&key);
             let course = key.and_then(|k| self.courses.get(&k));
-            let name = g.code.clone().unwrap_or_else(|| "No course".into());
+            let name = key.map_or_else(|| "No course".into(), |k| self.name(k));
             let header = div()
                 .id(("group", gid))
                 .map(|d| ui::press(d, name.clone(), t))
@@ -310,11 +327,7 @@ impl LibraryPage {
                 .child(ui::ui_icon(if open { "chd" } else { "chr" }, 13., t.faint))
                 .when_some(course, |d, c| {
                     let (k, _) = t.hue(hue_of(c.hue.as_deref()));
-                    d.child(ui::icon(
-                        assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-                        13.,
-                        k,
-                    ))
+                    d.child(ui::icon(assets::course_icon(c.icon_or_default()), 13., k))
                 })
                 .child(
                     div()
@@ -333,29 +346,39 @@ impl LibraryPage {
                 continue;
             }
             let n = items.len();
-            let panel =
-                ui::panel(t)
-                    .id(("group-items", gid))
-                    .children(items.into_iter().enumerate().map(|(i, it)| {
-                        let id = it.id;
-                        let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                        ui::row(t, i + 1 == n)
-                            .id(("item", u64::try_from(id).unwrap_or_default()))
-                            .map(|d| ui::press(d, it.title.clone(), t))
-                            .cursor_pointer()
-                            .when(i == 0, |r| r.rounded_t(ui::INSIDE))
-                            .when(selected == Some(id), |r| r.bg(t.subtle))
-                            .hover(|r| r.bg(t.subtle))
-                            .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 24., t))
-                            .child(ui::title_detail(it.title.clone(), detail, t))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
-                            }))
-                    }));
+            // the one selected always shows, however far down
+            let far = |i: usize, it: &Item| i >= self.shown && selected != Some(it.id);
+            let rows = (items.into_iter().enumerate()).filter(|(i, it)| !far(*i, it));
+            let panel = ui::panel(t)
+                .id(("group-items", gid))
+                .children(rows.map(|(i, it)| {
+                    let id = it.id;
+                    let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui::row(t, i + 1 == n)
+                        .id(("item", u64::try_from(id).unwrap_or_default()))
+                        .map(|d| ui::press(d, it.title.clone(), t))
+                        .cursor_pointer()
+                        .when(i == 0, |r| r.rounded_t(ui::INSIDE))
+                        .when(selected == Some(id), |r| r.bg(t.subtle))
+                        .hover(|r| r.bg(t.subtle))
+                        .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 24., t))
+                        .child(ui::title_detail(it.title.clone(), detail, t))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
+                        }))
+                }))
+                .when(n > self.shown, |p| {
+                    p.child(more::show_more(("more", gid), t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.shown += more::FIRST;
+                            cx.notify();
+                        },
+                    )))
+                });
             // a group opened by hand reveals; groups a search opens appear at once
             col = if self.hits.is_none() {
                 col.child(crate::motion::reveal(
@@ -399,8 +422,8 @@ pub fn kind_icon(kind: &str) -> SharedString {
     }
 }
 
-/// A course code in its hue with its icon.
-pub fn course_chip(c: &Course, t: &BagelTheme) -> Div {
+/// A course by `name`, in its hue with its icon.
+pub fn course_chip(c: &Course, name: String, t: &BagelTheme) -> Div {
     let (k, fill) = t.hue(hue_of(c.hue.as_deref()));
     div()
         .flex()
@@ -414,12 +437,8 @@ pub fn course_chip(c: &Course, t: &BagelTheme) -> Div {
         .text_color(k)
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(ui::icon(
-            assets::course_icon(c.icon.as_deref().unwrap_or("book")),
-            12.,
-            k,
-        ))
-        .child(c.code.clone())
+        .child(ui::icon(assets::course_icon(c.icon_or_default()), 12., k))
+        .child(name)
 }
 
 /// The switch between the Library's two views: "Material | References · N".

@@ -103,5 +103,46 @@ fn other_links_follow_a_moved_file_and_go_back_with_it() {
     let e = undo_place(&c, Error::Rule("Refused.".into()), &file, &dest, true);
     assert_eq!(e.to_string(), "Refused.");
     assert!(at() == file && file.exists() && !dest.exists());
+    // Undo: the same, unless another file took the old place
+    let dest = place(&c, &file, second, "Labs", true).unwrap();
+    std::fs::write(&file, b"new").unwrap();
+    assert!(move_back(&c, &file, &dest).is_err());
+    assert!(at() == dest && std::fs::read(&file).unwrap() == b"new");
+    std::fs::remove_file(&file).unwrap();
+    move_back(&c, &file, &dest).unwrap();
+    assert!(at() == file && file.exists() && !dest.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The slow step needs no database, so it runs beside others: two files with one name both arrive,
+/// and one that is never recorded goes back where it was.
+#[test]
+fn files_are_carried_side_by_side_and_can_go_back() {
+    let (dir, c, _, course) = organised("carry");
+    let from: Vec<_> = (0..6).map(|i| dir.join(format!("in{i}/n.pdf"))).collect();
+    let placings: Vec<_> = (from.iter())
+        .map(|f| {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, f.to_string_lossy().as_bytes()).unwrap();
+            placing(&c, f, course, "Labs", true).unwrap()
+        })
+        .collect();
+    let dests: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = placings.iter().map(|p| s.spawn(|| p.carry())).collect();
+        all.into_iter()
+            .map(|t| t.join().unwrap().unwrap())
+            .collect()
+    });
+    for (f, dest) in from.iter().zip(&dests) {
+        assert!(!f.exists());
+        assert_eq!(std::fs::read(dest).unwrap(), f.to_string_lossy().as_bytes());
+    }
+    placings[0].put_back(&dests[0]).unwrap();
+    assert!(from[0].exists() && !dests[0].exists());
+    // not over another file that has the name since
+    std::fs::write(&from[1], b"new").unwrap();
+    assert!(placings[1].put_back(&dests[1]).is_err());
+    assert_eq!(std::fs::read(&from[1]).unwrap(), b"new");
+    assert!(dests[1].exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

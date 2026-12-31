@@ -13,8 +13,9 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 mod organise;
@@ -23,7 +24,7 @@ mod steps;
 
 use super::cv::{self, Left};
 use super::main_column;
-use crate::form::Unsaved;
+use crate::form::{self, Unsaved};
 use crate::shell::{Nav, Page, Route, db};
 use crate::ui::{self, Problem};
 
@@ -116,6 +117,8 @@ pub struct ImportFolder {
     problem: Option<Problem>,
     original: bool,
     unsaved: Unsaved,
+    /// Has the keyboard when no field does, so Enter and Escape count on every step.
+    focus: FocusHandle,
 }
 
 impl EventEmitter<Nav> for ImportFolder {}
@@ -129,7 +132,9 @@ impl Page for ImportFolder {
 }
 
 impl ImportFolder {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let conn = db(cx);
         let root = files::root(&conn).ok().flatten().or_else(|| {
             settings::get(&conn, settings::BASE_FOLDER)
@@ -158,6 +163,7 @@ impl ImportFolder {
             problem: None,
             original: false,
             unsaved: Unsaved::default(),
+            focus,
         };
         me.settle(cx);
         me
@@ -268,7 +274,11 @@ impl ImportFolder {
             step => self.look(step, cx),
         };
         match r {
-            Ok(()) if self.step < 4 => self.step += 1,
+            Ok(()) if self.step < 4 => {
+                self.step += 1;
+                // the field that had the keyboard may be on the step before
+                window.focus(&self.focus, cx);
+            }
             Ok(()) => {}
             Err(e) => self.problem = Some(e.into()),
         }
@@ -405,6 +415,18 @@ impl Render for ImportFolder {
                         .on_click(cx.listener(|this, _, w, cx| this.next(w, cx))),
                     ),
             );
+        // unlike Cancel, a key pressed by mistake asks first when there are answers to lose
+        let escape = |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            cx.emit(Nav::Go(Route::Settings));
+        };
+        let card = form::keys(card, Self::next, escape, cx)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                // in a field or on a button Enter is theirs
+                if e.keystroke.key == "enter" && !e.is_held && this.focus.is_focused(window) {
+                    this.next(window, cx);
+                }
+            }));
         let page = main_column()
             .overflow_y_scrollbar()
             // each step starts at its top

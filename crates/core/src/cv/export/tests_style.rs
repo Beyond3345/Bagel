@@ -27,6 +27,7 @@ fn job<'a>(folder: &'a Path, style: Option<&'a Path>) -> Export<'a> {
         style,
         application: None,
         today: today(),
+        print: Printing::default(),
     }
 }
 
@@ -128,6 +129,8 @@ fn a_folder_in_use_gets_a_new_one_inside() {
     assert_eq!(inside, dir.join("full-cv"));
     export(&c, &job(&inside, None)).unwrap();
     assert_eq!(new_folder(&c, None, &inside).unwrap(), inside, "an export");
+    let again = folder_beside(&c, None, &inside).unwrap();
+    assert_eq!(again, dir.join("full-cv-2"));
 
     // the full CV's folder gets the letters with its first application
     let app = ApplicationInput {
@@ -154,7 +157,9 @@ fn a_folder_in_use_gets_a_new_one_inside() {
 
 #[test]
 fn letters_the_plain_latex_style_leaves_out() {
-    let missing = |text: &str| missing_letters(&document(&named(text), None, today()).unwrap());
+    let missing = |text: &str| {
+        missing_letters(&document(&named(text), None, today(), Printing::default()).unwrap())
+    };
     assert_eq!(missing("Łódź, 土木工程 – “it’s” 50 € ・かな"), "");
     assert_eq!(missing("김 Иван ✓ ✓"), "김Иван✓");
 }
@@ -174,7 +179,10 @@ fn addresses_in_links() {
     assert!(add_contact(&c, "link", "My portfolio", None).is_err());
     assert!(add_contact(&c, "link", "My portfolio", Some("example.com")).is_ok());
     add_contact(&c, "link", "x.example/a?y={q}", None).unwrap();
-    let tex = render::latex(&document(&c, None, today()).unwrap(), None);
+    let tex = render::latex(
+        &document(&c, None, today(), Printing::default()).unwrap(),
+        None,
+    );
     assert!(tex.contains(r"{https://x.example/a?y=\%7Bq\%7D}"));
 }
 

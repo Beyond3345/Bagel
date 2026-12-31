@@ -9,7 +9,8 @@ use crate::links;
 use crate::{Error, Result, courses};
 
 /// Moves the folder on disk (when it exists), and runs `save` and repoints the links as one
-/// change. When that fails the folder goes back.
+/// change. When that fails the folder goes back. With sync on, a folder with linked files that
+/// isn't there may be on its way under either name: moved on without it, its links would be lost.
 pub(super) fn relocate(
     conn: &Connection,
     from: &Path,
@@ -24,6 +25,12 @@ pub(super) fn relocate(
         return Err(Error::Rule(format!(
             "{} already exists on this computer. Choose another name.",
             to.display()
+        )));
+    }
+    if !on_disk && !to.exists() && crate::sync::is_on(conn)? && super::uses(conn)?.any_in(from) {
+        return Err(Error::Rule(format!(
+            "The folder {} isn't on this computer yet. Your drive may still be bringing it: try again when it's here. If it won't come, open the course, choose or make its folder there, then try again.",
+            from.display()
         )));
     }
     if on_disk {
@@ -81,7 +88,8 @@ pub fn move_course(conn: &Connection, id: i64, term: i64) -> Result<Option<Strin
             let taken = format!("{there} already has a course called {}.", c.code);
             courses::unique(e, &taken)
         })?;
-        Ok(())
+        // of a course taken twice, a class belongs to the attempt in its own term
+        crate::timetable::relink(conn)
     };
     let folder: Option<String> =
         conn.query_row("SELECT folder FROM courses WHERE id = ?1", [id], |r| {
@@ -98,9 +106,15 @@ pub fn move_course(conn: &Connection, id: i64, term: i64) -> Result<Option<Strin
     )?;
     let Some(from) = super::course_dir(conn, id)? else {
         save(Some(&unique(&folder, &taken)))?;
-        return Ok(Some(format!(
-            "Its folder {folder} is not moved, because this computer doesn't organise files. Move it by hand if you keep one."
-        )));
+        return Ok(Some(if crate::sync::is_on(conn)? {
+            format!(
+                "Its folder {folder} stays where it is, because this computer doesn't organise files. On the computer that does, open the course and choose the folder there."
+            )
+        } else {
+            format!(
+                "Its folder {folder} is not moved, because this computer doesn't organise files. Move it by hand if you keep one."
+            )
+        }));
     };
     reachable(conn)?;
     if folder_shared(conn, Folder::Course(id))? {

@@ -1,19 +1,19 @@
 //! The Letters, Applications and People tabs: one list each, with the forms for a new application
 //! and for a person. A letter opens in its own sheet.
 
-use bagel_core::cv::{self, APPLICATION_KINDS, ApplicationInput, PersonInput};
+use bagel_core::cv::{self, APPLICATION_KINDS, Application, ApplicationInput, PersonInput};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::leave::Values;
 use super::{CvPage, New, ask_first, count, fill, fill_area, text, uid};
 use crate::assets;
 use crate::screens::files::add_row;
-use crate::screens::{at_time, day_month};
+use crate::screens::{at_time, day_month, days_left};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui;
@@ -283,32 +283,35 @@ impl CvPage {
                 );
         }
         let mut p = ui::panel(t);
-        for a in &self.apps {
-            let id = a.id;
-            let detail = [
-                Some(ui::kind_word(&a.kind)),
-                a.organisation.clone(),
-                a.due_at()
-                    .map(|d| format!("due {}{}", d.format("%a %-d %b %Y"), at_time(d))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-            let (word, hue) = status_tag(&a.status);
+        // what still has to be sent, then what waits for an answer, then the finished ones
+        let step = |a: &Application| match a.status.as_str() {
+            "planning" | "drafting" => 0,
+            "submitted" => 1,
+            _ => 2,
+        };
+        for a in (0..2).flat_map(|n| self.apps.iter().filter(move |a| step(a) == n)) {
+            p = p.child(app_row(a, t, cx));
+        }
+        let done: Vec<_> = self.apps.iter().filter(|a| step(a) == 2).collect();
+        if !done.is_empty() {
+            let open = self.show_finished;
             p = p.child(
                 ui::row(t, false)
-                    .id(("app", uid(id)))
-                    .map(|d| ui::press(d, a.title.clone(), t))
+                    .id("finished")
+                    .map(|d| ui::press(d, "Finished applications", t))
                     .cursor_pointer()
                     .hover(|r| r.bg(t.subtle))
-                    .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
-                    .child(ui::title_detail(a.title.clone(), detail, t))
-                    .child(ui::tag(word, hue, t))
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Application(id)))),
-                    ),
+                    .aria_expanded(open)
+                    .child(ui::ui_icon(if open { "chd" } else { "chr" }, 15., t.faint))
+                    .child(ui::muted(format!("Finished · {}", done.len()), t))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_finished = !this.show_finished;
+                        cx.notify();
+                    })),
             );
+            if open {
+                p = p.children(done.into_iter().map(|a| app_row(a, t, cx)));
+            }
         }
         col.child(p.child(
             add_row("Add an application", t)
@@ -468,4 +471,42 @@ impl CvPage {
             t,
         ))
     }
+}
+
+/// One application in the list, marked when its deadline is past or near.
+fn app_row(a: &Application, t: &BagelTheme, cx: &mut Context<CvPage>) -> impl IntoElement + use<> {
+    let id = a.id;
+    let detail = [
+        Some(ui::kind_word(&a.kind)),
+        a.organisation.clone(),
+        a.due_at()
+            .map(|d| format!("due {}{}", d.format("%a %-d %b %Y"), at_time(d))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let now = chrono::Local::now().naive_local();
+    let near = (a.due_at())
+        .filter(|_| matches!(a.status.as_str(), "planning" | "drafting"))
+        .and_then(|d| {
+            if d < now {
+                Some(("Overdue".to_owned(), Hue::Red))
+            } else if (d.date() - now.date()).num_days() <= 7 {
+                Some((days_left(d, now), Hue::Amber))
+            } else {
+                None
+            }
+        });
+    let (word, hue) = status_tag(&a.status);
+    ui::row(t, false)
+        .id(("app", uid(id)))
+        .map(|d| ui::press(d, a.title.clone(), t))
+        .cursor_pointer()
+        .hover(|r| r.bg(t.subtle))
+        .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
+        .child(ui::title_detail(a.title.clone(), detail, t))
+        .when_some(near, |r, (word, hue)| r.child(ui::tag(word, Some(hue), t)))
+        .child(ui::tag(word, hue, t))
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Application(id)))))
 }

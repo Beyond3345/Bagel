@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use bagel_core::courses::Assessment;
-use bagel_core::files;
 use bagel_core::library::{self, Item, Use};
 use bagel_core::rusqlite::Connection;
+use bagel_core::{files, links};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use super::{LibraryPage, Mode, course_chip, kind_icon, kind_name};
 use crate::assets;
+use crate::screens::files::place_then;
 use crate::screens::short_date;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -108,7 +109,7 @@ impl LibraryPage {
                 new
             })
             .filter_map(|c| self.courses.get(&c))
-            .map(|c| course_chip(c, t));
+            .map(|c| course_chip(c, self.name(c.id), t));
         let tags = div()
             .flex()
             .flex_wrap()
@@ -298,7 +299,8 @@ impl LibraryPage {
             .find_map(|u| Some((u.at.course_id?, u.at.course_code.clone()?)))?;
         let conn = db(cx);
         let dir = files::course_dir(&conn, course).ok()??;
-        if file.starts_with(&dir) {
+        // nor into a folder made anew where the course's own should be
+        if links::inside(&dir, &file) || files::gone(&conn, course).ok()?.is_some() {
             return None;
         }
         let subs = files::subfolders(&conn).ok()?;
@@ -312,25 +314,49 @@ impl LibraryPage {
             let label = format!("Move into {code}/{sub}");
             row = row.child(
                 ui::ghost(("move-into", i), Some("folder"), &label, t).on_click(cx.listener(
-                    move |this, _, w, cx| {
-                        let conn = db(cx);
-                        let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
-                            let saved = set_file(&conn, id, &dest);
-                            // keep the file where Bagel's record says it is
-                            saved.map_err(|e| files::undo_place(&conn, e, &file, &dest, true))
-                        });
-                        match r {
-                            Ok(()) => this.select(id, w, cx),
-                            Err(e) => {
-                                this.problem = Some(e.into());
-                                cx.notify();
-                            }
+                    move |this, _, w, cx| match files::placing(&db(cx), &file, course, &sub, true) {
+                        Ok(placing) => {
+                            let from = file.clone();
+                            place_then(
+                                placing,
+                                w,
+                                cx,
+                                move |conn, dest| {
+                                    set_file(conn, id, dest).map(|()| dest.to_path_buf())
+                                },
+                                move |this, r, w, cx| {
+                                    let r = r.map(|dest| {
+                                        crate::undo::offer("File moved", cx, move |conn| {
+                                            files::move_back(conn, &from, &dest).map(|()| None)
+                                        });
+                                    });
+                                    this.moved(id, r, w, cx);
+                                },
+                            );
                         }
+                        Err(e) => this.moved(id, Err(e), w, cx),
                     },
                 )),
             );
         }
         Some(row)
+    }
+
+    fn moved(
+        &mut self,
+        id: i64,
+        r: bagel_core::Result<()>,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.selected.as_ref().is_some_and(|it| it.id == id);
+        match r {
+            // another item, or a form, opened meanwhile stays
+            Ok(()) if here && self.mode == Mode::View => self.select(id, window, cx),
+            Ok(()) => {}
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
     }
 
     /// Points a missing file at its new place.

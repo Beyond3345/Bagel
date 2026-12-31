@@ -63,7 +63,9 @@ pub fn uses(conn: &Connection) -> Result<Uses> {
            JOIN links l ON l.id = p.id
            LEFT JOIN assessments a ON a.id = l.assessment_id
          UNION ALL
-         SELECT NULL, NULL, file_path FROM library_items WHERE file_path IS NOT NULL",
+         SELECT NULL, NULL, file_path FROM library_items WHERE file_path IS NOT NULL
+         UNION ALL
+         SELECT NULL, NULL, value FROM settings WHERE key LIKE 'links.library.%'",
     )?;
     let all = st
         .query_map([], |r| {
@@ -102,6 +104,12 @@ impl Uses {
             && !self.has(&link.path, Some(link.id))
     }
 
+    /// Whether anything is linked at or inside `dir`.
+    pub(super) fn any_in(&self, dir: &Path) -> bool {
+        let dir = Place::new(dir.to_path_buf());
+        self.all.iter().any(|u| dir.holds(&u.place))
+    }
+
     /// Whether anything but the link `except` is this file, or a linked folder it sits in.
     fn has(&self, file: &Path, except: Option<i64>) -> bool {
         let file = Place::new(file.to_path_buf());
@@ -112,7 +120,7 @@ impl Uses {
 }
 
 /// The course's folder as already made (no name is chosen for a course that never had one).
-fn made_course_dir(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
+pub(super) fn made_course_dir(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
     let Some(root) = root(conn)? else {
         return Ok(None);
     };

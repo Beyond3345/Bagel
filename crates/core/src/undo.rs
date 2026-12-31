@@ -168,6 +168,10 @@ impl Undo {
         for c in self.rows.iter().filter(|c| c.new.is_none()) {
             reindex(&tx, c.table, &c.id)?;
         }
+        if self.rows.iter().any(|c| c.table == "library_uses") {
+            // the reference may have been read from the project's file again meanwhile
+            crate::library::join_uses(&tx)?;
+        }
         tx.commit().map_err(|e| {
             let e = Error::from(e);
             if broke(&e, "FOREIGN KEY") {
@@ -189,6 +193,8 @@ impl Undo {
                 ))
             })
             .collect();
+        // what is back may be in a folder that got another name meanwhile. It is back either way
+        let _ = crate::links::follow_courses(conn);
         Ok((!left.is_empty()).then(|| left.join(" ")))
     }
 }

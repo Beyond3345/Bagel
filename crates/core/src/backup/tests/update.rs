@@ -14,7 +14,7 @@ fn data_from_an_older_bagel_is_copied_before_it_is_updated() {
     let dir = temp_dir("before-update");
     let db_path = dir.join(db::FILE);
     let rows = "INSERT INTO terms (id, year, name) VALUES (1, 'Year 1', 'Old');";
-    db::make_old(&db_path, 10, rows);
+    db::make_old(&db_path, None, 10, rows);
     let own = default_folder(&dir);
 
     // no copy, no update
@@ -48,15 +48,16 @@ fn data_from_an_older_bagel_is_copied_before_it_is_updated() {
 
 #[test]
 fn the_copy_of_encrypted_data_is_locked_too() {
-    let (dir, db_path) = data("before-update-locked");
-    let key = encrypt(&dir, "password");
+    let dir = temp_dir("before-update-locked");
+    let db_path = dir.join(db::FILE);
+    lock::turn_on_lock(&dir, "password").unwrap();
+    let key = lock::unlock(&dir, "password").unwrap();
     let cloud = dir.join("cloud");
     fs::create_dir_all(&cloud).unwrap();
-    let conn = db::open(&db_path, Some(&key)).unwrap();
+    db::make_old(&db_path, Some(&key), 11, "");
+    let conn = Connection::open(&db_path).unwrap();
+    db::unlock(&conn, Some(&key)).unwrap();
     settings::set(&conn, settings::BACKUP_FOLDER, cloud.to_str()).unwrap();
-    // as if the last migration were still to come
-    conn.execute_batch("ALTER TABLE courses DROP COLUMN archived; PRAGMA user_version = 11;")
-        .unwrap();
     drop(conn);
     drop(lock::open_data(&dir, Some(&key)).unwrap());
     let copies = kept(&cloud);
@@ -88,11 +89,28 @@ fn damaged(name: &str, encrypted: bool) -> (PathBuf, PathBuf, Option<Key>) {
 fn damaged_data_is_not_backed_up_over_good_backups() {
     let (dir, db_path, _) = damaged("damaged-auto", false);
     let conn = lock::open_data(&dir, None).unwrap();
-    let e = auto::start(&conn, &db_path).unwrap_err().to_string();
+    let job = auto::start(&conn, &db_path, None).unwrap().unwrap();
+    let e = job.run().unwrap_err().to_string();
     assert!(e.contains("damaged"), "{e}");
     assert!(!default_folder(&dir).exists());
     drop(conn);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The same for "Back up now", which otherwise says it worked and silences the warning.
+#[test]
+fn damaged_data_is_not_backed_up_by_hand_either() {
+    for encrypted in [false, true] {
+        let (dir, db_path, key) = damaged("damaged-hand", encrypted);
+        let conn = lock::open_data(&dir, key.as_ref()).unwrap();
+        let folder = made_folder(&dir, "b");
+        let e = backup(&conn, &db_path, &folder, key.as_ref()).unwrap_err();
+        assert!(e.to_string().contains("damaged"), "{e}");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        assert_eq!(settings::get(&conn, settings::LAST_BACKUP).unwrap(), None);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[test]

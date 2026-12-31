@@ -13,6 +13,7 @@ use gpui_kit::{
 use super::safety::{Safety, dir};
 use super::{Opt, SettingsPage, opt};
 use crate::restore::{Closed, RestoreSheet, when};
+use crate::root;
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
@@ -21,7 +22,7 @@ use crate::ui;
 const EVERY: [Every; 3] = [Every::Off, Every::Daily, Every::Weekly];
 
 impl SettingsPage {
-    pub(super) fn backup(t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
+    pub(super) fn backup(&self, t: &BagelTheme, cx: &Context<Self>) -> Vec<Opt> {
         let conn = db(cx);
         let get = |key| settings::get(&conn, key).ok().flatten();
         let folder = get(settings::BACKUP_FOLDER);
@@ -63,9 +64,17 @@ impl SettingsPage {
                         )),
                     )
                     .child(
-                        ui::button("backup-now", Some("sync"), "Back up now", t).on_click(
-                            cx.listener(|this, _, window, cx| this.back_up_now(window, cx)),
-                        ),
+                        ui::button(
+                            "backup-now",
+                            Some("sync"),
+                            if self.working {
+                                "Backing up…"
+                            } else {
+                                "Back up now"
+                            },
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.back_up_now(window, cx))),
                     ),
             ),
             opt(
@@ -105,30 +114,41 @@ impl SettingsPage {
     pub fn back_up_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = settings::get(&db(cx), settings::BACKUP_FOLDER);
         match folder.ok().flatten() {
-            Some(f) => self.back_up(Path::new(&f), cx),
+            Some(f) => self.back_up(f.into(), window, cx),
             None => Self::choose_backup_folder(true, window, cx),
         }
     }
 
     fn choose_backup_folder(then_back_up: bool, window: &mut Window, cx: &mut Context<Self>) {
-        crate::pick::here(false, "Choose", window, cx, move |this, p, _, cx| {
+        crate::pick::here(false, "Choose", window, cx, move |this, p, window, cx| {
             let r = settings::set(&db(cx), settings::BACKUP_FOLDER, Some(&p.to_string_lossy()));
             if then_back_up && r.is_ok() {
-                this.back_up(&p, cx);
+                this.back_up(p, window, cx);
             } else {
                 this.done(r, cx);
             }
         });
     }
 
-    fn back_up(&mut self, folder: &Path, cx: &mut Context<Self>) {
-        let db_path = dir(cx).join(bagel_core::db::FILE);
-        let r = backup::backup(&db(cx), &db_path, folder);
-        if let Ok(p) = &r {
-            cx.emit(crate::shell::Nav::Say(
-                format!("Backed up to {}.", short_path(p)).into(),
-            ));
+    fn back_up(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.working, true) {
+            return;
         }
-        self.done(r.map(|_| ()), cx);
+        cx.notify();
+        let me = cx.weak_entity();
+        root::back_up(folder, window, cx, move |r, window, cx| {
+            let said = match &r {
+                Ok(p) => format!("Backed up to {}.", short_path(p)),
+                Err(e) => format!("The backup failed. {e}"),
+            };
+            let good = r.is_ok();
+            let here = me.update(cx, |this, cx| {
+                this.working = false;
+                this.done(r.map(drop), cx);
+            });
+            if good || here.is_err() {
+                root::say(said, window, cx);
+            }
+        });
     }
 }

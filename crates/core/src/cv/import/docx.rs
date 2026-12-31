@@ -13,7 +13,20 @@ pub(super) fn read(bytes: &[u8]) -> Option<String> {
     let doc = zip_entry(bytes, "word/document.xml")?;
     let styles = zip_entry(bytes, "word/styles.xml")
         .map_or_default(|s| Styles::read(&String::from_utf8_lossy(&s)));
-    Some(text(&String::from_utf8_lossy(&doc), &styles))
+    let mut out = String::new();
+    // a name and contact lines often stand in the page's header; the first page's comes first
+    for n in 1..=3 {
+        if let Some(header) = zip_entry(bytes, &format!("word/header{n}.xml")) {
+            for line in text(&String::from_utf8_lossy(&header), &styles).lines() {
+                if !line.trim().is_empty() && !out.lines().any(|l| l == line) {
+                    out += line;
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out += &text(&String::from_utf8_lossy(&doc), &styles);
+    Some(out)
 }
 
 fn le(bytes: &[u8], at: usize, len: usize) -> Option<usize> {

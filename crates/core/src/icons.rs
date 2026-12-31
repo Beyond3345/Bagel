@@ -25,6 +25,7 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("comput", "code"),
     ("math", "sigma"),
     ("calcul", "integral"),
+    ("differential", "integral"),
     ("algebra", "matrix"),
     ("probab", "bell"),
     ("english", "speech"),
@@ -43,6 +44,7 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("intellig", "neural"),
     ("account", "calc"),
     ("econom", "curves"),
+    ("international", "globe"),
     ("financ", "chart"),
     ("manag", "org"),
     ("biolog", "microscope"),
@@ -50,6 +52,9 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("physic", "atom"),
     ("statist", "bell"),
     ("law", "pillars"),
+    ("constitution", "pillars"),
+    ("nurs", "cross"),
+    ("music", "note"),
     ("histor", "hourglass"),
     ("design", "palette"),
     ("project", "flag"),
@@ -207,6 +212,13 @@ pub fn index() -> Vec<Icon> {
         .unwrap_or_default()
 }
 
+/// Two forms of one word: a plural, or at least six letters in common ("structural",
+/// "structures"). Fewer isn't enough: "constitutional" is no construction.
+fn akin(a: &str, b: &str) -> bool {
+    let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    same >= 6 || a.trim_end_matches('s') == b.trim_end_matches('s')
+}
+
 /// Icon ids for a course name, best first. Empty when nothing matches.
 pub fn suggest(name: &str) -> Vec<String> {
     let name = name.to_lowercase();
@@ -214,29 +226,23 @@ pub fn suggest(name: &str) -> Vec<String> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() >= 3 && !["and", "the", "for", "with", "introduction"].contains(w))
         .collect();
-    let stem = |w: &str| w.chars().take(5).collect::<String>();
     let mut scored: Vec<(usize, usize, String)> = Vec::new();
     for (pos, icon) in index().into_iter().enumerate() {
         let label = icon.label.to_lowercase();
-        let keys: Vec<&str> = label
-            .split(' ')
-            .filter(|w| w.len() >= 3)
-            .chain([icon.id.as_str()])
-            .collect();
+        let keys: Vec<&str> = label.split(' ').filter(|w| w.len() >= 3).collect();
         // earlier words weigh more: "Soil Mechanics" is about soil first
-        let mut hits: usize = words
+        let hits: usize = words
             .iter()
             .enumerate()
-            .filter(|(_, w)| {
-                keys.iter()
-                    .any(|k| k.starts_with(&stem(w)) || w.starts_with(&stem(k)))
-            })
-            .map(|(i, _)| words.len() - i)
+            .filter(|(_, w)| **w == icon.id || keys.iter().any(|k| akin(k, w)))
+            .map(|(i, _)| 2 * (words.len() - i))
             .sum();
-        hits += SYNONYMS
+        // a listed word says more than any one word of the label, less than two
+        let listed = SYNONYMS
             .iter()
             .filter(|(word, id)| *id == icon.id && name.contains(word))
             .count();
+        let hits = hits.max(listed * (2 * words.len() + 1));
         if hits > 0 {
             scored.push((hits, pos, icon.id));
         }
@@ -276,6 +282,17 @@ mod tests {
         assert!(suggest("Introduction to Programming").contains(&"code".to_owned()));
         assert_eq!(suggest("zzz"), Vec::<String>::new());
         for (name, icon) in [
+            ("Microeconomics", "curves"),
+            ("Constitutional Law", "pillars"),
+            ("Capstone Project", "flag"),
+            ("Differential Equations", "integral"),
+            ("International Relations", "globe"),
+            ("Computer Graphics", "cube"),
+            ("Data Structures", "tree"),
+            ("Power Electronics", "scr"),
+            ("Fluid Mechanics", "hydraulics"),
+            ("Computer Networks", "network"),
+            ("Statistics", "bell"),
             ("结构力学", "truss"),
             ("土力學", "soil"),
             ("流体力学", "hydraulics"),

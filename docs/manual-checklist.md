@@ -129,7 +129,9 @@ Use a copy of your University folder.
 - [ ] VoiceOver reads the names of buttons, rows and icon-only buttons.
 - [ ] Menu bar: Edit works in a text field; ⌘M, ⌘H, ⌘W and ⌘, do what they say. The red button quits.
 - [ ] Palette: "quiz comp" finds a quiz by course code; Add assessment, Back up now, Sync now and Lock now work; ⌘K works right after unlocking.
-- [ ] Lock: a wrong password says so and you can type again at once. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
+- [ ] Start Bagel a second time on the same data: it says that Bagel is already open and stops. Force-quit the first one, and the next start works.
+- [ ] Press ⌘Q while "Encrypting your data…" shows: it asks first.
+- [ ] Lock: a wrong password says so and you can type again at once. The refused text is selected, so the next try replaces it; the same in the restore sheet. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
 - [ ] Idle lock at 5 min: typing Chinese or scrolling keeps Bagel open; leaving it, or 6 minutes of sleep, locks it. Unlocking returns to the same page.
 - [ ] Choose Dark with a light system and the lock on: the lock screen is dark. Small grey text is easy to read in both themes.
 - [ ] Move the window and reopen Bagel: same place. Unplug that display: it opens in the middle.
@@ -164,8 +166,11 @@ Nothing since beta 1 has been run there. The Windows code was type-checked from 
 ## 12. Release
 
 - [ ] First raise the version in `Cargo.toml` and rewrite `docs/release-notes.md`, whose first line names it: the first job stops the release when tag, version and notes don't agree. Raise the version again right after the release.
+- [ ] Before the tag, on the Mac: `cargo xtask check-win` compiles everything for Windows (needs `cargo-xwin`; about three minutes, no Actions minutes). It doesn't replace running Bagel there.
+- [ ] Before the tag: `cargo audit` finds no known security fault in the software Bagel is built from (`cargo install cargo-audit` once).
 - [ ] Next version tag (it uses GitHub Actions minutes): all three jobs pass, and the draft has the installers, `latest.json` and `latest.json.sig`.
-- [ ] Updater, from an older version to a newer signed one. Betas aren't offered, so this first happens with a full release, from a build whose version is set lower: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
+- [ ] After publishing a beta, offer it to the betas: `gh release upload beta-channel latest.json latest.json.sig --clobber` with the two files of that release. Once, before the first time: `gh release create beta-channel --prerelease --title "Beta updates" --notes "Files Bagel's betas read to find the next one."`. It must stay marked as a pre-release.
+- [ ] Updater, from an older version to a newer signed one, a beta too: the status bar offers it, What's new shows the notes, Download can be cancelled, and the installer opens. A changed installer is refused.
 - [ ] Cut the network during a download: after about 30 seconds the status bar says so, with Try again. Starting offline shows nothing in the status bar.
 - [ ] Developer ID: `BAGEL_SIGN_IDENTITY="Developer ID Application: …" cargo xtask package-mac`; `spctl -a -vv dist/mac/app/Bagel.app` says "accepted".
 - [ ] Notarisation: `xcrun notarytool store-credentials bagel-notary --apple-id … --team-id …`, then package-mac with `BAGEL_NOTARY_PROFILE=bagel-notary` too; `xcrun stapler validate dist/Bagel-<v>.dmg` passes, and the DMG opens on a second Mac without a warning.

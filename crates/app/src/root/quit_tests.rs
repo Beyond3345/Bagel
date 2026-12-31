@@ -15,7 +15,7 @@ pub(super) struct Quitting;
 impl Global for Quitting {}
 
 /// Bagel's window at its smallest, on new made-up data: one course with one assessment.
-pub(super) fn bagel(
+pub(crate) fn bagel(
     cx: &mut TestAppContext,
     name: &str,
 ) -> (gpui_kit::Entity<Root>, VisualTestContext, i64) {
@@ -73,7 +73,7 @@ pub(super) fn bagel(
     (root, window, assessment)
 }
 
-pub(super) fn go(root: &gpui_kit::Entity<Root>, route: Route, window: &mut VisualTestContext) {
+pub(crate) fn go(root: &gpui_kit::Entity<Root>, route: Route, window: &mut VisualTestContext) {
     window.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.with_shell(cx, |shell, cx| shell.go(route, window, cx));
@@ -82,7 +82,7 @@ pub(super) fn go(root: &gpui_kit::Entity<Root>, route: Route, window: &mut Visua
     window.run_until_parked();
 }
 
-pub(super) fn click(name: &'static str, window: &mut VisualTestContext) {
+pub(crate) fn click(name: &'static str, window: &mut VisualTestContext) {
     let at = window.debug_bounds(name).expect(name).center();
     window.simulate_click(at, Modifiers::default());
 }

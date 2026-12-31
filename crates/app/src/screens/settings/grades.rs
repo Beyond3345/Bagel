@@ -12,8 +12,9 @@ use gpui_kit::{
 };
 
 use super::{Opt, SettingsPage, opt, trim};
+use crate::screens::cv::Left;
 use crate::shell::db;
-use crate::theme::BagelTheme;
+use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 
 /// What changing to `scale` does to the final grades already entered, one course a line.
@@ -57,6 +58,20 @@ pub fn grade_changes(changed: &[Changed]) -> String {
     text
 }
 
+/// What is typed in a band's field and isn't a number.
+struct NoNumber;
+
+/// The number typed in a band's field; `None` when it was left as it was shown.
+fn typed(field: &Entity<InputState>, was: f64, cx: &App) -> Result<Option<f64>, NoNumber> {
+    let text = field.read(cx).value();
+    let text = text.trim();
+    if text == trim(was) {
+        return Ok(None);
+    }
+    let number = grades::parse_number(text.trim_end_matches('%'));
+    number.map(Some).ok_or(NoNumber)
+}
+
 impl SettingsPage {
     pub(super) fn load_bands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.bands_due = false;
@@ -85,9 +100,44 @@ impl SettingsPage {
             .collect();
     }
 
-    /// Shows the bands a sync round brought, once no band field is being typed in.
+    /// The first band whose fields hold something Bagel refused, so it isn't saved.
+    fn refused(&self, cx: &App) -> Option<usize> {
+        self.bands.iter().position(|(b, from, points)| {
+            [(from, b.from), (points, b.points)]
+                .iter()
+                .any(|(e, was)| match typed(e, *was, cx) {
+                    Ok(v) => v.is_some_and(|v| (v - was).abs() > 1e-9),
+                    Err(NoNumber) => true,
+                })
+        })
+    }
+
+    /// Before another page replaces this one. The field that had the keyboard has been saved by
+    /// now, or refused.
+    pub(super) fn leaving(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Left {
+        let refused = self.refused(cx);
+        cx.notify();
+        if self.unsaved.may_close_if(refused.is_none()) {
+            return Left::Unchanged;
+        }
+        if let Some((band, from, points)) = refused.map(|i| self.bands[i].clone()) {
+            self.pane = super::pane("Courses and grades");
+            // says again what is wrong with it
+            self.save_band(&band.grade, &from, &points, cx);
+        }
+        Left::Stay
+    }
+
+    pub(super) fn discard_bands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.unsaved.keep();
+        self.problem = None;
+        self.load_bands(window, cx);
+    }
+
+    /// Shows the bands a sync round brought, once no band field is being typed in and none waits
+    /// to be put right.
     pub(super) fn bring_bands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.bands_due && !self.typing_band(window, cx) {
+        if self.bands_due && !self.typing_band(window, cx) && self.refused(cx).is_none() {
             self.load_bands(window, cx);
             cx.notify();
         }
@@ -113,34 +163,35 @@ impl SettingsPage {
             return; // the bands were loaded again since
         };
         let shown = &self.bands[i].0;
-        let typed = |e: &Entity<InputState>, was: f64| {
-            let text = e.read(cx).value();
-            let text = text.trim();
-            (text != trim(was)).then(|| text.parse::<f64>().ok())
-        };
-        let r = match (typed(from, shown.from), typed(points, shown.points)) {
-            (None, None) => {
+        let r = match (typed(from, shown.from, cx), typed(points, shown.points, cx)) {
+            (Ok(None), Ok(None)) => {
                 // put back as it was: a complaint about what was typed is over
                 self.problem = None;
+                if self.refused(cx).is_none() {
+                    self.unsaved.keep();
+                }
                 return cx.notify();
             }
-            (Some(None), _) | (_, Some(None)) => Err(bagel_core::Error::Rule(format!(
+            (Err(NoNumber), _) | (_, Err(NoNumber)) => Err(bagel_core::Error::Rule(format!(
                 "{grade}: type numbers, for example 85 and 4.0."
             ))),
-            (f, p) => {
+            (Ok(f), Ok(p)) => {
                 let now = study::bands(&db(cx)).unwrap_or_default();
                 let now = now.into_iter().find(|b| b.grade == grade);
                 let mut band = now.unwrap_or_else(|| shown.clone());
-                band.from = f.flatten().unwrap_or(band.from);
-                band.points = p.flatten().unwrap_or(band.points);
+                band.from = f.unwrap_or(band.from);
+                band.points = p.unwrap_or(band.points);
                 study::set_band(&db(cx), grade, band.from, band.points).map(|()| {
                     // what the fields show now, so typing the old number again saves it
                     let shown = &mut self.bands[i].0;
-                    shown.from = f.flatten().unwrap_or(shown.from);
-                    shown.points = p.flatten().unwrap_or(shown.points);
+                    shown.from = f.unwrap_or(shown.from);
+                    shown.points = p.unwrap_or(shown.points);
                 })
             }
         };
+        if r.is_ok() && self.refused(cx).is_none() {
+            self.unsaved.keep();
+        }
         self.done(r, cx);
     }
 
@@ -231,8 +282,46 @@ impl SettingsPage {
                         .child(div().w(px(60.)).child(Input::new(points)))
                         .child(ui::muted("points", t))
                 }));
+            // edited one at a time, so a whole scale on the move is out of order for a while
+            let wrong = grades::wrong_order(&study::bands(&db(cx)).unwrap_or_default());
+            let grid = grid.children(wrong.map(|why| {
+                ui::muted(format!("Check the bands: {why}."), t).text_color(t.hue(Hue::Amber).0)
+            }));
             out.push(Opt { stack: true, ..opt("Grade bands", "Each grade's lowest percentage and its points, from your university's handbook. Saved when you leave a field.", grid) });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::root::quit_tests::bagel;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn a_refused_band_is_not_left_behind(cx: &mut TestAppContext) {
+        let (_, mut window, _) = bagel(cx, "bands");
+        window.update(|window, cx| {
+            let page = cx.new(|cx| SettingsPage::new(window, cx));
+            page.update(cx, |page, cx| {
+                let (band, from, points) = page.bands[1].clone();
+                let mut save =
+                    |page: &mut SettingsPage, text: &'static str, cx: &mut Context<_>| {
+                        from.update(cx, |i, cx| i.set_value(text, window, cx));
+                        page.save_band(&band.grade, &from, &points, cx);
+                        page.leaving(window, cx)
+                    };
+                for wrong in ["8o", "870"] {
+                    assert!(save(page, wrong, cx) == Left::Stay, "{wrong}");
+                    assert!(page.problem.is_some());
+                }
+                // read as every other mark is
+                assert!(save(page, "87,5", cx) == Left::Unchanged);
+                assert!(page.problem.is_none());
+                let saved = study::bands(&db(cx)).unwrap();
+                assert!(saved.iter().any(|b| (b.from - 87.5).abs() < 1e-9));
+            });
+        });
     }
 }

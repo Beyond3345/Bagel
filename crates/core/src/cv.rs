@@ -27,32 +27,35 @@ pub use app_file::{
     parse_applications, preview_applications, read_applications,
 };
 pub use applications::{
-    APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, add_application,
-    application, application_entries, application_folder, application_letters, applications,
-    duplicate_application, include_entry, include_letter, remove_application,
-    set_application_folder, upcoming_deadlines, used_in,
+    APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, Printing,
+    add_application, application, application_entries, application_folder, application_letters,
+    applications, duplicate_application, include_entries, include_entry, include_letter,
+    remove_application, save_application, set_application_folder, set_application_status,
+    set_left_out, set_printing, upcoming_deadlines, used_in,
 };
 pub use edit::{
     edit_application, edit_contact, edit_entry, edit_letter, edit_person, edit_profile,
     edit_section, edit_skill,
 };
 pub use entries::{
-    Entry, EntryInput, EntryLink, add_entry, add_role, entries, entry, move_entry, remove_entry,
-    roles, save_assessment,
+    Entry, EntryInput, EntryLink, add_entry, add_role, alike, entries, entry, move_entry,
+    remove_entry, roles, save_assessment, shift_entry,
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
-    missing_letters, new_folder, own_photo, suggest_folder,
+    folder_beside, missing_letters, new_folder, own_photo, suggest_folder,
 };
 pub use files::{
     Attachment, FileOwner, MAX_FILE, attach_file, attach_files, attachments, clear_copies,
-    remove_attachment, write_attachment,
+    remove_attachment, save_attachment, save_attachments, write_attachment,
 };
 pub use import::{
-    ImportReport, Imported, ImportedRecord, There, add_imported, already_there, parse_file,
-    parse_text,
+    Added, AddedTop, ImportReport, Imported, ImportedRecord, There, Top, add_imported, add_top,
+    already_there, doubtful, news as top_news, parse_file, parse_text, remove_imported, remove_top,
+    take_top,
 };
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
+pub(crate) use people::reindex_letters;
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,
     letters, people, person, remove_letter, remove_person,

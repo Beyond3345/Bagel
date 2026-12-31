@@ -17,10 +17,13 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::db::{self, Key};
+use crate::settings::{self, COMPACTED};
 use crate::{Error, Result};
 
 mod keychain;
+mod renew;
 pub use keychain::{forget_keychain, key_from_keychain, store_in_keychain};
+pub(crate) use renew::stage_new;
 
 /// The lock's settings file, kept in the same folder as the database.
 pub const LOCK_FILE: &str = "bagel-lock.json";
@@ -188,6 +191,13 @@ pub fn open_data(dir: &Path, key: Option<&Key>) -> Result<Connection> {
     if flagged.is_some_and(|f| f != encrypted) {
         // only what Settings shows; it is tried again at the next open
         let _ = mark_encrypted(&path, encrypted);
+    }
+    // once: what was deleted under an older Bagel is still in the file. Tried again next time when
+    // it fails, as on a disk with no room for a second copy
+    if settings::get(&conn, COMPACTED)?.is_none()
+        && db::compact(&conn, &db_path, key).unwrap_or(false)
+    {
+        settings::set(&conn, COMPACTED, Some("1"))?;
     }
     Ok(conn)
 }

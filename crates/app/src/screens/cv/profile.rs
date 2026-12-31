@@ -5,8 +5,8 @@ use bagel_core::cv::{self, CONTACT_KINDS, Contact, Profile};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    App, Context, Div, FontWeight, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
 };
 
 use super::confirm::second_click;
@@ -356,7 +356,15 @@ impl CvPage {
                     )
                     .children(self.discard(t, cx))
                     .child(div().flex_grow(1.))
-                    .child(ui::icon(crate::assets::course_icon("camera"), 15., t.faint))
+                    .child(match &self.photo {
+                        Some(photo) => img(photo.clone())
+                            .size(px(36.))
+                            .rounded(px(6.))
+                            .object_fit(gpui_kit::ObjectFit::Cover)
+                            .into_any_element(),
+                        None => ui::icon(crate::assets::course_icon("camera"), 15., t.faint)
+                            .into_any_element(),
+                    })
                     .child(ui::muted(
                         if has_photo {
                             "Photo kept inside Bagel"

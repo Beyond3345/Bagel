@@ -1,7 +1,7 @@
 //! Turning sync on and joining: which folder, the question before this computer's data is
 //! replaced, and the backup made first.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bagel_core::{backup, files, settings, sync};
 use gpui_kit::{
@@ -41,11 +41,7 @@ impl SettingsPage {
                     ui::button("join-yes", Some("sync"), "Back up and join", t).on_click(
                         cx.listener(move |this, _, w, cx| {
                             this.sync.joining = None;
-                            let (code, name) = (Some(j.code.as_str()), j.name.as_str());
-                            if this.sync_in(&j.folder, name, code, cx) {
-                                this.sync.leave(w, cx);
-                                this.load_bands(w, cx);
-                            }
+                            this.replace_with(j.clone(), true, w, cx);
                         }),
                     ),
                 )
@@ -65,6 +61,99 @@ impl SettingsPage {
                     )),
                 ),
         ))
+    }
+
+    /// Offered when a join is refused: the copy that is left in the sync folder may be all there is.
+    pub(super) fn offer_copy(&self, t: &BagelTheme, cx: &Context<Self>) -> Option<Opt> {
+        let (j, made) = self.sync.left.clone()?;
+        let day = i64::try_from(made)
+            .ok()
+            .and_then(chrono::DateTime::from_timestamp_millis)?
+            .with_timezone(&chrono::Local)
+            .format("%-d %B %Y");
+        Some(stacked(
+            "Restore the copy in the sync folder?",
+            format!(
+                "It was made on {day}. If you still have another computer with Bagel, choose Add a device there instead: it has everything newer. If you have none, and no newer backup, this copy brings your data back as it was that day. It replaces what Bagel has here, which is backed up first in {}. Sync stays off.",
+                short_path(&backup_folder(cx)),
+            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    ui::button(
+                        "copy-yes",
+                        Some("sync"),
+                        &format!("Restore the copy from {day}"),
+                        t,
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.sync.left = None;
+                        this.replace_with(j.clone(), false, w, cx);
+                    })),
+                )
+                .child(
+                    ui::ghost("copy-no", None, "Cancel", t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.sync.left = None;
+                            this.problem = None;
+                            cx.notify();
+                        },
+                    )),
+                ),
+        ))
+    }
+
+    /// Backs up this computer's data, then puts the sync folder's in its place: by joining, or
+    /// from the copy left there with sync off. It goes on when the page is left meanwhile.
+    fn replace_with(&mut self, j: Joining, join: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.sync.busy = Some(if join {
+            "Backing up and joining…"
+        } else {
+            "Backing up and restoring…"
+        });
+        self.problem = None;
+        cx.notify();
+        let me = cx.weak_entity();
+        crate::root::back_up(backup_folder(cx), w, cx, move |r, w, cx| {
+            let r = r.and_then(|_| {
+                if join {
+                    sync::join(&db(cx), &j.folder, &j.code, &j.name)
+                } else {
+                    sync::load_copy(&db(cx), &j.folder, &j.code)
+                }
+            });
+            let ok = r.is_ok();
+            let said = match (&r, join) {
+                (Ok(()), true) if files::unknown(&db(cx)).unwrap_or(false) => {
+                    "Joined. Now choose your University folder in Settings › Files, so files open here."
+                        .to_owned()
+                }
+                (Ok(()), true) => "Joined. This computer has the other's data now.".to_owned(),
+                (Ok(()), false) => "The copy is restored. Sync is off.".to_owned(),
+                (Err(e), _) => e.to_string(),
+            };
+            crate::sync::now(cx);
+            let here = me.update(cx, |this, cx| {
+                this.sync.busy = None;
+                if ok {
+                    this.sync.leave(w, cx);
+                    this.load_bands(w, cx);
+                }
+                this.done(r, cx);
+            });
+            if ok || here.is_err() {
+                crate::root::say(said, w, cx);
+            }
+            if ok && here.is_err() {
+                // another page is open, showing what was here before
+                crate::sync::syncer(cx).update(cx, |s, cx| {
+                    s.arrived += 1;
+                    cx.notify();
+                });
+            }
+        });
     }
 
     /// The question before a new sync folder takes the place of one that is already there.
@@ -105,7 +194,8 @@ impl SettingsPage {
 
     /// Asks before joining, or says why it can't be done.
     fn ask_join(&mut self, folder: PathBuf, code: String, name: String, cx: &mut Context<Self>) {
-        self.sync.starting = None;
+        (self.sync.starting, self.sync.left) = (None, None);
+        self.sync.refused = false;
         match sync::can_join(&db(cx), &folder, &code) {
             Ok(()) => {
                 // joining again: what waits here goes out now, if it still can
@@ -116,6 +206,12 @@ impl SettingsPage {
             Err(e) => {
                 self.sync.joining = None;
                 self.problem = Some(e.into());
+                self.sync.refused = true;
+                let conn = db(cx);
+                if !sync::is_on(&conn).unwrap_or(true) {
+                    self.sync.left = sync::copy_left(&conn, &folder, &code)
+                        .map(|made| (Joining { folder, code, name }, made));
+                }
             }
         }
         cx.notify();
@@ -132,15 +228,16 @@ impl SettingsPage {
         self.ask_join(folder.into(), code.to_string(), name, cx);
     }
 
-    /// Turn on (`code` None) or join: in the organised University folder when there is one,
-    /// otherwise in a folder the user picks.
+    /// Turn on (`code` None) or join: in the organised University folder when there is one (to
+    /// join, when it has a sync folder), otherwise in a folder the user picks.
     pub(super) fn sync_start(
         &mut self,
         code: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match files::root(&db(cx)).ok().flatten() {
+        let root = files::root(&db(cx)).ok().flatten();
+        match root.filter(|r| code.is_none() || sync::has_folder(r)) {
             Some(root) => self.sync_with(root, code, cx),
             None => Self::choose_folder(code, window, cx),
         }
@@ -162,40 +259,34 @@ impl SettingsPage {
             }
             None => {
                 self.sync.starting = None;
-                self.sync_in(&folder, &name, None, cx);
+                let name = if name.is_empty() { "Computer" } else { &name };
+                let r = sync::turn_on(&db(cx), &folder, name).map(drop);
+                self.done(r, cx);
+                crate::sync::now(cx);
             }
         }
     }
 
-    fn choose_folder(code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_folder(code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
             this.sync_with(p, code, cx);
         });
     }
+}
 
-    /// Returns whether it worked; the page shows why when it didn't.
-    fn sync_in(
-        &mut self,
-        folder: &Path,
-        name: &str,
-        code: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let conn = db(cx);
-        let name = if name.is_empty() { "Computer" } else { name };
-        let r = match code {
-            None => sync::turn_on(&conn, folder, name).map(drop),
-            Some(code) => {
-                // the data here is replaced, so it is backed up first
-                let file = cx.global::<crate::root::DataDir>().0.join("bagel.db");
-                backup::backup(&conn, &file, &backup_folder(cx))
-                    .and_then(|_| sync::join(&conn, folder, code, name))
-            }
-        };
-        let ok = r.is_ok();
-        self.done(r, cx);
-        crate::sync::now(cx);
-        ok
+impl SettingsPage {
+    /// The sync folder is somewhere else now: goes on there.
+    pub(super) fn move_sync(window: &mut Window, cx: &mut Context<Self>) {
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            // the hidden folder itself will do as well as the one it is in
+            let p = match p.parent() {
+                Some(up) if p.ends_with(sync::vault::DIR) => up.to_path_buf(),
+                _ => p,
+            };
+            let r = sync::move_to(&db(cx), &p);
+            this.done(r, cx);
+            crate::sync::now(cx);
+        });
     }
 }
 
@@ -205,7 +296,7 @@ fn backup_folder(cx: &App) -> PathBuf {
         .ok()
         .flatten()
         .map_or_else(
-            || cx.global::<crate::root::DataDir>().0.join("Backups"),
+            || backup::default_folder(&cx.global::<crate::root::DataDir>().0),
             PathBuf::from,
         )
 }

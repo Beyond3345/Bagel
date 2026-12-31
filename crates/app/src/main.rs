@@ -16,6 +16,7 @@ mod fingerprint;
 mod form;
 mod hand_browser;
 mod lock_screen;
+mod log;
 mod menu;
 mod motion;
 mod palette;
@@ -47,6 +48,45 @@ fn data_dir() -> anyhow::Result<std::path::PathBuf> {
     Ok(dir)
 }
 
+/// Claims the data folder for this Bagel: two at once would restore, encrypt or clear up under each
+/// other. The system lets go of the claim when the process ends, however it ends, so none is left
+/// behind. `Ok(None)` where the folder's disk can't lock; `Err` when another Bagel has it.
+fn claim(dir: &std::path::Path) -> Result<Option<std::fs::File>, AlreadyOpen> {
+    let path = dir.join("bagel-open.lock");
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path);
+    let locked = file.and_then(|f| match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    });
+    match locked {
+        Ok(Some(f)) => Ok(Some(f)),
+        Ok(None) => Err(AlreadyOpen),
+        Err(err) => {
+            tracing::warn!(%err, "can't tell whether another Bagel is open");
+            Ok(None)
+        }
+    }
+}
+
+#[derive(Debug)]
+struct AlreadyOpen;
+
+/// `claim`, waiting a moment for a Bagel that is just quitting.
+fn claim_soon(dir: &std::path::Path) -> Result<Option<std::fs::File>, AlreadyOpen> {
+    for _ in 0..15 {
+        if let Ok(claim) = claim(dir) {
+            return Ok(claim);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    claim(dir)
+}
+
 /// A message box from the system, for when Bagel has no window to say it in. The text goes in as an
 /// argument or a variable, never as part of a script.
 fn say(text: &str) {
@@ -75,16 +115,21 @@ fn say(text: &str) {
 }
 
 fn main() {
-    tracing_subscriber::fmt().with_env_filter("info").init();
     let dir = match data_dir() {
         Ok(d) => d,
         Err(err) => {
-            tracing::error!(%err, "can't find Bagel's data folder");
             say(&format!(
                 "Bagel can't make the folder for its data.\n\n{err:#}"
             ));
             std::process::exit(1);
         }
+    };
+    log::start(&dir);
+    // held until the end, and taken before anything in the folder is read or cleared up
+    let Ok(_claim) = claim_soon(&dir) else {
+        tracing::error!("another Bagel is open on this data");
+        say("Bagel is already open. Use the window that is open, or quit it first.");
+        std::process::exit(1);
     };
     gpui_kit::application()
         .with_assets(assets::Assets::new())
@@ -119,4 +164,24 @@ fn main() {
             })
             .detach();
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_data_folder_has_one_bagel() {
+        let dir = std::env::temp_dir().join(format!("bagel-claim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = claim(&dir).unwrap();
+        assert!(first.is_some() && claim(&dir).is_err());
+        // it ends, and its file stays: the next one gets in, as at the start of Bagel. A program
+        // that another test starts just then can hold the claim for a moment
+        drop(first);
+        assert!(claim_soon(&dir).unwrap().is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+        // a folder that can't be locked is no reason to stay shut
+        assert!(claim(&dir).unwrap().is_none());
+    }
 }

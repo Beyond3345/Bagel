@@ -23,11 +23,13 @@ use crate::ui;
 /// The `.bib` an assessment follows, and what the last read did; `None` when it failed.
 pub struct Bib {
     pub path: PathBuf,
+    /// The project it was chosen from.
+    root: PathBuf,
     pub read: Option<(SystemTime, library::Synced)>,
 }
 
-/// The `.bib` of the assessment's own Spectrum project, when it has one.
-pub fn project_bib(links: &[Link]) -> Option<PathBuf> {
+/// The assessment's own Spectrum project, when it has one.
+fn project(links: &[Link]) -> Option<&Path> {
     links
         .iter()
         .find(|l| {
@@ -35,7 +37,7 @@ pub fn project_bib(links: &[Link]) -> Option<PathBuf> {
                 && !l.missing
                 && (l.kind == "spectrum" || l.spectrum_id.is_some())
         })
-        .map(|l| bagel_core::bibtex::choose_bib(&l.path))
+        .map(|l| l.path.as_path())
 }
 
 fn file_name(p: &Path) -> String {
@@ -49,13 +51,21 @@ impl AssessmentPage {
     pub(super) fn sync(&mut self, aid: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
         let mut read = Ok(());
+        // choosing reads every source in the project, so not again after each click on the page
+        let known = self.bib.take();
         // one that can't be read is still followed, and doesn't hide the references already saved
-        self.bib = project_bib(&self.links).map(|path| Bib {
-            read: library::sync_project_bib(&conn, aid, &path)
-                .map(|synced| (SystemTime::now(), synced))
-                .map_err(|e| read = Err(e))
-                .ok(),
-            path,
+        self.bib = project(&self.links).map(|root| {
+            let path = known
+                .filter(|b| b.root == root && b.path.exists())
+                .map_or_else(|| bagel_core::bibtex::choose_bib(root), |b| b.path);
+            Bib {
+                read: library::sync_project_bib(&conn, aid, &path)
+                    .map(|synced| (SystemTime::now(), synced))
+                    .map_err(|e| read = Err(e))
+                    .ok(),
+                root: root.to_path_buf(),
+                path,
+            }
         });
         self.refs = library::assessment_references(&conn, aid)?;
         read
@@ -65,6 +75,7 @@ impl AssessmentPage {
     fn read_again(&mut self, cx: &mut Context<Self>) {
         let aid = self.a.as_ref().map_or(0, |a| a.id);
         let r = library::forget_bib_reads(&db(cx), aid);
+        self.bib = None;
         self.done(r, cx);
     }
 

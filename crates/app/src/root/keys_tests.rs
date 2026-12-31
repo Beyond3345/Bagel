@@ -23,7 +23,7 @@ fn searching(root: &Entity<Root>, window: &mut VisualTestContext) -> bool {
 }
 
 fn shown(root: &Entity<Root>, window: &mut VisualTestContext) -> Option<Route> {
-    root.read_with(window, |r, cx| r.shell.as_ref().unwrap().read(cx).on())
+    root.read_with(window, |r, cx| r.shell.as_ref().unwrap().read(cx).route())
 }
 
 fn search(window: &mut VisualTestContext) {

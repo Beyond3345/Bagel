@@ -10,12 +10,43 @@ use crate::cv::{Entry, EntryLink};
 use crate::latex::escape;
 use crate::links::with_scheme;
 
-pub const LATEX_BODY: &str = "Dear Sir or Madam,\n\n\
-% Write your letter here. Bagel created this file once and never writes to it again.\n\
-Write your letter here.\n\nYours faithfully,\n";
-pub const TYPST_BODY: &str = "Dear Sir or Madam,\n\n\
-// Write your letter here. Bagel created this file once and never writes to it again.\n\
-Write your letter here.\n\nYours faithfully,\n";
+/// The letter's text to start from; `comment` starts a comment in this format.
+pub fn body(comment: &str, chinese: bool) -> String {
+    let (greeting, note, here, close) = if chinese {
+        (
+            "敬啟者：",
+            "在這裡寫你的信。Bagel 只建立這個檔案一次，以後不會再改動。",
+            "在這裡寫你的信。",
+            "此致",
+        )
+    } else {
+        (
+            "Dear Sir or Madam,",
+            "Write your letter here. Bagel created this file once and never writes to it again.",
+            "Write your letter here.",
+            "Yours faithfully,",
+        )
+    };
+    format!("{greeting}\n\n{comment} {note}\n{here}\n\n{close}\n")
+}
+
+/// `2026年9月 – 至今`.
+fn chinese_dates(e: &Entry) -> Option<String> {
+    let month = |d: &str| {
+        let (y, m) = d.split_once('-')?;
+        Some(format!("{y}年{}月", m.parse::<u32>().ok()?))
+    };
+    let from = month(e.starts.as_deref()?)?;
+    let end = match e.ends.as_deref() {
+        Some("present") => Some("至今".to_owned()),
+        Some(end) => month(end),
+        None => None,
+    };
+    Some(match end {
+        Some(end) => format!("{from} – {end}"),
+        None => from,
+    })
+}
 
 /// Text after `\item` or `\\`, which would read a leading `[` (or `*` after `\\`) as their own.
 fn guarded(s: &str) -> String {
@@ -93,7 +124,11 @@ fn latex_links(links: &[EntryLink]) -> String {
 
 /// `\daterange{Sep}{2026}{Present}`, `\daterange{Sep}{2025}{\monthyear{Aug}{2026}}`, or
 /// `\monthyear{Mar}{2026}` for a single month.
-fn latex_dates(e: &Entry) -> String {
+/// In Chinese the finished text: the styles' macros put the month before the year.
+fn latex_dates(e: &Entry, chinese: bool) -> String {
+    if chinese {
+        return chinese_dates(e).unwrap_or_default();
+    }
     let Some((m, y)) = e.starts.as_deref().and_then(month_year) else {
         return String::new();
     };
@@ -107,9 +142,9 @@ fn latex_dates(e: &Entry) -> String {
     }
 }
 
-fn latex_when(e: &Entry) -> String {
+fn latex_when(e: &Entry, chinese: bool) -> String {
     if e.links.is_empty() {
-        latex_dates(e)
+        latex_dates(e, chinese)
     } else {
         latex_links(&e.links)
     }
@@ -124,7 +159,7 @@ fn latex_column(doc: &Document, side: bool) -> String {
                 out,
                 "\n  \\entry{{{}}}{{{}}}{{{}}}",
                 escape(&e.title),
-                latex_when(e),
+                latex_when(e, doc.chinese),
                 escape(e.place.as_deref().unwrap_or_default())
             );
             if e.bullets.is_empty() && earlier.is_empty() {
@@ -139,7 +174,7 @@ fn latex_column(doc: &Document, side: bool) -> String {
                     out,
                     "\n    \\role{{{}}}{{{}}}",
                     escape(&r.title),
-                    latex_when(r)
+                    latex_when(r, doc.chinese)
                 );
                 for b in &r.bullets {
                     let _ = write!(out, "\n    \\item {}", guarded(b));
@@ -257,7 +292,10 @@ pub fn latex(doc: &Document, photo_sha: Option<&str>) -> String {
     out
 }
 
-fn json_dates(e: &Entry) -> Value {
+fn json_dates(e: &Entry, chinese: bool) -> Value {
+    if chinese {
+        return chinese_dates(e).map_or(Value::Null, Value::String);
+    }
     let Some((m, y)) = e.starts.as_deref().and_then(month_year) else {
         return Value::Null;
     };
@@ -272,13 +310,13 @@ fn json_dates(e: &Entry) -> Value {
     })
 }
 
-fn json_entry(e: &Entry) -> Value {
+fn json_entry(e: &Entry, chinese: bool) -> Value {
     json!({
         "title": e.title,
         "place": e.place,
         "starts": e.starts,
         "ends": e.ends,
-        "dates": json_dates(e),
+        "dates": json_dates(e, chinese),
         "links": e.links.iter().map(|l| json!({"label": l.label, "url": with_scheme(&l.url)})).collect::<Vec<_>>(),
         "lines": e.bullets,
     })
@@ -295,8 +333,8 @@ pub fn json(doc: &Document, photo_sha: Option<&str>) -> String {
                     "title": s.section.title,
                     "kind": s.section.kind,
                     "entries": s.records.iter().map(|(e, earlier)| {
-                        let mut v = json_entry(e);
-                        v["roles"] = earlier.iter().map(json_entry).collect();
+                        let mut v = json_entry(e, doc.chinese);
+                        v["roles"] = earlier.iter().map(|r| json_entry(r, doc.chinese)).collect();
                         v
                     }).collect::<Vec<_>>(),
                     "skills": s.skills.iter().map(|k| json!({

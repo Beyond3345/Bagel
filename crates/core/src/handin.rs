@@ -7,6 +7,7 @@
 //! on this device (backups and sync carry only the name, time and hash). Removing an assessment
 //! leaves its kept copy on disk on purpose: a student's proof is never deleted silently.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -99,11 +100,14 @@ pub fn candidates(conn: &Connection, id: i64) -> Result<(Vec<PathBuf>, usize)> {
         }
     }
     found.sort_by_key(|(p, m)| (CODE.contains(&ext(p).as_str()), std::cmp::Reverse(*m)));
-    for (p, _) in found {
-        if !out.contains(&p) {
-            out.push(p);
-        }
-    }
+    // a set: a data set or a large code project can hold thousands
+    let mut seen: HashSet<_> = out.iter().cloned().collect();
+    out.extend(
+        found
+            .into_iter()
+            .map(|(p, _)| p)
+            .filter(|p| seen.insert(p.clone())),
+    );
     let more = out.len().saturating_sub(MOST);
     out.truncate(MOST);
     Ok((out, more))

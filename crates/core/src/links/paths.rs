@@ -29,18 +29,25 @@ pub(crate) fn atomic<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Res
 }
 
 /// Everywhere a path is stored: table, key column, path column.
-const PATHS: [(&str, &str, &str); 3] = [
+const PATHS: [(&str, &str, &str); 4] = [
     ("links", "id", "path"),
     ("link_local_paths", "link_id", "path"),
     ("library_items", "id", "file_path"),
+    // a Library file's path on this device only (`library::own_file`): a setting per item
+    ("settings", "CAST(substr(key, 15) AS INTEGER)", "value"),
 ];
+pub(super) const LINKS: usize = 0;
+pub(super) const ITEMS: usize = 2;
+/// Which rows of the settings those are.
+const OWN_FILES: &str = "key LIKE 'links.library.%'";
 
 /// Every stored path as (index into `PATHS`, row, stored text).
-fn stored_paths(conn: &Connection) -> Result<Vec<(usize, i64, String)>> {
+pub(super) fn stored_paths(conn: &Connection) -> Result<Vec<(usize, i64, String)>> {
     let mut out = Vec::new();
     for (i, (table, key, col)) in PATHS.iter().enumerate() {
+        let only = if *table == "settings" { OWN_FILES } else { "1" };
         let mut st = conn.prepare(&format!(
-            "SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL"
+            "SELECT {key}, {col} FROM {table} WHERE {col} IS NOT NULL AND {only}"
         ))?;
         let rows = st.query_map([], |r| Ok((i, r.get(0)?, r.get(1)?)))?;
         out.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
@@ -48,8 +55,11 @@ fn stored_paths(conn: &Connection) -> Result<Vec<(usize, i64, String)>> {
     Ok(out)
 }
 
-fn write_path(conn: &Connection, table: usize, row: i64, stored: &str) -> Result<()> {
+pub(super) fn write_path(conn: &Connection, table: usize, row: i64, stored: &str) -> Result<()> {
     let (name, key, col) = PATHS[table];
+    if name == "settings" {
+        return crate::library::set_own_file(conn, row, Some(stored));
+    }
     conn.execute(
         &format!("UPDATE {name} SET {col} = ?2 WHERE {key} = ?1"),
         params![row, stored],
@@ -91,18 +101,19 @@ pub fn in_base(conn: &Connection) -> Result<usize> {
 }
 
 /// Makes `new` the University folder. When it is the old one in a new place (`moved`), what was
-/// linked inside follows it; when it is a different folder, links keep pointing into the old one.
-/// Returns how many Library files could not be kept: with sync on, a stored path is shared by
-/// every computer, so links get a path for this device alone and Library files, which have no
-/// such thing, stay relative to the University folder.
-pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
+/// linked inside follows it; when it is a different folder, links keep pointing into the old one:
+/// with sync on, where a stored path is shared by every computer, by a path of this device's own.
+/// What was linked with its full path and is in the new folder is stored relative to it.
+pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<()> {
     let text = new.to_str().ok_or_else(|| {
         Error::Rule(
             "That folder's name has characters that aren't valid text. Choose another.".into(),
         )
     })?;
-    let same =
-        base(conn)?.is_none_or(|old| strip_base(&old, new).is_some_and(|rest| rest.is_empty()));
+    let before = base(conn)?;
+    let same = before
+        .as_ref()
+        .is_none_or(|old| strip_base(old, new).is_some_and(|rest| rest.is_empty()));
     let mut keep = Vec::new();
     if !moved && !same {
         for (table, row, stored) in stored_paths(conn)? {
@@ -113,31 +124,54 @@ pub fn set_base(conn: &Connection, new: &Path, moved: bool) -> Result<usize> {
     }
     atomic(conn, || {
         settings::set(conn, settings::BASE_FOLDER, Some(text))?;
+        if let Some(old) = before.as_ref().filter(|_| moved && !same) {
+            folders_follow(conn, old, new)?;
+        }
         let synced = crate::sync::is_on(conn)?;
-        let mut left = 0;
         for (table, row, path) in keep {
             if !synced {
                 write_path(conn, table, row, &store_path(conn, &path)?)?;
-            } else if PATHS[table].0 == "library_items" {
-                left += 1;
-            } else {
+            } else if table == ITEMS {
+                if crate::library::own_file(conn, row)?.is_none() {
+                    let own = nfc(&path.to_string_lossy());
+                    crate::library::set_own_file(conn, row, Some(&own))?;
+                }
+            } else if table == LINKS {
                 // a path this device already has of its own stays
                 conn.execute(
                     "INSERT OR IGNORE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
                     params![row, nfc(&path.to_string_lossy())],
                 )?;
+            } else {
+                // relative, and this device's own already
+                write_path(conn, table, row, &nfc(&path.to_string_lossy()))?;
             }
         }
-        Ok(left)
+        let old = before.as_deref().filter(|_| moved && !same);
+        super::repair::store_inside(conn, old.map(|old| (old, new)))
     })
 }
 
-/// What to tell the user about the Library files `set_base` left behind.
-pub fn left_behind(left: usize) -> Option<String> {
-    let s = if left == 1 { "" } else { "s" };
-    (left > 0).then(|| format!(
-        "Links still open from the old University folder, but {left} Library file{s} may show as not found here. Copy them into the new folder, or edit those items and choose the file again."
-    ))
+/// The backup folder, the full CV's and the sync folder, when they were inside the University
+/// folder that moved.
+fn folders_follow(conn: &Connection, old: &Path, new: &Path) -> Result<()> {
+    for key in [settings::BACKUP_FOLDER, settings::CV_FOLDER] {
+        let inside = settings::get(conn, key)?.and_then(|f| {
+            Some(new.join(strip_base(old, Path::new(&f))?.iter().collect::<PathBuf>()))
+        });
+        if let Some(there) = inside.filter(|p| p.is_dir()) {
+            settings::set(conn, key, there.to_str())?;
+        }
+    }
+    if let Some(rest) =
+        crate::sync::state_folder(conn)?.and_then(|f| strip_base(old, Path::new(&f)))
+    {
+        let mut there = new.to_path_buf();
+        there.extend(rest);
+        // another sync folder, or none there: Settings › Sync says what is wrong
+        let _ = crate::sync::move_to(conn, &there);
+    }
+    Ok(())
 }
 
 /// `path` with every `..` taken out as text, so a path that leaves a folder doesn't count as in it.

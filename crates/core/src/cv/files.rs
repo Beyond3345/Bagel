@@ -133,6 +133,51 @@ pub fn attachments(conn: &Connection, owner: FileOwner) -> Result<Vec<Attachment
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// Saves a stored file at `path`, a place the user chose.
+pub fn save_attachment(conn: &Connection, id: i64, path: &Path) -> Result<()> {
+    let bytes: Vec<u8> = conn
+        .query_row("SELECT bytes FROM attachments WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| Error::Rule("That file no longer exists.".into()))?;
+    Ok(std::fs::write(path, bytes)?)
+}
+
+/// Saves all of an owner's files into a folder, under free names: nothing there is replaced.
+pub fn save_attachments(conn: &Connection, owner: FileOwner, dir: &Path) -> Result<usize> {
+    let files = attachments(conn, owner)?;
+    for f in &files {
+        let name = file_name(&f.name, f.id);
+        let name = Path::new(&name);
+        let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+        let end = (name.extension()).map_or_default(|e| format!(".{}", e.to_string_lossy()));
+        let free = std::iter::once(dir.join(name))
+            .chain((2..1000).map(|n| dir.join(format!("{stem} {n}{end}"))))
+            .find(|p| !p.exists());
+        let path = free.ok_or_else(|| {
+            Error::Rule(format!(
+                "That folder holds too many files called {}.",
+                f.name
+            ))
+        })?;
+        save_attachment(conn, f.id, &path)?;
+    }
+    Ok(files.len())
+}
+
+/// A stored name as a file name. Never trust it as a path; and a name from a Mac may have
+/// characters that Windows refuses.
+fn file_name(stored: &str, id: i64) -> String {
+    let part = |p: Option<&std::ffi::OsStr>| p.map(|p| folder_name(&p.to_string_lossy()));
+    let name = Path::new(stored);
+    match (part(name.file_stem()), part(name.extension())) {
+        (Some(stem), Some(ext)) => format!("{stem}.{ext}"),
+        (Some(stem), None) => stem,
+        _ => format!("file-{id}"),
+    }
+}
+
 /// Writes a read-only copy into a folder of its own under `dir`, which only this user can open,
 /// and returns its path. Read-only, so an edit there fails at once and isn't lost later.
 pub fn write_attachment(conn: &Connection, id: i64, dir: &Path) -> Result<PathBuf> {
@@ -144,19 +189,10 @@ pub fn write_attachment(conn: &Connection, id: i64, dir: &Path) -> Result<PathBu
         )
         .optional()?
         .ok_or_else(|| Error::Rule("That file no longer exists.".into()))?;
-    // The stored name is a file name, but never trust it as a path; and a name from a Mac may have
-    // characters that Windows refuses.
-    let part = |p: Option<&std::ffi::OsStr>| p.map(|p| folder_name(&p.to_string_lossy()));
-    let name = Path::new(&name);
-    let name = match (part(name.file_stem()), part(name.extension())) {
-        (Some(stem), Some(ext)) => format!("{stem}.{ext}"),
-        (Some(stem), None) => stem,
-        _ => format!("file-{id}"),
-    };
     let own = dir.join(id.to_string());
     private_dir(dir)?;
     private_dir(&own)?;
-    let path = own.join(name);
+    let path = own.join(file_name(&name, id));
     if std::fs::read(&path).is_ok_and(|there| there == bytes) {
         return Ok(path); // open already
     }

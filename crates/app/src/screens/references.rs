@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::library::{kind_icon, kind_name, views};
-use super::{heading, main_column};
+use super::{heading, main_column, more};
 use crate::form::{self, Unsaved};
 use crate::screens::cv::Left;
 use crate::shell::{Nav, Page, Route, db};
@@ -30,6 +30,8 @@ pub struct ReferencesPage {
     /// Items matching the search, or `None` with an empty search.
     hits: Option<HashSet<i64>>,
     filter: usize,
+    /// The most rows shown at once.
+    shown: usize,
     courses: HashMap<i64, Course>,
     search: Entity<InputState>,
     paste: Option<Entity<TextareaState>>,
@@ -57,6 +59,7 @@ impl ReferencesPage {
         });
         let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
+                this.shown = more::FIRST;
                 this.find(cx);
             }
         })];
@@ -64,6 +67,7 @@ impl ReferencesPage {
             all: Vec::new(),
             hits: None,
             filter: 0,
+            shown: more::FIRST,
             courses: HashMap::new(),
             search,
             paste: None,
@@ -230,7 +234,7 @@ impl ReferencesPage {
             )));
         }
         let mut panel = ui::panel(t);
-        for (i, r) in list.iter().enumerate() {
+        for (i, r) in list.iter().enumerate().take(self.shown) {
             let it = &r.item;
             let id = it.id;
             let detail = [
@@ -287,7 +291,14 @@ impl ReferencesPage {
                     .child(copy)
             });
         }
-        panel
+        panel.when(n > self.shown, |p| {
+            p.child(
+                more::show_more("more-refs", t).on_click(cx.listener(|this, _, _, cx| {
+                    this.shown += more::FIRST;
+                    cx.notify();
+                })),
+            )
+        })
     }
 
     fn sheet(
@@ -378,6 +389,7 @@ impl Render for ReferencesPage {
             move |i, _, cx| {
                 me.update(cx, |this, cx| {
                     this.filter = i;
+                    this.shown = more::FIRST;
                     cx.notify();
                 });
             },

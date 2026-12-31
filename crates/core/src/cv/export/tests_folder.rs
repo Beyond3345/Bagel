@@ -29,6 +29,7 @@ fn plain(folder: &Path, application: Option<i64>) -> Export<'_> {
         style: None,
         application,
         today: today(),
+        print: Printing::default(),
     }
 }
 
@@ -192,10 +193,10 @@ fn brackets_skill_notes_and_bare_links() {
         },
     )
     .unwrap();
-    let mut doc = document(&c, Some(app), today()).unwrap();
+    let mut doc = document(&c, Some(app), today(), Printing::default()).unwrap();
     assert!(doc.sections.iter().all(|s| s.records.is_empty()));
     let letter = doc.letter.take();
-    doc = document(&c, None, today()).unwrap();
+    doc = document(&c, None, today(), Printing::default()).unwrap();
     doc.letter = letter;
     let tex = render::latex(&doc, None);
     assert!(tex.contains(r"\item {}[Remote] taught"));
@@ -249,7 +250,7 @@ fn an_earlier_export_as_the_style_brings_only_its_style() {
     export(&c, &job).unwrap();
     let read = |name: &str| std::fs::read(second.join(name)).unwrap();
     assert_eq!(read("cv.tex"), b"% my style, cv-data");
-    assert_eq!(read("letter-body.tex"), render::LATEX_BODY.as_bytes());
+    assert_eq!(read("letter-body.tex"), render::body("%", false).as_bytes());
     for name in ["letter-body.typ", "letter.pdf", "cv.json"] {
         assert!(!second.join(name).exists(), "{name}");
     }
@@ -260,5 +261,35 @@ fn an_earlier_export_as_the_style_brings_only_its_style() {
     set_photo(&c, Some(&file)).unwrap();
     export(&c, &job).unwrap();
     assert_eq!(read("photo.jpg"), photo);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn with_sync_on_each_computer_exports_to_its_own_folder() {
+    let (c, dir) = (db::open_in_memory().unwrap(), temp("own-folder"));
+    let input = ApplicationInput {
+        kind: "job".into(),
+        title: "Site engineer".into(),
+        status: "planning".into(),
+        ..ApplicationInput::default()
+    };
+    let id = add_application(&c, &input).unwrap();
+    std::fs::create_dir_all(dir.join("here")).unwrap();
+    crate::sync::turn_on(&c, &dir, "Laptop").unwrap();
+    // linked on the other computer, where this one has nothing
+    c.execute(
+        "INSERT INTO links (id, application_id, kind, path) VALUES (3, ?1, 'spectrum', '/desk/cv/site')",
+        [id],
+    )
+    .unwrap();
+    let out = suggest_folder(&c, Some(id), &dir.join("here")).unwrap();
+    assert_eq!(out, dir.join("here/site-engineer"));
+    std::fs::create_dir_all(&out).unwrap();
+    crate::cv::set_application_folder(&c, id, &out).unwrap();
+    assert_eq!(suggest_folder(&c, Some(id), &dir).unwrap(), out);
+    let shared: String = c
+        .query_row("SELECT path FROM links", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(shared, "/desk/cv/site");
     std::fs::remove_dir_all(dir).unwrap();
 }

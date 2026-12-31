@@ -51,7 +51,7 @@ impl Shell {
                 crate::sync::soon(cx);
                 self.refresh(window, cx);
             }
-            Some(Err(e)) => self.say(e.to_string(), cx),
+            Some(Err(e)) => self.say(ui::plain(&e), cx),
             None => {}
         }
     }
@@ -227,9 +227,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let update = crate::update::updates(cx);
-        let spectrum = bagel_core::spectrum::data_dir()
-            .map(|d| d.join("registry.json"))
-            .is_some_and(|f| bagel_core::spectrum::read_registry(&f).is_ok());
         div()
             .h(px(28.))
             .flex_none()
@@ -243,22 +240,15 @@ impl Shell {
             .text_color(t.faint)
             .child(item(
                 "lock",
-                match crate::root::lock_state(cx) {
-                    s if s.encrypted => "Locked on open · encrypted",
-                    s if s.on => "Lock on · not encrypted",
-                    _ => "Lock off · not encrypted",
+                match crate::root::lock_file(cx) {
+                    Err(_) => "The lock's file can't be read",
+                    Ok(s) if s.encrypted => "Locked on open · encrypted",
+                    Ok(s) if s.on => "Lock on · not encrypted",
+                    Ok(_) => "Lock off · not encrypted",
                 },
                 t,
             ))
-            .child(item(
-                "spectrum",
-                if spectrum {
-                    "Spectrum connected"
-                } else {
-                    "Spectrum not found"
-                },
-                t,
-            ))
+            .child(item("spectrum", self.spectrum, t))
             .when_some(crate::sync::notice(cx), |s, n| {
                 let look = n.ends_with(crate::sync::LOOK);
                 let update = n == crate::sync::UPDATE;
@@ -305,6 +295,18 @@ impl Shell {
                 s.child(ui::whole(said, self.status.clone()))
             })
             .child(div().ml_auto())
+            .when(update.read(cx).updated, |s| {
+                let text = format!("Updated to {} · What's new", bagel_core::update::CURRENT);
+                let update = update.clone();
+                s.child(
+                    link("updated", "check", text.into(), t).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            update.update(cx, |u, _| (u.updated, u.show_notes) = (false, true));
+                            this.open_settings("About", window, cx);
+                        },
+                    )),
+                )
+            })
             .when_some(update.read(cx).notice(), |s, notice| {
                 s.child(
                     link("update", "sync", notice, t)

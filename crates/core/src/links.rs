@@ -10,9 +10,14 @@ use crate::{Error, Result, settings};
 
 mod fresh;
 mod paths;
+mod places;
+mod repair;
 pub use fresh::*;
 use paths::without_parents;
 pub use paths::*;
+pub use places::means;
+use repair::as_on_disk;
+pub use repair::*;
 
 pub const KINDS: [&str; 4] = ["spectrum", "notes", "file", "folder"];
 
@@ -133,7 +138,7 @@ pub(crate) fn resolve_in(base: &Path, stored: &str) -> PathBuf {
     }
     let mut out = base.to_path_buf();
     out.extend(stored.split('/'));
-    without_parents(out)
+    as_on_disk(without_parents(out))
 }
 
 /// `https:`, `mailto:`, `sms:`...; not the port of `localhost:8080/cv`.
@@ -219,7 +224,7 @@ pub fn add_link(
         |r| r.get(0),
     )?;
     // the same place written another way too: `lectures`, `./Lectures`, `Lectures/`
-    let same = |l: &Link| strip_base(&l.path, path).is_some_and(|rest| rest.is_empty());
+    let same = |l: &Link| same_place(&l.path, path);
     if taken > 0 || links(conn, owner)?.iter().any(same) {
         return Err(Error::Rule(
             "This is already linked here. Nothing was added.".into(),
@@ -289,10 +294,6 @@ pub fn remove_link(conn: &Connection, id: i64) -> Result<()> {
     if conn.execute("DELETE FROM links WHERE id = ?1", [id])? == 0 {
         return Err(Error::Rule("That link no longer exists.".into()));
     }
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'link' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 
@@ -303,7 +304,7 @@ pub fn relink(conn: &Connection, id: i64, path: &Path) -> Result<()> {
     check_target(&l.kind, path)?;
     let taken = links(conn, l.owner)?
         .iter()
-        .any(|o| o.id != id && strip_base(&o.path, path).is_some_and(|rest| rest.is_empty()));
+        .any(|o| o.id != id && same_place(&o.path, path));
     if taken {
         return Err(Error::Rule(
             "This is already linked here. Unlink the missing one instead.".into(),
@@ -324,7 +325,7 @@ pub fn relink(conn: &Connection, id: i64, path: &Path) -> Result<()> {
     })
 }
 
-fn set_local_path(conn: &Connection, id: i64, path: &str) -> Result<()> {
+pub(crate) fn set_local_path(conn: &Connection, id: i64, path: &str) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO link_local_paths (link_id, path) VALUES (?1, ?2)",
         params![id, path],
@@ -345,7 +346,7 @@ type RawLink = (
     Option<String>,
 );
 
-/// Where a link opens. This device's own path wins while something is there, or while the shared
+/// Where a link (or a Library file) opens. This device's own path wins while something is there, or while the shared
 /// one is missing too.
 pub(crate) fn place(
     conn: &Connection,
@@ -456,10 +457,9 @@ pub fn assessment_links(conn: &Connection, assessment_id: i64) -> Result<Vec<Lin
     )
 }
 
-/// "Continue working": everything linked to a term's courses and assessments, folders and files,
-/// the most recently changed first; empty or missing ones last.
-pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Option<FileTime>)>> {
-    let links = load(
+/// Everything linked to a term's courses and assessments, folders and files, for `by_newest`.
+pub fn term_links(conn: &Connection, term_id: i64) -> Result<Vec<Link>> {
+    load(
         conn,
         &format!(
             "SELECT {COLS}, NULL FROM links l
@@ -471,7 +471,13 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
              ORDER BY l.id"
         ),
         term_id,
-    )?;
+    )
+}
+
+/// "Continue working": the most recently changed first; empty or missing ones last. It walks every
+/// linked folder, so it belongs off the UI thread.
+#[must_use]
+pub fn by_newest(links: Vec<Link>) -> Vec<(Link, Option<FileTime>)> {
     let mut out: Vec<(Link, Option<FileTime>)> = links
         .into_iter()
         .map(|l| {
@@ -493,7 +499,7 @@ pub fn continue_working(conn: &Connection, term_id: i64) -> Result<Vec<(Link, Op
         let time = |x: &(Link, Option<FileTime>)| x.1.as_ref().map(|f| f.modified);
         time(b).cmp(&time(a))
     });
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

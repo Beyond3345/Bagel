@@ -441,6 +441,12 @@ pub struct Problem {
     pub original: SharedString,
 }
 
+/// An error's plain words, for a place with no "Original" of its own: that goes to the log.
+pub fn plain(e: &bagel_core::Error) -> String {
+    tracing::error!(original = e.original(), "shown to the user");
+    e.to_string()
+}
+
 impl From<bagel_core::Error> for Problem {
     fn from(e: bagel_core::Error) -> Self {
         Self {

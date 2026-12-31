@@ -1,6 +1,7 @@
 use super::*;
 
 mod journal;
+mod reliable;
 mod update;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -8,6 +9,13 @@ fn temp_dir(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// A folder that is there, as one the person chose is.
+fn made_folder(dir: &Path, name: &str) -> PathBuf {
+    let folder = dir.join(name);
+    fs::create_dir_all(&folder).unwrap();
+    folder
 }
 
 fn terms(path: &Path, key: Option<&Key>) -> i64 {
@@ -21,11 +29,11 @@ fn terms(path: &Path, key: Option<&Key>) -> i64 {
 fn plain_round_trip_and_newer_refused() {
     let dir = temp_dir("backup-plain");
     let db_path = dir.join("bagel.db");
-    let folder = dir.join("Backups");
+    let folder = made_folder(&dir, "cloud");
     let conn = db::open(&db_path, None).unwrap();
     conn.execute_batch("INSERT INTO terms (year, name) VALUES ('Year 1', '學期一')")
         .unwrap();
-    let file = backup(&conn, &db_path, &folder).unwrap();
+    let file = backup(&conn, &db_path, &folder, None).unwrap();
     assert!(
         file.file_name()
             .unwrap()
@@ -84,7 +92,7 @@ fn encrypted_round_trip_here_and_on_a_second_computer() {
     lock::encrypt_db(&db_path, &key).unwrap();
 
     let conn = db::open(&db_path, Some(&key)).unwrap();
-    let file = backup(&conn, &db_path, &folder).unwrap();
+    let file = backup(&conn, &db_path, &folder, Some(&key)).unwrap();
     assert!(db::is_encrypted(&file).unwrap());
     assert!(lock_beside(&file).exists());
     conn.execute_batch("INSERT INTO terms (year, name) VALUES ('Year 1', 'Term 2')")
@@ -112,7 +120,7 @@ fn encrypted_round_trip_here_and_on_a_second_computer() {
     // A plain backup restored over an encrypted install leaves the lock on, unencrypted.
     lock::decrypt_db(&db_path, &key).unwrap();
     let conn = db::open(&db_path, None).unwrap();
-    let plain = backup(&conn, &db_path, &dir.join("Plain")).unwrap();
+    let plain = backup(&conn, &db_path, &made_folder(&dir, "Plain"), None).unwrap();
     drop(conn);
     lock::encrypt_db(&db_path, &key).unwrap();
     restore(&plain, &db_path, Some(&key)).unwrap();
@@ -145,7 +153,8 @@ fn encrypt(dir: &Path, password: &str) -> Key {
 }
 
 fn back_up(db_path: &Path, key: Option<&Key>, folder: &Path) -> PathBuf {
-    backup(&db::open(db_path, key).unwrap(), db_path, folder).unwrap()
+    fs::create_dir_all(folder).unwrap();
+    backup(&db::open(db_path, key).unwrap(), db_path, folder, key).unwrap()
 }
 
 #[test]
@@ -316,7 +325,7 @@ fn a_restore_turns_sync_off_and_joining_again_works() {
     sync::add_device(&a).unwrap();
     sync::join(&b, &shared, &code, "B").unwrap();
     sync::run(&a).unwrap();
-    let file = backup(&a, &db_path, &dir.join("b")).unwrap();
+    let file = backup(&a, &db_path, &made_folder(&dir, "b"), None).unwrap();
     drop(a);
 
     assert!(restore(&file, &db_path, None).unwrap().sync_was_on);
@@ -351,14 +360,17 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
     for name in others {
         fs::write(folder.join(name), b"x").unwrap();
     }
-    let file = auto::start(&conn, &db_path)
+    let file = auto::start(&conn, &db_path, None)
         .unwrap()
         .unwrap()
         .run()
         .unwrap();
     auto::finish(&conn, &Ok(file.clone())).unwrap();
     assert_eq!(terms(&file, None), 1);
-    assert!(auto::start(&conn, &db_path).unwrap().is_none(), "not due");
+    assert!(
+        auto::start(&conn, &db_path, None).unwrap().is_none(),
+        "not due"
+    );
     assert_eq!(
         settings::get(&conn, settings::BACKUP_FOLDER).unwrap(),
         None,
@@ -373,7 +385,7 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
     // the first gets an older name too: made in the same minute, the next would replace it
     fs::rename(&file, folder.join(format!("{prefix}2020-01-07-1000.db"))).unwrap();
     settings::set(&conn, settings::LAST_BACKUP, Some("2020-01-07T10:00")).unwrap();
-    let file = auto::start(&conn, &db_path)
+    let file = auto::start(&conn, &db_path, None)
         .unwrap()
         .unwrap()
         .run()
@@ -389,7 +401,7 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
     // a chosen folder that is away is reported, not made again somewhere wrong
     let away = dir.join("away");
     settings::set(&conn, settings::BACKUP_FOLDER, away.to_str()).unwrap();
-    let r = auto::start(&conn, &db_path).unwrap().unwrap().run();
+    let r = auto::start(&conn, &db_path, None).unwrap().unwrap().run();
     auto::finish(&conn, &r).unwrap();
     assert!(r.is_err() && !away.exists());
     assert!(
@@ -397,10 +409,10 @@ fn automatic_backups_come_when_due_and_keep_the_last_five() {
             .unwrap()
             .is_some()
     );
-    assert!(!db::sibling(&db_path, auto::SNAPSHOT).exists());
+    assert!(!db::sibling(&db_path, job::SNAPSHOT).exists());
 
     auto::set_every(&conn, Every::Off).unwrap();
-    assert!(auto::start(&conn, &db_path).unwrap().is_none());
+    assert!(auto::start(&conn, &db_path, None).unwrap().is_none());
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -416,7 +428,11 @@ fn a_computer_set_up_from_a_backup_leaves_the_first_ones_automatic_backups() {
         let conn = db::open(db_path, None).unwrap();
         settings::set(&conn, settings::BACKUP_FOLDER, shared.to_str()).unwrap();
         settings::set(&conn, settings::LAST_BACKUP, None).unwrap();
-        auto::start(&conn, db_path).unwrap().unwrap().run().unwrap()
+        auto::start(&conn, db_path, None)
+            .unwrap()
+            .unwrap()
+            .run()
+            .unwrap()
     };
     let first = auto_backup(&a_db);
     let name = first.file_name().unwrap().to_str().unwrap().to_owned();
@@ -446,7 +462,7 @@ fn a_new_automatic_backup_outlives_ones_dated_in_the_future() {
         fs::write(old(9999, day), b"x").unwrap();
     }
     fs::write(old(2020, 1), b"x").unwrap();
-    let new = auto::start(&conn, &db_path)
+    let new = auto::start(&conn, &db_path, None)
         .unwrap()
         .unwrap()
         .run()
@@ -471,9 +487,9 @@ fn a_lock_whose_file_cannot_be_read_is_said_to_be_removed() {
 #[test]
 fn copies_readable_after_encrypting_are_found() {
     let (dir, db_path) = data("readable");
-    let chosen = dir.join("chosen");
+    let chosen = made_folder(&dir, "chosen");
     let conn = db::open(&db_path, None).unwrap();
-    let plain = backup(&conn, &db_path, &chosen).unwrap();
+    let plain = backup(&conn, &db_path, &chosen, None).unwrap();
     let known = folders(Some(&conn), &dir);
     drop(conn);
     fs::copy(&db_path, dir.join("bagel.db.before-restore")).unwrap();

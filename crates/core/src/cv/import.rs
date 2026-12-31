@@ -8,8 +8,8 @@ use rusqlite::Connection;
 
 use super::months::month_year;
 use super::{
-    Entry, EntryInput, Section, Skill, add_entry, add_section, add_skill, entries, roles, sections,
-    skills,
+    Entry, EntryInput, Section, Skill, add_entry, add_section, add_skill, entries, entry,
+    remove_entry, remove_skill, roles, sections, skills,
 };
 use crate::{Error, Result};
 
@@ -20,6 +20,9 @@ mod docx;
 mod headings;
 mod lines;
 mod records;
+mod top;
+
+pub use top::{AddedTop, Top, add_top, news, remove_top, take_top};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedRecord {
@@ -31,6 +34,15 @@ pub struct ImportedRecord {
     pub lines: Vec<String>,
 }
 
+impl ImportedRecord {
+    /// The title's words after its first comma as a place, for a record that may have one.
+    pub fn split_place(&self) -> Option<(&str, &str)> {
+        let (title, place) = self.title.split_once([',', '，'])?;
+        let (title, place) = (title.trim(), place.trim());
+        (self.starts.is_some() && !title.is_empty() && !place.is_empty()).then_some((title, place))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Imported {
     /// The section's title, from a heading.
@@ -38,13 +50,22 @@ pub struct Imported {
     pub records: Vec<ImportedRecord>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What an import added, as it was then: enough to take it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    sections: Vec<i64>,
+    entries: Vec<Entry>,
+    skills: Vec<Skill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub sections: usize,
     /// Records and skills added.
     pub records: usize,
     /// Left out: the CV has the same one already.
     pub skipped: usize,
+    pub added: Added,
 }
 
 /// Reads a CV file by its extension.
@@ -261,7 +282,9 @@ pub fn already_there(conn: &Connection, parsed: &[Imported]) -> Result<Vec<Vec<T
 
 /// Adds what was parsed, except what the CV has already. A section of the same name (case ignored)
 /// is reused; others are added to the main column, as skills under a skills heading.
-pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportReport> {
+///
+/// With `places`, what follows the first comma in a dated record's title becomes its place.
+pub fn add_imported(conn: &Connection, parsed: &[Imported], places: bool) -> Result<ImportReport> {
     let tx = conn.unchecked_transaction()?;
     let there = already_there(&tx, parsed)?;
     let mut report = ImportReport::default();
@@ -286,33 +309,93 @@ pub fn add_imported(conn: &Connection, parsed: &[Imported]) -> Result<ImportRepo
             } else {
                 "entries"
             };
-            (add_section(&tx, &s.title, kind, false)?, kind.to_owned())
+            let id = add_section(&tx, &s.title, kind, false)?;
+            report.added.sections.push(id);
+            (id, kind.to_owned())
         };
         if kind == "skills" {
             for r in new {
                 let (name, note) = skill(r);
-                add_skill(&tx, id, &name, None, note.as_deref())?;
+                let new = add_skill(&tx, id, &name, None, note.as_deref())?;
+                let all = skills(&tx, id)?;
+                report
+                    .added
+                    .skills
+                    .extend(all.into_iter().filter(|s| s.id == new));
             }
             continue;
         }
         // Records without dates, or of one month, are shown newest first: added from the last to
         // the first, they keep the file's order.
         for r in new.into_iter().rev() {
-            add_entry(
+            let split = r.split_place().filter(|_| places);
+            let (title, place) = split.map_or((&*r.title, None), |(t, p)| (t, Some(p.to_owned())));
+            let new = add_entry(
                 &tx,
                 id,
                 &EntryInput {
-                    title: r.title.clone(),
+                    title: title.to_owned(),
+                    place,
                     starts: r.starts.clone(),
                     ends: r.ends.clone(),
                     bullets: r.lines.clone(),
                     ..EntryInput::default()
                 },
             )?;
+            report.added.entries.push(entry(&tx, new)?);
         }
     }
     tx.commit()?;
     Ok(report)
+}
+
+/// Takes an import back: removes what it added and nothing has changed since, then the sections
+/// it made that are empty again. Returns how many were changed, and so stay.
+pub fn remove_imported(conn: &Connection, added: &Added) -> Result<usize> {
+    crate::links::atomic(conn, || {
+        let mut kept = 0;
+        for was in &added.entries {
+            // one removed by hand already is neither here nor there
+            let Ok(now) = entry(conn, was.id) else {
+                continue;
+            };
+            let more = !roles(conn, was.id)?.is_empty()
+                || !super::attachments(conn, super::FileOwner::Entry(was.id))?.is_empty();
+            if now == *was && !more {
+                remove_entry(conn, was.id)?;
+            } else {
+                kept += 1;
+            }
+        }
+        for was in &added.skills {
+            match skills(conn, was.section_id)?
+                .iter()
+                .find(|s| s.id == was.id)
+            {
+                Some(now) if now == was => remove_skill(conn, was.id)?,
+                Some(_) => kept += 1,
+                None => {}
+            }
+        }
+        for id in &added.sections {
+            let _ = super::remove_section(conn, *id); // refused while it holds something
+        }
+        Ok(kept)
+    })
+}
+
+/// Why a record read from a file deserves a second look: its title still holds a year, starts
+/// with a mark, or it has neither dates nor lines beside records that have dates.
+pub fn doubtful(record: &ImportedRecord, section: &Imported) -> bool {
+    let title = record.title.trim();
+    let year = title
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|n| n.len() == 4 && (n.starts_with("19") || n.starts_with("20")));
+    let mark =
+        (title.chars().next()).is_none_or(|c| !c.is_alphanumeric() && !"(\"'“‘「《".contains(c));
+    let bare = record.starts.is_none() && record.lines.is_empty();
+    let dated = section.records.iter().any(|r| r.starts.is_some());
+    (year && record.starts.is_none()) || mark || (bare && dated && !is_skills(&section.title))
 }
 
 #[cfg(test)]

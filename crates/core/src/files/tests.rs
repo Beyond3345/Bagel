@@ -355,12 +355,12 @@ fn another_university_folder_keeps_old_links() {
         crate::library::item(&c, item).unwrap().file,
         Some(file.clone())
     );
-    // back: a link stored whole is left alone, and still works
+    // back: what was stored whole meanwhile is relative again
     turn_on(&c, &dir.join("uni"), &[]).unwrap();
     assert_eq!(at(&c), file);
+    assert_eq!(links::in_base(&c).unwrap(), 2);
 
     // the old folder is gone, so it was moved: links follow
-    links::relink(&c, l, &file).unwrap();
     std::fs::rename(dir.join("uni"), dir.join("moved")).unwrap();
     turn_on(&c, &dir.join("moved"), &[]).unwrap();
     assert_eq!(at(&c), dir.join("moved/Y1T1/COMP1080/Labs/a.pdf"));
@@ -370,8 +370,12 @@ fn another_university_folder_keeps_old_links() {
     let shared = dir.join("sync");
     std::fs::create_dir_all(&shared).unwrap();
     crate::sync::turn_on(&c, &shared, "A").unwrap();
-    let left = links::set_base(&c, &two, false).unwrap();
-    assert_eq!(left, 0, "the Library file is stored whole already");
+    links::set_base(&c, &two, false).unwrap();
+    assert_eq!(
+        crate::library::item(&c, item).unwrap().file.unwrap(),
+        dir.join("moved/Y1T1/COMP1080/Labs/a.pdf"),
+        "the Library file too"
+    );
     assert!(!links::link(&c, l).unwrap().missing);
     let stored: String = c
         .query_row("SELECT path FROM links WHERE id = ?1", [l], |r| r.get(0))

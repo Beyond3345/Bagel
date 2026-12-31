@@ -58,6 +58,10 @@ pub struct Palette {
     items: Vec<Item>,
     /// Records that match and aren't listed.
     more: usize,
+    /// Spectrum's list, read once: a letter typed must not wait for the disk.
+    projects: Option<Vec<bagel_core::spectrum::Project>>,
+    /// Something the search found, or the search itself, could not be read.
+    unread: bool,
     selected: usize,
     scroll: ScrollHandle,
     /// The card's: Tab stays inside it.
@@ -69,11 +73,15 @@ impl Palette {
     pub fn new(
         courses: Vec<(i64, String)>,
         here: bool,
+        typed: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or run a command"));
-        input.update(cx, |s, cx| s.focus(window, cx));
+        input.update(cx, |s, cx| {
+            s.set_value(typed.to_owned(), window, cx);
+            s.focus(window, cx);
+        });
         let sub = cx.subscribe(&input, |this, _, e: &InputEvent, cx| match e {
             InputEvent::PressEnter { .. } => this.choose(this.selected, cx),
             InputEvent::Change => {
@@ -88,6 +96,8 @@ impl Palette {
             here,
             items: Vec::new(),
             more: 0,
+            projects: None,
+            unread: false,
             selected: 0,
             scroll: ScrollHandle::new(),
             trap: cx.focus_handle(),
@@ -158,16 +168,27 @@ impl Palette {
         all
     }
 
+    #[cfg(test)]
+    pub fn unread(&self) -> bool {
+        self.unread
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let q = self.input.read(cx).value().trim().to_lowercase();
         let mut items: Vec<Item> = Vec::new();
         let conn = db(cx);
-        let hits = search::search(&conn, &q).unwrap_or_default();
+        let projects = self
+            .projects
+            .get_or_insert_with(crate::screens::files::registry);
+        let found = courses::names(&conn).and_then(|n| Ok((n, search::search(&conn, &q)?)));
+        self.unread = found.is_err();
+        let (names, hits) = found.unwrap_or_default();
+        let name = |course: i64| names.get(&course).cloned().unwrap_or_default();
         self.more = hits.len().saturating_sub(HITS);
         for hit in hits.into_iter().take(HITS) {
             let item = match hit.area.as_str() {
                 "course" => courses::course(&conn, hit.row_id).ok().map(|c| Item {
-                    icon: crate::assets::course_icon(c.icon.as_deref().unwrap_or("book")),
+                    icon: crate::assets::course_icon(c.icon_or_default()),
                     title: if c.is_project() {
                         c.name.clone()
                     } else {
@@ -176,13 +197,15 @@ impl Palette {
                     area: if c.is_project() {
                         ui::project_word(&c.kind).into()
                     } else {
-                        "Course".into()
+                        // a course taken twice says which one: "Course · Year 2 Semester 1"
+                        let name = name(c.id);
+                        let term = name.strip_prefix(&c.code).unwrap_or_default();
+                        format!("Course{term}")
                     },
                     act: Act::Go(Route::Course(c.id)),
                 }),
                 "assessment" => courses::assessment(&conn, hit.row_id).ok().map(|a| {
-                    let code = courses::course(&conn, a.course_id)
-                        .map_or_default(|c| c.short().to_owned());
+                    let code = name(a.course_id);
                     Item {
                         icon: crate::assets::course_icon(ui::kind_icon(&a.kind)),
                         title: a.title,
@@ -198,7 +221,13 @@ impl Palette {
                 }),
                 "link" => links::link(&conn, hit.row_id).ok().map(|l| {
                     let spectrum = l.kind == "spectrum" || l.spectrum_id.is_some();
-                    let (glyph, _) = crate::screens::files::glyph(&l.kind, &l.path);
+                    // a folder's own icon would have to be read from the folder, at each letter
+                    let glyph = if l.kind == "file" || spectrum {
+                        let kind = if spectrum { "spectrum" } else { "file" };
+                        crate::screens::files::glyph(kind, &l.path).0
+                    } else {
+                        "folder"
+                    };
                     let tags = if l.tags.is_empty() {
                         String::new()
                     } else {
@@ -208,7 +237,7 @@ impl Palette {
                         icon: crate::assets::ui_icon(glyph),
                         title: format!(
                             "Open {}{}",
-                            crate::screens::files::link_name(&l),
+                            crate::screens::files::name_among(&l, projects),
                             if spectrum { " in Spectrum" } else { "" }
                         ),
                         area: format!("Linked{tags}"),
@@ -217,6 +246,8 @@ impl Palette {
                 }),
                 area => cv_item(&conn, area, hit.row_id, &mut items),
             };
+            // found, so it is there
+            self.unread |= item.is_none();
             items.extend(item);
         }
         // search ranked them by title already; the titles shown here can differ ("Open ...")
@@ -390,7 +421,12 @@ impl Render for Palette {
                     .border_t_1()
                     .border_color(t.line)
             }))
-            .when(n == 0, |c| {
+            .when(self.unread, |c| {
+                let words = "Bagel can't read some of its data, so results are missing.";
+                let words = ui::muted(words, &t).text_color(t.hue(crate::theme::Hue::Red).0);
+                c.child(div().p(px(12.)).child(words))
+            })
+            .when(n == 0 && !self.unread, |c| {
                 c.child(div().p(px(12.)).child(ui::muted(
                     "Nothing matches. Try part of a title or a course code.",
                     &t,

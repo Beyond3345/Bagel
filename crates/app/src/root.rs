@@ -2,7 +2,7 @@
 //! the key is known (an encrypted file needs it), and locks again after the idle time or on
 //! "Lock now". The shell is kept while locked, so unlocking returns to the same screen.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use bagel_core::lock;
@@ -23,15 +23,19 @@ mod click_tests;
 mod data;
 #[cfg(test)]
 mod keys_tests;
+#[cfg(test)]
+mod lock_tests;
 mod open_error;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]
-mod quit_tests;
+pub(crate) mod quit_tests;
+#[cfg(test)]
+mod term_tests;
 mod told;
 #[cfg(test)]
 mod view_tests;
-pub use data::{Change, SYNC_JOIN, SYNC_KEEP, change, lock_words, reload, say, tell};
+pub use data::{Change, SYNC_JOIN, SYNC_KEEP, back_up, change, lock_words, reload, say, tell};
 pub use told::Told;
 
 /// The folder of `bagel.db` and the lock file, for screens that read the lock's state.
@@ -49,7 +53,18 @@ impl gpui_kit::Global for DataDir {}
 
 /// The lock's current state (off when there is no lock file).
 pub fn lock_state(cx: &gpui_kit::App) -> lock::LockState {
-    lock::lock_state(&cx.global::<DataDir>().0).unwrap_or_default()
+    read_lock(&cx.global::<DataDir>().0, lock::LockState::default())
+}
+
+/// The same, or why the lock's file can't be read.
+pub fn lock_file(cx: &gpui_kit::App) -> bagel_core::Result<lock::LockState> {
+    lock::lock_state(&cx.global::<DataDir>().0)
+}
+
+/// The lock's state; while its file can't be read, `known`, and on: a damaged file doesn't mean
+/// that there is no lock.
+fn read_lock(dir: &Path, known: lock::LockState) -> lock::LockState {
+    lock::lock_state(dir).unwrap_or(lock::LockState { on: true, ..known })
 }
 
 /// One moment on both clocks: `Instant` stops while a Mac sleeps, the wall clock doesn't.
@@ -85,6 +100,8 @@ pub struct Root {
     /// Whether the hand-in window was open at the last idle check.
     handing_in: bool,
     data: data::Data,
+    /// The lock as it last could be read: its idle time counts on when the file is damaged.
+    known: lock::LockState,
     /// The question about the open hand-in window is showing.
     asking: bool,
 }
@@ -102,6 +119,7 @@ impl Root {
             last_input: now(),
             handing_in: false,
             data: data::Data::default(),
+            known: lock::LockState::default(),
             asking: false,
         };
         me.start(window, cx);
@@ -175,34 +193,64 @@ impl Root {
     /// Quits, after a question when that would lose something. What is being typed is saved on the
     /// way out (`window::set_main`).
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // the lock must not keep Bagel open, and behind it nothing can be saved
-        if self.lock.is_some() {
-            return self.quit_hand_in(window, cx);
+        if self.data.working.is_some() {
+            return self.ask(
+                "Quit",
+                "Bagel is still changing your data file",
+                "This takes a moment. If you quit now, the change isn't made. Your data stays whole.",
+                window,
+                cx,
+                |this, quit, window, cx| match (quit, this.data.working) {
+                    (true, Some(_)) => quit_now(cx),
+                    // done meanwhile, and there may be a new recovery key to read
+                    (true, None) => this.quit(window, cx),
+                    (false, _) => {}
+                },
+            );
         }
-        self.with_shell(cx, |shell, cx| shell.close_palette(window, cx));
+        let locked = self.lock.is_some();
+        if !locked {
+            self.with_shell(cx, |shell, cx| shell.close_palette(window, cx));
+        }
         // a CV form that can't be saved stays and says why
-        if cv::may_leave(window, cx) == cv::Left::Stay {
+        if !locked && cv::may_leave(window, cx) == cv::Left::Stay {
             return;
         }
         if self.told_key(cx) {
+            let detail = if locked {
+                "It can't be shown again. Choose Cancel and unlock Bagel, then save it to a file or write it down."
+            } else {
+                "It can't be shown again. Save it to a file or write it down first."
+            };
             return self.ask(
                 "Quit",
                 "Your recovery key is still showing",
-                "It can't be shown again. Save it to a file or write it down first.",
+                detail,
                 window,
                 cx,
                 |this, quit, window, cx| {
                     if quit {
-                        this.quit_form(window, cx);
+                        this.quit_unsaved(window, cx);
                     }
                 },
             );
         }
-        self.quit_form(window, cx);
+        self.quit_unsaved(window, cx);
     }
 
+    fn quit_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // the lock must not keep Bagel open, and behind it nothing can be saved
+        if self.lock.is_some() {
+            self.quit_hand_in(window, cx);
+        } else {
+            self.quit_form(window, cx);
+        }
+    }
+
+    /// A recovery key that isn't saved is showing, or waits behind another message.
     fn told_key(&self, cx: &App) -> bool {
         (self.data.told.as_ref()).is_some_and(|(told, _)| told.read(cx).holds_key())
+            || self.data.waiting.iter().any(Told::holds_key)
     }
 
     /// The Library keeps a form for its next visit, but not past quitting.
@@ -315,15 +363,27 @@ impl Root {
         if self.lock.is_some() || self.data.working.is_some() {
             return;
         }
-        if lock::lock_state(&self.dir).unwrap_or_default().on {
+        if read_lock(&self.dir, self.known).on {
             self.show_lock(false, window, cx);
         } else {
             self.with_shell(cx, |shell, cx| shell.open_settings("Security", window, cx));
         }
     }
 
-    /// Locks if the idle time has passed; `true` if this call locked.
+    /// Whether the lock is on and its idle time has passed since the last input.
+    fn idle(&mut self) -> bool {
+        self.known = read_lock(&self.dir, self.known);
+        let limit = self.known.idle_minutes.filter(|m| *m > 0);
+        let limit = limit.map(|m| Duration::from_secs(u64::from(m) * 60));
+        self.known.on && limit.is_some_and(|l| since(self.last_input, now()) >= l)
+    }
+
+    /// Locks if the idle time has passed; `true` if this call locked. Not while the data file is
+    /// being changed, which ends by opening it: it is asked again right after that.
     fn check_idle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.data.working.is_some() {
+            return false;
+        }
         let now = now();
         // time awake with the hand-in window open doesn't count, so an upload isn't cut off; nor
         // does it at the first check after it closed. Sleep does count: the person walked away.
@@ -331,13 +391,8 @@ impl Root {
         if std::mem::replace(&mut self.handing_in, open) || open {
             self.last_input = skip_awake(self.last_input, now);
         }
-        let state = lock::lock_state(&self.dir).unwrap_or_default();
-        let limit = state
-            .idle_minutes
-            .filter(|m| *m > 0)
-            .map(|m| Duration::from_secs(u64::from(m) * 60));
         let was_open = self.lock.is_none();
-        if was_open && state.on && limit.is_some_and(|l| since(self.last_input, now) >= l) {
+        if was_open && self.idle() {
             self.show_lock(true, window, cx);
         }
         was_open && self.lock.is_some()
@@ -354,8 +409,14 @@ impl Root {
     /// locks, and the click, key or scroll does nothing else.
     fn input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // the shortest idle time is a minute, so ordinary typing never reads the lock file
-        if since(self.last_input, now()) >= Duration::from_secs(60) && self.check_idle(window, cx) {
-            cx.stop_propagation();
+        if since(self.last_input, now()) >= Duration::from_secs(60) {
+            if self.data.working.is_some() && self.idle() {
+                // the lock comes once the work is done; this must not put it off
+                return;
+            }
+            if self.check_idle(window, cx) {
+                cx.stop_propagation();
+            }
         }
         self.last_input = now();
     }

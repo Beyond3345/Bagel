@@ -1,17 +1,20 @@
 //! The course's folder in the organised University folder: where it is, Open folder, Add file
 //! (copied or moved into a subfolder, then linked), and renaming the folder after the code changes.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use bagel_core::files::adopt;
 use bagel_core::files::{self, Folder};
 use bagel_core::links::{self, Owner};
+use bagel_core::rusqlite::Connection;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::CoursePage;
+use super::gone::in_root;
+use crate::screens::files::place_then;
 use crate::shell::{Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
@@ -92,33 +95,44 @@ impl CoursePage {
         });
     }
 
-    fn put(&mut self, move_it: bool, cx: &mut Context<Self>) {
+    fn put(&mut self, move_it: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.pending_file.take() else {
             return;
         };
         let conn = db(cx);
         let id = self.id();
-        let r = files::subfolders(&conn).and_then(|subs| {
+        let placing = files::subfolders(&conn).and_then(|subs| {
             let sub = subs.get(self.sub).cloned().unwrap_or_default();
-            let dest = files::place(&conn, &file, id, &sub, move_it)?;
+            files::placing(&conn, &file, id, &sub, move_it)
+        });
+        let placing = match placing {
+            Ok(placing) => placing,
+            Err(e) => return self.done(Err(e), cx),
+        };
+        cx.notify();
+        let link = move |conn: &Connection, dest: &Path| {
             // the course may have had it linked where it was: that link followed the file
-            let mine = links::links(&conn, Owner::Course(id))?;
-            if dest != file && mine.iter().any(|l| l.path == dest) {
+            let mine = links::links(conn, Owner::Course(id))?;
+            if dest != file && mine.iter().any(|l| links::same_place(&l.path, dest)) {
                 return Ok(());
             }
-            links::add_link(&conn, Owner::Course(id), "file", &dest, None)
-                .map(|_| ())
-                .map_err(|e| files::undo_place(&conn, e, &file, &dest, move_it))
-        });
-        self.done(r, cx);
+            links::add_link(conn, Owner::Course(id), "file", dest, None).map(|_| ())
+        };
+        place_then(placing, window, cx, link, |this, r, _, cx| this.done(r, cx));
     }
 
     /// Shown above the course's links when Bagel organises a University folder.
     #[allow(clippy::too_many_lines)] // the bar, then its rename and Add file rows
     pub(super) fn folder_bar(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+        if let Some(gone) = self.gone_bar(t, cx) {
+            return gone;
+        }
         let conn = db(cx);
-        let Ok(Some(dir)) = files::course_dir(&conn, self.id()) else {
-            return div();
+        let dir = match files::course_dir(&conn, self.id()) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return div(),
+            // no name is chosen for its folder while the University folder is away
+            Err(e) => return ui::panel(t).p(px(10.)).child(ui::muted(e.to_string(), t)),
         };
         let subs = files::subfolders(&conn).unwrap_or_default();
         let code = self.course.as_ref().map(|c| files::folder_name(&c.code));
@@ -127,15 +141,11 @@ impl CoursePage {
         // not while another course has this folder too
         let rename = code.filter(|c| {
             current.as_deref().is_none_or(|cur| {
-                bagel_core::courses::normalise_code(cur) != bagel_core::courses::normalise_code(c)
+                bagel_core::courses::normalise_code(files::plain_name(cur))
+                    != bagel_core::courses::normalise_code(c)
             }) && !files::folder_shared(&conn, Folder::Course(self.id())).unwrap_or(true)
         });
-        let shown = files::root(&conn)
-            .ok()
-            .flatten()
-            .and_then(|r| dir.strip_prefix(&r).ok().map(PathBuf::from))
-            .unwrap_or_else(|| dir.clone());
-        let open = dir.clone();
+        let shown = in_root(files::root(&conn).ok().flatten().as_deref(), &dir);
         let mut bar = ui::panel(t).p(px(10.)).gap(px(8.)).child(
             div()
                 .flex()
@@ -151,9 +161,14 @@ impl CoursePage {
                 )
                 .child(
                     ui::ghost("open-folder", Some("ext"), "Open folder", t).on_click(cx.listener(
-                        move |this, _, _, cx| match std::fs::create_dir_all(&open) {
-                            Ok(()) => cx.open_with_system(&open),
-                            Err(e) => this.done(Err(e.into()), cx),
+                        |this, _, _, cx| {
+                            // not made again while the University folder is away
+                            let dir = files::ensure_course(&db(cx), this.id());
+                            match dir {
+                                Ok(Some(dir)) => cx.open_with_system(&dir),
+                                Ok(None) => {}
+                                Err(e) => this.done(Err(e), cx),
+                            }
                         },
                     )),
                 )
@@ -231,11 +246,11 @@ impl CoursePage {
                 .child(div().flex_grow(1.))
                 .child(
                     ui::button("copy-in", None, "Copy in", t)
-                        .on_click(cx.listener(|this, _, _, cx| this.put(false, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.put(false, w, cx))),
                 )
                 .child(
                     ui::ghost("move-in", None, "Move in", t)
-                        .on_click(cx.listener(|this, _, _, cx| this.put(true, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| this.put(true, w, cx))),
                 )
                 .child(
                     ui::ghost("put-cancel", None, "Cancel", t).on_click(cx.listener(

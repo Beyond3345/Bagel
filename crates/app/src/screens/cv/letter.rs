@@ -16,7 +16,7 @@ use gpui_kit::{
 use super::{Closed, Left, ask_first, count, files_panel, text};
 use crate::assets;
 use crate::form::{self, Unsaved};
-use crate::shell::db;
+use crate::shell::{Nav, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
@@ -30,8 +30,8 @@ pub struct LetterSheet {
     status: usize,
     /// The people are listed to pick the referee from.
     choosing: bool,
-    /// Asked on, received on, purpose.
-    fields: [Entity<InputState>; 3],
+    /// Asked on, received on, purpose, notes.
+    fields: [Entity<InputState>; 4],
     /// A new person: name, role, email. Empty unless `choosing`: what is typed here becomes the
     /// referee when the letter is saved.
     person: [Entity<InputState>; 3],
@@ -45,6 +45,7 @@ pub struct LetterSheet {
 }
 
 impl EventEmitter<Closed> for LetterSheet {}
+impl EventEmitter<Nav> for LetterSheet {}
 
 impl LetterSheet {
     pub fn new(id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -52,6 +53,7 @@ impl LetterSheet {
             "e.g. 24 Nov 2026",
             "e.g. 2 Dec 2026",
             "What it is for, for example scholarships",
+            "Notes for yourself (optional)",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         let person = [
@@ -60,10 +62,15 @@ impl LetterSheet {
             "Email (optional)",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
+        let people = cv::people(&db(cx));
+        let problem = people.as_ref().err().map(|e| Problem {
+            plain: e.to_string().into(),
+            original: e.original().into(),
+        });
         let mut me = Self {
             id,
             referee: None,
-            people: cv::people(&db(cx)).unwrap_or_default(),
+            people: people.unwrap_or_default(),
             status: 0,
             choosing: id.is_none(),
             fields,
@@ -72,7 +79,7 @@ impl LetterSheet {
             asking: Unsaved::default(),
             files: Vec::new(),
             used: Vec::new(),
-            problem: None,
+            problem,
             original: false,
         };
         me.clean = me.typed(cx);
@@ -107,6 +114,7 @@ impl LetterSheet {
                 day(l.asked_on),
                 day(l.received_on),
                 l.purpose.unwrap_or_default(),
+                l.notes.unwrap_or_default(),
             ];
             for (f, v) in self.fields.iter().zip(values) {
                 f.update(cx, |s, cx| s.set_value(v, window, cx));
@@ -140,16 +148,41 @@ impl LetterSheet {
         cx.notify();
     }
 
+    /// Chooses a status, and fills in today where its date is empty.
+    fn set_status(&mut self, status: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.status = status;
+        // "Asked" and "Received" stand in the order of their dates
+        if let Some(date) = status.checked_sub(1).and_then(|i| self.fields.get(i))
+            && text(date, cx).is_empty()
+        {
+            let today = chrono::Local::now().format("%-d %b %Y").to_string();
+            date.update(cx, |s, cx| s.set_value(today, window, cx));
+        }
+        cx.notify();
+    }
+
     /// The letter as the sheet shows it.
     fn typed(&self, cx: &App) -> LetterInput {
-        let [asked, received, purpose] = self.fields.each_ref().map(|f| Some(text(f, cx)));
+        let [asked, received, purpose, notes] = self.fields.each_ref().map(|f| Some(text(f, cx)));
+        // a date just filled in says how far the letter is
+        let new = |now: &Option<String>, was: &Option<String>| {
+            now.as_deref().is_some_and(|d| !d.is_empty())
+                && was.as_deref().is_none_or(str::is_empty)
+        };
+        let status = if new(&received, &self.clean.received_on) {
+            2
+        } else if new(&asked, &self.clean.asked_on) {
+            self.status.max(1)
+        } else {
+            self.status
+        };
         LetterInput {
             referee_id: self.referee.as_ref().map_or(0, |p| p.id),
             asked_on: asked,
             received_on: received,
             purpose,
-            notes: None, // the sheet doesn't show them; editing leaves them alone
-            status: LETTER_STATUSES[self.status].into(),
+            notes,
+            status: LETTER_STATUSES[status].into(),
         }
     }
 
@@ -233,7 +266,7 @@ impl Render for LetterSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let me = cx.entity();
-        let [asked, received, purpose] = &self.fields;
+        let [asked, received, purpose, notes] = &self.fields;
         let who = match self.referee.as_ref().filter(|_| !self.choosing) {
             None => self.picker(&t, cx),
             Some(p) => {
@@ -255,6 +288,10 @@ impl Render for LetterSheet {
                     .gap(px(10.))
                     .child(ui::badge_at(assets::ui_icon("user"), Hue::Magenta, 36., &t))
                     .child(ui::title_detail(p.name.clone(), detail, &t))
+                    .children(p.email.clone().filter(|e| is_email(e)).map(|email| {
+                        ui::ghost("l-email", Some("mail"), "Email", &t)
+                            .on_click(move |_, _, cx| cx.open_url(&format!("mailto:{email}")))
+                    }))
                     .child(
                         ui::ghost("l-change", None, "Change", &t).on_click(cx.listener(
                             |this, _, _, cx| {
@@ -294,8 +331,16 @@ impl Render for LetterSheet {
         };
         let mut used = ui::panel(&t);
         for (i, a) in self.used.iter().enumerate() {
+            let id = a.id;
             used = used.child(
                 ui::row(&t, i + 1 == self.used.len())
+                    .id(("l-used", u64::try_from(id).unwrap_or_default()))
+                    .map(|d| ui::press(d, a.title.clone(), &t))
+                    .cursor_pointer()
+                    .hover(|r| r.bg(t.subtle))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(Nav::Go(Route::Application(id)));
+                    }))
                     .child(ui::ui_icon("award", 15., t.faint))
                     .child(
                         div()
@@ -360,10 +405,9 @@ impl Render for LetterSheet {
                         &["To ask", "Asked", "Received"],
                         self.status,
                         &t,
-                        move |i, _, cx| {
+                        move |i, window, cx| {
                             me.update(cx, |this, cx| {
-                                this.status = i;
-                                cx.notify();
+                                this.set_status(i, window, cx);
                             });
                         },
                     )),
@@ -376,6 +420,7 @@ impl Render for LetterSheet {
                     .child(ui::field("Received on", Input::new(received), &t).flex_1()),
             )
             .child(ui::field("For", Input::new(purpose), &t))
+            .child(ui::field("Notes", Input::new(notes), &t))
             .child(ui::label(format!("Letter · {}", self.files.len()), &t))
             .child(files)
             .child(ui::label(format!("Used in · {}", self.used.len()), &t))
@@ -444,4 +489,10 @@ impl Render for LetterSheet {
                     .child(card),
             )
     }
+}
+
+/// One plain address, which can stand in a `mailto:` link as it is.
+fn is_email(text: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "@.-_+".contains(c);
+    text.matches('@').count() == 1 && text.chars().all(plain)
 }

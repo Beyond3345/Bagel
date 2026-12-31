@@ -5,12 +5,12 @@
 
 use std::path::PathBuf;
 
-use bagel_core::cv::{self, Imported, There};
+use bagel_core::cv::{self, Imported, There, Top};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
-    px,
+    Context, EventEmitter, ExternalPaths, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    div, hsla, px,
 };
 
 use super::show::month;
@@ -26,10 +26,17 @@ pub struct ImportSheet {
     focus: FocusHandle,
     file: Option<PathBuf>,
     parsed: Vec<Imported>,
+    /// The name and contact lines that the profile lacks, and whether to add them.
+    top: Top,
+    add_top: bool,
+    /// Move what follows a title's first comma to the place.
+    places: bool,
     /// For each record of `parsed`: what the CV has of it.
     there: Vec<Vec<There>>,
     /// For each record of `parsed`: add it.
     on: Vec<Vec<bool>>,
+    /// The record whose lines are showing.
+    shown: Option<(usize, usize)>,
     problem: Option<Problem>,
     original: bool,
 }
@@ -45,8 +52,12 @@ impl ImportSheet {
             focus,
             file: None,
             parsed: Vec::new(),
+            top: Top::default(),
+            add_top: true,
+            places: false,
             there: Vec::new(),
             on: Vec::new(),
+            shown: None,
             problem: None,
             original: false,
         }
@@ -54,27 +65,36 @@ impl ImportSheet {
 
     fn choose(window: &mut Window, cx: &mut Context<Self>) {
         crate::pick::here(true, "Read", window, cx, |this, file, _, cx| {
-            let read = cv::parse_file(&file)
-                .and_then(|p| cv::already_there(&db(cx), &p).map(|there| (p, there)));
-            match read {
-                Ok((parsed, there)) => {
-                    this.on = there
-                        .iter()
-                        .map(|s| s.iter().map(|t| *t == There::No).collect())
-                        .collect();
-                    (this.parsed, this.there) = (parsed, there);
-                    this.problem = None;
-                }
-                Err(e) => {
-                    this.parsed.clear();
-                    this.on.clear();
-                    this.there.clear();
-                    this.problem = Some(e.into());
-                }
-            }
-            this.file = Some(file);
-            cx.notify();
+            this.read(file, cx);
         });
+    }
+
+    fn read(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        self.top = Top::default();
+        let read = cv::parse_file(&file).and_then(|mut p| {
+            let top = cv::take_top(&mut p);
+            self.top = cv::top_news(&db(cx), &top)?;
+            cv::already_there(&db(cx), &p).map(|there| (p, there))
+        });
+        match read {
+            Ok((parsed, there)) => {
+                self.on = there
+                    .iter()
+                    .map(|s| s.iter().map(|t| *t == There::No).collect())
+                    .collect();
+                (self.parsed, self.there) = (parsed, there);
+                self.problem = None;
+            }
+            Err(e) => {
+                self.parsed.clear();
+                self.on.clear();
+                self.there.clear();
+                self.problem = Some(e.into());
+            }
+        }
+        self.shown = None;
+        self.file = Some(file);
+        cx.notify();
     }
 
     /// What is ticked.
@@ -97,8 +117,17 @@ impl ImportSheet {
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
-        match cv::add_imported(&db(cx), &self.chosen()) {
-            Ok(r) => {
+        let conn = db(cx);
+        let top = if self.add_top {
+            self.top.clone()
+        } else {
+            Top::default()
+        };
+        let lines = top.contacts.len() + usize::from(top.name.is_some());
+        let done = cv::add_imported(&conn, &self.chosen(), self.places)
+            .and_then(|r| Ok((r, cv::add_top(&conn, &top)?)));
+        match done {
+            Ok((r, top)) => {
                 let into = match r.sections {
                     0 => String::new(),
                     n => format!(" and {}", count(n, "new section")),
@@ -108,9 +137,24 @@ impl ImportSheet {
                     0 => String::new(),
                     n => format!(" {} in your CV already.", count(n, "record")),
                 };
-                cx.emit(Nav::Say(
-                    format!("Added {}{into}.{skipped}", count(r.records, "record")).into(),
-                ));
+                let profile = match lines {
+                    0 => String::new(),
+                    n => format!(", and {} to your profile", count(n, "line")),
+                };
+                let what = format!("Added {}{into}{profile}", count(r.records, "record"));
+                cx.emit(Nav::Say(format!("{what}.{skipped}").into()));
+                let added = r.added;
+                crate::undo::offer(what, cx, move |conn| {
+                    Ok(
+                        match cv::remove_imported(conn, &added)? + cv::remove_top(conn, &top)? {
+                            0 => None,
+                            n => Some(format!(
+                                "Undone, except {} changed since.",
+                                count(n, "item")
+                            )),
+                        },
+                    )
+                });
                 cx.emit(Closed(true));
             }
             Err(e) => {
@@ -142,7 +186,55 @@ impl Render for ImportSheet {
             ui::ui_icon(glyph, 15., colour)
         };
         let records: usize = self.on.iter().flatten().filter(|on| **on).count();
+        let check: usize = (self.parsed.iter())
+            .map(|s| s.records.iter().filter(|r| cv::doubtful(r, s)).count())
+            .sum();
+        let (amber, _) = t.hue(Hue::Amber);
         let mut preview = div().flex().flex_col().gap(px(8.));
+        let mine: Vec<&str> = (self.top.name.iter().map(String::as_str))
+            .chain(self.top.contacts.iter().map(|(_, text)| &**text))
+            .collect();
+        let profile = !mine.is_empty();
+        if profile {
+            let on = self.add_top;
+            preview = preview.child(ui::label("Your profile", &t)).child(
+                ui::panel(&t).child(
+                    ui::row(&t, true)
+                        .id("imp-top")
+                        .map(|d| ui::check(d, on, "Name and contact lines", &t))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(t.subtle))
+                        .child(tick(on))
+                        .child(div().min_w_0().flex_1().child(mine.join(" · ")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.add_top ^= true;
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        let mut all = self.parsed.iter().flat_map(|s| &s.records);
+        if let Some((title, place)) = all.find_map(cv::ImportedRecord::split_place) {
+            let on = self.places;
+            preview = preview.child(
+                div()
+                    .id("imp-places")
+                    .map(|d| ui::check(d, on, "Places after the first comma", &t))
+                    .min_h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .child(tick(on))
+                    .child(div().min_w_0().flex_1().child(format!(
+                        "What follows the first comma is the place: \u{201c}{title}\u{201d} at \u{201c}{place}\u{201d}"
+                    )))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.places ^= true;
+                        cx.notify();
+                    })),
+            );
+        }
         for (i, s) in self.parsed.iter().enumerate() {
             let mut p = ui::panel(&t);
             let n = s.records.len();
@@ -161,8 +253,9 @@ impl Render for ImportSheet {
                     There::Same => Some("in your CV already".to_owned()),
                     There::Changed => Some("differs from your CV".to_owned()),
                 };
+                let open = self.shown == Some((i, j));
                 p = p.child(
-                    ui::row(&t, j + 1 == n)
+                    ui::row(&t, j + 1 == n && !open)
                         .id(("imp-rec", i * 10_000 + j))
                         .py(px(6.))
                         .child(tick(on))
@@ -174,7 +267,25 @@ impl Render for ImportSheet {
                                 .when(!on, |d| d.text_color(t.faint))
                                 .child(r.title.clone()),
                         )
+                        .when(cv::doubtful(r, s), |d| {
+                            d.child(div().flex_none().text_color(amber).child("check"))
+                        })
                         .child(ui::muted(joined([dates, lines, there]), &t).flex_none())
+                        .when(!r.lines.is_empty(), |d| {
+                            let (glyph, word) = if open {
+                                ("chu", "Hide the lines")
+                            } else {
+                                ("chd", "Show the lines")
+                            };
+                            d.child(
+                                ui::icon_ghost(("imp-lines", i * 10_000 + j), glyph, word, &t)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation(); // the row ticks the record
+                                        this.shown = (!open).then_some((i, j));
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .when(!have, |d| {
                             ui::check(d, on, r.title.clone(), &t)
                                 .cursor_pointer()
@@ -185,6 +296,19 @@ impl Render for ImportSheet {
                                 }))
                         }),
                 );
+                if open {
+                    let lines = r.lines.iter().map(|l| ui::muted(format!("• {l}"), &t));
+                    p = p.child(
+                        ui::row(&t, j + 1 == n).child(
+                            div()
+                                .pl(px(23.))
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .children(lines),
+                        ),
+                    );
+                }
             }
             let new = self.there[i].iter().filter(|t| **t != There::Same).count();
             let all = new > 0 && self.on[i].iter().filter(|on| **on).count() == new;
@@ -245,15 +369,28 @@ impl Render for ImportSheet {
             })
             .when(self.file.is_none(), |d| {
                 d.child(ui::muted(
-                    "Choose a .docx, .txt or .md CV. Headings become sections, other lines become \
+                    "Choose a .docx, .txt or .md CV, or drop one here. Headings become sections, other lines become \
                      records, and bullets become a record's lines. You choose what is added.",
                     &t,
                 ))
             })
             .when(
-                self.file.is_some() && self.parsed.is_empty() && self.problem.is_none(),
+                self.file.is_some()
+                    && self.parsed.is_empty()
+                    && !profile
+                    && self.problem.is_none(),
                 |d| d.child(ui::muted("Nothing to import was found in that file.", &t)),
             )
+            .when(check > 0, |d| {
+                d.child(ui::muted(
+                    format!(
+                        "{} marked \u{201c}check\u{201d}: the file didn't make clear what is a title and \
+                         what is a date or a line.",
+                        count(check, "record")
+                    ),
+                    &t,
+                ))
+            })
             .child(preview);
         let card = ui::panel(&t)
             .w(px(540.))
@@ -302,7 +439,7 @@ impl Render for ImportSheet {
                         .flex_grow(1.)
                         .truncate(),
                     )
-                    .when(records > 0, |d| {
+                    .when(records > 0 || (profile && self.add_top), |d| {
                         d.child(
                             ui::button("imp-add", Some("plus"), "Add to CV", &t)
                                 .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
@@ -313,6 +450,11 @@ impl Render for ImportSheet {
         form::on_escape(div(), escape, cx)
             .track_focus(&self.focus)
             .id("import-scrim")
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+                if let Some(file) = dropped.paths().first() {
+                    this.read(file.clone(), cx);
+                }
+            }))
             .occlude()
             .absolute()
             .inset_0()

@@ -25,6 +25,8 @@ Feedback is welcome in Issues.
 - **CV.** Records, applications and letters, exported through LaTeX or Typst styles.
 - **Safety.** A password lock with a recovery key, optional database encryption (SQLCipher),
   Touch ID on macOS, automatic backups, and Undo for what you remove.
+- **Updates.** Asks GitHub for a new version when it starts and every six hours, and downloads only
+  when you say so. Settings › About turns the asking off. Nothing about you is sent.
 - **Sync (beta).** Two or more computers through a folder your sync drive already carries
   (OneDrive, Dropbox, Synology Drive). Everything Bagel writes there is encrypted. Tested between
   data folders on one Mac, not yet between two real computers, so keep a backup.
@@ -44,6 +46,7 @@ and Perl (Strawberry Perl), for SQLCipher's bundled OpenSSL; on Linux the usual 
 ```bash
 cargo run -p bagel          # run
 cargo test --workspace      # tests
+cargo xtask check-win       # on a Mac: does it still compile for Windows (needs cargo-xwin)
 cargo xtask package-mac     # or package-win / package-linux: installers in dist/
 ```
 

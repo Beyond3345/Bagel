@@ -235,6 +235,7 @@ fn a_course_added_to_a_term_removed_again_does_not_wait_for_ever() {
         let old = course(a, term, "AA100");
         settle(&all, 1_000);
         courses::remove_course(c, old, true).unwrap();
+        settle(&all, 1_500); // on its own, so the term comes back without it
         courses::remove_term(c, term).unwrap();
         settle(&all, 2_000);
         restore(b, removed_id(b, "terms")).unwrap();

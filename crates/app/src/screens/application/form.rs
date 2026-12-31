@@ -33,11 +33,12 @@ impl ApplicationPage {
             a.organisation.unwrap_or_default(),
             due,
             a.subject.unwrap_or_default(),
+            a.url.unwrap_or_default(),
         ];
         for (f, v) in self.fields.iter().zip(values) {
             f.update(cx, |s, cx| s.set_value(v, window, cx));
         }
-        for (f, v) in self.areas.iter().zip([a.description, a.recipient]) {
+        for (f, v) in self.areas.iter().zip([a.description, a.recipient, a.notes]) {
             let v = v.unwrap_or_default();
             f.update(cx, |s, cx| s.set_value(v, window, cx));
         }
@@ -70,11 +71,11 @@ impl ApplicationPage {
 
     /// The application as the form shows it.
     fn typed(&self, cx: &App) -> ApplicationInput {
-        let [title, org, due, subject] = self
+        let [title, org, due, subject, url] = self
             .fields
             .each_ref()
             .map(|f| f.read(cx).value().trim().to_owned());
-        let [description, recipient] = self
+        let [description, recipient, notes] = self
             .areas
             .each_ref()
             .map(|f| f.read(cx).value().trim().to_owned());
@@ -87,6 +88,8 @@ impl ApplicationPage {
             recipient: Some(recipient),
             subject: Some(subject),
             status: APPLICATION_STATUSES[self.status].into(),
+            url: Some(url),
+            notes: Some(notes),
         }
     }
 
@@ -130,14 +133,13 @@ impl ApplicationPage {
         let r = self.write(cx);
         if r.is_ok() {
             self.editing = false;
-            self.removed.clear();
         }
         self.done(r, window, cx);
     }
 
     #[allow(clippy::too_many_lines)] // the form, read top to bottom
     pub(super) fn form(&self, t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let [title, org, due, subject] = &self.fields;
+        let [title, org, due, subject, url] = &self.fields;
         let (me, me2) = (cx.entity(), cx.entity());
         let id = self.id;
         let yes = cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -223,6 +225,7 @@ impl ApplicationPage {
                 )),
                 t,
             ))
+            .child(ui::field("Link", Input::new(url), t))
             .child(ui::field(
                 "The advert",
                 div()
@@ -240,6 +243,13 @@ impl ApplicationPage {
             .child(ui::field(
                 "Cover letter: subject line",
                 Input::new(subject),
+                t,
+            ))
+            .child(ui::field(
+                "Notes",
+                div()
+                    .h(px(60.))
+                    .child(Textarea::new(&self.areas[2]).h_full()),
                 t,
             ))
             .child(

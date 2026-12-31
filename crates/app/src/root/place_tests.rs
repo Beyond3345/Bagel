@@ -26,7 +26,7 @@ fn refresh(root: &Entity<Root>, window: &mut VisualTestContext) {
 }
 
 fn shown(root: &Entity<Root>, window: &mut VisualTestContext) -> Option<Route> {
-    root.read_with(window, |r, cx| r.shell.as_ref().unwrap().read(cx).on())
+    root.read_with(window, |r, cx| r.shell.as_ref().unwrap().read(cx).route())
 }
 
 fn press(name: &'static str, window: &mut VisualTestContext) {

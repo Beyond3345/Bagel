@@ -74,7 +74,12 @@ impl CvPage {
             }
             cx.notify();
         });
-        self.letter_sheet = Some((sheet, sub));
+        let go = cx.subscribe(&sheet, |_, _, nav: &Nav, cx| {
+            if let Nav::Go(to) = nav {
+                cx.emit(Nav::Go(*to));
+            }
+        });
+        self.letter_sheet = Some((sheet, [sub, go]));
         cx.notify();
     }
 

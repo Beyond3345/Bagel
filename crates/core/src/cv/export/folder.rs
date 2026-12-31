@@ -37,8 +37,9 @@ fn taken_by(conn: &Connection, me: Option<i64>, folder: &Path) -> Result<Option<
     Ok(None)
 }
 
-/// Where to export: the application's linked folder, else a new one in `parent` named after its
-/// title and organisation, with a number when that name is taken. The full CV (`None`) goes to
+/// Where to export: the application's linked folder, unless not even the folder it was in is on
+/// this computer; else a new one in `parent` named after its title and organisation, with a
+/// number when that name is taken. The full CV (`None`) goes to
 /// `full-cv`, and to the same folder next time.
 pub fn suggest_folder(
     conn: &Connection,
@@ -47,10 +48,12 @@ pub fn suggest_folder(
 ) -> Result<PathBuf> {
     if let Some(id) = application
         && let Some(f) = application_folder(conn, id)?
+        // on another computer the folder may be in a place that isn't here
+        && (f.is_dir() || f.parent().is_some_and(Path::is_dir))
     {
         return Ok(f);
     }
-    free_folder(conn, application, parent)
+    free_folder(conn, application, parent, false)
 }
 
 /// The folder to export to when the user picked `chosen`. One that holds other things gets a new
@@ -66,14 +69,33 @@ pub fn new_folder(conn: &Connection, application: Option<i64>, chosen: &Path) ->
     let used = std::fs::read_dir(chosen)
         .is_ok_and(|list| list.flatten().any(|item| !hidden(&item.file_name())));
     if used && !exported {
-        free_folder(conn, application, chosen)
+        free_folder(conn, application, chosen, false)
     } else {
         Ok(chosen.to_path_buf())
     }
 }
 
-/// A folder in `parent` that is free, or holds the full CV already.
-fn free_folder(conn: &Connection, application: Option<i64>, parent: &Path) -> Result<PathBuf> {
+/// A new folder beside an exported one, to start again with another style.
+pub fn folder_beside(
+    conn: &Connection,
+    application: Option<i64>,
+    exported: &Path,
+) -> Result<PathBuf> {
+    free_folder(
+        conn,
+        application,
+        exported.parent().unwrap_or(exported),
+        true,
+    )
+}
+
+/// A folder in `parent` that is free, or holds the full CV already unless it must be `new`.
+fn free_folder(
+    conn: &Connection,
+    application: Option<i64>,
+    parent: &Path,
+    new: bool,
+) -> Result<PathBuf> {
     let name = match application {
         Some(id) => {
             let a = super::applications::application(conn, id)?;
@@ -84,8 +106,9 @@ fn free_folder(conn: &Connection, application: Option<i64>, parent: &Path) -> Re
     };
     let first = parent.join(&name);
     let usable = |f: &Path| {
-        let ours =
-            application.is_none() && (f.join(DATA_LATEX).exists() || f.join(DATA_TYPST).exists());
+        let ours = !new
+            && application.is_none()
+            && (f.join(DATA_LATEX).exists() || f.join(DATA_TYPST).exists());
         // linked but missing here still counts as taken: it may be on another computer
         (ours || !f.exists()) && matches!(taken_by(conn, application, f), Ok(None))
     };

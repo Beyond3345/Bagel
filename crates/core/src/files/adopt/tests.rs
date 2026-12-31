@@ -302,7 +302,7 @@ fn reading_a_course_file_again_only_adds() {
 }
 
 #[test]
-fn importing_another_folder_says_what_stays_behind() {
+fn importing_another_folder_keeps_library_files() {
     let root = temp("left", &["one", "two/Y1T1/ELEC1010", "sync"]);
     let c = db::open_in_memory().unwrap();
     turn_on(&c, &root.join("one"), &[]).unwrap();
@@ -311,13 +311,15 @@ fn importing_another_folder_says_what_stays_behind() {
     let input = crate::library::ItemInput {
         kind: "slides".into(),
         title: "Week 1".into(),
-        file: Some(file),
+        file: Some(file.clone()),
         ..Default::default()
     };
-    crate::library::add_item(&c, &input).unwrap();
+    let id = crate::library::add_item(&c, &input).unwrap();
     crate::sync::turn_on(&c, &root.join("sync"), "A").unwrap();
     let added = import(&c, &plan(&root.join("two"), "Y1T1", &["ELEC1010"], true)).unwrap();
-    assert_eq!(added.problems, [links::left_behind(1).unwrap()]);
+    assert_eq!(added.problems.len(), 0);
+    let item = crate::library::item(&c, id).unwrap();
+    assert_eq!((item.file, item.file_missing), (Some(file), false));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -404,7 +406,8 @@ fn a_graded_course_keeps_its_pending_work() {
     let resit = parse_course_file("| Resit | 10% | 2027-10-01 |", Year::nearest())
         .rows
         .remove(0);
-    courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    let resit = courses::add_assessment(&c, course, &resit.assessment).unwrap();
+    courses::set_status(&c, resit, "pending").unwrap();
     std::fs::write(
         root.join("Y1T1/ENGG1010/bagel-course.txt"),
         "| New | 10% | 2027-11-01 | |\n",
@@ -487,7 +490,7 @@ fn with_course_file(name: &str, text: &str) -> (Connection, PathBuf, i64, Added)
 #[test]
 fn a_course_file_sets_the_look_and_the_places() {
     let (c, root, id, added) = with_course_file(
-        "look",
+        "look-places",
         "icon: digital SYSTEMS\ncolour: Emerald\nguide: Outline.pdf\nlectures: Slides; Lectures\n",
     );
     assert!(added.problems.is_empty(), "{:?}", added.problems);
@@ -643,7 +646,7 @@ fn impossible_term_dates_are_named_before_the_import() {
 fn a_term_name_bagel_refuses_names_its_folder() {
     let root = temp("oddterm", &["Y1T1/COMP1080"]);
     let mut p = plan(&root, "Y1T1", &["COMP1080"], false);
-    p.terms[0].name = "Fall 25".into();
+    p.terms[0].name = "Term 99999".into();
     let e = import(&db::open_in_memory().unwrap(), &p).unwrap_err();
     assert!(e.to_string().starts_with("Y1T1: "), "{e}");
 }
@@ -761,7 +764,9 @@ fn the_agent_guide_matches_bagel() {
     assert!(f.problems.is_empty(), "{:?}", f.problems);
     assert!(f.name.is_some() && f.credits.is_some() && f.target.is_some() && f.grade.is_some());
     assert!(f.icon.is_some() && f.hue.is_some() && f.places.len() == 4);
-    let cv = crate::cv::parse_text(&block("cv example"));
+    let mut cv = crate::cv::parse_text(&block("cv example"));
+    let top = crate::cv::take_top(&mut cv);
+    assert_eq!((top.name.is_some(), top.contacts.len()), (true, 2));
     let read: Vec<_> = (cv.iter())
         .map(|s| (s.title.as_str(), s.records.len()))
         .collect();

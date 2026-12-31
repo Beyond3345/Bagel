@@ -107,22 +107,19 @@ pub(crate) fn natural(table: &str) -> bool {
 /// A field's stamp here; `-` is when the row was deleted, `+` when it was last brought back.
 pub(crate) fn stamp(conn: &Connection, t: &str, id: &Value, col: &str) -> Result<Option<String>> {
     Ok(conn
-        .query_row(
-            "SELECT hlc FROM sync_fields WHERE tbl = ?1 AND id = ?2 AND col = ?3",
-            params![t, id, col],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT hlc FROM sync_fields WHERE tbl = ?1 AND id = ?2 AND col = ?3")?
+        .query_row(params![t, id, col], |r| r.get(0))
         .optional()?)
 }
 
 /// Records a stamp unless a later one is already there, so the order changes arrive in
 /// doesn't matter.
 pub(crate) fn raise(conn: &Connection, t: &str, id: &Value, col: &str, h: &str) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO sync_fields VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (tbl, id, col) DO UPDATE SET hlc = max(hlc, excluded.hlc)",
-        params![t, id, col, h],
-    )?;
+    )?
+    .execute(params![t, id, col, h])?;
     Ok(())
 }
 
@@ -133,7 +130,7 @@ pub(crate) fn dead(conn: &Connection, t: &str, id: &Value) -> Result<bool> {
 }
 
 pub(crate) fn columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
-    let mut st = conn.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let mut st = conn.prepare_cached("SELECT name FROM pragma_table_info(?1)")?;
     Ok(st
         .query_map([table], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
@@ -232,7 +229,7 @@ pub(crate) fn read_row(
         .map(|c| format!("\"{c}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut st = conn.prepare(&format!("SELECT {list} FROM main.{t} WHERE {pk} = ?1"))?;
+    let mut st = conn.prepare_cached(&format!("SELECT {list} FROM main.{t} WHERE {pk} = ?1"))?;
     let mut rows = st.query([id])?;
     let Some(r) = rows.next()? else {
         return Ok(None);
@@ -356,10 +353,8 @@ pub fn flush(conn: &Connection, device: &str, now_ms: u64) -> Result<Vec<Op>> {
             if let Some(b) = stamp(conn, t, id, c)? {
                 was.insert(c.clone(), Json::from(b));
             }
-            conn.execute(
-                "INSERT OR REPLACE INTO sync_fields VALUES (?1, ?2, ?3, ?4)",
-                params![t, id, c, h],
-            )?;
+            conn.prepare_cached("INSERT OR REPLACE INTO sync_fields VALUES (?1, ?2, ?3, ?4)")?
+                .execute(params![t, id, c, h])?;
         }
         // every later change of a row brought back says so, in case it arrives first
         if let Some(back) = stamp(conn, t, id, "+")? {

@@ -35,7 +35,7 @@ pub(super) fn quiz(c: &Connection, course: i64) -> i64 {
 
 pub(super) fn removed_id(c: &Connection, table: &str) -> i64 {
     let all = removed(c).unwrap();
-    all.iter().find(|r| r.1 == table).unwrap().0
+    all.iter().find(|r| r.table == table).unwrap().id
 }
 
 fn grades_of(c: &Connection) -> Vec<String> {
@@ -101,10 +101,15 @@ fn a_restored_course_and_its_assessments_come_back_everywhere() {
     apply(&b, &gone, "bbbb").unwrap();
     assert_eq!(search::search(&b, "Hydraulics").unwrap().len(), 0);
 
-    let first = restore(&b, removed_id(&b, "assessments")).unwrap_err();
+    // one row stands for the course and all that went with it
+    let list = removed(&b).unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].what, "course, with 1 assessment");
+    let sql = "SELECT id FROM sync_removed WHERE tbl = 'assessments'";
+    let alone = b.query_row(sql, [], |r| r.get(0)).unwrap();
+    let first = restore(&b, alone).unwrap_err();
     assert!(first.to_string().contains("Restore that first"));
-    restore(&b, removed_id(&b, "courses")).unwrap();
-    restore(&b, removed_id(&b, "assessments")).unwrap();
+    assert_eq!(restore(&b, list[0].id).unwrap(), None);
     assert_eq!(courses::assessment(&b, q).unwrap().course_id, id);
     assert_eq!(search::search(&b, "Hydraulics").unwrap().len(), 1);
     let back = flush(&b, "bbbb", 3_000).unwrap();

@@ -461,12 +461,28 @@ fn an_entry_two_computers_read_becomes_one_item() {
     assert_eq!(left[0].keywords, ["mine"]);
     assert_eq!(left[0].url.as_deref(), Some("https://example.org"));
 
-    // one with notes of its own stays
+    // what is written on either stays, on the older one, at the next look and with no other change
+    let first = left[0].id;
+    set_notes(&c, first, "", "First").unwrap();
     let twin_2 = paste_twin(&c, truss, entry);
-    assert_ne!(twin, twin_2);
     set_notes(&c, twin_2, "", "Mine").unwrap();
-    put(&c, truss, &bib, entry);
-    assert_eq!(items(&c).unwrap().len(), 2);
+    assert!(sync_project_bib(&c, truss, &bib).unwrap().changed);
+    let left = items(&c).unwrap();
+    assert_eq!((left.len(), left[0].id), (1, first));
+    let notes = left[0].notes.clone().unwrap();
+    assert!(notes.contains("First") && notes.contains("Mine"));
+    assert!(!sync_project_bib(&c, truss, &bib).unwrap().changed);
+
+    // two that have a file each are kept
+    let twin_3 = paste_twin(&c, truss, entry);
+    c.execute(
+        "UPDATE library_items SET file_path = '/x/' || id || '.pdf'",
+        [],
+    )
+    .unwrap();
+    assert!(!sync_project_bib(&c, truss, &bib).unwrap().changed);
+    put(&c, truss, &bib, &format!("{entry}\n\n"));
+    assert!(items(&c).unwrap().iter().any(|i| i.id == twin_3));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

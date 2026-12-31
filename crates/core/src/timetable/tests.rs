@@ -2,6 +2,10 @@ use super::*;
 
 const ICS: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:CIVL 2101 Lecture\\, Structures\r\nLOCATION:Room\r\n  4.12\r\nDTSTART;TZID=\"(UTC+08:00) Somewhere\":20270301T090000\r\nDTEND;TZID=\"(UTC+08:00) Somewhere\":20270301T105000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4\r\nEXDATE;TZID=\"(UTC+08:00) Somewhere\":20270303T090000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Reading week\r\nDTSTART;VALUE=DATE:20270315\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:MATH1001 Tutorial\r\nDTSTART:20270302T140000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
+fn counts(i: Imported) -> (usize, usize) {
+    (i.classes, i.skipped)
+}
+
 fn at(m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime {
     NaiveDate::from_ymd_opt(2027, m, d)
         .unwrap()
@@ -42,13 +46,13 @@ fn import_links_courses_and_replaces() {
     };
     let civl = crate::courses::add_course(&conn, term, &input).unwrap();
     let today = NaiveDate::from_ymd_opt(2027, 2, 20).unwrap();
-    assert_eq!(import(&conn, ICS, today).unwrap(), (4, 1));
+    assert_eq!(counts(import(&conn, ICS, today).unwrap()), (4, 1));
     let monday = classes_on(&conn, NaiveDate::from_ymd_opt(2027, 3, 1).unwrap()).unwrap();
     assert_eq!(monday[0].course_id, Some(civl));
     let tuesday = classes_on(&conn, NaiveDate::from_ymd_opt(2027, 3, 2).unwrap()).unwrap();
     assert_eq!(tuesday[0].course_id, None);
     assert_eq!(
-        import(&conn, ICS, today).unwrap().0,
+        import(&conn, ICS, today).unwrap().classes,
         4,
         "replaced, not doubled"
     );
@@ -137,11 +141,11 @@ fn a_reminder_is_not_the_class() {
 
 #[test]
 fn a_class_goes_to_the_course_it_names() {
-    assert!(names_code("civl 2101 Lecture", "CIVL2101"));
-    assert!(names_code("2027_CIVL2101-L01", "CIVL2101"));
-    assert!(names_code("CIVL2101結構", "CIVL2101"));
-    assert!(!names_code("MATH1013 Lecture", "MATH101"));
-    assert!(!names_code("XMATH101", "MATH101"));
+    assert!(owner::names_code("civl 2101 Lecture", "CIVL2101").is_some());
+    assert!(owner::names_code("2027_CIVL2101-L01", "CIVL2101").is_some());
+    assert!(owner::names_code("CIVL2101結構", "CIVL2101").is_some());
+    assert!(owner::names_code("MATH1013 Lecture", "MATH101").is_none());
+    assert!(owner::names_code("XMATH101", "MATH101").is_none());
 
     let conn = crate::db::open_in_memory().unwrap();
     let day = |m, d| NaiveDate::from_ymd_opt(2027, m, d);
@@ -171,5 +175,5 @@ fn classes_after_the_last_term_are_kept() {
     crate::courses::add_term(&conn, "Year 1", "Term 1", d(2026, 9, 1), d(2026, 12, 30)).unwrap();
     // next term isn't in Bagel yet
     let today = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
-    assert_eq!(import(&conn, ICS, today).unwrap(), (4, 1));
+    assert_eq!(counts(import(&conn, ICS, today).unwrap()), (4, 1));
 }

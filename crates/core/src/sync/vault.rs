@@ -9,8 +9,10 @@
 //! ```
 //!
 //! Every file is sealed with XChaCha20-Poly1305 under the sync key, its relative name bound in as
-//! associated data. A device writes and deletes only files with its own id in the name (Remove
-//! device is the one exception), so sync drives never make conflict copies; readers skip names
+//! associated data. A device writes only files with its own id in the name (Remove device is the
+//! one exception), so sync drives never make conflict copies. It deletes only those too, except
+//! what a device that left can't delete itself: its log, once everyone has read it, and copies
+//! nobody can join from any more. Readers skip names
 //! they don't expect (`3 (1).ops`, `x-DESKTOP-1.ops`) and files that don't open yet.
 
 use std::collections::BTreeMap;
@@ -246,7 +248,11 @@ impl Device {
     /// How far this device needs `id`'s log no more.
     pub fn done_with(&self, id: &str) -> u64 {
         let read = self.read.get(id).copied().unwrap_or_default();
-        self.keep.get(id).map_or(read, |k| read.min(*k))
+        if self.keep.is_empty() {
+            return read;
+        }
+        // a copy that says nothing of `id` was made before anything of it was read
+        read.min(self.keep.get(id).copied().unwrap_or_default())
     }
 }
 
@@ -445,6 +451,11 @@ fn is_snapshot(name: &str) -> bool {
         .is_some_and(|n| n.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
 }
 
+/// When a snapshot was made, from its name (Unix milliseconds).
+pub fn made(name: &str) -> u64 {
+    u64::from_str_radix(name.get(5..17).unwrap_or(""), 16).unwrap_or(0)
+}
+
 /// Every snapshot's name with its age, newest last.
 pub fn snapshots(root: &Path) -> Vec<(String, Duration)> {
     let Ok(dir) = std::fs::read_dir(root.join("snap")) else {
@@ -456,8 +467,7 @@ pub fn snapshots(root: &Path) -> Vec<(String, Duration)> {
             let name = format!("snap/{}", e.file_name().to_str()?);
             is_snapshot(&name).then(|| {
                 // a sync drive may give the copy a new date: the time in its name counts too
-                let ms = u64::from_str_radix(name.get(5..17).unwrap_or(""), 16).unwrap_or(0);
-                let age = Duration::from_millis(super::now_ms().saturating_sub(ms));
+                let age = Duration::from_millis(super::now_ms().saturating_sub(made(&name)));
                 (name, age.max(written(&e.path())))
             })
         })
@@ -476,12 +486,41 @@ pub fn joining(root: &Path, devices: &[Device]) -> Vec<String> {
         .collect()
 }
 
-/// Deletes this device's snapshots nobody can join from any more.
-pub fn prune_snapshots(root: &Path, me: &str) -> Result<()> {
-    for (name, age) in snapshots(root) {
-        if age >= JOIN_WITHIN && name.ends_with(&format!("-{me}.snap")) {
-            delete(&root.join(name))?;
+/// Deletes the snapshots nobody can join from any more, whoever made them: a device that left
+/// can't. The newest whole one stays, as it may be all there is once every computer is lost.
+pub fn prune_snapshots(root: &Path, key: &Key) -> Result<()> {
+    let all = snapshots(root);
+    let old = |age: &Duration| *age >= JOIN_WITHIN;
+    if all.len() < 2 || !all.iter().any(|(_, age)| old(age)) {
+        return Ok(());
+    }
+    let whole = |name: &str| read(root, name, key).and_then(|b| decode(&b)).is_some();
+    let Some(newest) = all.iter().rposition(|(name, _)| whole(name)) else {
+        return Ok(());
+    };
+    for (name, _) in all[..newest].iter().filter(|(_, age)| old(age)) {
+        delete(&root.join(name))?;
+    }
+    Ok(())
+}
+
+/// Deletes the log of each device that left, once every one of `devices` (all there are) has read
+/// all of it, and a day after it last wrote: its entry may only be late to arrive.
+pub fn prune_left(root: &Path, devices: &[Device]) -> Result<()> {
+    for id in log_devices(root, "") {
+        let last = last_batch(root, &id);
+        if last == 0
+            || root.join(device_name(&id)).exists()
+            || devices
+                .iter()
+                .any(|d| d.id == id || d.done_with(&id) < last)
+            || written(&root.join(log_name(&id, last))) < Duration::from_hours(24)
+        {
+            continue;
         }
+        prune(root, &id, last)?;
+        // only when nothing else is in it
+        let _ = std::fs::remove_dir(root.join("log").join(&id));
     }
     Ok(())
 }

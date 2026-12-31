@@ -155,6 +155,10 @@ impl Shell {
             .py(px(10.))
             .border_r_1()
             .border_color(t.line)
+            .children(self.unread.clone().map(|why| {
+                let red = t.hue(Hue::Red).0;
+                ui::muted(why, t).px(px(8.)).pb(px(6.)).text_color(red)
+            }))
             .child(
                 div()
                     .relative()
@@ -199,7 +203,6 @@ impl Shell {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let (id, hue) = (c.id, hue_of(c.hue.as_deref()));
         let (k, fill) = t.hue(hue);
-        let fallback = if c.is_project() { "flag" } else { "book" };
         let key = ("side-course", u64::try_from(id).unwrap_or_default());
         ui::press(div().id(key), format!("{} {}", c.code, c.name), t)
             .aria_selected(selected)
@@ -222,7 +225,7 @@ impl Shell {
                 s.text_color(t.mute).hover(|s| s.bg(t.subtle))
             })
             .child(ui::icon(
-                crate::assets::course_icon(c.icon.as_deref().unwrap_or(fallback)),
+                crate::assets::course_icon(c.icon_or_default()),
                 14.,
                 k,
             ))

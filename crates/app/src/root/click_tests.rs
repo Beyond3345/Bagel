@@ -294,7 +294,7 @@ fn a_palette_row_opens_one_page(cx: &mut TestAppContext) {
         }
     });
     let page = |window: &mut VisualTestContext| {
-        root.read_with(window, |r, cx| r.shell.as_ref().unwrap().read(cx).on())
+        root.read_with(window, |r, cx| r.shell.as_ref().unwrap().read(cx).route())
     };
     // a row that leads elsewhere, and one that leads to the page already showing
     for from in [Route::Today, Route::Projects] {

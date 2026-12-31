@@ -22,15 +22,18 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut p = ui::panel(t);
-        if self.working.is_empty() {
+        let Some(working) = &self.working else {
+            return p.child(ui::row(t, true).child(ui::muted("Reading your files…", t)));
+        };
+        if working.is_empty() {
             return p.child(ui::row(t, true).child(ui::muted(
                 "Link a folder or file to an assessment and it shows here.",
                 t,
             )));
         }
         let me = cx.entity();
-        let n = self.working.len();
-        for (i, work) in self.working.iter().enumerate() {
+        let n = working.len();
+        for (i, work) in working.iter().enumerate() {
             let (link, (glyph, hue)) = (&work.link, work.glyph);
             let (k, fill) = t.hue(hue);
             let path = link.path.clone();
@@ -188,7 +191,7 @@ impl Today {
     pub(super) fn deadlines(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let n = self.deadlines.len();
         let mut p = ui::panel(t);
-        for (i, a) in self.deadlines.iter().enumerate() {
+        for (i, (letters, a)) in self.deadlines.iter().enumerate() {
             let id = a.id;
             let due = a
                 .due
@@ -207,6 +210,11 @@ impl Today {
                     )
                 }
             });
+            let when = match letters {
+                0 => when,
+                1 => format!("{when} · 1 letter to come"),
+                n => format!("{when} · {n} letters to come"),
+            };
             let (word, hue) = if late {
                 ("Overdue".to_owned(), Some(Hue::Red))
             } else {
@@ -221,6 +229,24 @@ impl Today {
                     .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(a.title.clone(), when, t))
                     .child(ui::tag(word, hue, t))
+                    .child(
+                        ui::ghost(
+                            ("sent", u64::try_from(id).unwrap_or_default()),
+                            None,
+                            "Mark submitted",
+                            t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let done = crate::undo::record("Status changed", cx, |conn| {
+                                bagel_core::cv::set_application_status(conn, id, "submitted")
+                            });
+                            this.reload(cx);
+                            if let Err(e) = done {
+                                this.problem = Some(e.into());
+                            }
+                        })),
+                    )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(Nav::Go(Route::Application(id)));
                     })),

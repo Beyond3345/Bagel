@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use bagel_core::db::Key;
-use bagel_core::{backup, lock};
+use bagel_core::{Error, backup, lock};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -30,6 +30,7 @@ pub enum Ask {
     ChangePassword,
     TouchId(bool),
     Encrypt(bool),
+    Renew,
     NewRecovery,
 }
 
@@ -43,6 +44,7 @@ impl Ask {
             Self::TouchId(false) => "Stop unlocking with the fingerprint",
             Self::Encrypt(true) => "Encrypt the data file",
             Self::Encrypt(false) => "Stop encrypting the data file",
+            Self::Renew => "Encrypt again with a new key",
             Self::NewRecovery => "Make a new recovery key",
         }
     }
@@ -56,7 +58,7 @@ impl Ask {
                 "Bagel will open without asking for a password. Your data stays as it is."
             }
             Self::ChangePassword => {
-                "Your data is not re-encrypted; only the password that unlocks it changes."
+                "Only the password that unlocks your data changes. Older backups still open with the old one, and so does your data for someone who has one of them. If somebody may know the old password, choose Encrypt again in Settings › Security afterwards."
             }
             Self::TouchId(true) => {
                 "A copy of the key goes into this computer's keychain, guarded by your login. Your password always works too."
@@ -70,7 +72,12 @@ impl Ask {
             Self::Encrypt(false) => {
                 "The data file becomes ordinary SQLite again, so anyone who can open the file can read it. The lock stays on."
             }
-            Self::NewRecovery => "The new key is shown next. The old one stops working at once.",
+            Self::Renew => {
+                "Your data gets a new key, so an older backup and its password or recovery key can no longer open it. Your password stays the same. A new recovery key is shown next, and unlocking with a fingerprint has to be turned on again."
+            }
+            Self::NewRecovery => {
+                "The new key is shown next, and Bagel no longer takes the old one. Older backups still open with the old one, and so does your data for someone who has one of them, until you choose Encrypt again in Settings › Security."
+            }
         }
     }
 
@@ -82,6 +89,7 @@ impl Ask {
                 "New password",
                 "The same again",
             ],
+            Self::Renew => &["Password"],
             _ => &["Password or recovery key"],
         }
     }
@@ -132,9 +140,15 @@ fn confirm(ask: Ask, dir: &Path, v: &[lock::Secret]) -> Result<Option<Key>, Stri
     if ask == Ask::TurnOn {
         return Ok(None);
     }
-    lock::unlock_any(dir, &v[0])
-        .map(Some)
-        .map_err(|e| e.to_string())
+    let key = if ask == Ask::Renew {
+        // the new key is wrapped by the password
+        lock::unlock(dir, &v[0]).map_err(|_| {
+            Error::Rule("That password is not right. The recovery key doesn't work here.".into())
+        })
+    } else {
+        lock::unlock_any(dir, &v[0])
+    };
+    key.map(Some).map_err(|e| e.to_string())
 }
 
 /// Makes the change, once `confirm` passed.
@@ -166,7 +180,7 @@ fn apply(
             ))
         }
         // encrypting is Root's (see `commit`)
-        Ask::TurnOn | Ask::Encrypt(_) | Ask::NewRecovery => {
+        Ask::TurnOn | Ask::Encrypt(_) | Ask::Renew | Ask::NewRecovery => {
             Outcome::Recovery(lock::new_recovery_key(dir, key)?)
         }
     })
@@ -244,7 +258,13 @@ impl SettingsPage {
                 this.safety.checking = None;
                 match r {
                     Ok((key, values)) => this.commit(ask, key, values, window, cx),
-                    Err(e) => this.safety.error = Some(e),
+                    Err(e) => {
+                        this.safety.error = Some(e);
+                        // a refused password: the next try replaces it
+                        if let Some((_, fields)) = &this.safety.ask {
+                            fields[0].update(cx, |s, cx| s.select_all(window, cx));
+                        }
+                    }
                 }
                 cx.notify();
             })
@@ -267,12 +287,16 @@ impl SettingsPage {
             self.safety = Safety::default();
             return root::change(Change::Encrypt(on, key.clone()), window, cx);
         }
+        if let (Ask::Renew, Some(key), Some(password)) = (ask, &key, values.first()) {
+            self.safety = Safety::default();
+            return root::change(Change::Renew(key.clone(), password.clone()), window, cx);
+        }
         self.safety.saving = true;
         let d = dir(cx);
         let work = cx.background_spawn(async move { apply(ask, &d, key.as_ref(), &values) });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
-            let failed = r.as_ref().err().map(ToString::to_string);
+            let failed = r.as_ref().err().map(ui::plain);
             let here = this.update(cx, |this, cx| {
                 this.safety.saving = false;
                 if failed.is_none() {
@@ -393,6 +417,11 @@ impl SettingsPage {
             ));
         }
         if s.encrypted {
+            out.push(opt(
+                "New encryption key",
+                "For when somebody may know an old password or recovery key and have an older backup.",
+                ui::ghost("renew", None, "Encrypt again", t).on_click(ask(Ask::Renew)),
+            ));
             out.push(opt(
                 "Readable copies",
                 "Backups made before encryption, and files you handed in, can still be read without a password.",

@@ -1,19 +1,19 @@
 //! Adding and editing an item: kind, title, creators, year, link, file, keywords and notes; and
 //! deleting one, where the core refuses while the entry is still in a project's `.bib`.
 
-use std::path::PathBuf;
+use std::path::Path;
 
-use bagel_core::files;
+use bagel_core::files::{self, Placing};
 use bagel_core::library;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::{LibraryPage, Mode, keep};
-use crate::shell::{Nav, db};
+use crate::shell::{Db, Nav, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
@@ -31,6 +31,7 @@ impl LibraryPage {
         let saved = self.draft_of(mode, it);
         self.fill(saved, window, cx);
         self.opened = Some(self.draft(cx));
+        self.placing = false;
         self.closing.keep();
         self.scroll.set_offset(gpui_kit::Point::default());
         self.fields[0].update(cx, |s, cx| s.focus(window, cx));
@@ -41,6 +42,7 @@ impl LibraryPage {
 
     pub(super) fn close_form(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.mode = Mode::View;
+        self.placing = false;
         self.problem = None;
         cx.notify();
     }
@@ -55,30 +57,87 @@ impl LibraryPage {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.placing {
+            return;
+        }
+        let course = self.file_course(cx).map(|c| c.0);
+        let (Some(src), Some(course)) = (self.file.clone(), course) else {
+            return self.write(None, window, cx);
+        };
+        if self.file_action == 0 || !src.is_file() {
+            return self.write(None, window, cx);
+        }
+        let conn = db(cx);
+        // a form that can't be saved is said before its file is copied
+        let placing = self.draft(cx).input().and_then(|_| {
+            let subs = files::subfolders(&conn)?;
+            let sub = subs.get(self.file_sub).cloned().unwrap_or_default();
+            files::placing(&conn, &src, course, &sub, self.file_action == 2)
+        });
+        let placing = match placing {
+            Ok(placing) => placing,
+            Err(e) => {
+                self.problem = Some(e.into());
+                return cx.notify();
+            }
+        };
+        self.placing = true;
+        self.problem = None;
+        cx.emit(Nav::Say("Putting the file in its folder…".into()));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let work = placing.clone();
+            let carried = cx.background_spawn(async move { work.carry() }).await;
+            let dest = carried.as_ref().ok().cloned();
+            let taken = this.update_in(cx, |this, window, cx| {
+                // the form was closed, or has another file now
+                if !this.placing || this.file.as_ref() != Some(&src) || !cx.has_global::<Db>() {
+                    return false;
+                }
+                this.placing = false;
+                cx.emit(Nav::Say(gpui_kit::SharedString::default()));
+                match carried {
+                    Ok(dest) => this.write(Some((&placing, &dest)), window, cx),
+                    Err(e) => {
+                        this.problem = Some(e.into());
+                        cx.notify();
+                    }
+                }
+                true
+            });
+            if let (Some(dest), Ok(false) | Err(_)) = (dest, taken)
+                && let Err(e) = placing.put_back(&dest)
+            {
+                tracing::error!(original = e.original(), "a file wasn't put back");
+            }
+        })
+        .detach();
+    }
+
+    /// Saves the form, with the file where it was `placed`.
+    fn write(
+        &mut self,
+        placed: Option<(&Placing, &Path)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let draft = self.draft(cx);
         let conn = db(cx);
-        let file_course = self.file_course(cx).map(|c| c.0);
-        let file_action = self.file_action;
-        let file_sub = self.file_sub;
         let r = (|| -> bagel_core::Result<(i64, Option<String>)> {
-            let mut input = draft.input()?;
-            let mut placed: Option<(PathBuf, PathBuf, bool)> = None;
-            input.file = match (&self.file, file_course) {
-                (Some(src), Some(cid)) if file_action > 0 && src.is_file() => {
-                    let move_it = file_action == 2;
-                    let subs = files::subfolders(&conn)?;
-                    let sub = subs.get(file_sub).cloned().unwrap_or_default();
-                    let dest = files::place(&conn, src, cid, &sub, move_it)?;
-                    if dest != *src {
-                        placed = Some((src.clone(), dest.clone(), move_it));
-                    }
-                    Some(dest)
-                }
-                (f, _) => f.clone(),
+            if let Some((placing, dest)) = placed {
+                placing.keep(&conn, dest)?;
+            }
+            let undo = |e| match placed {
+                Some((placing, dest)) => placing.undo(&conn, e, dest),
+                None => e,
             };
-            let opened = self.opened.as_ref().map(keep::Draft::input).transpose()?;
+            let mut input = draft.input().map_err(undo)?;
+            if let Some((_, dest)) = placed {
+                input.file = Some(dest.to_path_buf());
+            }
             // the item, its entry and its course are saved together or not at all
             let saved = (|| {
+                let opened = self.opened.as_ref().map(keep::Draft::input).transpose()?;
                 let tx = conn.unchecked_transaction()?;
                 let editing = match self.mode {
                     Mode::Edit(id) => opened.as_ref().map(|was| (id, was)),
@@ -90,10 +149,7 @@ impl LibraryPage {
                 tx.commit()?;
                 Ok((id, followed))
             })();
-            saved.map_err(|e| match placed {
-                Some((src, dest, moved)) => files::undo_place(&conn, e, &src, &dest, moved),
-                None => e,
-            })
+            saved.map_err(undo)
         })();
         match r {
             Ok((id, followed)) => {

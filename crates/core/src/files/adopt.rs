@@ -75,7 +75,7 @@ pub fn course_code(name: &str) -> Option<String> {
     ok.then_some(code)
 }
 
-fn dirs(path: &Path) -> Vec<String> {
+pub(super) fn dirs(path: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(path).map_or_default(|e| {
         e.flatten()
             .filter(|e| e.path().is_dir())
@@ -87,9 +87,12 @@ fn dirs(path: &Path) -> Vec<String> {
     out
 }
 
-/// Whether the folder has any term folders, without reading what is in them.
-pub fn has_terms(root: &Path) -> bool {
-    dirs(root).iter().any(|n| term_name(n).is_some())
+/// Whether there is something to import: a term folder with a folder in it, or `bagel-setup.txt`.
+/// Asked before `turn_on`, which makes term and course folders of its own.
+pub fn worth_reading(root: &Path) -> bool {
+    root.join(SETUP_FILE).is_file()
+        || (dirs(root).iter().filter(|n| term_name(n).is_some()))
+            .any(|n| !dirs(&root.join(n)).is_empty())
 }
 
 /// Reads the folder's first two levels, which can take a while on a cloud drive. Files are ignored, except Bagel's own two.
@@ -230,14 +233,9 @@ impl Added {
 /// Subfolders whose name means lectures or tutorials, linked with that tag so the course page's
 /// Lectures and Tutorials tabs find them.
 fn tag_for(name: &str) -> Option<&'static str> {
-    let n = name.to_lowercase();
-    if n.contains("lect") || n.contains("講義") || n.contains("讲义") {
-        Some(links::LECTURES)
-    } else if n.contains("tut") || n.contains("習題") || n.contains("习题") {
-        Some(links::TUTORIALS)
-    } else {
-        None
-    }
+    [links::LECTURES, links::TUTORIALS]
+        .into_iter()
+        .find(|tag| links::means(tag, name))
 }
 
 fn link_folder(conn: &Connection, owner: Owner, path: &Path, tag: Option<&str>) -> Result<()> {
@@ -435,8 +433,7 @@ fn add_all(conn: &Connection, plan: &Plan, disk: bool) -> Result<(Added, Vec<Ter
     let root = root_is(conn, &plan.root)?;
     let no_base = settings::get(conn, settings::BASE_FOLDER)?.is_none();
     if plan.organise {
-        let left = super::use_folder(conn, &plan.root)?;
-        added.problems.extend(links::left_behind(left));
+        super::use_folder(conn, &plan.root)?;
     } else if no_base {
         links::set_base(conn, &plan.root, true)?;
     }

@@ -2,11 +2,23 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use rusqlite::Connection;
 
 use super::{check_path, ensure_course, folder_name};
 use crate::{Error, Result, links};
+
+/// A file on its way into a course's folder. From another drive, or kept online only, it can take a
+/// while, so `carry` needs no database and can run off the UI thread.
+#[derive(Clone)]
+pub struct Placing {
+    /// As it was given: `undo_place` must see that nothing was copied or moved.
+    given: PathBuf,
+    file: PathBuf,
+    dir: PathBuf,
+    move_it: bool,
+}
 
 /// Copies (or, when `move_it`, moves) a file into one of a course's subfolders, keeping its name
 /// (`name (2).pdf` when taken). Other links to a moved file, and Library items with it, follow.
@@ -18,53 +30,108 @@ pub fn place(
     sub: &str,
     move_it: bool,
 ) -> Result<PathBuf> {
+    let placing = placing(conn, file, course_id, sub, move_it)?;
+    let dest = placing.carry()?;
+    placing.keep(conn, &dest)?;
+    Ok(dest)
+}
+
+/// The first of `place`'s three steps: `carry` and `keep` follow.
+pub fn placing(
+    conn: &Connection,
+    file: &Path,
+    course_id: i64,
+    sub: &str,
+    move_it: bool,
+) -> Result<Placing> {
     let Some(dir) = ensure_course(conn, course_id)? else {
         return Err(Error::Rule(
             "Bagel isn't organising a University folder. Turn it on in Settings › Files.".into(),
         ));
     };
-    let dir = dir.join(folder_name(sub));
-    std::fs::create_dir_all(&dir).map_err(|e| Error::file(&dir, "made", &e))?;
-    // as it was given: `undo_place` must see that nothing was copied or moved
-    let given = file;
-    let file = &links::base(conn)?.map_or_else(|| file.to_path_buf(), |b| links::through(&b, file));
-    let there = |p: &Path| links::strip_base(&dir, p).is_some_and(|rest| rest.is_empty());
-    if file.parent().is_some_and(there) {
-        return Ok(given.to_path_buf());
-    }
-    let name = file
-        .file_name()
-        .ok_or_else(|| Error::Rule("Choose a file, not a folder.".into()))?
-        .to_string_lossy()
-        .into_owned();
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name.as_str(), ""),
-    };
-    let dest = (1..10_000)
-        .map(|i| {
-            dir.join(if i == 1 {
-                name.clone()
-            } else {
-                format!("{stem} ({i}){ext}")
+    Ok(Placing {
+        given: file.to_path_buf(),
+        file: links::base(conn)?.map_or_else(|| file.to_path_buf(), |b| links::through(&b, file)),
+        dir: dir.join(folder_name(sub)),
+        move_it,
+    })
+}
+
+impl Placing {
+    /// Copies or moves the file. Returns where it now is.
+    pub fn carry(&self) -> Result<PathBuf> {
+        // one at a time: two files with one name must not both find it free
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let (file, dir) = (&self.file, &self.dir);
+        std::fs::create_dir_all(dir).map_err(|e| Error::file(dir, "made", &e))?;
+        if file.parent().is_some_and(|p| links::same_place(dir, p)) {
+            return Ok(self.given.clone());
+        }
+        let name = file
+            .file_name()
+            .ok_or_else(|| Error::Rule("Choose a file, not a folder.".into()))?
+            .to_string_lossy();
+        // spelled as it will be stored, so every computer finds it
+        let name = links::nfc(&name);
+        let (stem, ext) = match name.rfind('.') {
+            Some(i) if i > 0 => (&name[..i], &name[i..]),
+            _ => (name.as_str(), ""),
+        };
+        let dest = (1..10_000)
+            .map(|i| {
+                dir.join(if i == 1 {
+                    name.clone()
+                } else {
+                    format!("{stem} ({i}){ext}")
+                })
             })
-        })
-        .find(|p| !p.exists())
-        .unwrap_or_default();
-    check_path(&dest)?;
-    if !move_it {
-        copy_whole(file, &dest)?;
-        return Ok(dest);
+            .find(|p| !p.exists())
+            .unwrap_or_default();
+        check_path(&dest)?;
+        if self.move_it {
+            move_file(file, &dest)?;
+        } else {
+            copy_whole(file, &dest)?;
+        }
+        Ok(dest)
     }
-    move_file(file, &dest)?;
-    // a link may be stored either way
-    let moved = [
-        (file.clone(), dest.clone()),
-        (given.to_path_buf(), dest.clone()),
-    ];
-    match links::atomic(conn, || links::repoint(conn, &moved)) {
-        Ok(()) => Ok(dest),
-        Err(e) => Err(undo_place(conn, e, file, &dest, true)),
+
+    /// Links to a moved file follow it; when they can't, it goes back.
+    pub fn keep(&self, conn: &Connection, dest: &Path) -> Result<()> {
+        if !self.move_it || dest == self.given {
+            return Ok(());
+        }
+        // a link may be stored either way
+        let moved = [
+            (self.file.clone(), dest.to_path_buf()),
+            (self.given.clone(), dest.to_path_buf()),
+        ];
+        links::atomic(conn, || links::repoint(conn, &moved))
+            .map_err(|e| undo_place(conn, e, &self.file, dest, true))
+    }
+
+    /// `undo_place` for this one: `keep` is done, but saving the rest failed.
+    pub fn undo(&self, conn: &Connection, e: Error, dest: &Path) -> Error {
+        undo_place(conn, e, &self.given, dest, self.move_it)
+    }
+
+    /// Takes back a `carry` that `keep` never followed.
+    pub fn put_back(&self, dest: &Path) -> Result<()> {
+        if dest == self.given {
+            return Ok(());
+        }
+        if !self.move_it {
+            return Ok(std::fs::remove_file(dest)?);
+        }
+        if self.file.exists() {
+            // another has its name since
+            return Err(Error::Rule(format!(
+                "The file is now at {}.",
+                dest.display()
+            )));
+        }
+        move_file(dest, &self.file)
     }
 }
 
@@ -75,10 +142,7 @@ pub fn undo_place(conn: &Connection, e: Error, src: &Path, dest: &Path, moved: b
         return e; // it was there already
     }
     let undone = if moved {
-        move_file(dest, src).and_then(|()| {
-            let back = [(dest.to_path_buf(), src.to_path_buf())];
-            links::atomic(conn, || links::repoint(conn, &back))
-        })
+        move_back(conn, src, dest)
     } else {
         std::fs::remove_file(dest).map_err(Error::from)
     };
@@ -92,6 +156,23 @@ pub fn undo_place(conn: &Connection, e: Error, src: &Path, dest: &Path, moved: b
             src.display()
         )),
     }
+}
+
+/// Moves a file that `place` moved back to where it was, with everything linked to it.
+pub fn move_back(conn: &Connection, src: &Path, dest: &Path) -> Result<()> {
+    if src.exists() {
+        return Err(Error::Rule(format!(
+            "There is another file at {} now, so this one stays at {}.",
+            src.display(),
+            dest.display()
+        )));
+    }
+    move_file(dest, src)?;
+    let back = [(dest.to_path_buf(), src.to_path_buf())];
+    links::atomic(conn, || links::repoint(conn, &back)).inspect_err(|_| {
+        // the links still name the course's folder
+        let _ = move_file(src, dest);
+    })
 }
 
 fn move_file(from: &Path, to: &Path) -> Result<()> {

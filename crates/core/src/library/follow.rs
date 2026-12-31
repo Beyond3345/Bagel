@@ -184,8 +184,8 @@ fn item_of(
         .map(|k| k.id)
 }
 
-/// Items that are `id` again: two computers that read a new entry before syncing each made one. Only
-/// those used here alone, under the same key, with no notes or file of their own.
+/// Items that are the entry too: two computers that read a new one before syncing each made one,
+/// under the same key. Two that each have a file, another one, both stay.
 fn twins(
     conn: &Connection,
     id: i64,
@@ -199,18 +199,30 @@ fn twins(
         if !under_key.contains(&k.id) {
             continue;
         }
-        let bare: bool = conn.query_row(
-            "SELECT i.notes IS NULL AND i.file_path IS NULL \
-             AND (SELECT count(*) FROM library_uses u WHERE u.item_id = i.id) = 1 \
-             FROM library_items i WHERE i.id = ?1",
-            [k.id],
+        let two_files: bool = conn.query_row(
+            "SELECT count(DISTINCT file_path) > 1 FROM library_items WHERE id IN (?1, ?2)",
+            [id, k.id],
             |r| r.get(0),
         )?;
-        if bare {
+        if !two_files {
             out.push(k.id);
         }
     }
     Ok(out)
+}
+
+/// Whether an entry read on two computers is still listed twice (see `twins`).
+fn listed_twice(conn: &Connection, assessment_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM library_uses a JOIN library_uses b
+            ON b.assessment_id = a.assessment_id AND b.id > a.id AND b.item_id <> a.item_id
+           AND b.bib_file = a.bib_file AND b.cite_key = a.cite_key AND b.in_bib = 1
+           JOIN library_items x ON x.id = a.item_id JOIN library_items y ON y.id = b.item_id
+          WHERE a.assessment_id = ?1 AND a.in_bib = 1
+            AND (x.file_path IS NULL OR y.file_path IS NULL OR x.file_path = y.file_path))",
+        [assessment_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Reads an assessment's `.bib` and brings the Library in step: each entry becomes (or matches, see
@@ -230,7 +242,7 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
     if !awaited {
         stamps.push((bib.to_path_buf(), Some(now)));
     }
-    let mut same = true;
+    let mut same = !listed_twice(conn, assessment_id)?;
     for (p, s) in &stamps {
         same &= s.is_some() && settings::get(conn, &format!("{at}{}", p.display()))? == *s;
     }
@@ -287,8 +299,15 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
             .iter()
             .filter(|(_, x, i)| x.key != e.key && x.raw != e.raw && !bibtex::same_id(i, ident))
             .map(|(id, ..)| *id)
-            .collect();
-        let found = item_of(&index, &under_key, e, ident, &entries, &taken);
+            .collect::<HashSet<i64>>();
+        let mut found = item_of(&index, &under_key, e, ident, &entries, &taken);
+        // of two copies every computer keeps the older, or each would remove the other's
+        let copies = index
+            .iter()
+            .filter(|k| under_key.contains(&k.id) && !taken.contains(&k.id) && k.is(e, ident));
+        if let Some(oldest) = copies.map(|k| k.id).min() {
+            found = Some(oldest);
+        }
         let id = save_entry(conn, e, found)?;
         given.push((id, e, ident));
         if found.is_some() {
@@ -301,21 +320,14 @@ pub fn sync_project_bib(conn: &Connection, assessment_id: i64, bib: &Path) -> Re
         record_bib_use(conn, id, assessment_id, &e.key, &file)?;
         now.insert(id);
         for twin in twins(conn, id, &under_key, &index, e, ident)? {
-            // keywords and a web link may have been typed on either
-            let (kept, other) = (super::item(conn, id)?, super::item(conn, twin)?);
-            let words = kept.keywords.iter().chain(&other.keywords);
-            conn.execute(
-                "UPDATE library_items SET url = ?2, keywords = ?3 WHERE id = ?1",
-                params![
-                    id,
-                    kept.url.or(other.url),
-                    super::join_keywords(&super::merge_keywords(words.map(String::as_str)))
-                ],
-            )?;
-            conn.execute("DELETE FROM library_uses WHERE item_id = ?1", [twin])?;
-            super::remove_item(conn, twin)?;
+            super::doubles::fold(conn, id, twin)?;
             index.retain(|k| k.id != twin);
             before.remove(&twin);
+            // the file may have it under a second key, read already
+            now.remove(&twin);
+            for g in given.iter_mut().filter(|g| g.0 == twin) {
+                g.0 = id;
+            }
         }
     }
     for id in before.difference(&now) {

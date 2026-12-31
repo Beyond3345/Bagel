@@ -151,7 +151,7 @@ fn applications_and_deadlines_for_today() {
     let a = application(&c, scholarship).unwrap();
     assert_eq!(a.due.as_deref(), Some("2027-01-15T23:59"));
     assert_eq!(a.due_date(), chrono::NaiveDate::from_ymd_opt(2027, 1, 15));
-    assert_eq!(a.subject_line(), format!("Application for {title}"));
+    assert_eq!(a.subject_line(false), format!("Application for {title}"));
     assert_eq!(applications(&c).unwrap().last().unwrap().title, "Someday");
 
     // Today: still being prepared, due within the window.
@@ -175,7 +175,7 @@ fn applications_and_deadlines_for_today() {
     };
     update_application(&c, scholarship, &submitted).unwrap();
     assert_eq!(
-        application(&c, scholarship).unwrap().subject_line(),
+        application(&c, scholarship).unwrap().subject_line(false),
         "Re: scholarship"
     );
     assert_eq!(ids(60), [soon], "submitted ones leave Today");
@@ -311,4 +311,59 @@ fn a_letter_is_found_by_its_referees_new_name() {
         c.query_row(sql, [q], |r| r.get(0)).unwrap()
     };
     assert_eq!((letters("Newname"), letters("Oldname")), (1, 0));
+}
+
+#[test]
+fn ticks_and_status_change_at_once() {
+    let c = db::open_in_memory().unwrap();
+    let app = add_application(&c, &input("Job", Some("2026-12-11 17:00"), "drafting")).unwrap();
+    let section = add_section(&c, "Experience", "entries", false).unwrap();
+    let [a, b, d] = ["One", "Two", "Three"].map(|title| {
+        let e = EntryInput {
+            title: title.into(),
+            ..EntryInput::default()
+        };
+        add_entry(&c, section, &e).unwrap()
+    });
+    let ticked = || {
+        let mut ids = application_entries(&c, app).unwrap();
+        ids.sort_unstable();
+        ids
+    };
+    let sorted = |mut ids: Vec<i64>| {
+        ids.sort_unstable();
+        ids
+    };
+    include_entries(&c, app, &[a, b]).unwrap();
+    include_entries(&c, app, &[b, d]).unwrap();
+    assert_eq!(ticked(), sorted(vec![b, d]));
+    // one that is gone changes nothing
+    assert!(include_entries(&c, app, &[a, -1]).is_err());
+    assert_eq!(ticked(), sorted(vec![b, d]));
+
+    let before = application(&c, app).unwrap();
+    set_application_status(&c, app, "submitted").unwrap();
+    let after = application(&c, app).unwrap();
+    assert_eq!((&*after.status, &after.due), ("submitted", &before.due));
+    assert!(set_application_status(&c, app, "sent").is_err());
+}
+
+#[test]
+fn a_link_notes_and_words_left_out() {
+    let c = db::open_in_memory().unwrap();
+    let typed = |url: &str| ApplicationInput {
+        url: Some(url.into()),
+        notes: Some("Bring the portfolio".into()),
+        ..input("Job", None, "planning")
+    };
+    let id = add_application(&c, &typed("careers.example.com/42")).unwrap();
+    let words = ["team".to_owned(), "skills".to_owned()];
+    set_left_out(&c, id, &words).unwrap();
+    let a = application(&c, id).unwrap();
+    assert_eq!(a.url.as_deref(), Some("https://careers.example.com/42"));
+    assert_eq!(a.notes.as_deref(), Some("Bring the portfolio"));
+    assert_eq!(a.left_out, words);
+    for bad in ["javascript:alert(1)", "file:///etc/hosts", "see the email"] {
+        assert!(add_application(&c, &typed(bad)).is_err(), "{bad}");
+    }
 }

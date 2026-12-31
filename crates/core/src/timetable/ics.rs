@@ -5,6 +5,7 @@ use chrono::{
 };
 
 use super::Class;
+use crate::files::adopt::decode;
 
 /// A time as the file writes it, before it is this computer's.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +31,34 @@ struct Event {
     /// This event replaces one meeting of the series with its UID.
     replaces: Option<Stamp>,
     cancelled: bool,
+    /// The description and categories, which may name the course.
+    about: String,
+    /// A higher number replaces the same event with a lower one.
+    sequence: u32,
+}
+
+/// An .ics file as text. Long lines are folded by bytes, which may cut a character in two, so
+/// they are joined first; a stray byte of another encoding costs its own character only.
+pub(super) fn text(file: &[u8]) -> String {
+    if file.starts_with(&[0xFF, 0xFE]) || file.starts_with(&[0xFE, 0xFF]) {
+        return decode(file).unwrap_or_default();
+    }
+    let mut joined = Vec::with_capacity(file.len());
+    let mut rest = file;
+    while let Some((&first, after)) = rest.split_first() {
+        let end = match rest {
+            [b'\r', b'\n', ..] => 2,
+            [b'\r' | b'\n', ..] => 1,
+            _ => 0,
+        };
+        if end > 0 && matches!(rest.get(end), Some(b' ' | b'\t')) {
+            rest = &rest[end + 1..];
+        } else {
+            joined.push(first);
+            rest = after;
+        }
+    }
+    String::from_utf8_lossy(&joined).into_owned()
 }
 
 /// The class meetings in `text` in this computer's time, weekly repeats written out up to
@@ -52,6 +81,16 @@ pub(super) fn parse_at(
 ) -> (Vec<Class>, usize) {
     let here = |s: Stamp| if s.utc { local(s.at) } else { s.at };
     let mut events = events(text);
+    // an event sent again after a change
+    let sent: Vec<_> = (events.iter())
+        .map(|e| (e.uid.clone(), e.replaces, e.sequence))
+        .collect();
+    events.retain(|e| {
+        let newer = |(uid, replaces, sequence): &(Option<String>, Option<Stamp>, u32)| {
+            *uid == e.uid && *replaces == e.replaces && *sequence > e.sequence
+        };
+        e.uid.is_none() || !sent.iter().any(newer)
+    });
     for i in 0..events.len() {
         // a moved meeting may leave out what hasn't changed
         if events[i].replaces.is_some() && events[i].title.is_empty() {
@@ -85,7 +124,7 @@ pub(super) fn parse_at(
 }
 
 fn events(text: &str) -> Vec<Event> {
-    let text = text.replace("\r\n", "\n");
+    let text = crate::import::line_ends(text);
     let mut lines: Vec<String> = Vec::new();
     for line in text.trim_start_matches('\u{feff}').split('\n') {
         match (line.strip_prefix([' ', '\t']), lines.last_mut()) {
@@ -111,10 +150,23 @@ fn events(text: &str) -> Vec<Event> {
             }
             continue;
         };
+        let utc = head.split(';').any(is_utc);
+        let stamp = |s: &str| {
+            let s = stamp(s)?;
+            Some(Stamp {
+                utc: s.utc || (utc && !s.day),
+                ..s
+            })
+        };
         let stamps = || value.split(',').filter_map(stamp);
         match name.as_str() {
             "END" if vevent => {
                 inside = 0;
+                // some programs say it only here
+                let title = e.title.to_lowercase();
+                e.cancelled |= ["canceled:", "cancelled:"]
+                    .iter()
+                    .any(|w| title.starts_with(w));
                 out.extend(event.take());
             }
             "BEGIN" => inside += 1,
@@ -130,6 +182,11 @@ fn events(text: &str) -> Vec<Event> {
             "RDATE" => e.also.extend(stamps()),
             "EXDATE" => e.except.extend(stamps()),
             "RECURRENCE-ID" => e.replaces = stamp(value),
+            "DESCRIPTION" | "CATEGORIES" => {
+                e.about.push('\n');
+                e.about.push_str(&unescape(value));
+            }
+            "SEQUENCE" => e.sequence = value.trim().parse().unwrap_or(0),
             "STATUS" => e.cancelled = value.trim().eq_ignore_ascii_case("CANCELLED"),
             _ => {}
         }
@@ -149,6 +206,8 @@ fn meetings(
     let Some(first) = e
         .starts
         .filter(|s| !s.day && !e.cancelled && !e.title.trim().is_empty())
+        // it ends when it starts: a deadline
+        .filter(|s| e.ends.is_none_or(|end| here(end) != here(*s)))
     else {
         return false;
     };
@@ -193,6 +252,7 @@ fn meetings(
         course_id: None,
         title: e.title.trim().to_string(),
         location: e.location.clone(),
+        about: e.about.clone(),
         starts,
         ends: starts + length,
     }));
@@ -227,17 +287,26 @@ fn repeats(
     });
     let count = part("COUNT").and_then(|n| n.parse::<usize>().ok());
     let start = first.at;
+    // a rule with an end of its own is followed to it, for a year at most: "until 9999" is no end
+    let horizon = if until.is_some() || count.is_some() {
+        horizon.max(start.date() + Days::new(366))
+    } else {
+        horizon
+    };
     let mut days: Vec<Weekday> =
         part("BYDAY").map_or_default(|d| d.split(',').filter_map(weekday).collect());
     if days.is_empty() {
         days.push(start.weekday());
     }
-    days.sort_by_key(Weekday::num_days_from_monday);
-    let monday = start.date() - Days::new(u64::from(start.weekday().num_days_from_monday()));
+    // which weeks a class every two weeks is in depends on the day the week starts
+    let week_start = part("WKST").and_then(weekday).unwrap_or(Weekday::Mon);
+    let into_week = |day: Weekday| u64::from(day.days_since(week_start));
+    days.sort_by_key(|day| into_week(*day));
+    let first_week = start.date() - Days::new(into_week(start.weekday()));
     let mut out = Vec::new();
     for week in (0..520u64).step_by(every) {
         for day in &days {
-            let date = monday + Days::new(week * 7 + u64::from(day.num_days_from_monday()));
+            let date = first_week + Days::new(week * 7 + into_week(*day));
             let at = Stamp {
                 at: date.and_time(start.time()),
                 ..first
@@ -272,6 +341,13 @@ fn split(line: &str) -> (&str, &str) {
     (line, "")
 }
 
+/// `TZID=Etc/UTC`: such a time is written without the `Z`.
+fn is_utc(param: &str) -> bool {
+    let param = param.to_ascii_uppercase().replace('"', "");
+    (param.strip_prefix("TZID="))
+        .is_some_and(|zone| matches!(zone, "UTC" | "GMT" | "ETC/UTC" | "ETC/GMT"))
+}
+
 /// `MO`, `TU`... (an ordinal like `2MO` keeps only the day).
 fn weekday(w: &str) -> Option<Weekday> {
     const DAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
@@ -301,7 +377,10 @@ fn stamp(s: &str) -> Option<Stamp> {
     let s = s.split('/').next()?.trim();
     let utc = s.ends_with('Z');
     let t = s.trim_end_matches('Z');
-    if let Ok(at) = NaiveDateTime::parse_from_str(t, "%Y%m%dT%H%M%S") {
+    let time = ["%Y%m%dT%H%M%S", "%Y%m%dT%H%M"]
+        .iter()
+        .find_map(|form| NaiveDateTime::parse_from_str(t, form).ok());
+    if let Some(at) = time {
         return Some(Stamp {
             at,
             utc,

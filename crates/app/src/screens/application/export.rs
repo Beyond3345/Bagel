@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use bagel_core::cv::{self, Export, Format};
+use bagel_core::cv::{self, Export, Format, Printing};
 use bagel_core::rusqlite::Connection;
 use bagel_core::settings;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,6 +22,7 @@ use crate::shell::{Nav, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 
+#[allow(clippy::struct_excessive_bools)] // independent switches of one sheet
 pub struct ExportSheet {
     /// So that Escape reaches the sheet, which has no field.
     focus: FocusHandle,
@@ -32,6 +33,11 @@ pub struct ExportSheet {
     folder: Option<PathBuf>,
     /// The folder is a new one inside the folder that was picked, which holds other files.
     inside: bool,
+    print: Printing,
+    /// The application has letters, so there are people to print.
+    referees: bool,
+    /// An application with no record ticked.
+    no_records: bool,
     /// Letters and symbols of the CV that the plain LaTeX style can't print.
     missing: String,
     /// "3 records · 6 skills · 3 languages", or why nothing can be exported yet.
@@ -42,13 +48,13 @@ pub struct ExportSheet {
 
 impl EventEmitter<Closed> for ExportSheet {}
 
-/// Where the full CV was last exported to, on this computer.
-const FULL_CV: &str = "ui.cv_folder";
+/// Set when the full CV prints Chinese dates.
+const CHINESE: &str = "cv.chinese";
 
 /// The application's folder, or a new one beside Spectrum's projects.
 fn folder(id: Option<i64>, conn: &Connection) -> Option<PathBuf> {
     if id.is_none()
-        && let Ok(Some(f)) = settings::get(conn, FULL_CV)
+        && let Ok(Some(f)) = settings::get(conn, settings::CV_FOLDER)
         && Path::new(&f).is_dir()
     {
         return Some(f.into());
@@ -78,10 +84,21 @@ impl ExportSheet {
         focus.focus(window, cx);
         let conn = db(cx);
         let today = chrono::Local::now().date_naive();
-        let document = cv::document(&conn, id, today);
+        let app = id.and_then(|id| cv::application(&conn, id).ok());
+        let print = app.map_or_else(
+            || Printing {
+                chinese: settings::get(&conn, CHINESE).is_ok_and(|v| v.is_some()),
+                referees: false,
+            },
+            |a| a.print,
+        );
+        let letters = id.and_then(|id| cv::application_letters(&conn, id).ok());
+        let referees = letters.is_some_and(|l| !l.is_empty());
+        let document = cv::document(&conn, id, today, print);
         let missing = document
             .as_ref()
             .map_or_else(|_| String::new(), cv::missing_letters);
+        let no_records = id.is_some() && document.as_ref().is_ok_and(|d| d.counts().0 == 0);
         let counts = document
             .map(|d| {
                 let (records, skills, languages) = d.counts();
@@ -107,6 +124,9 @@ impl ExportSheet {
             folder,
             inside: false,
             missing,
+            no_records,
+            print,
+            referees,
             counts,
             problem: None,
             original: false,
@@ -132,6 +152,20 @@ impl ExportSheet {
         });
     }
 
+    /// Keeps what to print for the next export too.
+    fn set_print(&mut self, print: Printing, cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let kept = match self.id {
+            Some(id) => cv::set_printing(&conn, id, print),
+            None => settings::set(&conn, CHINESE, print.chinese.then_some("1")),
+        };
+        match kept {
+            Ok(()) => self.print = print,
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
     fn export(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.folder.clone() else {
             return;
@@ -142,12 +176,13 @@ impl ExportSheet {
             style: self.style.as_deref(),
             application: self.id,
             today: chrono::Local::now().date_naive(),
+            print: self.print,
         };
         match cv::export(&db(cx), &e) {
             Ok(_) => {
                 if self.id.is_none() {
                     let path = folder.to_string_lossy();
-                    if let Err(e) = settings::set(&db(cx), FULL_CV, Some(&path)) {
+                    if let Err(e) = settings::set(&db(cx), settings::CV_FOLDER, Some(&path)) {
                         tracing::warn!(%e, "the full CV's folder was not remembered");
                     }
                 }
@@ -204,6 +239,8 @@ impl Render for ExportSheet {
                 });
             }
         };
+        let me2 = me.clone();
+        let (green, _) = t.hue(Hue::Emerald);
         let data = self.format.data_file();
         let first = self.folder.as_ref().is_none_or(|f| !f.join(data).exists());
         let holds = if self.id.is_some() {
@@ -268,6 +305,31 @@ impl Render for ExportSheet {
                         .on_click(cx.listener(|_, _, w, cx| Self::pick(true, w, cx))),
                 ),
             );
+        let own_style = ui::panel(&t).child(
+            style_row(
+                true,
+                "folder",
+                "The folder's own".into(),
+                "Copied there by an earlier export".into(),
+            )
+            .border_b_0()
+            .child(
+                ui::button("st-again", None, "Start again in a new folder", &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let Some(folder) = &this.folder else { return };
+                        match cv::folder_beside(&db(cx), this.id, folder) {
+                            Ok(new) => {
+                                this.folder = Some(new);
+                                this.inside = false;
+                                this.problem = None;
+                            }
+                            Err(e) => this.problem = Some(e.into()),
+                        }
+                        cx.notify();
+                    }),
+                ),
+            ),
+        );
         let counts = match &self.counts {
             Ok(c) => c.clone(),
             Err(p) => p.plain.to_string(),
@@ -310,8 +372,46 @@ impl Render for ExportSheet {
                         },
                     )),
             )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_grow(1.).child(ui::label("Dates and letter wording", &t)))
+                    .child(ui::seg(
+                        "ex-language",
+                        &["English", "Chinese"],
+                        usize::from(self.print.chinese),
+                        &t,
+                        move |i, _, cx| {
+                            me2.update(cx, |this, cx| {
+                                let print = Printing { chinese: i == 1, ..this.print };
+                                this.set_print(print, cx);
+                            });
+                        },
+                    )),
+            )
+            .when(self.referees, |d| {
+                let on = self.print.referees;
+                d.child(
+                    div()
+                        .id("ex-referees")
+                        .map(|d| ui::check(d, on, "Print the referees", &t))
+                        .min_h(px(28.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .child(ui::ui_icon(if on { "boxc" } else { "box" }, 15., if on { green } else { t.faint }))
+                        .child("Print the people of this application's letters as referees")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let print = Printing { referees: !this.print.referees, ..this.print };
+                            this.set_print(print, cx);
+                        })),
+                )
+            })
             .child(ui::label("Style", &t))
-            .child(styles)
+            .child(if first { styles } else { own_style })
             .child(ui::label("Folder", &t))
             .child(
                 div()
@@ -341,6 +441,9 @@ impl Render for ExportSheet {
             } else {
                 format!("This folder was exported before: only {data} is rewritten, and the photo while it is still Bagel's copy. Your edits in Spectrum stay.")
             }))
+            .when(self.no_records, |d| {
+                d.child(note("No record is ticked for this application, so the CV has only your profile, skills and languages.".into()))
+            })
             .when(self.format == Format::Latex && self.style.is_none() && !self.missing.is_empty(), |d| {
                 let letters: Vec<String> = self.missing.chars().map(String::from).collect();
                 d.child(note(format!(

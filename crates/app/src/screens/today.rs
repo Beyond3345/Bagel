@@ -8,18 +8,19 @@ use std::collections::HashMap;
 use bagel_core::courses::{self, Assessment, Course, Term};
 use bagel_core::links::{self, Link, Owner};
 use bagel_core::next::{self, DoNext};
-use bagel_core::{grades, study};
+use bagel_core::{calendar, grades, study};
 use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled, Window, div, px, relative,
+    AppContext as _, Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Task, Window, div, px,
+    relative,
 };
 
 use super::courses::average;
 use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
-use crate::shell::{Nav, Page, Route, db};
+use crate::shell::{Db, Nav, Page, Route, Start, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
@@ -32,6 +33,8 @@ struct Working {
     detail: String,
 }
 
+type Newest = (String, (&'static str, Hue), Link, Option<links::FileTime>);
+
 pub struct Today {
     term: Option<Term>,
     courses: HashMap<i64, Course>,
@@ -39,9 +42,12 @@ pub struct Today {
     week: Vec<Assessment>,
     grades: Vec<(Course, Option<f64>)>,
     /// Applications in planning or drafting due within 30 days, or overdue.
-    deadlines: Vec<bagel_core::cv::Application>,
+    /// Each with the number of its reference letters still to come.
+    deadlines: Vec<(usize, bagel_core::cv::Application)>,
     gpa: Option<(String, String)>,
-    working: Vec<Working>,
+    /// `None` until the linked folders have been read.
+    working: Option<Vec<Working>>,
+    reading: Option<Task<()>>,
     classes: Vec<bagel_core::timetable::Class>,
     now: NaiveDateTime,
     problem: Option<Problem>,
@@ -56,9 +62,9 @@ impl Page for Today {
         self.now = chrono::Local::now().naive_local();
         self.read_deadlines(cx);
         // another term is another page
-        let same = term.is_some() && term == self.term.as_ref().map(|t| t.id);
+        let same = term == self.term.as_ref().map(|t| t.id);
         cx.notify();
-        same && term.is_some_and(|id| self.load(id, cx).is_ok())
+        same && self.load(term, cx).is_ok()
     }
 }
 
@@ -81,7 +87,8 @@ impl Today {
             grades: Vec::new(),
             deadlines: Vec::new(),
             gpa: None,
-            working: Vec::new(),
+            working: None,
+            reading: None,
             classes: Vec::new(),
             now: chrono::Local::now().naive_local(),
             problem: None,
@@ -89,9 +96,7 @@ impl Today {
         };
         // applications have no term, so they show between terms too
         me.read_deadlines(cx);
-        if let Some(id) = term_id
-            && let Err(e) = me.load(id, cx)
-        {
+        if let Err(e) = me.load(term_id, cx) {
             me.problem = Some(e.into());
         }
         // Today is often the page left open overnight. The wall clock is compared, not the time
@@ -119,28 +124,37 @@ impl Today {
             .ranked
             .iter()
             .any(|r| r.assessment.due_at().is_some_and(|d| d < now));
-        if new_day {
-            self.read_deadlines(cx);
-        }
-        if (new_day || passed)
-            && let Some(id) = self.term.as_ref().map(|t| t.id)
-            && let Err(e) = self.load(id, cx)
-        {
-            self.problem = Some(e.into());
+        if new_day || passed {
+            self.problem = None;
+            if new_day {
+                self.read_deadlines(cx);
+                cx.emit(Nav::NewDay);
+            }
+            self.load_again(cx);
         }
         cx.notify();
     }
 
     fn read_deadlines(&mut self, cx: &mut Context<Self>) {
         match bagel_core::cv::upcoming_deadlines(&db(cx), self.now.date(), 30) {
-            Ok(due) => self.deadlines = due,
+            Ok(due) => {
+                let conn = db(cx);
+                let waiting = |a: &bagel_core::cv::Application| {
+                    let letters = bagel_core::cv::application_letters(&conn, a.id);
+                    letters.map_or(0, |l| l.iter().filter(|l| l.status != "received").count())
+                };
+                self.deadlines = due.into_iter().map(|a| (waiting(&a), a)).collect();
+            }
             Err(e) => self.problem = Some(e.into()),
         }
     }
 
-    fn load(&mut self, term_id: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
+    /// Without a term there are still the projects' deadlines and the classes.
+    fn load(&mut self, term: Option<i64>, cx: &mut Context<Self>) -> bagel_core::Result<()> {
         let conn = db(cx);
-        self.term = courses::terms(&conn)?.into_iter().find(|t| t.id == term_id);
+        self.term = (courses::terms(&conn)?.into_iter()).find(|t| Some(t.id) == term);
+        // no term has the id 0
+        let term_id = term.unwrap_or_default();
         let list = courses::courses(&conn, term_id)?;
         self.list = next::do_next(&conn, term_id, self.now)?;
         let end = self.now.date() + Duration::days(7);
@@ -170,10 +184,51 @@ impl Today {
             }
             (label, average(scale, &g))
         });
-        self.working = links::continue_working(&conn, term_id)?
+        self.read_working(links::term_links(&conn, term_id)?, cx);
+        self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
+        self.courses = list
             .into_iter()
-            .take(5)
-            .map(|(l, newest)| {
+            .chain(courses::projects(&conn)?)
+            .map(|c| (c.id, c))
+            .collect();
+        Ok(())
+    }
+
+    /// The newest of these, for "Continue working". Every linked folder is walked, so that is done
+    /// in the background; what was read before shows until then.
+    fn read_working(&mut self, list: Vec<Link>, cx: &mut Context<Self>) {
+        let work = cx.background_spawn(async move {
+            (links::by_newest(list).into_iter().take(5))
+                .map(|(l, newest)| {
+                    (
+                        files::link_name(&l),
+                        files::glyph(&l.kind, &l.path),
+                        l,
+                        newest,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        // a read still going on for the page as it was is dropped
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let newest = work.await;
+            this.update(cx, |this, cx| {
+                // locked meanwhile: the page goes with it
+                if cx.has_global::<Db>() {
+                    this.working = Some(Self::working(newest, cx));
+                }
+                this.reading = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn working(newest: Vec<Newest>, cx: &Context<Self>) -> Vec<Working> {
+        let conn = db(cx);
+        newest
+            .into_iter()
+            .map(|(name, glyph, l, newest)| {
                 let place = match l.owner {
                     Owner::Course(id) => courses::course(&conn, id)
                         .ok()
@@ -194,30 +249,41 @@ impl Today {
                     (None, _) => "empty".to_owned(),
                 };
                 Working {
-                    name: files::link_name(&l),
-                    glyph: files::glyph(&l.kind, &l.path),
+                    name,
+                    glyph,
                     detail: format!("{place} · {fresh}"),
                     link: l,
                 }
             })
-            .collect();
-        self.classes = bagel_core::timetable::classes_on(&conn, self.now.date())?;
-        self.courses = list
-            .into_iter()
-            .chain(courses::projects(&conn)?)
-            .map(|c| (c.id, c))
-            .collect();
-        Ok(())
+            .collect()
+    }
+
+    fn load_again(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = self.load(self.term.as_ref().map(|t| t.id), cx) {
+            self.problem = Some(e.into());
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.term.as_ref().map(|t| t.id)
-            && let Err(e) = self.load(id, cx)
-        {
-            self.problem = Some(e.into());
-        }
+        self.problem = None;
+        self.load_again(cx);
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    /// Projects are in `courses` too, and need no term.
+    fn no_courses(&self) -> bool {
+        self.courses.values().all(Course::is_project)
+    }
+
+    /// To the term's only course, else the palette lists "Add assessment to" each.
+    fn add_assessment(&self) -> Nav {
+        let mut courses = self.courses.values().filter(|c| !c.is_project());
+        match (courses.next(), courses.next()) {
+            (None, _) => Nav::Start(Route::Courses, Start::NewCourse),
+            (Some(c), None) => Nav::Start(Route::Course(c.id), Start::NewAssessment),
+            _ => Nav::Search("Add assessment"),
+        }
     }
 
     /// "COMP1080 · Quiz · 10%", or "Kickstart · Deadline" for a project's.
@@ -242,9 +308,7 @@ impl Today {
             |c| {
                 (
                     c.short().to_owned(),
-                    c.icon
-                        .clone()
-                        .unwrap_or_else(|| if c.is_project() { "flag" } else { "book" }.into()),
+                    c.icon_or_default().to_owned(),
                     hue_of(c.hue.as_deref()),
                 )
             },
@@ -283,10 +347,11 @@ impl Today {
                         t,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(e) = super::assessment::handin::set_status(id, "submitted", cx) {
+                        let done = super::assessment::handin::set_status(id, "submitted", cx);
+                        this.reload(cx);
+                        if let Err(e) = done {
                             this.problem = Some(e.into());
                         }
-                        this.reload(cx);
                     })),
                 )
         }))
@@ -296,10 +361,14 @@ impl Today {
         let n = self.list.ranked.len();
         let mut p = ui::panel(t);
         if n == 0 {
-            p = p.child(ui::row(t, true).child(ui::muted(
-                "Nothing pending in this term. Add assessments on a course page.",
-                t,
-            )));
+            let text = if !self.list.overdue.is_empty() {
+                "Nothing else to come."
+            } else if self.term.is_none() {
+                "Nothing pending."
+            } else {
+                "Nothing pending in this term. Add assessments on a course page."
+            };
+            p = p.child(ui::row(t, true).child(ui::muted(text, t)));
         }
         p.children(self.list.ranked.iter().enumerate().map(|(i, r)| {
             let a = &r.assessment;
@@ -367,11 +436,7 @@ impl Render for Today {
         // below this the two columns are too narrow for a title and its detail: stack them
         let narrow = window.viewport_size().width < px(1000.);
         let detail = self.term.as_ref().map_or_else(String::new, |term| {
-            let week = term
-                .starts
-                .map(|s| (self.now.date() - s).num_days() / 7 + 1)
-                .filter(|w| *w > 0);
-            match week {
+            match calendar::week_of(term.starts, term.ends, self.now.date()) {
                 Some(w) => format!("{} · {} · week {w}", term.year, term.name),
                 None => format!("{} · {}", term.year, term.name),
             }
@@ -379,14 +444,14 @@ impl Render for Today {
         let exams = self
             .term
             .as_ref()
-            .and_then(|term| bagel_core::calendar::exam_note(term.exams, self.now.date()));
+            .and_then(|term| calendar::exam_note(term.exams, self.now.date()));
         let head = heading(self.now.format("%A %-d %B").to_string(), detail, &t)
             // the year, term and week go whole to a second line rather than cut short
             .flex_wrap()
             .when_some(exams, |h, n| h.child(ui::tag(n, Some(Hue::Amber), &t)))
             .child(
                 ui::button("add", Some("plus"), "Add assessment", &t)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses)))),
+                    .on_click(cx.listener(|this, _, _, cx| cx.emit(this.add_assessment()))),
             );
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.));
         if !self.classes.is_empty() {
@@ -449,7 +514,7 @@ impl Render for Today {
                     .child(left)
                     .child(right),
             )
-            .when(self.courses.is_empty() && self.term.is_some(), |m| {
+            .when(self.no_courses() && self.term.is_some(), |m| {
                 m.child(
                     ui::panel(&t)
                         .p(px(16.))
@@ -457,7 +522,9 @@ impl Render for Today {
                         .child(ui::muted("No courses in this term yet.", &t))
                         .child(div().flex().child(
                             ui::button("add-course", Some("plus"), "Add a course", &t).on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(Nav::Go(Route::Courses))),
+                                cx.listener(|_, _, _, cx| {
+                                    cx.emit(Nav::Start(Route::Courses, Start::NewCourse));
+                                }),
                             ),
                         )),
                 )
@@ -472,9 +539,12 @@ mod tests {
 
     #[test]
     fn the_time_shows_unless_it_is_the_end_of_the_day() {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
-        let at = |h, m| due_text(day.and_hms_opt(h, m, 0).unwrap());
-        assert_eq!(at(23, 59), short_date(day));
-        assert_eq!(at(17, 0), format!("{} 17:00", short_date(day)));
+        // this year goes without saying
+        let year = chrono::Local::now().format("%Y");
+        let d = |s| NaiveDateTime::parse_from_str(&format!("{year}-{s}"), "%Y-%m-%dT%H:%M");
+        let (end, five) = (d("12-09T23:59").unwrap(), d("12-09T17:00").unwrap());
+        let day = end.format("%a 9 Dec").to_string();
+        assert_eq!(due_text(end), day);
+        assert_eq!(due_text(five), format!("{day} 17:00"));
     }
 }

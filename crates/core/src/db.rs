@@ -28,7 +28,11 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/010_handin.sql"),
     include_str!("migrations/011_sync_safety.sql"),
     include_str!("migrations/012_archive.sql"),
+    include_str!("migrations/013_more.sql"),
 ];
+
+/// Why data from a newer Bagel isn't opened.
+pub const NEWER: &str = "This database was made by a newer Bagel. Update Bagel to open it.";
 
 /// Opens (and migrates) the database. With `key`, `PRAGMA key` is set before anything else.
 pub fn open(path: &Path, key: Option<&Key>) -> Result<Connection> {
@@ -147,6 +151,37 @@ pub(crate) fn is_whole(conn: &Connection) -> Result<bool> {
     }
 }
 
+/// The same for a file that isn't open, such as a copy of the data. `key` may be the lock's while
+/// the file is plain.
+pub(crate) fn file_is_whole(path: &Path, key: Option<&Key>) -> Result<bool> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    unlock(&conn, key.filter(|_| is_encrypted(path).unwrap_or(true)))?;
+    is_whole(&conn)
+}
+
+/// Rewrites the data file without what was deleted from it: that stayed readable in it, and in
+/// every backup. Safe to stop at any point; not done to damaged data. That is looked for with a
+/// connection of its own: `SQLCipher` refuses to write with one that has met a damaged page.
+pub(crate) fn compact(conn: &Connection, path: &Path, key: Option<&Key>) -> Result<bool> {
+    let whole = file_is_whole(path, key)?;
+    if whole {
+        conn.execute_batch("VACUUM")?;
+    }
+    Ok(whole)
+}
+
+/// `compact`, when a large data file is mostly holding room for what is gone.
+pub(crate) fn compact_if_worth_it(conn: &Connection, path: &Path, key: Option<&Key>) -> Result<()> {
+    let n = |what: &str| -> Result<i64> {
+        Ok(conn.query_row(&format!("PRAGMA {what}"), [], |r| r.get(0))?)
+    };
+    let pages = n("page_count")?;
+    if pages * n("page_size")? > 20 << 20 && n("freelist_count")? * 4 >= pages {
+        compact(conn, path, key)?;
+    }
+    Ok(())
+}
+
 fn user_version(conn: &Connection) -> Result<usize> {
     let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     Ok(usize::try_from(v).unwrap_or(usize::MAX))
@@ -183,7 +218,7 @@ pub fn open_in_memory() -> Result<Connection> {
 
 /// Gives `SQLCipher` the key. Its version 4 settings are stated outright: later releases changed
 /// the defaults.
-fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
+pub(crate) fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
     if let Some(key) = key {
         conn.execute_batch(&Zeroizing::new(format!(
             "PRAGMA key = \"{}\";",
@@ -194,12 +229,36 @@ fn unlock(conn: &Connection, key: Option<&Key>) -> Result<()> {
     Ok(())
 }
 
+/// What belongs to a row is looked up by it on every page, and by each deletion. Made on every
+/// open like the search triggers, as a migration that rebuilds a table drops them.
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS by_course_assessments ON assessments(course_id);
+CREATE INDEX IF NOT EXISTS by_assessment_steps ON steps(assessment_id);
+CREATE INDEX IF NOT EXISTS by_course_links ON links(course_id);
+CREATE INDEX IF NOT EXISTS by_assessment_links ON links(assessment_id);
+CREATE INDEX IF NOT EXISTS by_application_links ON links(application_id);
+CREATE INDEX IF NOT EXISTS by_item_uses ON library_uses(item_id);
+CREATE INDEX IF NOT EXISTS by_course_uses ON library_uses(course_id);
+CREATE INDEX IF NOT EXISTS by_assessment_uses ON library_uses(assessment_id);
+CREATE INDEX IF NOT EXISTS by_entry_attachments ON attachments(entry_id);
+CREATE INDEX IF NOT EXISTS by_letter_attachments ON attachments(letter_id);
+CREATE INDEX IF NOT EXISTS by_application_attachments ON attachments(application_id);
+CREATE INDEX IF NOT EXISTS by_section_entries ON cv_entries(section_id);
+CREATE INDEX IF NOT EXISTS by_parent_entries ON cv_entries(parent_id);
+CREATE INDEX IF NOT EXISTS by_course_classes ON classes(course_id);
+CREATE INDEX IF NOT EXISTS by_application_items ON application_items(application_id);
+CREATE INDEX IF NOT EXISTS by_entry_items ON application_items(entry_id);
+";
+
 fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     unlock(conn, key)?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    // what is deleted is overwritten, or it could still be read in the file and its backups
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
     migrate(conn)?;
     crate::search::install(conn)?;
-    crate::search::compose_old(conn)?;
+    crate::search::renew_old(conn)?;
+    conn.execute_batch(INDEXES)?;
+    conn.set_prepared_statement_cache_capacity(128);
     // sync's change triggers are TEMP: made again on every open while sync is on
     if crate::sync::is_on(conn)? {
         crate::sync::install(conn)?;
@@ -207,10 +266,12 @@ fn setup(conn: &Connection, key: Option<&Key>) -> Result<()> {
     Ok(())
 }
 
-/// A data file as an older Bagel left it: the first `version` migrations, then its rows.
+/// A data file as an older Bagel left it, encrypted with `key`: the first `version` migrations, then
+/// its rows.
 #[cfg(test)]
-pub(crate) fn make_old(path: &Path, version: usize, rows: &str) {
+pub(crate) fn make_old(path: &Path, key: Option<&Key>, version: usize, rows: &str) {
     let conn = Connection::open(path).unwrap();
+    unlock(&conn, key).unwrap();
     conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
     for sql in &MIGRATIONS[..version] {
         conn.execute_batch(sql).unwrap();
@@ -223,9 +284,7 @@ pub(crate) fn make_old(path: &Path, version: usize, rows: &str) {
 fn migrate(conn: &Connection) -> Result<()> {
     let version = user_version(conn)?;
     if version > MIGRATIONS.len() {
-        return Err(Error::Rule(
-            "This database was made by a newer Bagel. Update Bagel to open it.".into(),
-        ));
+        return Err(Error::Rule(NEWER.into()));
     }
     if version == MIGRATIONS.len() {
         return Ok(());
@@ -272,11 +331,24 @@ fn raw_key(key: &Key) -> Zeroizing<String> {
 }
 
 /// Turns encryption on (`to = Some`) or off (`to = None`) for the file at `path`.
-/// Copies into a new file with `sqlcipher_export`, checks the copy, then swaps the two:
-/// `rekey` cannot move between plain and encrypted.
 pub fn set_encryption(path: &Path, from: Option<&Key>, to: Option<&Key>) -> Result<()> {
     let copy = sibling(path, "converting");
-    let _ = std::fs::remove_file(&copy);
+    converted(path, from, &copy, to)?;
+    std::fs::rename(&copy, path).map_err(|e| {
+        let _ = std::fs::remove_file(&copy);
+        e.into()
+    })
+}
+
+/// Makes `copy` hold the same data under another key, or none, with `sqlcipher_export` (`rekey`
+/// cannot move between plain and encrypted), checked and on the disk.
+pub(crate) fn converted(
+    path: &Path,
+    from: Option<&Key>,
+    copy: &Path,
+    to: Option<&Key>,
+) -> Result<()> {
+    let _ = std::fs::remove_file(copy);
     let export = || -> Result<()> {
         let src = open(path, from)?;
         let attach_key = to.map_or_else(
@@ -297,11 +369,10 @@ pub fn set_encryption(path: &Path, from: Option<&Key>, to: Option<&Key>) -> Resu
     };
     // a failed copy may be readable where the data isn't, so it never stays
     export()
-        .and_then(|()| verify(&copy, to, path, from))
-        .and_then(|()| flush(&copy))
-        .and_then(|()| Ok(std::fs::rename(&copy, path)?))
+        .and_then(|()| verify(copy, to, path, from))
+        .and_then(|()| flush(copy))
         .inspect_err(|_| {
-            let _ = std::fs::remove_file(&copy);
+            let _ = std::fs::remove_file(copy);
         })
 }
 

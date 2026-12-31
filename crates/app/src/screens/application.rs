@@ -21,7 +21,7 @@ use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
 use crate::form::Unsaved;
-use crate::shell::{Nav, Page, Route, db};
+use crate::shell::{CvAt, Nav, Page, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 pub use export::ExportSheet;
@@ -30,22 +30,21 @@ pub use export::ExportSheet;
 pub struct ApplicationPage {
     id: i64,
     app: Option<Application>,
-    /// Chips the user removed; the match runs without them.
-    removed: Vec<String>,
     found: Match,
     ticked: HashSet<i64>,
     show_unrelated: bool,
     /// The advert is shown in full, not its first lines.
     whole_advert: bool,
+    show_missing: bool,
     letters: Vec<Letter>,
     /// The other letters, while choosing one to add.
     picking: Option<Vec<Letter>>,
     files: Vec<Attachment>,
     folder: Option<PathBuf>,
-    /// Title, organisation, deadline, subject line.
-    fields: [Entity<InputState>; 4],
-    /// The advert, the recipient's address block.
-    areas: [Entity<TextareaState>; 2],
+    /// Title, organisation, deadline, subject line, the page to apply on.
+    fields: [Entity<InputState>; 5],
+    /// The advert, the recipient's address block, notes.
+    areas: [Entity<TextareaState>; 3],
     editing: bool,
     kind: usize,
     status: usize,
@@ -71,6 +70,18 @@ impl Page for ApplicationPage {
     }
 }
 
+/// What can happen next to an application: the button's words and the status it sets.
+fn next_status(status: &str) -> &'static [(&'static str, &'static str)] {
+    match status {
+        "planning" | "drafting" => &[("Mark submitted", "submitted")],
+        "submitted" => &[
+            ("Successful", "successful"),
+            ("Unsuccessful", "unsuccessful"),
+        ],
+        _ => &[],
+    }
+}
+
 impl ApplicationPage {
     pub fn new(id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let fields = [
@@ -78,22 +89,24 @@ impl ApplicationPage {
             "Organisation",
             "Deadline, e.g. 11 Dec or 2026-12-11 17:00",
             "Subject line; blank prints \u{201c}Application for\u{201d} and the title",
+            "The page to apply on, e.g. https://careers.example.com",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         let areas = [
             "Paste the advert: what they ask for",
             "The cover letter's address block, one line each",
+            "Notes for yourself: interview, contacts, what is still missing",
         ]
         .map(|ph| crate::form::area(ph, window, cx));
         guard(cx, Self::leaving);
         let mut me = Self {
             id,
             app: None,
-            removed: Vec::new(),
             found: Match::default(),
             ticked: HashSet::new(),
             show_unrelated: false,
             whole_advert: false,
+            show_missing: false,
             letters: Vec::new(),
             picking: None,
             files: Vec::new(),
@@ -128,7 +141,7 @@ impl ApplicationPage {
             let keywords: Vec<String> =
                 cv::advert_keywords(app.description.as_deref().unwrap_or_default())
                     .into_iter()
-                    .filter(|k| !self.removed.contains(k))
+                    .filter(|k| !app.left_out.contains(k))
                     .collect();
             self.found = cv::match_records(&conn, &keywords)?;
             self.ticked = cv::application_entries(&conn, id)?.into_iter().collect();
@@ -154,6 +167,45 @@ impl ApplicationPage {
         }
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    /// Leaves words out of the match, or puts them all back with an empty list.
+    fn leave_out(&mut self, words: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let r = cv::set_left_out(&db(cx), self.id, words);
+        self.done(r, window, cx);
+    }
+
+    fn set_status(&mut self, status: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let r = crate::undo::record("Status changed", cx, |conn| {
+            cv::set_application_status(conn, id, status)
+        });
+        self.done(r, window, cx);
+    }
+
+    fn save_to_cv(&mut self, cx: &mut Context<Self>) {
+        match cv::save_application(&db(cx), self.id) {
+            Ok(entry) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Cv(CvAt::Record(entry))));
+            }
+            Err(e) => {
+                self.problem = Some(e.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Ticks exactly these records, with Undo.
+    fn tick(&mut self, ids: &[i64], window: &mut Window, cx: &mut Context<Self>) {
+        let (id, before) = (self.id, self.ticked.iter().copied().collect::<Vec<_>>());
+        let r = cv::include_entries(&db(cx), id, ids);
+        if r.is_ok() {
+            crate::undo::offer("Ticks changed", cx, move |conn| {
+                cv::include_entries(conn, id, &before).map(|()| None)
+            });
+        }
+        self.done(r, window, cx);
     }
 
     fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +296,10 @@ impl Render for ApplicationPage {
                     )
                     .child(ui::muted(detail, &t).truncate()),
             )
+            .children(a.url.clone().map(|url| {
+                ui::ghost("a-page", Some("link"), "Open the page", &t)
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }))
             .child(
                 ui::ghost("a-edit", Some("pen"), "Edit", &t)
                     .on_click(cx.listener(|this, _, w, cx| this.open_form(w, cx))),
@@ -293,6 +349,20 @@ impl Render for ApplicationPage {
             })
             .when(due.is_none(), |d| d.child(ui::tag("No deadline", None, &t)))
             .child(ui::tag(word, hue, &t))
+            .children(next_status(&a.status).iter().map(|&(label, status)| {
+                ui::ghost(status, None, label, &t).on_click(cx.listener(move |this, e, w, cx| {
+                    // the next buttons stand in the same place
+                    if !second_click(e) {
+                        this.set_status(status, w, cx);
+                    }
+                }))
+            }))
+            .when(a.status == "successful", |d| {
+                d.child(
+                    ui::ghost("a-to-cv", None, "Save as CV record", &t)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_to_cv(cx))),
+                )
+            })
             .child(div().flex_grow(1.))
             .child(
                 ui::button("a-export", Some("spectrum"), "Export to Spectrum", &t)
@@ -313,6 +383,10 @@ impl Render for ApplicationPage {
             .flex()
             .flex_col()
             .gap(px(10.))
+            .when_some(a.notes.clone(), |d, notes| {
+                d.child(ui::label("Notes", &t))
+                    .child(ui::panel(&t).px(px(12.)).py(px(10.)).child(notes))
+            })
             .child(self.letters_card(&t, cx))
             .child(ui::label(format!("Files · {}", self.files.len()), &t))
             .child(super::cv::files_panel(

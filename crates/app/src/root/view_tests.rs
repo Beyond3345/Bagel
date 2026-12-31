@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use bagel_core::cv;
 use bagel_core::library::{self, ItemInput};
-use chrono::Datelike as _;
 use gpui_kit::{
     MouseDownEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px, size,
@@ -180,18 +179,19 @@ fn a_sheets_buttons_stay_in_view(cx: &mut TestAppContext) {
 fn the_calendar_leaves_its_button_free(cx: &mut TestAppContext) {
     let (root, mut window, id) = bagel(cx, "calendar");
     let window = &mut window;
-    let today = chrono::Local::now().date_naive();
-    let next = today.with_day(1).unwrap() + chrono::Months::new(1);
-    let last = next.pred_opt().unwrap().format("%-d %B %Y").to_string();
+    let (course, last) = window.update(|_, cx| {
+        let conn = db(cx);
+        let course = (bagel_core::courses::assessment(&conn, id).unwrap()).course_id;
+        // it opens on the course's term, not always on this month
+        let open = crate::calendar::CalendarState::for_due(&conn, course, "");
+        let first = chrono::NaiveDate::from_ymd_opt(open.year, open.month, 1).unwrap();
+        let last = (first + chrono::Months::new(1)).pred_opt().unwrap();
+        (course, last.format("%-d %B %Y").to_string())
+    });
     let last: &'static str = last.leak();
     for at in SIZES {
         resize(at, window);
         go(&root, Route::Today, window);
-        let course = window.update(|_, cx| {
-            bagel_core::courses::assessment(&db(cx), id)
-                .unwrap()
-                .course_id
-        });
         go(&root, Route::Course(course), window);
         swipe((500., 300.), -3000., window);
         press("Choose a date", window);

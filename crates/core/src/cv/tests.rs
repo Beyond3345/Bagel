@@ -333,6 +333,15 @@ fn files_kept_inside_the_database() {
         }
     }
     assert_eq!(write_attachment(&c, id, &open).unwrap(), out, "twice");
+    // saved copies are ordinary files and replace nothing
+    assert_eq!(
+        save_attachments(&c, FileOwner::Entry(award), &dir).unwrap(),
+        1
+    );
+    save_attachments(&c, FileOwner::Entry(award), &dir).unwrap();
+    for name in ["Certificate.pdf", "Certificate 2.pdf"] {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"%PDF-1.7 sample");
+    }
     clear_copies(&open).unwrap();
     assert!(!open.exists());
     clear_copies(&open).unwrap();
@@ -434,4 +443,58 @@ fn save_a_graded_assessment_as_a_record() {
     assert_eq!((e.starts.as_deref(), e.ends), (Some("2026-12"), None));
     assert_eq!(e.assessment_id, Some(report));
     assert!(save_assessment(&c, report, projects).is_err(), "saved once");
+}
+
+#[test]
+fn records_of_one_month_keep_your_order() {
+    let c = db::open_in_memory().unwrap();
+    let awards = add_section(&c, "Awards", "entries", false).unwrap();
+    let [old, a, b, d] = [
+        ("Old", "2025-01"),
+        ("A", "2026-06"),
+        ("B", "2026-06"),
+        ("D", "2026-06"),
+    ]
+    .map(|(title, starts)| add_entry(&c, awards, &record(title, starts, None)).unwrap());
+    let shown = || -> Vec<i64> { entries(&c, awards).unwrap().iter().map(|e| e.id).collect() };
+    let first = shown();
+    assert_eq!(first[3], old);
+    let mut june = vec![a, b, d];
+    june.sort_unstable_by(|x, y| y.cmp(x));
+    assert_eq!(first[..3], june);
+    shift_entry(&c, june[2], true).unwrap();
+    assert_eq!(shown()[..3], [june[0], june[2], june[1]]);
+    // never past another month, whichever way
+    shift_entry(&c, june[1], false).unwrap();
+    shift_entry(&c, old, true).unwrap();
+    assert_eq!(shown(), [june[0], june[2], june[1], old]);
+}
+
+#[test]
+fn a_successful_application_becomes_a_record() {
+    let c = db::open_in_memory().unwrap();
+    let awards = add_section(&c, "\u{734e}\u{9805}", "entries", false).unwrap();
+    let mut input = ApplicationInput {
+        kind: "scholarship".into(),
+        title: "Faculty Scholarship".into(),
+        organisation: Some("Example University".into()),
+        due: Some("2025-10-01 17:00".into()),
+        status: "submitted".into(),
+        ..ApplicationInput::default()
+    };
+    let id = add_application(&c, &input).unwrap();
+    assert!(save_application(&c, id).is_err(), "not won yet");
+    set_application_status(&c, id, "successful").unwrap();
+    save_application(&c, id).unwrap();
+    assert!(save_application(&c, id).is_err(), "once is enough");
+    let won = entries(&c, awards).unwrap();
+    assert_eq!(won[0].starts.as_deref(), Some("2025-10"));
+    assert_eq!(won[0].place.as_deref(), Some("Example University"));
+    // no section for jobs yet: it gets one, and the start is left to you
+    (input.kind, input.status) = ("job".into(), "successful".into());
+    let job = add_application(&c, &input).unwrap();
+    save_application(&c, job).unwrap();
+    let all = sections(&c).unwrap();
+    let work = all.iter().find(|s| s.title == "Experience").unwrap();
+    assert!(entries(&c, work.id).unwrap()[0].starts.is_none());
 }

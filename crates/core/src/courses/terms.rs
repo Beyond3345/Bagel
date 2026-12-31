@@ -44,11 +44,23 @@ pub fn due(conn: &Connection, course_id: i64, date: &str, time: &str) -> Result<
     crate::dates::join(date, time, year)
 }
 
+/// The day a form's due date means, while it can be read.
+pub fn due_day(conn: &Connection, course_id: i64, date: &str) -> Option<NaiveDate> {
+    let due = due(conn, course_id, date, "").ok()?;
+    due.get(..10)?.parse().ok()
+}
+
 /// The latest year of `terms` as they are listed. Terms without dates come last there, such as an
 /// old year's from an imported folder: one with dates wins.
 pub fn latest_year(terms: &[Term]) -> Option<&str> {
     let dated = terms.iter().rfind(|t| t.starts.is_some());
     dated.or(terms.last()).map(|t| t.year.as_str())
+}
+
+/// The term to show when none is chosen: the current one, else the first.
+pub fn default_term(terms: &[Term], today: NaiveDate) -> Option<i64> {
+    let dates: Vec<_> = terms.iter().map(|t| (t.id, t.starts, t.ends)).collect();
+    crate::calendar::current_term(&dates, today).or(terms.first().map(|t| t.id))
 }
 
 /// What the term form and the first run send.
@@ -182,13 +194,16 @@ fn check(t: &TermInput) -> Result<(&str, &str)> {
     Ok((year, name))
 }
 
-/// Years and terms are free text, but a number in one is a year of study or a term (1 to 10), or a
-/// calendar year: "-5" or "Year 99999" is a slip.
+/// Years and terms are free text ("Fall 26", "Term 2510"), but one that is only a number is a year
+/// of study or a term (1 to 10), or a calendar year. A number below 0 or of more than four digits
+/// is a slip anywhere.
 fn check_numbers(year: &str, name: &str) -> Result<()> {
     let odd = |s: &str| {
-        s.split_whitespace()
-            .filter_map(|w| w.parse::<i64>().ok())
-            .any(|n| !(1..=10).contains(&n) && !(1900..=2199).contains(&n))
+        let alone = |n| !(1..=10).contains(&n) && !(1900..=2199).contains(&n);
+        s.parse::<i64>().is_ok_and(alone)
+            || s.split_whitespace()
+                .filter_map(|w| w.parse::<i64>().ok())
+                .any(|n| !(0..=9999).contains(&n))
     };
     if odd(year) {
         return Err(Error::Rule(

@@ -3,19 +3,23 @@
 //! data opens again, all in this process, so the key is never written anywhere. Automatic backups
 //! are started from here too.
 
+mod make;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use bagel_core::backup::{self, LockAfter, Restored};
+use bagel_core::backup::{self, LockAfter};
 use bagel_core::db::{self, Key};
 use bagel_core::rusqlite::Connection;
-use bagel_core::{Error, lock, settings, sync};
+use bagel_core::{Error, lock, sync};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, IntoElement as _, ParentElement as _,
     Styled as _, Subscription, WeakEntity, Window, div, px,
 };
+
+use make::{make, own_settings};
 
 use super::open_error::{OpenError, TryAgain};
 use super::told::{Closed, Told};
@@ -30,7 +34,12 @@ const BACKUP_CHECK: Duration = Duration::from_hours(1);
 /// A change to the whole data file. The key is the one the file has or gets.
 pub enum Change {
     Encrypt(bool, Key),
-    Restore { file: PathBuf, key: Option<Key> },
+    /// Encrypts again under a new key. The key it has now, and the lock's password.
+    Renew(Key, lock::Secret),
+    Restore {
+        file: PathBuf,
+        key: Option<Key>,
+    },
 }
 
 /// What Root keeps about the open data.
@@ -47,7 +56,7 @@ pub(super) struct Data {
     /// A recovery key or the result of a change, over everything until it is closed.
     pub(super) told: Option<(Entity<Told>, Subscription)>,
     /// Messages that came while another was shown.
-    waiting: VecDeque<Told>,
+    pub(super) waiting: VecDeque<Told>,
     backing_up: bool,
     /// The sync and backup rounds run once per process.
     rounds: bool,
@@ -73,6 +82,21 @@ fn with_root(
 pub fn change(change: Change, window: &mut Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
         root.change(change, window, cx);
+    });
+}
+
+type Then = Box<dyn FnOnce(bagel_core::Result<PathBuf>, &mut Window, &mut App)>;
+
+/// Backs up into `folder` off the UI thread, then calls `then` with the file, whether or not the
+/// page that asked is still there.
+pub fn back_up(
+    folder: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(bagel_core::Result<PathBuf>, &mut Window, &mut App) + 'static,
+) {
+    with_root(window, cx, move |root, window, cx| {
+        root.back_up(&folder, Box::new(then), window, cx);
     });
 }
 
@@ -125,24 +149,6 @@ fn sync_entry(conn: &Connection) -> Option<SyncEntry> {
 pub const SYNC_JOIN: &str = "Joining the other computers again replaces the data on this one, the restored data included, with theirs.";
 pub const SYNC_KEEP: &str = "To keep the restored data for every computer, or if no other computer syncs: turn sync on here in Settings › Sync and choose Start a new sync folder. Then turn sync off on the others and join them to it with the new sync code.";
 
-fn told_restored(done: &Restored, sync_was_on: bool) -> Told {
-    let mut lines = Vec::new();
-    if let Some(name) = done.kept.as_ref().and_then(|k| k.file_name()) {
-        lines.push(format!(
-            "Your data from before is kept in Bagel's data folder as {}. You can restore it like any backup.",
-            name.to_string_lossy()
-        ));
-    }
-    lines.push(lock_words(done.lock).to_owned());
-    if sync_was_on {
-        lines.push(format!(
-            "Sync is off on this computer now, so check the restored data first. {SYNC_JOIN} To do that, choose Add a device on another computer, then join in Settings › Sync."
-        ));
-        lines.push(SYNC_KEEP.into());
-    }
-    Told::new("Backup restored", lines).with_copies(done.kept.clone().into_iter().collect())
-}
-
 /// What the lock is after a restore, in the words used before and after it.
 pub fn lock_words(after: LockAfter) -> &'static str {
     match after {
@@ -168,7 +174,10 @@ impl Root {
         let me = cx.weak_entity();
         cx.set_global(Handle(me));
         match backup::recover(&self.dir).and_then(|()| lock::lock_state(&self.dir)) {
-            Ok(state) if state.on => self.show_lock(true, window, cx),
+            Ok(state) if state.on => {
+                self.known = state;
+                self.show_lock(true, window, cx);
+            }
             Ok(_) => self.open(None, window, cx),
             // a lock file that can't be read doesn't mean there is no lock
             Err(e) => self.fail(&e, None, window, cx),
@@ -246,11 +255,45 @@ impl Root {
         .detach();
     }
 
+    fn back_up(&mut self, folder: &Path, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.dir.join(db::FILE);
+        let job = if self.data.backing_up {
+            Err(Error::Rule(
+                "Bagel is making a backup just now. Wait a moment, then try again.".into(),
+            ))
+        } else {
+            backup::start(&crate::shell::db(cx), &path, folder, self.data.key.as_ref())
+        };
+        let job = match job {
+            Ok(job) => job,
+            Err(e) => return then(Err(e), window, cx),
+        };
+        self.data.backing_up = true;
+        let copy = cx.background_spawn(async move { job.run() });
+        cx.spawn_in(window, async move |this, cx| {
+            let r = copy.await;
+            this.update_in(cx, |this, window, cx| {
+                this.data.backing_up = false;
+                let r = r.and_then(|file| {
+                    backup::finish(&crate::shell::db(cx), &path, &file)?;
+                    Ok(file)
+                });
+                if let Err(e) = &r {
+                    tracing::error!(original = e.original(), "backup failed");
+                }
+                then(r, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn back_up_if_due(&mut self, cx: &mut Context<Self>) {
         if self.data.backing_up || !cx.has_global::<Db>() {
             return;
         }
-        let job = match backup::auto::start(&crate::shell::db(cx), &self.dir.join(db::FILE)) {
+        let (path, key) = (self.dir.join(db::FILE), self.data.key.as_ref());
+        let job = match backup::auto::start(&crate::shell::db(cx), &path, key) {
             Ok(None) => return,
             Ok(Some(job)) => job,
             Err(e) => return self.backed_up(&Err(e), cx),
@@ -296,7 +339,7 @@ impl Root {
         cx.notify();
     }
 
-    fn tell(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tell(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.told.is_some() {
             self.data.waiting.push_back(told);
             return;
@@ -314,9 +357,14 @@ impl Root {
         cx.notify();
     }
 
-    fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.working.is_some() {
             return;
+        }
+        // locked while the password for this was being checked: it would end by opening Bagel
+        if self.lock.is_some() {
+            let told = "Bagel was locked before the change began. Nothing was changed.";
+            return self.tell(Told::new("Not yet", vec![told.into()]), window, cx);
         }
         // encrypting keeps the same data, so a form that waits for it is still right
         if matches!(change, Change::Restore { .. }) && keep::form_waiting(cx) {
@@ -343,7 +391,7 @@ impl Root {
         if cx.has_global::<Db>() {
             let Db(conn) = cx.remove_global::<Db>();
             entry = sync_entry(&conn);
-            own = own_backups(&conn);
+            own = own_settings(&conn);
             let closed = Rc::try_unwrap(conn)
                 .and_then(|conn| conn.close().map_err(|(conn, _)| Rc::new(conn)));
             if let Err(conn) = closed {
@@ -363,6 +411,7 @@ impl Root {
         self.data.working = Some(match change {
             Change::Encrypt(true, _) => "Encrypting your data…",
             Change::Encrypt(false, _) => "Turning encryption off…",
+            Change::Renew(..) => "Encrypting your data again…",
             Change::Restore { .. } => "Restoring the backup…",
         });
         cx.notify();
@@ -375,9 +424,16 @@ impl Root {
                 let key = this.data.key.take();
                 let (key, told) = match r {
                     Ok((new, told)) => (new.or(key), told),
-                    Err(e) => (key, Told::new("That didn't work", vec![e.to_string()])),
+                    Err(e) => {
+                        tracing::error!(original = e.original(), "a change to the data failed");
+                        (key, Told::new("That didn't work", vec![e.to_string()]))
+                    }
                 };
+                // opening isn't input: someone who walked away meanwhile finds Bagel locked
+                let last_input = this.last_input;
                 this.open(key, window, cx);
+                this.last_input = last_input;
+                this.check_idle(window, cx);
                 this.tell(told, window, cx);
             })
             .ok();
@@ -404,61 +460,6 @@ impl Root {
                 .child(what)
                 .into_any_element()
         })
-    }
-}
-
-/// How this computer backs up, to keep it over a restore: where to, how often, and the tag that
-/// makes its earlier automatic backups count towards the ones kept. One that isn't set is kept so:
-/// the backup's own may turn automatic backups off.
-fn own_backups(conn: &Connection) -> Vec<(&'static str, Option<String>)> {
-    [
-        settings::BACKUP_FOLDER,
-        settings::AUTO_BACKUP,
-        settings::AUTO_BACKUP_TAG,
-    ]
-    .into_iter()
-    .filter_map(|k| Some((k, settings::get(conn, k).ok()?)))
-    .collect()
-}
-
-/// The change itself, with the database closed. `entry` and `own` are this computer's own, from
-/// before: its place in the sync folder and how it backs up. Returns the key the data has now, if it is new.
-fn make(
-    dir: &Path,
-    change: Change,
-    entry: Option<SyncEntry>,
-    own: &[(&str, Option<String>)],
-) -> bagel_core::Result<(Option<Key>, Told)> {
-    let db_path = dir.join(db::FILE);
-    match change {
-        Change::Encrypt(true, key) => {
-            lock::encrypt_db(&db_path, &key)?;
-            let conn = lock::open_data(dir, Some(&key))?;
-            let copies = backup::readable_copies(dir, &backup::folders(Some(&conn), dir));
-            Ok((Some(key), Told::encrypted(copies)))
-        }
-        Change::Encrypt(false, key) => {
-            lock::decrypt_db(&db_path, &key)?;
-            let lines = vec!["The data file is ordinary SQLite again. The lock stays on.".into()];
-            Ok((Some(key), Told::new("Encryption is off", lines)))
-        }
-        Change::Restore { file, key } => {
-            let done = backup::restore(&file, &db_path, key.as_ref())?;
-            // the data is restored whatever comes of this; Settings › Backup shows what it is
-            if !own.is_empty()
-                && let Ok(conn) = lock::open_data(dir, key.as_ref())
-            {
-                for (name, value) in own {
-                    let _ = settings::set(&conn, name, value.as_deref());
-                }
-            }
-            // the identity this computer had; the one in the backup is not looked at
-            let synced = entry.is_some() || done.sync_was_on;
-            if let Some((root, key, id)) = entry {
-                let _ = sync::vault::leave(&root, &key, &id);
-            }
-            Ok((key, told_restored(&done, synced)))
-        }
     }
 }
 

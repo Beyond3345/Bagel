@@ -2,6 +2,8 @@
 
 use std::rc::Rc;
 
+use bagel_core::courses;
+use bagel_core::rusqlite::Connection;
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -36,9 +38,22 @@ pub struct CalendarState {
 }
 
 impl CalendarState {
-    /// Opens on the month of `text` when it starts with a valid `YYYY-MM-DD`, else today's month.
-    pub fn for_text(text: &str) -> Self {
-        let base = parse_date_prefix(text).unwrap_or_else(|| Local::now().date_naive());
+    /// Opens on the month of the day typed in a course's form; without one, on today's, or on
+    /// the course's term when that is over or still to come.
+    pub fn for_due(conn: &Connection, course_id: i64, text: &str) -> Self {
+        let base = courses::due_day(conn, course_id, text).unwrap_or_else(|| {
+            let today = Local::now().date_naive();
+            let term = courses::course(conn, course_id)
+                .ok()
+                .and_then(|c| c.term_id);
+            let terms = courses::terms(conn).unwrap_or_default();
+            let term = terms.into_iter().find(|t| Some(t.id) == term);
+            let (starts, ends) = term.map_or((None, None), |t| (t.starts, t.ends));
+            starts
+                .filter(|s| today < *s)
+                .or(ends.filter(|e| today > *e))
+                .unwrap_or(today)
+        });
         Self {
             year: base.year(),
             month: base.month(),
@@ -50,12 +65,6 @@ impl CalendarState {
         self.year = total.div_euclid(12);
         self.month = u32::try_from(total.rem_euclid(12)).unwrap_or(0) + 1;
     }
-}
-
-pub fn parse_date_prefix(text: &str) -> Option<NaiveDate> {
-    let s = text.trim();
-    let head = s.get(..10)?;
-    NaiveDate::parse_from_str(head, "%Y-%m-%d").ok()
 }
 
 fn days_in_month(year: i32, month: u32) -> u32 {
@@ -236,4 +245,31 @@ pub fn view(
         .child(header)
         .child(weekday_row)
         .child(weeks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_on_the_day_typed_or_the_term() {
+        let conn = bagel_core::db::open_in_memory().unwrap();
+        let day = |m, d| NaiveDate::from_ymd_opt(2020, m, d);
+        let term = courses::add_term(&conn, "Year 1", "Term 1", day(9, 1), day(12, 20)).unwrap();
+        let input = courses::CourseInput {
+            code: "AA100".into(),
+            name: "Statics".into(),
+            credits: 3.0,
+            ..Default::default()
+        };
+        let id = courses::add_course(&conn, term, &input).unwrap();
+        let opens = |text| {
+            let c = CalendarState::for_due(&conn, id, text);
+            (c.year, c.month)
+        };
+        assert_eq!(opens("2 Oct"), (2020, 10));
+        assert_eq!(courses::due_day(&conn, id, "2 Oct"), day(10, 2));
+        assert_eq!(opens("2021-03-04"), (2021, 3));
+        assert_eq!(opens(""), (2020, 12), "the term is over");
+    }
 }

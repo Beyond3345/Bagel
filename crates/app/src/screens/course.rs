@@ -3,6 +3,7 @@
 
 mod folder;
 mod forms;
+mod gone;
 mod material;
 mod picker;
 mod place;
@@ -80,6 +81,8 @@ pub struct CoursePage {
     links: Vec<Link>,
     lectures: Vec<shelf::Shelf>,
     tutorials: Vec<shelf::Shelf>,
+    /// The folders of both are being read.
+    reading: Option<gpui_kit::Task<()>>,
     material: Vec<bagel_core::library::Item>,
     pick_library: bool,
     lib_search: Entity<InputState>,
@@ -162,8 +165,13 @@ impl CoursePage {
                     .default_value(forms::DUE_TIME)
             }),
         ];
-        let edit =
-            ["Code", "Name", "Credits", "80 or 4.0", "Final grade"].map(|ph| input(ph, window, cx));
+        let wam = bagel_core::study::scale(&db(cx)).ok().flatten() == Some(grades::Scale::Wam);
+        let (target, last) = if wam {
+            ("80", "Final mark")
+        } else {
+            ("80 or 4.0", "Final grade")
+        };
+        let edit = ["Code", "Name", "Credits", target, last].map(|ph| input(ph, window, cx));
         let paste = crate::form::area(
             "Paste the assessment table from the course outline: title, weight and due date on each line.",
             window,
@@ -187,6 +195,7 @@ impl CoursePage {
             links: Vec::new(),
             lectures: Vec::new(),
             tutorials: Vec::new(),
+            reading: None,
             material: Vec::new(),
             pick_library: false,
             lib_search,
@@ -232,7 +241,7 @@ impl CoursePage {
             self.trials.retain(|(id, _)| open(*id));
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
-            (self.lectures, self.tutorials) = shelf::load(&conn, id, &self.links);
+            self.read_shelves(id, cx);
             self.material = bagel_core::library::by_course(&conn)?
                 .into_iter()
                 .find(|g| g.course_id == Some(id))
@@ -254,6 +263,14 @@ impl CoursePage {
             Err(e) => self.fail(e, cx),
         }
         cx.notify();
+    }
+
+    /// What was read, or nothing and the page says why.
+    fn or_say<T: Default>(&mut self, r: bagel_core::Result<T>) -> T {
+        r.unwrap_or_else(|e| {
+            self.problem.get_or_insert_with(|| e.into());
+            T::default()
+        })
     }
 
     /// Shows a problem and scrolls to it: under the open panel at the top, else at the end,
@@ -291,7 +308,7 @@ impl Render for CoursePage {
                 .child(ui::muted("This course no longer exists.", &t))
                 .into_any_element();
         };
-        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
+        let bands = self.or_say(bagel_core::study::bands(&db(cx)));
         let left = self.list.iter().filter(|a| a.status == "pending").count();
         let detail = if c.is_project() {
             vec![
@@ -303,8 +320,11 @@ impl Render for CoursePage {
                 format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
             ]
         } else {
+            let terms = self.or_say(courses::terms(&db(cx)));
+            let term = terms.iter().find(|t| Some(t.id) == c.term_id);
             [
                 Some(c.code.clone()),
+                term.map(|t| format!("{} {}", t.year, t.name)),
                 Some(super::credits(c.credits)),
                 c.target
                     .map(|tg| format!("target {}", grades::target_label(tg, &bands))),
@@ -320,9 +340,7 @@ impl Render for CoursePage {
             .map(|d| ui::press(d, "Change the icon and colour", &t))
             .cursor_pointer()
             .child(ui::badge(
-                c.icon
-                    .as_deref()
-                    .unwrap_or(if c.is_project() { "flag" } else { "book" }),
+                c.icon_or_default(),
                 hue_of(c.hue.as_deref()),
                 36.,
                 &t,
@@ -462,10 +480,20 @@ impl Render for CoursePage {
                     .children(self.each_grade(&bands, &t, cx))
             })
             .when(self.tab == Tab::Lectures, |m| {
-                m.child(self.shelf_tab(links::LECTURES, "lectures", &t, cx))
+                m.children(self.gone_bar(&t, cx)).child(self.shelf_tab(
+                    links::LECTURES,
+                    "lectures",
+                    &t,
+                    cx,
+                ))
             })
             .when(self.tab == Tab::Tutorials, |m| {
-                m.child(self.shelf_tab(links::TUTORIALS, "tutorials", &t, cx))
+                m.children(self.gone_bar(&t, cx)).child(self.shelf_tab(
+                    links::TUTORIALS,
+                    "tutorials",
+                    &t,
+                    cx,
+                ))
             })
             .when(self.tab == Tab::Library, |m| {
                 m.child(self.material_panel(&t, cx))

@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use sha2::{Digest as _, Sha256};
 
 use super::{
-    Contact, Entry, Profile, Section, Skill, applications, contacts, entries, photo,
-    photo_extension, printed_photo, profile, roles, sections, skills,
+    Contact, Entry, EntryLink, Printing, Profile, Section, Skill, applications, contacts, entries,
+    photo, photo_extension, printed_photo, profile, roles, sections, skills,
 };
 use crate::{Error, Result};
 use style::copy_style;
@@ -20,7 +20,7 @@ mod folder;
 mod render;
 mod style;
 
-pub use folder::{new_folder, suggest_folder};
+pub use folder::{folder_beside, new_folder, suggest_folder};
 pub use render::missing_letters;
 
 pub const DATA_LATEX: &str = "cv-data.tex";
@@ -107,6 +107,51 @@ pub struct LetterParts {
     pub subject: String,
 }
 
+/// The id of the section made from an application's letters, which no stored one has.
+const REFEREES: i64 = 0;
+
+/// The people whose letters an application uses, as a last section of the main column. An
+/// ordinary section: every style prints it, also one copied before referees could be printed.
+fn referees(conn: &Connection, application: i64, chinese: bool) -> Result<Option<DocSection>> {
+    let mut records: Vec<(Entry, Vec<Entry>)> = Vec::new();
+    for letter in applications::application_letters(conn, application)? {
+        let p = super::person(conn, letter.referee_id)?;
+        if records.iter().any(|(e, _)| e.id == p.id) {
+            continue;
+        }
+        let place = [p.role, p.organisation].into_iter().flatten();
+        let place = place.collect::<Vec<_>>().join(", ");
+        let e = Entry {
+            id: p.id,
+            section_id: REFEREES,
+            parent_id: None,
+            title: p.name,
+            place: Some(place).filter(|p| !p.is_empty()),
+            starts: None,
+            ends: None,
+            bullets: Vec::new(),
+            links: (p.email.into_iter())
+                .map(|email| EntryLink {
+                    url: format!("mailto:{email}"),
+                    label: email,
+                })
+                .collect(),
+            assessment_id: None,
+        };
+        records.push((e, Vec::new()));
+    }
+    Ok((!records.is_empty()).then(|| DocSection {
+        section: Section {
+            id: REFEREES,
+            title: if chinese { "推薦人" } else { "Referees" }.into(),
+            kind: "entries".into(),
+            side: false,
+        },
+        records,
+        skills: Vec::new(),
+    }))
+}
+
 /// What an export writes, read from the database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Document {
@@ -117,13 +162,16 @@ pub struct Document {
     pub letter: Option<LetterParts>,
     /// `photo.jpg` or `photo.png` when there is a photo.
     pub photo: Option<String>,
+    /// Dates and the letter's own words in Chinese.
+    pub chinese: bool,
 }
 
 impl Document {
     /// For the line above the button, "3 records · 6 skills · 3 languages": records, rated
     /// skills, and skills with no rating (languages).
     pub fn counts(&self) -> (usize, usize, usize) {
-        let records = self.sections.iter().map(|s| s.records.len()).sum();
+        let own = self.sections.iter().filter(|s| s.section.id != REFEREES);
+        let records = own.map(|s| s.records.len()).sum();
         let (rated, languages) = self
             .sections
             .iter()
@@ -135,7 +183,12 @@ impl Document {
 
 /// The CV as it will print. With an application, only its ticked records are included (your
 /// profile, skills and languages always are) and the cover letter's parts are filled in.
-pub fn document(conn: &Connection, application: Option<i64>, today: NaiveDate) -> Result<Document> {
+pub fn document(
+    conn: &Connection,
+    application: Option<i64>,
+    today: NaiveDate,
+    print: Printing,
+) -> Result<Document> {
     let profile = profile(conn)?.ok_or_else(|| {
         Error::Rule("Fill in your name under Profile and contact lines before exporting.".into())
     })?;
@@ -151,8 +204,14 @@ pub fn document(conn: &Connection, application: Option<i64>, today: NaiveDate) -
                     .filter(|l| !l.is_empty())
                     .map(str::to_owned)
                     .collect(),
-                date: today.format("%-d %B %Y").to_string(),
-                subject: a.subject_line(),
+                date: today
+                    .format(if print.chinese {
+                        "%Y年%-m月%-d日"
+                    } else {
+                        "%-d %B %Y"
+                    })
+                    .to_string(),
+                subject: a.subject_line(print.chinese),
             };
             (
                 Some(applications::application_entries(conn, id)?),
@@ -179,6 +238,9 @@ pub fn document(conn: &Connection, application: Option<i64>, today: NaiveDate) -
             });
         }
     }
+    if let Some(id) = application.filter(|_| print.referees) {
+        out.extend(referees(conn, id, print.chinese)?);
+    }
     let photo = photo(conn)?.as_deref().and_then(photo_name);
     Ok(Document {
         profile,
@@ -186,6 +248,7 @@ pub fn document(conn: &Connection, application: Option<i64>, today: NaiveDate) -
         sections: out,
         letter,
         photo,
+        chinese: print.chinese,
     })
 }
 
@@ -201,13 +264,14 @@ pub struct Export<'a> {
     pub application: Option<i64>,
     /// The cover letter's date.
     pub today: NaiveDate,
+    pub print: Printing,
 }
 
 /// Writes the export and returns the data file's path. The style is copied only on the first
 /// export into the folder (no data file there yet), and never over a file already there. When it
 /// fails, a folder it made goes again, so that the next try gets the same name.
 pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
-    let doc = document(conn, e.application, e.today)?;
+    let doc = document(conn, e.application, e.today, e.print)?;
     folder::refuse_taken(conn, e.application, e.folder)?;
     if let Some(parent) = e.folder.parent() {
         std::fs::create_dir_all(parent)?;
@@ -250,8 +314,8 @@ fn write(conn: &Connection, e: &Export, doc: &Document) -> Result<PathBuf> {
     }
     if e.application.is_some() {
         let body = match e.format {
-            Format::Latex => render::LATEX_BODY,
-            Format::Typst => render::TYPST_BODY,
+            Format::Latex => render::body("%", e.print.chinese),
+            Format::Typst => render::body("//", e.print.chinese),
         };
         write_new(&e.folder.join(e.format.body_file()), body.as_bytes())?;
     }
@@ -355,5 +419,7 @@ fn write_built_in(e: &Export, wanted: fn(&str) -> bool) -> Result<()> {
 mod tests;
 #[cfg(test)]
 mod tests_folder;
+#[cfg(test)]
+mod tests_print;
 #[cfg(test)]
 mod tests_style;

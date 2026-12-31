@@ -3,6 +3,7 @@
 //! - `package-mac`: `Bagel.app`, code signed, in a DMG, notarised when a profile is set.
 //! - `package-win`: the Inno Setup script and, on Windows, the setup program.
 //! - `package-linux`: a `.tar.gz` and, when `dpkg-deb` is present, a `.deb`.
+//! - `check-win`: compiles everything for Windows on a Mac, without linking or running it.
 //! - `make-manifest`, `sign-manifest`, `update-key`: the updater's `latest.json` and its signature.
 
 mod licences;
@@ -18,7 +19,7 @@ use std::process::{Command, ExitCode};
 
 use anyhow::{Context as _, ensure};
 
-const USAGE: &str = "usage: cargo xtask package-mac | package-win | package-linux
+const USAGE: &str = "usage: cargo xtask package-mac | package-win | package-linux | check-win
        | make-manifest --version <v> --out <latest.json> [--notes <file>] [--mac <dmg>] [--win <exe>] [--linux <file>]
        | sign-manifest <latest.json> | update-key new|public";
 
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
         ["package-mac"] => Err(anyhow::anyhow!("package-mac runs on macOS")),
         ["package-win"] => package_win::package(),
         ["package-linux"] => package_linux::package(),
+        ["check-win"] => check_win(),
         ["make-manifest", ..] => manifest::run_cli(&args[1..]),
         ["sign-manifest", file] => sign::sign_manifest(Path::new(file)),
         ["update-key", "new"] => sign::new_key(),
@@ -52,6 +54,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Needs `cargo-xwin`, the target `x86_64-pc-windows-msvc` and Homebrew's OpenSSL. The bundled OpenSSL
+/// can't be configured for Windows on a Mac, so its headers come from there and its libraries are
+/// empty files: nothing is linked.
+fn check_win() -> anyhow::Result<()> {
+    let libs = root().join("target/check-win");
+    std::fs::create_dir_all(&libs)?;
+    for lib in ["libssl.lib", "libcrypto.lib"] {
+        std::fs::write(libs.join(lib), "")?;
+    }
+    run(Command::new(env!("CARGO"))
+        .args(["xwin", "check", "--workspace", "--all-targets", "--locked"])
+        .args(["--target", "x86_64-pc-windows-msvc"])
+        .env("X86_64_PC_WINDOWS_MSVC_OPENSSL_NO_VENDOR", "1")
+        .env(
+            "X86_64_PC_WINDOWS_MSVC_OPENSSL_INCLUDE_DIR",
+            "/opt/homebrew/opt/openssl@3/include",
+        )
+        .env("X86_64_PC_WINDOWS_MSVC_OPENSSL_LIB_DIR", &libs)
+        .current_dir(root()))
 }
 
 /// The workspace root.
