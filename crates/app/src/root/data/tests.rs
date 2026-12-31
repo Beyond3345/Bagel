@@ -10,7 +10,11 @@ fn a_restore_says_what_was_kept_and_what_happened_to_sync() {
         lock: LockAfter::FromBackup,
         sync_was_on: false,
     };
-    let text = |sync| told_restored(&done, sync, Vec::new()).lines().join(" ");
+    let text = |sync| {
+        told_restored(&done, sync, Vec::new(), false)
+            .lines()
+            .join(" ")
+    };
     assert!(text(true).contains("bagel-before-restore-2026-12-26-1405.db"));
     assert!(text(true).contains("Sync is off"));
     assert!(text(true).contains(SYNC_JOIN) && text(true).contains(SYNC_KEEP));
@@ -37,7 +41,7 @@ fn a_restore_keeps_how_this_computer_backs_up() {
     drop(conn);
     for (own, folder, tag) in [(&own[..], true, Some("bbbb")), (&[], false, None)] {
         let (file, key) = (file.clone(), None);
-        make(&dir, Change::Restore { file, key }, None, own).unwrap();
+        make(&dir, Change::Restore { file, key }, None, own, None).unwrap();
         let conn = lock::open_data(&dir, None).unwrap();
         let get = |k| settings::get(&conn, k).unwrap();
         assert_eq!(get(settings::BACKUP_FOLDER).is_some(), folder);
@@ -59,7 +63,7 @@ fn a_backup_with_automatic_backups_off_does_not_turn_them_off() {
     settings::set(&conn, settings::AUTO_BACKUP, None).unwrap();
     let own = own_settings(&conn);
     drop(conn);
-    make(&dir, Change::Restore { file, key: None }, None, &own).unwrap();
+    make(&dir, Change::Restore { file, key: None }, None, &own, None).unwrap();
     std::fs::create_dir_all(dir.join("b")).unwrap();
     let conn = lock::open_data(&dir, None).unwrap();
     assert_eq!(settings::get(&conn, settings::AUTO_BACKUP).unwrap(), None);
@@ -80,7 +84,14 @@ fn a_restore_takes_this_computer_out_of_the_sync_folder() {
     let (root, sync_key, id) = entry.clone();
     assert!(sync::vault::device(&root, &sync_key, &id).is_some());
     drop(conn);
-    make(&dir, Change::Restore { file, key: None }, Some(entry), &[]).unwrap();
+    make(
+        &dir,
+        Change::Restore { file, key: None },
+        Some(entry),
+        &[],
+        None,
+    )
+    .unwrap();
     assert!(sync::vault::device(&root, &sync_key, &id).is_none());
     assert!(!sync::is_on(&lock::open_data(&dir, None).unwrap()).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -109,7 +120,7 @@ fn a_restore_keeps_this_computers_university_folder() {
     drop(conn);
     let restored = |own: &[(&'static str, Option<String>)]| {
         let (file, key) = (file.clone(), None);
-        let (_, told) = make(&dir, Change::Restore { file, key }, None, own).unwrap();
+        let (_, told) = make(&dir, Change::Restore { file, key }, None, own, None).unwrap();
         let conn = lock::open_data(&dir, None).unwrap();
         let links = bagel_core::links::links(&conn, bagel_core::links::Owner::Course(2)).unwrap();
         let base = settings::get(&conn, settings::BASE_FOLDER)
@@ -144,5 +155,33 @@ fn a_restore_keeps_this_computers_university_folder() {
     assert!(!missing && base.ends_with("new") && !said.contains("AA100"));
     let (_, _, said) = restored(&own("gone", None));
     assert!(said.contains("isn't there"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_unencrypted_backup_does_not_leave_the_data_unencrypted() {
+    let dir = std::env::temp_dir().join(format!("bagel-sealed-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("b")).unwrap();
+    let db_path = dir.join(db::FILE);
+    let conn = lock::open_data(&dir, None).unwrap();
+    let file = backup::backup(&conn, &db_path, &dir.join("b"), None).unwrap();
+    drop(conn);
+    lock::turn_on_lock(&dir, "a long password").unwrap();
+    let key = lock::unlock(&dir, "a long password").unwrap();
+    // with the key at hand it is encrypted again; without it the words say that it isn't
+    for (current, again) in [(Some(&key), true), (None, false)] {
+        if !db::is_encrypted(&db_path).unwrap() {
+            lock::encrypt_db(&db_path, &key).unwrap();
+        }
+        let (file, key) = (file.clone(), None);
+        let (_, told) = make(&dir, Change::Restore { file, key }, None, &[], current).unwrap();
+        assert_eq!(db::is_encrypted(&db_path).unwrap(), again);
+        assert_eq!(
+            told.lines().join(" ").contains("encrypted your data again"),
+            again
+        );
+        lock::open_data(&dir, current).unwrap();
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

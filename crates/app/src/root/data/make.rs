@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use bagel_core::backup::{self, Restored};
+use bagel_core::backup::{self, LockAfter, Restored};
 use bagel_core::db::{self, Key};
 use bagel_core::rusqlite::Connection;
 use bagel_core::{files, links, lock, settings, sync};
@@ -73,12 +73,14 @@ fn folder_words(conn: &Connection) -> Vec<String> {
 }
 
 /// The change itself, with the database closed. `entry` and `own` are this computer's own, from
-/// before: its place in the sync folder and its own settings. Returns the key the data has now, if it is new.
+/// before: its place in the sync folder and its own settings. `current` is the key the data had.
+/// Returns the key the data has now, if it is new.
 pub(super) fn make(
     dir: &Path,
     change: Change,
     entry: Option<SyncEntry>,
     own: &[(&str, Option<String>)],
+    current: Option<&Key>,
 ) -> bagel_core::Result<(Option<Key>, Told)> {
     let db_path = dir.join(db::FILE);
     match change {
@@ -98,6 +100,7 @@ pub(super) fn make(
             Ok((Some(key), Told::renewed(recovery)))
         }
         Change::Restore { file, key } => {
+            let was_encrypted = db::is_encrypted(&db_path).unwrap_or(false);
             let done = backup::restore(&file, &db_path, key.as_ref())?;
             let mut lines = Vec::new();
             // the data is restored whatever comes of this; Settings › Backup shows what it is
@@ -112,7 +115,17 @@ pub(super) fn make(
             if let Some((root, key, id)) = entry {
                 let _ = sync::vault::leave(&root, &key, &id);
             }
-            Ok((key, told_restored(&done, synced, lines)))
+            // an older backup must not leave data readable that was encrypted until now
+            let again = done.lock == LockAfter::KeptPlain
+                && was_encrypted
+                && current.is_some_and(|k| match lock::encrypt_db(&db_path, k) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::error!(original = e.original(), "not encrypted again");
+                        false
+                    }
+                });
+            Ok((key, told_restored(&done, synced, lines, again)))
         }
     }
 }
@@ -121,6 +134,7 @@ pub(super) fn told_restored(
     done: &Restored,
     sync_was_on: bool,
     about_folders: Vec<String>,
+    encrypted_again: bool,
 ) -> Told {
     let mut lines = about_folders;
     if let Some(name) = done.kept.as_ref().and_then(|k| k.file_name()) {
@@ -129,7 +143,11 @@ pub(super) fn told_restored(
             name.to_string_lossy()
         ));
     }
-    lines.push(lock_words(done.lock).to_owned());
+    lines.push(if encrypted_again {
+        "The backup was not encrypted, so Bagel has encrypted your data again. The lock stays on with your current password.".to_owned()
+    } else {
+        lock_words(done.lock).to_owned()
+    });
     if sync_was_on {
         lines.push(format!(
             "Sync is off on this computer now, so check the restored data first. {SYNC_JOIN} To do that, choose Add a device on another computer, then join in Settings › Sync."

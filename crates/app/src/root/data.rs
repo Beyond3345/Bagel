@@ -390,7 +390,9 @@ impl Root {
         });
         cx.notify();
         let dir = self.dir.clone();
-        let work = cx.background_spawn(async move { make(&dir, change, entry, &own) });
+        let current = self.data.key.clone();
+        let work =
+            cx.background_spawn(async move { make(&dir, change, entry, &own, current.as_ref()) });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             this.update_in(cx, |this, window, cx| {
