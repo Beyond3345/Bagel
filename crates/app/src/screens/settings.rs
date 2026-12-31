@@ -5,11 +5,12 @@ mod about;
 mod backup;
 mod folders;
 mod grades;
+mod removed;
 mod safety;
 mod syncing;
 
 use bagel_core::grades::{Band, Scale};
-use bagel_core::settings;
+use bagel_core::{backup as copies, settings, sync};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -66,6 +67,15 @@ fn opt(title: &'static str, about: impl Into<String>, control: impl IntoElement)
 const FILES: usize = 2;
 const BACKUP: usize = 6;
 
+/// In bytes.
+#[derive(Default)]
+struct Sizes {
+    data: Option<i64>,
+    /// How many copies, and all of them together.
+    backups: Option<(usize, i64)>,
+    sync: Option<i64>,
+}
+
 pub struct SettingsPage {
     pane: usize,
     search: Entity<InputState>,
@@ -82,6 +92,8 @@ pub struct SettingsPage {
     /// A University folder chosen while the old one still exists: asking whether it moved.
     new_base: Option<folders::NewBase>,
     problem: Option<Problem>,
+    /// How much space things take, read when the page opened.
+    sizes: Sizes,
     /// A backup asked for here is being made.
     working: bool,
     original: bool,
@@ -125,14 +137,44 @@ impl SettingsPage {
             sync,
             new_base: None,
             problem: None,
+            sizes: Sizes::default(),
             working: false,
             original: false,
             unsaved: Unsaved::default(),
             subs,
         };
         me.load_bands(window, cx);
+        Self::measure(cx);
         cv::guard(cx, Self::leaving);
         me
+    }
+
+    /// Reads the sizes in the background: a cloud folder can be slow.
+    fn measure(cx: &mut Context<Self>) {
+        let conn = db(cx);
+        let dir = safety::dir(cx);
+        let folders = copies::folders(Some(&conn), &dir);
+        let sync = sync::state_folder(&conn).ok().flatten();
+        let read = cx.background_spawn(async move {
+            let bytes = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+            let (n, all) = copies::space(&folders);
+            Sizes {
+                data: std::fs::metadata(dir.join(bagel_core::db::FILE))
+                    .ok()
+                    .map(|m| bytes(m.len())),
+                backups: Some((n, bytes(all))),
+                sync: sync.map(|f| bytes(sync::vault::space(&sync::vault::root(f.as_ref())))),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let sizes = read.await;
+            this.update(cx, |this, cx| {
+                this.sizes = sizes;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn done(&mut self, r: bagel_core::Result<()>, cx: &mut Context<Self>) {

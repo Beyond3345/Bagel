@@ -1,5 +1,6 @@
 //! Undo for the last removal or status change: offered in the status bar for ten seconds, and by
-//! ⌘Z (Ctrl+Z elsewhere) while no text field is being typed in.
+//! ⌘Z (Ctrl+Z elsewhere) for five minutes while no text field is being typed in. After that, what
+//! was removed is in Settings › Backup › Recently removed.
 
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -11,6 +12,7 @@ use gpui_kit::{App, Global, SharedString};
 use crate::shell::db;
 
 const OFFERED: Duration = Duration::from_secs(10);
+const KEPT: Duration = Duration::from_mins(5);
 
 /// Puts it back; a note when there is something to say about it.
 type Back = Box<dyn FnOnce(&Connection) -> Result<Option<String>>>;
@@ -28,6 +30,8 @@ struct Offer {
     undo: Back,
     /// The data it belongs to: a restore opens another, where the ids mean nothing.
     conn: Weak<Connection>,
+    /// It is in the status bar.
+    shown: bool,
 }
 
 /// Runs an action on the data and offers to undo it. `what` says what was done ("Step removed").
@@ -39,7 +43,15 @@ pub fn record<T>(
     let conn = db(cx);
     let (done, undo) = bagel_core::undo::record(&conn, || action(&conn))?;
     if !undo.is_empty() {
-        offer(what, cx, move |conn| undo.run(conn));
+        // it is removed either way; without an entry only the later way back is missing
+        let kept = bagel_core::undo::keep(&conn, what, &undo).unwrap_or_else(|e| {
+            tracing::error!(original = e.original(), "a removal isn't kept");
+            None
+        });
+        offer(what, cx, move |conn| match kept {
+            Some(id) => bagel_core::undo::put_back(conn, id),
+            None => undo.run(conn),
+        });
     }
     Ok(done)
 }
@@ -58,10 +70,21 @@ pub fn offer(
         what: what.into(),
         undo: Box::new(back),
         conn: Rc::downgrade(&conn),
+        shown: true,
     });
     cx.refresh_windows();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(OFFERED).await;
+        cx.update(|cx| {
+            let last = cx.default_global::<Last>();
+            if let Some(offer) = last.offer.as_mut().filter(|_| last.count == mine) {
+                offer.shown = false;
+                cx.refresh_windows();
+            }
+        });
+        cx.background_executor()
+            .timer(KEPT.saturating_sub(OFFERED))
+            .await;
         cx.update(|cx| {
             if cx.default_global::<Last>().count == mine {
                 forget(cx);
@@ -71,17 +94,22 @@ pub fn offer(
     .detach();
 }
 
-/// What can be undone now, and which offer it is.
+/// What the status bar offers to undo now, and which offer it is.
 pub fn offered(cx: &App) -> Option<(SharedString, usize)> {
     let last = cx.try_global::<Last>()?;
-    last.offer.as_ref().map(|o| (o.what.clone(), last.count))
+    let offer = last.offer.as_ref().filter(|o| o.shown)?;
+    Some((offer.what.clone(), last.count))
 }
 
-/// Undoes it, once. `None` when there is nothing to undo; else a note, if there is one.
-pub fn run(cx: &mut App) -> Option<Result<Option<String>>> {
+/// Undoes it, once. `None` when there is nothing to undo; else what to say of it.
+pub fn run(cx: &mut App) -> Option<Result<String>> {
     let offer = cx.default_global::<Last>().offer.take()?;
     let conn = offer.conn.upgrade()?;
-    Rc::ptr_eq(&conn, &db(cx)).then(|| (offer.undo)(&conn))
+    Rc::ptr_eq(&conn, &db(cx)).then(|| {
+        let note = (offer.undo)(&conn)?;
+        // by ⌘Z the offer may be out of sight by now: say which it was
+        Ok(note.unwrap_or_else(|| format!("Undone: {}.", offer.what)))
+    })
 }
 
 /// Drops the offer: its time is over, or Bagel is locking and must not keep what was removed.

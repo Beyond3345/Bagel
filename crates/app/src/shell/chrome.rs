@@ -47,7 +47,7 @@ impl Shell {
     pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match crate::undo::run(cx) {
             Some(Ok(note)) => {
-                self.say(note.unwrap_or_else(|| "Undone.".into()), cx);
+                self.say(note, cx);
                 crate::sync::soon(cx);
                 self.refresh(window, cx);
             }

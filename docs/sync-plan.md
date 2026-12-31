@@ -22,8 +22,8 @@ Two independent parts, both chosen at first run and changeable later:
 
 - The change files need a place every device can reach, because there is no Bagel server. With
   the organised folder they sit in `University/.bagelSync/`, so a new device finds both
-  with one folder choice. They are tiny, and deleted once every device has read them, so the
-  folder is usually almost empty.
+  with one folder choice. They are tiny, and deleted once every device has read them, so little
+  but each device's weekly copy stays there.
 - Phase A needs no server, no account and no network code; one new dependency
   (`unicode-normalization`, section 4b).
 - It works with any folder a desktop client already syncs: OneDrive, Synology Drive, Dropbox,
@@ -82,6 +82,7 @@ bagel-sync.json                 plain: {format:1, vault_id, check}  (check = an 
 devices/<device>.json           sealed: name, joined, last seen, and how far it has read each peer {device: seq}
 log/<device>/<seq:08>.ops       one sealed batch per flush, never changed after writing
 snap/<hlc>-<device>.snap        sealed: the full data for a joining device + {device: seq} covered
+safe/<hlc>-<device>.snap        sealed: the full data once a week, for when every computer is lost
 ```
 
 - Write to `*.tmp`, then rename.
@@ -170,7 +171,7 @@ snap/<hlc>-<device>.snap        sealed: the full data for a joining device + {de
 - Each device rewrites its own `devices/<device>.json` after applying, with how far it has read
   each peer.
 - An author deletes its log file *N* as soon as every registered device has read past *N*. The
-  folder is then usually close to empty.
+  folder is then usually close to empty, but for the weekly copies below.
 - Nothing is deleted while a device may still be joining (a snapshot under 7 days old that no
   registered device came from) or while a device's entry can't be read (for up to 30 days).
 - Each device's entry says how far it has deleted its log (`gone`) and which snapshot it joined
@@ -198,6 +199,13 @@ snap/<hlc>-<device>.snap        sealed: the full data for a joining device + {de
 - A snapshot can be joined from once, within 7 days. After that any device deletes it, except the
   newest whole one: it may be all that is left once every computer is lost.
 - No periodic compaction is needed, because logs no longer pile up.
+
+**A copy for the worst case** (owner, 31 December 2026, changing the two rules above)
+- Once a week each device writes everything, sealed, to `safe/` and deletes its copy from the week
+  before. Nobody joins from it.
+- After every computer is lost, first run with the sync folder and the sync code offers the newest
+  whole copy there, with its date. Sync stays off until it is turned on again.
+- A device that leaves takes its copy with it, unless that is the newest one.
 - Sync is not a backup, and Settings › Sync says so. When joining is refused because the copy was
   used or is too old, Bagel offers to load that copy with sync off, for someone with no computer
   left to join. This computer's data is backed up first.
@@ -535,7 +543,7 @@ Decided by the owner (9 December 2026):
 5. **Organised folder and sync are separate.** Course files are plain files in the University
    folder; Bagel's data stays in its encrypted database and syncs through encrypted change files.
    (The owner asked for no Bagel folder; `.bagelSync` holds only those change files,
-   because without a server they need a shared place, and it is usually almost empty.)
+   because without a server they need a shared place, and a sealed copy from each device a week.)
 6. **Change files are deleted once every linked device has read them**, not after 30 days.
 7. **A new device gets a fresh, complete snapshot** from an existing device, so it is up to date
    at once.

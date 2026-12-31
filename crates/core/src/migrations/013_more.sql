@@ -14,3 +14,7 @@ ALTER TABLE cv_entries ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
 
 -- Notes on an assessment.
 ALTER TABLE assessments ADD COLUMN notes TEXT;
+
+-- What was removed on this computer, kept 30 days to put back: the rows as JSON, as Undo has them.
+CREATE TABLE recently_removed (id INTEGER PRIMARY KEY, what TEXT NOT NULL, name TEXT NOT NULL,
+  at TEXT NOT NULL, data TEXT NOT NULL);

@@ -66,3 +66,47 @@ fn what_sync_removed_long_ago_goes_with_a_round() {
     assert_eq!(left, 1);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
+
+#[test]
+fn a_weekly_copy_gives_everything_back_after_all_computers_are_lost() {
+    let dir = folder("safe-copy");
+    let root = vault::root(&dir);
+    let a = db::open_in_memory().unwrap();
+    courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    let code = turn_on(&a, &dir, "Desk").unwrap();
+    let first = vault::safe_copies(&root);
+    assert_eq!(first.len(), 1);
+
+    // not again within the week
+    courses::add_term(&a, "Year 1", "Term 2", None, None).unwrap();
+    run(&a).unwrap();
+    assert_eq!(vault::safe_copies(&root), first);
+
+    // a week later a new one takes its place
+    let key = vault::key_of(&code).unwrap();
+    let me = this_device(&a).unwrap().unwrap();
+    let old = format!("safe/{:012x}-0000-{me}.snap", now_ms() - 8 * 24 * 3_600_000);
+    let bytes = vault::read(&root, &first[0], &key).unwrap();
+    vault::write(&root, &old, &key, &bytes).unwrap();
+    std::fs::remove_file(root.join(&first[0])).unwrap();
+    assert!(heavy(&a).unwrap(), "the window may say so first");
+    run(&a).unwrap();
+    let now = vault::safe_copies(&root);
+    assert!(now.len() == 1 && now[0] != old);
+
+    let before = dump(&a);
+    drop(a);
+    let b = db::open_in_memory().unwrap();
+    assert!(can_join(&b, &dir, &code).is_err());
+    assert_eq!(
+        copy_left(&b, &dir, &code).unwrap(),
+        vault::made(&now[0]),
+        "and its date is known"
+    );
+    load_copy(&b, &dir, &code).unwrap();
+    assert_eq!(dump(&b), before);
+    // whoever has the folder but not the code reads nothing
+    let other = vault::code_of(&crate::db::Key::default());
+    assert!(copy_left(&b, &dir, &other).is_none());
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}

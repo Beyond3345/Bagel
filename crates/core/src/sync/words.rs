@@ -2,8 +2,9 @@
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension as _, params};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
+use super::history::A_FILE;
 use super::{apply, capture};
 use crate::Result;
 
@@ -53,7 +54,7 @@ pub(super) fn field(c: &str) -> String {
 /// A saved value in words: no quotes, and the name of a row in place of its number.
 pub(super) fn value(conn: &Connection, t: &str, c: &str, saved: &str) -> Result<String> {
     // text that isn't whole any more was a picture or file, kept before those were left out
-    let v: Json = serde_json::from_str(saved).unwrap_or_else(|_| "a picture or file".into());
+    let v: Json = serde_json::from_str(saved).unwrap_or_else(|_| A_FILE.into());
     if c.ends_with("_id") && !v.is_null() {
         let points = apply::parents(conn, t)?.into_iter().find(|p| p.0 == c);
         let named = match points {
@@ -69,8 +70,11 @@ pub(super) fn value(conn: &Connection, t: &str, c: &str, saved: &str) -> Result<
     Ok(match v {
         Json::Null => "nothing".into(),
         Json::String(s) if s.is_empty() => "nothing".into(),
+        Json::String(s) if s.chars().count() > 80 && !s.contains(['/', '\\']) => {
+            format!("{}…", s.chars().take(80).collect::<String>())
+        }
         Json::String(s) => s,
-        Json::Object(_) => "a picture or file".into(),
+        Json::Object(_) => A_FILE.into(),
         v => v.as_f64().map_or_else(|| v.to_string(), |n| n.to_string()),
     })
 }
@@ -109,22 +113,48 @@ pub(super) fn name(conn: &Connection, t: &str, id: &Value) -> Result<String> {
     if let Value::Text(key) = id {
         return Ok(key.clone()); // a setting, a grade band
     }
-    let mut parts = Vec::new();
-    let owners: Vec<(String, String, bool)> = (apply::parents(conn, t)?.into_iter())
-        .filter(|(c, _, optional)| !optional && OWNERS.contains(&c.as_str()))
-        .collect();
-    let own = known_by(t);
-    let columns: Vec<&str> = own
-        .iter()
-        .copied()
-        .chain(owners.iter().map(|o| o.0.as_str()))
-        .collect();
+    let owners = owners(conn, t)?;
+    let columns = named_by(t, &owners);
     if columns.is_empty() {
         return Ok(String::new());
     }
-    let Some(row) = read(conn, t, id, &columns)? else {
-        return Ok(String::new());
-    };
+    match read(conn, t, id, &columns)? {
+        Some(row) => say(conn, t, &owners, &row),
+        None => Ok(String::new()),
+    }
+}
+
+/// The same for a row that is no longer there, from its fields.
+pub(crate) fn name_of(conn: &Connection, t: &str, fields: &Map<String, Json>) -> Result<String> {
+    let owners = owners(conn, t)?;
+    let row: Vec<Value> = named_by(t, &owners)
+        .into_iter()
+        .map(|c| fields.get(c).map_or(Value::Null, capture::from_json))
+        .collect();
+    say(conn, t, &owners, &row)
+}
+
+/// The columns that say what a row belongs to, with the table each points at.
+fn owners(conn: &Connection, t: &str) -> Result<Vec<(String, String, bool)>> {
+    Ok((apply::parents(conn, t)?.into_iter())
+        .filter(|(c, _, optional)| !optional && OWNERS.contains(&c.as_str()))
+        .collect())
+}
+
+fn named_by<'a>(t: &str, owners: &'a [(String, String, bool)]) -> Vec<&'a str> {
+    let own = known_by(t).iter().copied();
+    own.chain(owners.iter().map(|o| o.0.as_str())).collect()
+}
+
+/// `row` has the columns of `named_by`.
+fn say(
+    conn: &Connection,
+    t: &str,
+    owners: &[(String, String, bool)],
+    row: &[Value],
+) -> Result<String> {
+    let own = known_by(t);
+    let mut parts = Vec::new();
     for c in OWNERS {
         let at = owners.iter().position(|o| o.0 == c);
         if let Some(i) = at.filter(|i| row[own.len() + i] != Value::Null) {

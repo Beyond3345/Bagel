@@ -14,6 +14,7 @@ use super::safety::{Safety, dir};
 use super::{Opt, SettingsPage, opt};
 use crate::restore::{Closed, RestoreSheet, when};
 use crate::root;
+use crate::screens::cv::size;
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
@@ -44,17 +45,21 @@ impl SettingsPage {
         let about_auto = get(settings::AUTO_BACKUP_ERROR).map_or_else(
             || {
                 format!(
-                    "Made while Bagel is open, in {}. The last {} automatic backups are kept; the ones you make yourself are never deleted.",
+                    "Made while Bagel is open, in {}. The last {} are kept, and the last one of each of the {} months before; the ones you make yourself are never deleted.",
                     short_path(&to),
-                    auto::KEEP
+                    auto::KEEP,
+                    auto::MONTHS
                 )
             },
             |e| format!("The last automatic backup failed. {e}"),
         );
-        vec![
+        let mut out = vec![
             opt(
                 "Back up now",
-                format!("{last} {goes_to} An encrypted backup stays encrypted."),
+                format!(
+                    "{last} {goes_to} An encrypted backup stays encrypted. Files you handed in are not in it: Bagel keeps those copies on this computer only.{}",
+                    self.space()
+                ),
                 div()
                     .flex()
                     .gap(px(8.))
@@ -97,7 +102,22 @@ impl SettingsPage {
                 ui::ghost("restore", None, "Choose backup", t)
                     .on_click(cx.listener(|this, _, window, cx| this.open_restore(window, cx))),
             ),
-        ]
+        ];
+        out.extend(Self::recently_removed(t, cx));
+        out
+    }
+
+    /// " Your data takes 84 MB, and 5 backups 420 MB."
+    fn space(&self) -> String {
+        let (Some(data), Some((n, bytes))) = (self.sizes.data, self.sizes.backups) else {
+            return String::new();
+        };
+        let backups = match n {
+            0 => String::new(),
+            1 => format!(", and one backup {}", size(bytes)),
+            n => format!(", and {n} backups {}", size(bytes)),
+        };
+        format!(" Your data takes {}{backups}.", size(data))
     }
 
     fn open_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {

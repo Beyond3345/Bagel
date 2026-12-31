@@ -17,7 +17,13 @@ impl CoursePage {
             return;
         }
         let conn = db(cx);
-        let r = files::move_course(&conn, self.id(), term).map(|note| {
+        let (id, before) = (self.id(), self.course.as_ref().and_then(|c| c.term_id));
+        let r = files::move_course(&conn, id, term).map(|note| {
+            if let Some(before) = before {
+                crate::undo::offer("Course moved", cx, move |c| {
+                    files::move_course(c, id, before)
+                });
+            }
             // the move is saved; a folder that can't be made now is made when next needed
             let _ = files::ensure_course(&conn, self.id());
             let note = note.map_or(String::new(), |n| format!(" {n}"));

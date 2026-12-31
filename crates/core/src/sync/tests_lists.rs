@@ -7,7 +7,7 @@ use super::tests_folder::{count, folder};
 use super::tests_rows::{course, device, quiz, removed_id};
 use super::*;
 use crate::cv::{self, EntryInput, PersonInput};
-use crate::{courses, library, links, search, settings, steps, timetable};
+use crate::{courses, db, library, links, search, settings, steps, timetable};
 
 /// Everything each changed reaches the other, and both end the same.
 fn both(a: &Connection, b: &Connection, ms: u64) {
@@ -370,5 +370,73 @@ fn changes_that_came_in_count_though_the_round_failed() {
         1
     );
     assert!(read_so_far(&b).unwrap() > before);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+#[test]
+fn the_other_value_can_be_taken() {
+    let dir = folder("use-other");
+    let a = db::open_in_memory().unwrap();
+    let term = courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    let code = turn_on(&a, &dir, "Desk").unwrap();
+    let id = courses::add_term(&a, "Year 1", "Term 2", None, None).unwrap();
+    add_device(&a).unwrap();
+    let b = db::open_in_memory().unwrap();
+    join(&b, &dir, &code, "Laptop").unwrap();
+    let name = |c: &Connection| -> String {
+        c.query_row("SELECT name FROM terms WHERE id = ?1", [term], |r| r.get(0))
+            .unwrap()
+    };
+    let set = |c: &Connection, name: &str| {
+        c.execute("UPDATE terms SET name = ?2 WHERE id = ?1", (term, name))
+            .unwrap();
+    };
+    set(&a, "Autumn");
+    run(&a).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    set(&b, "Fall");
+    run(&b).unwrap();
+    run(&a).unwrap();
+    assert_eq!(name(&a), "Fall");
+    let list = conflicts(&b).unwrap();
+    assert!(list.len() == 1 && list[0].usable && list[0].replaced == "Autumn");
+    use_other(&b, list[0].id).unwrap();
+    assert_eq!(
+        (name(&b).as_str(), conflicts(&b).unwrap()),
+        ("Autumn", vec![])
+    );
+    run(&b).unwrap();
+    run(&a).unwrap();
+    assert_eq!(name(&a), "Autumn");
+    // one that no longer fits, or whose row is gone, says so
+    for (lost, words) in [("\"Term 2\"", "doesn't fit"), ("\"x…\"", "whole")] {
+        b.execute(
+            "INSERT INTO sync_conflicts (id, tbl, row_id, col, kept, lost, at)
+             VALUES (7, 'terms', ?1, 'name', '\"Autumn\"', ?2, '2027-01-01T10:00')",
+            (term, lost),
+        )
+        .unwrap();
+        let e = use_other(&b, 7).unwrap_err().to_string();
+        assert!(e.contains(words), "{e}");
+        clear_conflicts(&b).unwrap();
+    }
+    assert_ne!(id, term);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+#[test]
+fn a_round_with_nothing_new_writes_nothing() {
+    let dir = folder("quiet-round");
+    let a = db::open_in_memory().unwrap();
+    turn_on(&a, &dir, "Desk").unwrap();
+    run(&a).unwrap();
+    let me = this_device(&a).unwrap().unwrap();
+    let entry = vault::root(&dir).join(format!("devices/{me}.json"));
+    let before = std::fs::read(&entry).unwrap();
+    run(&a).unwrap();
+    assert_eq!(std::fs::read(&entry).unwrap(), before);
+    courses::add_term(&a, "Year 1", "Term 1", None, None).unwrap();
+    run(&a).unwrap();
+    assert_ne!(std::fs::read(&entry).unwrap(), before);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }

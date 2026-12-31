@@ -249,7 +249,15 @@ impl SettingsPage {
                     .child(
                         ui::button("scale-ok", None, "Change", t).on_click(cx.listener(
                             move |this, _, window, cx| {
-                                let r = study::set_scale(&db(cx), p);
+                                let conn = db(cx);
+                                let old = study::scale(&conn).ok().flatten();
+                                let bands = study::bands(&conn).unwrap_or_default();
+                                let r = study::set_scale(&conn, p);
+                                if let (Ok(()), Some(old)) = (&r, old) {
+                                    crate::undo::offer("Grading system changed", cx, move |c| {
+                                        study::put_back_scale(c, old, &bands).map(|()| None)
+                                    });
+                                }
                                 this.scale_pending = None;
                                 this.load_bands(window, cx);
                                 this.done(r, cx);

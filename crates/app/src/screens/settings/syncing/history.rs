@@ -89,12 +89,30 @@ impl SettingsPage {
         let n = both.conflicts.len();
         if n > 0 {
             let shown = if lists.all_conflicts { n } else { FEW };
-            let list = div().flex().flex_col().gap(px(4.)).children(
-                both.conflicts
-                    .iter()
-                    .take(shown)
-                    .map(|c| ui::muted(format!("{} ({})", c.says(), c.at.replace('T', " ")), t)),
-            );
+            let rows = both.conflicts.iter().take(shown).enumerate().map(|(i, c)| {
+                let id = c.id;
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(ui::muted(
+                        format!("{} ({})", c.says(), c.at.replace('T', " ")),
+                        t,
+                    )))
+                    .when(c.usable, |d| {
+                        d.child(
+                            ui::ghost(("use-other", i), None, "Use the other", t).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    let take = |c: &_| sync::use_other(c, id);
+                                    let r = crate::undo::record("Other value used", cx, take);
+                                    this.done(r, cx);
+                                }),
+                            ),
+                        )
+                    })
+            });
+            let list = div().flex().flex_col().gap(px(4.)).children(rows);
             let clear = cx.listener(|this, _, _, cx| {
                 let r = sync::clear_conflicts(&db(cx));
                 this.done(r, cx);
@@ -118,7 +136,7 @@ impl SettingsPage {
                 ));
             out.push(stacked(
                 "Conflicts",
-                "Changed on two computers before they synced. Both keep the later change; the other is listed here.",
+                "Changed on two computers before they synced. Both keep the later change; the other is listed here. Use the other puts it back, here and there.",
                 list.child(buttons),
             ));
         }

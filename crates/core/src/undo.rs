@@ -228,5 +228,9 @@ impl Changed {
     }
 }
 
+mod kept;
+pub(crate) use kept::forget_old;
+pub use kept::{Kept, keep, kept, put_back};
+
 #[cfg(test)]
 mod tests;

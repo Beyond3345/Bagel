@@ -19,10 +19,12 @@ pub mod auto;
 mod before_update;
 mod find;
 mod job;
+mod one_course;
 mod renew;
 pub(crate) use before_update::before_update;
-pub use find::{folders, readable_copies, recent};
+pub use find::{folders, readable_copies, recent, space};
 pub use job::Job;
+pub use one_course::{InBackup, Opened};
 pub use renew::renew;
 
 const STAMP: &str = "%Y-%m-%d-%H%M";
@@ -403,7 +405,13 @@ pub fn recover(dir: &Path) -> Result<()> {
         }
     }
     // half-made copies, of no use and perhaps readable
-    for name in [INCOMING, CHECKING, "converting", job::SNAPSHOT] {
+    for name in [
+        INCOMING,
+        CHECKING,
+        one_course::READING,
+        "converting",
+        job::SNAPSHOT,
+    ] {
         remove_half(&db::sibling(&db_path, name));
     }
     Ok(())
@@ -454,3 +462,5 @@ fn forget_sync(conn: &Connection) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_auto;

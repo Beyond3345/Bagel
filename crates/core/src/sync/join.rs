@@ -55,6 +55,23 @@ pub fn add_device(conn: &Connection) -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(state(conn, CODE)?.unwrap_or_default()))
 }
 
+/// Leaves a copy of everything in the sync folder once a week (owner, 31 December 2026): the
+/// folder and the sync code then give the data back after every computer is lost.
+pub(super) fn leave_safe_copy(conn: &Connection, m: &super::Me) -> Result<()> {
+    if !vault::safe_due(&m.root, &m.id) {
+        return Ok(());
+    }
+    let header = Header {
+        v: 1,
+        schema: schema(conn)?,
+        device: m.id.clone(),
+        seq: 0,
+        covers: BTreeMap::new(),
+    };
+    let copy = Zeroizing::new(vault::encode(&header, &everything(conn)?));
+    vault::put_safe(&m.root, &m.key, &m.id, &copy)
+}
+
 /// Every synced row with each field's own stamp, the rows known to be deleted, and the changes
 /// still waiting here (they count as read, so nothing else brings them to the new device).
 fn everything(conn: &Connection) -> Result<Vec<Op>> {
@@ -174,14 +191,17 @@ pub fn can_join(conn: &Connection, folder: &Path, code: &str) -> Result<()> {
     snapshot(conn, folder, code).map(drop)
 }
 
-/// The newest whole copy still in a sync folder that `join` refuses, as used already or too old.
-/// It can't be joined from, but after losing every computer it may be all there is.
+/// The newest whole copy in a sync folder that `join` refuses: one left each week, or one for
+/// joining that is used already or too old. After losing every computer it may be all there is.
 fn left_copy(conn: &Connection, folder: &Path, code: &str) -> Result<Option<Snapshot>> {
     let key = vault::key_of(code)?;
     let root = vault::root(folder);
     vault::check(&root, &key)?;
     let mine = schema(conn)?;
-    for (name, _) in vault::snapshots(&root).into_iter().rev() {
+    let mut names = vault::safe_copies(&root);
+    names.extend(vault::snapshots(&root).into_iter().map(|(name, _)| name));
+    names.sort_by_key(|name| std::cmp::Reverse(vault::made(name)));
+    for name in names {
         let read = vault::read(&root, &name, &key).and_then(|b| vault::decode(&b));
         if let Some((header, ops)) = read.filter(|(h, _)| h.schema <= mine) {
             return Ok(Some(Snapshot {
@@ -240,7 +260,8 @@ fn clear(tx: &Connection) -> Result<()> {
         }
     }
     tx.execute_batch(
-        "DELETE FROM search_index; DELETE FROM sync_conflicts; DELETE FROM sync_removed;",
+        "DELETE FROM search_index; DELETE FROM sync_conflicts; DELETE FROM sync_removed;
+         DELETE FROM recently_removed;",
     )?;
     Ok(())
 }

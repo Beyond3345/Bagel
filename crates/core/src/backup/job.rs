@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use super::auto::prune;
+use super::auto::{made_today, prune};
 use super::{STAMP, default_folder, free_name, ready_to_copy, write_copy};
 use crate::db::{self, Key};
 use crate::{Error, Result, lock};
@@ -20,9 +20,9 @@ pub struct Job {
     key: Option<Key>,
     lock_file: Option<Vec<u8>>,
     folder: PathBuf,
-    /// The folder is Bagel's own, so it may be made. One the person chose has to be there: made
+    /// Bagel's own backup folder, which may be made. One the person chose has to be there: made
     /// again, it would only look like the cloud folder or drive that is away.
-    own: bool,
+    own: PathBuf,
     /// `Bagel-auto-<tag>-` for an automatic backup.
     auto: Option<String>,
 }
@@ -43,7 +43,7 @@ impl Job {
             snapshot: db::sibling(db_path, SNAPSHOT),
             key: key.cloned(),
             lock_file: lock_file.transpose()?,
-            own: folder == default_folder(dir),
+            own: default_folder(dir),
             folder,
             auto,
         };
@@ -54,7 +54,9 @@ impl Job {
     }
 
     /// Checks the snapshot and copies it to the backup folder; an automatic backup also deletes
-    /// the ones past [`super::auto::KEEP`]. Slow on a network drive: run it off the UI thread.
+    /// the ones no longer kept, and while the chosen folder is away it leaves one copy a day in
+    /// Bagel's own. That is still an error, so the chosen folder gets its backup once it is back.
+    /// Slow on a network drive: run it off the UI thread.
     pub fn run(self) -> Result<PathBuf> {
         let r = self.copy();
         let _ = fs::remove_file(&self.snapshot);
@@ -62,13 +64,6 @@ impl Job {
     }
 
     fn copy(&self) -> Result<PathBuf> {
-        if !self.own && !self.folder.is_dir() {
-            return Err(Error::Rule(format!(
-                "The backup folder {} isn't there. Reconnect it, or choose another folder in \
-                 Settings › Backup.",
-                self.folder.display()
-            )));
-        }
         // five backups of damaged data would push out every good one
         if !db::file_is_whole(&self.snapshot, self.key.as_ref())? {
             return Err(Error::Rule(
@@ -76,17 +71,38 @@ impl Job {
                     .into(),
             ));
         }
-        fs::create_dir_all(&self.folder)?;
+        self.put_in(&self.folder).map_err(|e| match &self.auto {
+            Some(prefix)
+                if self.folder != self.own
+                    && (made_today(&self.own, prefix) || self.put_in(&self.own).is_ok()) =>
+            {
+                Error::Rule(format!(
+                    "{e} Until then Bagel keeps a copy a day on this computer."
+                ))
+            }
+            _ => e,
+        })
+    }
+
+    fn put_in(&self, folder: &Path) -> Result<PathBuf> {
+        if folder != self.own && !folder.is_dir() {
+            return Err(Error::Rule(format!(
+                "The backup folder {} isn't there. Reconnect it, or choose another folder in \
+                 Settings › Backup.",
+                folder.display()
+            )));
+        }
+        fs::create_dir_all(folder)?;
         let target = match &self.auto {
             Some(prefix) => {
                 let name = format!("{prefix}{}.db", chrono::Local::now().format(STAMP));
-                self.folder.join(name)
+                folder.join(name)
             }
-            None => free_name(&self.folder, "Bagel-"),
+            None => free_name(folder, "Bagel-"),
         };
         write_copy(&self.snapshot, self.lock_file.as_deref(), &target)?;
         if let Some(prefix) = &self.auto {
-            prune(&self.folder, prefix, &target);
+            prune(folder, prefix, &target);
         }
         Ok(target)
     }

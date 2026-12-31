@@ -3,15 +3,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{Datelike as _, NaiveDate, NaiveDateTime};
 use rusqlite::Connection;
 
 use super::{HALF, Job, default_folder, lock_beside, stamp};
 use crate::db::{self, Key};
 use crate::{Result, lock, settings};
 
-/// Automatic backups kept; older ones are deleted.
+/// Automatic backups kept, besides the last one of each of the `MONTHS` before; older ones are
+/// deleted (owner, 31 December 2026: a loss noticed late was in all of the last five).
 pub const KEEP: usize = 5;
+pub const MONTHS: i32 = 6;
 const NAME: &str = "Bagel-auto-";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +80,7 @@ pub fn start(conn: &Connection, db_path: &Path, key: Option<&Key>) -> Result<Opt
         return Ok(None);
     }
     crate::sync::forget_old_removals(conn)?;
+    crate::undo::forget_old(conn)?;
     // it needs room for a second copy; without it the backup is only larger
     let _ = db::compact_if_worth_it(conn, db_path, key);
     let dir = db_path.parent().unwrap_or(Path::new("."));
@@ -96,6 +99,21 @@ fn tag(conn: &Connection) -> Result<String> {
     let t = format!("{:04x}", u16::from_be_bytes(b));
     settings::set(conn, settings::AUTO_BACKUP_TAG, Some(&t))?;
     Ok(t)
+}
+
+/// Whether `folder` has an automatic backup of this data from today.
+pub(super) fn made_today(folder: &Path, prefix: &str) -> bool {
+    let today = chrono::Local::now().format("%Y-%m-%d");
+    fs::read_dir(folder).is_ok_and(|mut entries| {
+        entries.any(|e| {
+            let start = format!("{prefix}{today}-");
+            e.is_ok_and(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(&start) && name.ends_with(".db")
+            })
+        })
+    })
 }
 
 /// Only files with exactly the name an automatic backup of this data gets are deleted, and the
@@ -122,7 +140,14 @@ pub(super) fn prune(folder: &Path, prefix: &str, new: &Path) {
     }
     // a date in the future means the clock was wrong: those go first
     mine.sort_by_key(|(at, _)| std::cmp::Reverse((*at <= now, *at)));
-    for (_, old) in mine.into_iter().skip(KEEP - 1) {
+    let month = |at: NaiveDateTime| at.year() * 12 + at.month0().cast_signed();
+    let mut months = vec![month(now)];
+    for (i, (at, old)) in mine.into_iter().enumerate() {
+        let last_of_month = at <= now && !months.contains(&month(at));
+        months.push(month(at));
+        if i < KEEP - 1 || (last_of_month && month(now) - month(at) <= MONTHS) {
+            continue;
+        }
         if fs::remove_file(&old).is_ok() {
             let _ = fs::remove_file(lock_beside(&old));
         }

@@ -27,7 +27,7 @@ mod words;
 
 pub use apply::{Conflict, apply};
 pub use capture::{Op, flush, install};
-pub use history::{Listed, clear_conflicts, conflict_count, conflicts, lists_mark};
+pub use history::{Listed, clear_conflicts, conflict_count, conflicts, lists_mark, use_other};
 pub use join::{add_device, can_join, copy_left, join, load_copy};
 pub(crate) use removed::forget_old_removals;
 pub use removed::{Removed, removed, restore};
@@ -36,9 +36,10 @@ use vault::Device;
 
 /// Reading and writing any synced row by its table's name: Undo does too.
 pub(crate) mod rows {
-    pub(crate) use super::apply::{broke, insert, update};
-    pub(crate) use super::capture::{TABLES, columns, read_row, to_json};
+    pub(crate) use super::apply::{broke, insert, parents, update};
+    pub(crate) use super::capture::{TABLES, columns, from_json, read_row, to_json};
     pub(crate) use super::reindex::reindex;
+    pub(crate) use super::words::name_of;
 }
 
 /// This device's latest clock stamp (local or seen).

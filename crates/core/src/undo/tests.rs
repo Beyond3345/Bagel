@@ -221,3 +221,49 @@ fn what_cannot_go_back_changes_nothing_and_says_why() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[test]
+fn a_removal_can_be_put_back_for_30_days() {
+    let dir = temp("kept");
+    let (a, term) = device();
+    let id = course(&a, term);
+    files::turn_on(&a, &dir.join("uni"), &files::ENGLISH.map(String::from)).unwrap();
+    let file = dir.join("uni/Y1T1/COMP1080/Labs/lab.pdf");
+    std::fs::write(&file, b"lab").unwrap();
+    let work = quiz(&a, id);
+    let step = steps::add_step(&a, work, "Read the brief").unwrap();
+    let before = dump(&a);
+
+    // a step, then the course it was in
+    let ((), undo) = record(&a, || steps::remove_step(&a, step)).unwrap();
+    keep(&a, "Step removed", &undo).unwrap().unwrap();
+    let (_, undo) = record(&a, || files::remove_course(&a, id, true)).unwrap();
+    keep(&a, "Course removed", &undo).unwrap().unwrap();
+    drop(undo);
+    assert!(!file.exists());
+    let list = kept(&a).unwrap();
+    let names: Vec<&str> = list.iter().map(|k| k.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["COMP1080 Hydraulics", "COMP1080 · Quiz 1 · Read the brief"]
+    );
+    // the step needs its course first
+    let e = put_back(&a, list[1].id).unwrap_err().to_string();
+    assert!(e.contains("belonged to"), "{e}");
+    assert_eq!(put_back(&a, list[0].id).unwrap(), None);
+    assert_eq!(put_back(&a, list[1].id).unwrap(), None);
+    assert!(file.exists());
+    assert_eq!(kept(&a).unwrap(), []);
+    assert_eq!(dump(&a), before);
+
+    // a change is not a removal, and what is old goes
+    let ((), undo) = record(&a, || courses::set_score(&a, work, Some(70.))).unwrap();
+    assert_eq!(keep(&a, "Mark changed", &undo).unwrap(), None);
+    let ((), undo) = record(&a, || courses::remove_assessment(&a, work)).unwrap();
+    keep(&a, "Assessment removed", &undo).unwrap().unwrap();
+    a.execute("UPDATE recently_removed SET at = '2020-01-01T10:00'", [])
+        .unwrap();
+    forget_old(&a).unwrap();
+    assert_eq!(kept(&a).unwrap(), []);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -40,7 +40,9 @@ that switch at launch on macOS, Windows and Linux.
 
 Added with the audit fixes (26 December 2026).
 
-- **Undo.** Removals and status changes offer Undo for ten seconds. Removing something that takes
+- **Undo.** Removals and changes that could lose something offer Undo for ten seconds; ⌘Z takes the
+  last one back for five minutes, until the next one or a lock. What was removed stays under
+  Settings › Backup › Recently removed for 30 days. Removing something that takes
   more with it (a course, an assessment, a CV record) also asks first and says what goes too.
 - **Typed text is never dropped silently.** A form with changes asks before it closes, and so do
   leaving the page and quitting. The exceptions are in the build log's known gaps: the Dock's Quit,

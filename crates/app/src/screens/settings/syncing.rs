@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use super::{BACKUP, FILES, Opt, SettingsPage, opt};
+use crate::screens::cv::size;
 use crate::screens::files::short_path;
 use crate::shell::db;
 use crate::theme::BagelTheme;
@@ -201,12 +202,15 @@ impl SettingsPage {
         out.push(self.add_device(t, cx));
         out.push(stacked(
             "Devices",
-            "Each device's sync files are deleted once every device here has read them. Remove a device you no longer use, so it stops holding them back; it can join again later.",
+            format!(
+                "Each device's sync files are deleted once every device here has read them. Remove a device you no longer use, so it stops holding them back; it can join again later.{}",
+                self.sizes.sync.map_or_default(|n| format!(" The sync folder holds {}.", size(n)))
+            ),
             self.devices(t, cx),
         ));
         out.push(opt(
             "Sync is not a backup",
-            "What is deleted here is deleted on your other computers too, and without any of them the sync folder doesn't give your data back. Choose a backup folder as well, best in a cloud drive.",
+            "What is deleted here is deleted on your other computers too. A sealed copy goes into the sync folder once a week: if you lose every computer, that folder and the sync code give it back. For anything older, choose a backup folder as well, best in a cloud drive.",
             ui::ghost("sync-backup", None, "Backup settings", t).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.pane = BACKUP;
@@ -303,13 +307,15 @@ impl SettingsPage {
                 continue;
             }
             let detail = format!(
-                "Last synced {} · {} · {}",
+                "Last seen {} · {} · {}",
                 crate::sync::when(p.device.seen, now),
                 p.got.map_or_else(
                     || "no changes received from it yet".to_owned(),
                     |g| format!("changes last received {}", crate::sync::when(g, now)),
                 ),
-                if p.up_to_date {
+                if p.older {
+                    "needs a Bagel update to get this computer's changes"
+                } else if p.up_to_date {
                     "has this computer's changes"
                 } else {
                     "hasn't read this computer's latest changes yet"

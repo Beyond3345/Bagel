@@ -20,6 +20,9 @@ const GIVE_UP: Duration = Duration::from_hours(30 * 24);
 const AWAY_MS: u64 = 5 * 60 * 1000;
 /// How long the sync drive gets to catch up after that before a batch is called late.
 const CATCH_UP: Duration = Duration::from_hours(1);
+/// How often an entry that says nothing new is written all the same, so that the others see this
+/// device is in use.
+const SAY_AGAIN_MS: u64 = 60 * 60 * 1000;
 /// A clock further ahead than this decides which of two edits wins, wrongly.
 const CLOCK_MS: u64 = 10 * 60 * 1000;
 
@@ -97,8 +100,8 @@ pub fn run(conn: &Connection) -> Result<Report> {
     let now = now_ms();
     let entry = Device {
         id: m.id.clone(),
-        name: m.name,
-        joined: m.joined,
+        name: m.name.clone(),
+        joined: m.joined.clone(),
         seen: now,
         schema: mine,
         seq: my_seq,
@@ -110,9 +113,23 @@ pub fn run(conn: &Connection) -> Result<Report> {
             .filter(|(name, _)| joining.contains(name))
             .map_or_default(|(_, covers)| covers),
     };
-    vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
+    // every minute otherwise, for the sync drive to carry to every computer
+    let there = roster.devices.iter().find(|d| d.id == m.id);
+    let same = there.is_some_and(|d| {
+        now.abs_diff(d.seen) < SAY_AGAIN_MS
+            && *d
+                == Device {
+                    seen: d.seen,
+                    ..entry.clone()
+                }
+    });
+    if !same {
+        vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
+    }
     report.pruned = vault::prune(&m.root, &m.id, upto)?;
     vault::prune_snapshots(&m.root, &m.key)?;
+    // changes that wait for something aren't in the tables yet, but `everything` has them
+    super::join::leave_safe_copy(conn, &m).map_err(unwritten)?;
     if !hold {
         let mut all = roster.devices.clone();
         all.retain(|d| d.id != m.id);
@@ -164,6 +181,7 @@ pub fn heavy(conn: &Connection) -> Result<bool> {
     )?;
     let read = peers(conn)?;
     Ok(out
+        || vault::safe_due(&m.root, &m.id)
         || vault::log_devices(&m.root, &m.id).iter().any(|d| {
             let next = vault::log_name(d, read.get(d).copied().unwrap_or(0) + 1);
             std::fs::metadata(m.root.join(next)).is_ok_and(|f| f.len() > LARGE)
@@ -256,6 +274,18 @@ fn cut_off(conn: &Connection, m: &Me) -> Result<Option<&'static str>> {
     Ok((next <= sent).then_some(OLDER))
 }
 
+/// When this connection's round before this one was (0 for its first), noting this one. Bagel
+/// that was closed has a new connection.
+fn last_round(conn: &Connection) -> Result<u64> {
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS sync_round (at INTEGER)")?;
+    let last: Option<i64> =
+        conn.query_row("SELECT max(at) FROM temp.sync_round", [], |r| r.get(0))?;
+    conn.execute("DELETE FROM temp.sync_round", [])?;
+    let now = i64::try_from(now_ms()).unwrap_or(0);
+    conn.execute("INSERT INTO temp.sync_round VALUES (?1)", [now])?;
+    Ok(last.and_then(|t| u64::try_from(t).ok()).unwrap_or(0))
+}
+
 /// Applies the peers' batches, each peer's up to one that is missing or isn't whole yet. All at
 /// once, so they go in by stamp: a term one peer emptied and another then removed would, read
 /// first, take the course that was moved out of it. Returns how far this device has read each peer.
@@ -266,8 +296,7 @@ fn receive(
     others: &[&Device],
     report: &mut Report,
 ) -> Result<BTreeMap<String, u64>> {
-    let last = vault::device(&m.root, &m.key, &m.id).map_or(0, |d| d.seen);
-    let away = now_ms().saturating_sub(last) > AWAY_MS;
+    let away = now_ms().saturating_sub(last_round(conn)?) > AWAY_MS;
     let mut read = peers(conn)?;
     let mut ids: BTreeSet<String> = vault::log_devices(&m.root, &m.id).into_iter().collect();
     ids.extend(others.iter().map(|d| d.id.clone()));
@@ -353,9 +382,12 @@ pub struct Peer {
     pub got: Option<u64>,
     /// It has read everything this computer sent.
     pub up_to_date: bool,
+    /// It has an older Bagel, which can't read this computer's changes.
+    pub older: bool,
 }
 
 fn seen(conn: &Connection, me: &str, my_seq: u64, others: &[&Device]) -> Result<Vec<Peer>> {
+    let mine = super::schema(conn)?;
     others
         .iter()
         .map(|&device| {
@@ -368,6 +400,7 @@ fn seen(conn: &Connection, me: &str, my_seq: u64, others: &[&Device]) -> Result<
                 .optional()?;
             Ok(Peer {
                 got: got.flatten().and_then(|t| u64::try_from(t).ok()),
+                older: device.schema < mine,
                 up_to_date: device.read.get(me).copied().unwrap_or(0) >= my_seq,
                 device: device.clone(),
             })

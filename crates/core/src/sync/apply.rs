@@ -293,7 +293,7 @@ type Parent = (String, String, bool);
 /// A foreign key of `child`: the column, the table it points at, and whether deleting that row
 /// only empties the column. Asked once per table: a removal asks for every table each time, and an
 /// open database always has this Bagel's own schema.
-pub(super) fn parents(conn: &Connection, child: &str) -> Result<Vec<Parent>> {
+pub(crate) fn parents(conn: &Connection, child: &str) -> Result<Vec<Parent>> {
     static KNOWN: LazyLock<Mutex<HashMap<String, Vec<Parent>>>> = LazyLock::new(Mutex::default);
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(of) = known.get(child) {

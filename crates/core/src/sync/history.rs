@@ -1,12 +1,14 @@
 //! What sync changed that the user may want to see: fields two computers changed at once, and
 //! what goes wrong when each keeps its own half of a change.
 
+use rusqlite::types::Value;
 use rusqlite::{Connection, params};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
+use super::reindex::reindex;
 use super::words::{field, name, noun, value};
 use super::{Conflict, apply, capture};
-use crate::Result;
+use crate::{Error, Result};
 
 /// Two files with one name, linked to the same course or assessment on two computers before they
 /// synced: the drive keeps both and renames one, and both links open the other.
@@ -44,6 +46,9 @@ pub(super) fn same_file(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Co
 /// A conflict as listed for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
+    pub id: i64,
+    /// The replaced value is all here, so it can take the kept one's place (`use_other`).
+    pub usable: bool,
     pub table: String,
     pub column: String,
     /// What it is about: "COMP1080 · Quiz 1".
@@ -58,7 +63,9 @@ pub fn conflicts(conn: &Connection) -> Result<Vec<Listed>> {
     // a photo or file listed before `apply::list` shortened them is not read whole
     let mut st = conn.prepare(
         "SELECT tbl, col, substr(kept, 1, 2000), substr(lost, 1, 2000), at, row_id
-         FROM sync_conflicts ORDER BY id DESC LIMIT 200",
+         , id FROM sync_conflicts WHERE NOT (tbl = 'settings' AND row_id NOT LIKE 'files.%'
+             AND row_id NOT LIKE 'timetable.%')
+         ORDER BY id DESC LIMIT 200",
     )?;
     let mut rows = st.query([])?;
     let mut out = Vec::new();
@@ -68,7 +75,15 @@ pub fn conflicts(conn: &Connection) -> Result<Vec<Listed>> {
             let v: Option<String> = r.get(i)?;
             value(conn, &table, &column, &v.unwrap_or_default())
         };
+        let lost: Option<String> = r.get(3)?;
+        let usable = whole(&lost.unwrap_or_default()).is_some()
+            && r.get::<_, Option<String>>(2)? != r.get(3)?
+            && column != OVER
+            && column != CROSSED
+            && table != "settings";
         out.push(Listed {
+            id: r.get(6)?,
+            usable,
             name: name(conn, &table, &r.get(5)?)?,
             kept: text(2)?,
             replaced: text(3)?,
@@ -151,6 +166,46 @@ impl Listed {
     }
 }
 
+/// A saved value that is all there: not cut short, and not a picture or file.
+fn whole(saved: &str) -> Option<Json> {
+    let v: Json = serde_json::from_str(saved).ok()?;
+    let cut = v.as_str().is_some_and(|s| s == A_FILE || s.ends_with(CUT));
+    (!cut).then_some(v)
+}
+
+/// Puts the replaced value in the kept one's place, which goes to the other computers like any
+/// change, and takes the conflict off the list.
+pub fn use_other(conn: &Connection, id: i64) -> Result<()> {
+    let (t, row, col, lost): (String, Value, String, String) = conn.query_row(
+        "SELECT tbl, row_id, col, coalesce(lost, '') FROM sync_conflicts WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let table = capture::TABLES.iter().find(|(x, _)| *x == t);
+    let (Some(&(t, pk)), Some(lost)) = (table, whole(&lost)) else {
+        return Err(Error::Rule("The other value isn't kept whole.".into()));
+    };
+    if capture::read_row(conn, t, pk, &row, &[pk.to_owned()])?.is_none() {
+        return Err(Error::Rule("This has been removed since.".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    apply::update(&tx, t, pk, &row, &Map::from_iter([(col.clone(), lost)])).map_err(|e| {
+        if apply::broke(&e, "") {
+            Error::Rule("The other value doesn't fit any more. Change it by hand.".into())
+        } else {
+            e
+        }
+    })?;
+    if t == "assessments" && col == "score" {
+        // as when a mark is typed
+        tx.execute(GRADED, [&row])?;
+    }
+    reindex(&tx, t, &row)?;
+    tx.execute("DELETE FROM sync_conflicts WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn clear_conflicts(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM sync_conflicts", [])?;
     Ok(())
@@ -165,10 +220,8 @@ pub(super) fn unfit(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Confli
         let has = |c: &str| op.set.as_ref().is_some_and(|s| s.contains_key(c));
         let (col, sql) = match op.t.as_str() {
             "assessments" => {
-                let graded = "UPDATE assessments SET status = 'graded'
-                              WHERE id = ?1 AND score IS NOT NULL AND status <> 'graded'";
                 let id = capture::from_json(&op.id);
-                if (has("score") || has("status")) && conn.execute(graded, [&id])? > 0 {
+                if (has("score") || has("status")) && conn.execute(GRADED, [&id])? > 0 {
                     apply::tell(conn, "assessments", &id, "status")?;
                 }
                 if !has("score") && !has("max_score") {
@@ -203,14 +256,22 @@ pub(super) fn unfit(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Confli
     Ok(out)
 }
 
-/// A value as it is kept for the list: a photo or file only by that name, a long text cut short.
-/// A path stays whole.
+/// Marked work is graded.
+const GRADED: &str = "UPDATE assessments SET status = 'graded'
+    WHERE id = ?1 AND score IS NOT NULL AND status <> 'graded'";
+
+pub(super) const A_FILE: &str = "a picture or file";
+const CUT: char = '…';
+
+/// A value as it is kept for the list: a photo or file only by that name, a very long text cut
+/// short. A path stays whole.
 pub(super) fn short(v: &Json) -> String {
-    const MOST: usize = 80;
+    // `conflicts` reads 2000 characters, and JSON may write one as two
+    const MOST: usize = 900;
     match v {
-        Json::Object(_) => Json::from("a picture or file").to_string(),
+        Json::Object(_) => Json::from(A_FILE).to_string(),
         Json::String(s) if s.chars().count() > MOST && !s.contains(['/', '\\']) => {
-            Json::from(format!("{}…", s.chars().take(MOST).collect::<String>())).to_string()
+            Json::from(format!("{}{CUT}", s.chars().take(MOST).collect::<String>())).to_string()
         }
         v => v.to_string(),
     }

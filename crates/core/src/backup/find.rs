@@ -43,6 +43,14 @@ fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// How many copies there are, and the bytes they take together.
+pub fn space(folders: &[PathBuf]) -> (usize, u64) {
+    let sizes = copies(folders)
+        .into_iter()
+        .filter_map(|p| fs::metadata(p).ok());
+    sizes.fold((0, 0), |(n, sum), m| (n + 1, sum + m.len()))
+}
+
 /// The newest backups in `folders`, to offer for a restore.
 pub fn recent(folders: &[PathBuf], most: usize) -> Vec<(PathBuf, NaiveDateTime)> {
     let mut found: Vec<_> = copies(folders)
