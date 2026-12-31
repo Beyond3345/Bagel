@@ -9,6 +9,7 @@ pub mod cv;
 pub mod files;
 pub mod import_folder;
 pub mod library;
+mod more;
 pub mod projects;
 pub mod references;
 pub mod settings;
@@ -240,6 +241,9 @@ mod tests {
         assert_eq!(short_date(d("2020-12-09T23:59").date()), "Wed 9 Dec 2020");
         assert_eq!(due_text(d("2020-12-09T23:59")), "Wed 9 Dec 2020");
         assert_eq!(due_text(d("2020-12-09T17:00")), "Wed 9 Dec 2020 17:00");
+        // this year goes without saying
+        let five = this.and_hms_opt(17, 0, 0).unwrap();
+        assert_eq!(due_text(five), this.format("%a %-d %b 17:00").to_string());
         assert_eq!(percent(75.66), "75.7%");
         assert_eq!(percent(74.0), "74%");
         assert_eq!(

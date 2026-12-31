@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDateTime;
 use rusqlite::Connection;
 
-use super::{KEPT, default_folder, made};
+use super::{HALF, KEPT, default_folder, made};
 use crate::{db, settings};
 
 /// The folders Bagel knows backups may be in: its own data folder, the default one, and the
@@ -26,7 +26,7 @@ pub fn folders(conn: Option<&Connection>, dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The files in `folders` that Bagel made as copies of its data, by name.
+/// The files in `folders` that Bagel made as copies of its data, by name; also half-made ones.
 fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
     folders
         .iter()
@@ -35,7 +35,7 @@ fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
-            let db = p.extension().is_some_and(|e| e == "db");
+            let db = p.extension().is_some_and(|e| e == "db") || name.ends_with(HALF);
             (db && (name.starts_with("Bagel-") || name.starts_with(KEPT)))
                 // the name older versions kept the data under
                 || name == "bagel.db.before-restore"
@@ -43,14 +43,55 @@ fn copies(folders: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The newest backups in `folders`, to offer for a restore.
-pub fn recent(folders: &[PathBuf], most: usize) -> Vec<(PathBuf, NaiveDateTime)> {
+/// How many copies there are, and the bytes they take together.
+pub fn space(folders: &[PathBuf]) -> (usize, u64) {
+    let sizes = copies(folders)
+        .into_iter()
+        .filter_map(|p| fs::metadata(p).ok());
+    sizes.fold((0, 0), |(n, sum), m| (n + 1, sum + m.len()))
+}
+
+/// A copy of the data, to offer for a restore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copy {
+    pub path: PathBuf,
+    pub made: NaiveDateTime,
+    pub bytes: u64,
+    /// "Automatic backup"
+    pub what: &'static str,
+    /// Another computer's automatic backup, or this one's; other copies don't say.
+    pub ours: Option<bool>,
+}
+
+/// All backups in `folders`, newest first. `tag` is this computer's (`AUTO_BACKUP_TAG`).
+pub fn recent(folders: &[PathBuf], tag: Option<&str>) -> Vec<Copy> {
     let mut found: Vec<_> = copies(folders)
         .into_iter()
-        .filter_map(|p| made(&p).map(|t| (p, t)))
+        .filter(|p| !p.to_string_lossy().ends_with(HALF))
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let auto = name.strip_prefix(super::auto::NAME);
+            let what = if name.contains("before-restore") {
+                "Kept before a restore"
+            } else if name.starts_with(super::before_update::PREFIX) {
+                "Kept before an update"
+            } else if auto.is_some() {
+                "Automatic backup"
+            } else {
+                "Backup"
+            };
+            Some(Copy {
+                made: made(&path)?,
+                bytes: fs::metadata(&path).map_or(0, |m| m.len()),
+                what,
+                ours: auto
+                    .zip(tag)
+                    .map(|(a, tag)| a.starts_with(&format!("{tag}-"))),
+                path,
+            })
+        })
         .collect();
-    found.sort_by_key(|(_, made)| std::cmp::Reverse(*made));
-    found.truncate(most);
+    found.sort_by_key(|c| std::cmp::Reverse(c.made));
     found
 }
 
@@ -71,4 +112,36 @@ fn holds_a_file(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|mut entries| {
         entries.any(|e| e.is_ok_and(|e| e.path().is_file() || holds_a_file(&e.path())))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_says_what_it_is_and_whose() {
+        let dir = std::env::temp_dir().join(format!("bagel-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "Bagel-2027-01-01-0900.db",
+            "Bagel-auto-ab12-2027-01-02-0900.db",
+            "Bagel-auto-cd34-2027-01-03-0900.db",
+            "Bagel-before-update-2027-01-04-0900.db",
+        ] {
+            fs::write(dir.join(name), b"xyz").unwrap();
+        }
+        let found = recent(std::slice::from_ref(&dir), Some("ab12"));
+        let seen: Vec<_> = found.iter().map(|c| (c.what, c.ours, c.bytes)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("Kept before an update", None, 3),
+                ("Automatic backup", Some(false), 3),
+                ("Automatic backup", Some(true), 3),
+                ("Backup", None, 3),
+            ]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

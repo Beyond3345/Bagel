@@ -1,11 +1,14 @@
 //! The class timetable, imported from an .ics file (the calendar export most universities and
-//! timetable sites offer). Each class meeting becomes one row; a new import replaces the old.
+//! timetable sites offer). Each class meeting becomes one row; a new import replaces the old, or
+//! is added to it.
 
 use chrono::{Days, NaiveDate, NaiveDateTime};
 use rusqlite::{Connection, params};
 
 use crate::{Error, Result, courses};
 
+mod current;
+pub use current::count;
 mod ics;
 mod owner;
 pub use ics::parse;
@@ -39,6 +42,16 @@ const STORED: &str = "%Y-%m-%dT%H:%M";
 /// names. Classes that repeat without an end are written out up to the end of the last term, and
 /// at least 26 weeks from `today`.
 pub fn import(conn: &Connection, file: impl AsRef<[u8]>, today: NaiveDate) -> Result<Imported> {
+    import_as(conn, file, today, false)
+}
+
+/// `import`, or with `add` the classes the timetable doesn't have yet join those it has.
+pub fn import_as(
+    conn: &Connection,
+    file: impl AsRef<[u8]>,
+    today: NaiveDate,
+    add: bool,
+) -> Result<Imported> {
     let horizon = (courses::terms(conn)?.iter())
         .filter_map(|t| t.ends)
         // next term's timetable may come before that term is in Bagel
@@ -54,7 +67,7 @@ pub fn import(conn: &Connection, file: impl AsRef<[u8]>, today: NaiveDate) -> Re
     let mut owners = Owners::read(conn)?;
     let mut without_course = 0;
     let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM classes", [])?;
+    let first = current::begin(&tx, add)?;
     for c in &classes {
         let owner = owners.of(c);
         without_course += usize::from(owner.is_none());
@@ -70,9 +83,10 @@ pub fn import(conn: &Connection, file: impl AsRef<[u8]>, today: NaiveDate) -> Re
             ],
         )?;
     }
+    let kept = current::finish(&tx, add, first)?;
     tx.commit()?;
     Ok(Imported {
-        classes: classes.len(),
+        classes: kept,
         skipped,
         without_course,
     })
@@ -84,10 +98,11 @@ fn time(stored: &str) -> NaiveDateTime {
 
 /// The classes on `day`, earliest first.
 pub fn classes_on(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT course_id, title, location, starts, ends FROM classes
-         WHERE substr(starts, 1, 10) = ?1 ORDER BY starts",
-    )?;
+         WHERE substr(starts, 1, 10) = ?1 AND {} ORDER BY starts",
+        current::only(conn)?
+    ))?;
     Ok(st
         .query_map([day.format("%Y-%m-%d").to_string()], |r| {
             Ok(Class {

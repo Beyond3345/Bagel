@@ -11,8 +11,8 @@ use bagel_core::settings;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
-    Window, div, hsla, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
+    px,
 };
 
 use crate::form;
@@ -48,16 +48,13 @@ pub struct ExportSheet {
 
 impl EventEmitter<Closed> for ExportSheet {}
 
-/// Where the full CV was last exported to, on this computer.
-const FULL_CV: &str = "ui.cv_folder";
-
 /// Set when the full CV prints Chinese dates.
 const CHINESE: &str = "cv.chinese";
 
 /// The application's folder, or a new one beside Spectrum's projects.
 fn folder(id: Option<i64>, conn: &Connection) -> Option<PathBuf> {
     if id.is_none()
-        && let Ok(Some(f)) = settings::get(conn, FULL_CV)
+        && let Ok(Some(f)) = settings::get(conn, settings::CV_FOLDER)
         && Path::new(&f).is_dir()
     {
         return Some(f.into());
@@ -137,38 +134,22 @@ impl ExportSheet {
     }
 
     fn pick(style: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if style {
-                    this.style = Some(path);
-                    this.problem = None;
-                } else {
-                    match cv::new_folder(&db(cx), this.id, &path) {
-                        Ok(folder) => {
-                            this.inside = folder != path;
-                            this.folder = Some(folder);
-                            this.problem = None;
-                        }
-                        Err(e) => this.problem = Some(e.into()),
+        crate::pick::here(false, "Choose", window, cx, move |this, path, _, cx| {
+            if style {
+                this.style = Some(path);
+                this.problem = None;
+            } else {
+                match cv::new_folder(&db(cx), this.id, &path) {
+                    Ok(folder) => {
+                        this.inside = folder != path;
+                        this.folder = Some(folder);
+                        this.problem = None;
                     }
+                    Err(e) => this.problem = Some(e.into()),
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            }
+            cx.notify();
+        });
     }
 
     /// Keeps what to print for the next export too.
@@ -201,7 +182,7 @@ impl ExportSheet {
             Ok(_) => {
                 if self.id.is_none() {
                     let path = folder.to_string_lossy();
-                    if let Err(e) = settings::set(&db(cx), FULL_CV, Some(&path)) {
+                    if let Err(e) = settings::set(&db(cx), settings::CV_FOLDER, Some(&path)) {
                         tracing::warn!(%e, "the full CV's folder was not remembered");
                     }
                 }

@@ -133,3 +133,29 @@ fn projects_migration_keeps_courses_and_their_children() {
     );
     assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len());
 }
+
+/// What belongs to a row is found without reading the whole table, on every open: a migration that
+/// rebuilds a table drops its indexes.
+#[test]
+fn rows_are_looked_up_by_their_owner() {
+    let c = open_in_memory().unwrap();
+    for (table, column) in [
+        ("assessments", "course_id"),
+        ("steps", "assessment_id"),
+        ("links", "assessment_id"),
+        ("library_uses", "item_id"),
+        ("attachments", "letter_id"),
+        ("cv_entries", "section_id"),
+        ("classes", "course_id"),
+        ("application_items", "application_id"),
+    ] {
+        let plan: String = c
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN SELECT * FROM {table} WHERE {column} = 1"),
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.starts_with("SEARCH"), "{plan}");
+    }
+}

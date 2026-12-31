@@ -11,13 +11,16 @@ use gpui_kit::{
 
 mod assets;
 mod calendar;
+mod clicks;
 mod fingerprint;
 mod form;
 mod hand_browser;
 mod lock_screen;
+mod log;
 mod menu;
 mod motion;
 mod palette;
+mod pick;
 mod restore;
 mod root;
 mod screens;
@@ -112,17 +115,16 @@ fn say(text: &str) {
 }
 
 fn main() {
-    tracing_subscriber::fmt().with_env_filter("info").init();
     let dir = match data_dir() {
         Ok(d) => d,
         Err(err) => {
-            tracing::error!(%err, "can't find Bagel's data folder");
             say(&format!(
                 "Bagel can't make the folder for its data.\n\n{err:#}"
             ));
             std::process::exit(1);
         }
     };
+    log::start(&dir);
     // held until the end, and taken before anything in the folder is read or cleared up
     let Ok(_claim) = claim_soon(&dir) else {
         tracing::error!("another Bagel is open on this data");
@@ -174,9 +176,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let first = claim(&dir).unwrap();
         assert!(first.is_some() && claim(&dir).is_err());
-        // it ends, and its file stays: the next one gets in
+        // it ends, and its file stays: the next one gets in, as at the start of Bagel. A program
+        // that another test starts just then can hold the claim for a moment
         drop(first);
-        assert!(claim(&dir).unwrap().is_some());
+        assert!(claim_soon(&dir).unwrap().is_some());
         std::fs::remove_dir_all(&dir).unwrap();
         // a folder that can't be locked is no reason to stay shut
         assert!(claim(&dir).unwrap().is_none());

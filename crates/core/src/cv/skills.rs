@@ -78,10 +78,6 @@ pub fn remove_skill(conn: &Connection, id: i64) -> Result<()> {
         conn.execute("DELETE FROM cv_skills WHERE id = ?1", [id])?,
         "That skill",
     )?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'cv_skill' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 

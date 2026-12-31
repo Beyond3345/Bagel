@@ -4,7 +4,7 @@ use gpui_kit::{AppContext as _, Context, Window};
 
 use super::{AppsSheet, Closed, CvPage, ImportSheet, LetterSheet};
 use crate::screens::application::ExportSheet;
-use crate::shell::{CvAt, Nav};
+use crate::shell::{CvAt, Nav, Route};
 
 impl CvPage {
     /// The import sheet over the page.
@@ -65,6 +65,9 @@ impl CvPage {
         let sheet = cx.new(|cx| LetterSheet::new(id, window, cx));
         let sub = cx.subscribe(&sheet, |this, _, e: &Closed, cx| {
             this.letter_sheet = None;
+            // it was opened from elsewhere on this letter: coming back must not open it again
+            this.at = CvAt::Letters(None);
+            cx.emit(Nav::At(Route::Cv(this.at)));
             if e.0 {
                 this.load(cx);
                 cx.emit(Nav::Changed);

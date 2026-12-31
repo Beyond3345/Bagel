@@ -41,6 +41,10 @@ impl AssessmentPage {
         let r = match self.typed_score(cx) {
             None => return,
             Some(Err(e)) => Err(e),
+            // the mark before may be written down nowhere else
+            Some(Ok(v)) if self.a.as_ref().is_some_and(|a| a.score.is_some()) => {
+                crate::undo::record("Mark changed", cx, |c| courses::set_score(c, id, Some(v)))
+            }
             Some(Ok(v)) => courses::set_score(&db(cx), id, Some(v)),
         };
         self.done(r, cx);
@@ -144,10 +148,10 @@ impl AssessmentPage {
                 ui::ghost("clear-score", None, "Clear", t).on_click(cx.listener(
                     |this, _, w, cx| {
                         this.score.update(cx, |s, cx| s.set_value("", w, cx));
-                        let r = this
-                            .a
-                            .as_ref()
-                            .map_or(Ok(()), |a| courses::set_score(&db(cx), a.id, None));
+                        let r = this.a.as_ref().map(|a| a.id).map_or(Ok(()), |id| {
+                            let clear = |c: &_| courses::set_score(c, id, None);
+                            crate::undo::record("Mark cleared", cx, clear)
+                        });
                         this.done(r, cx);
                     },
                 )),

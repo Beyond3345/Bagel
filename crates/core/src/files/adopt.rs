@@ -75,7 +75,7 @@ pub fn course_code(name: &str) -> Option<String> {
     ok.then_some(code)
 }
 
-fn dirs(path: &Path) -> Vec<String> {
+pub(super) fn dirs(path: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(path).map_or_default(|e| {
         e.flatten()
             .filter(|e| e.path().is_dir())
@@ -433,8 +433,7 @@ fn add_all(conn: &Connection, plan: &Plan, disk: bool) -> Result<(Added, Vec<Ter
     let root = root_is(conn, &plan.root)?;
     let no_base = settings::get(conn, settings::BASE_FOLDER)?.is_none();
     if plan.organise {
-        let left = super::use_folder(conn, &plan.root)?;
-        added.problems.extend(links::left_behind(left));
+        super::use_folder(conn, &plan.root)?;
     } else if no_base {
         links::set_base(conn, &plan.root, true)?;
     }

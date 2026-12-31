@@ -47,29 +47,52 @@ impl Shell {
     pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match crate::undo::run(cx) {
             Some(Ok(note)) => {
-                self.say(note.unwrap_or_else(|| "Undone.".into()), cx);
+                self.say(note, cx);
                 crate::sync::soon(cx);
                 self.refresh(window, cx);
             }
-            Some(Err(e)) => self.say(e.to_string(), cx),
+            Some(Err(e)) => self.say(ui::plain(&e), cx),
             None => {}
         }
     }
 
-    /// Data changed outside the page (another device, or Undo): reload, and rebuild the open screen from the new data, unless
-    /// something open there would be lost. The status bar then offers "Reload". Settings stays: it
-    /// reads the data on every frame, and would lose the sync code just shown and any question.
+    /// Data changed outside the page (another device, or Undo): the lists here and the open page
+    /// are read again, unless something open on it would be lost. The status bar then offers
+    /// "Reload". Settings stays: it reads the data on every frame, and would lose the sync code
+    /// just shown and any question.
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload(cx);
-        let Some(route) = self.route.filter(|r| *r != Route::Settings) else {
+        if self.route.is_none_or(|r| r == Route::Settings) {
             return;
-        };
+        }
         let typing = window.context_stack().iter().any(|c| c.contains("Input"));
         if typing || cx.default_global::<Busy>().0 {
             self.stale = true;
             return cx.notify();
         }
-        self.replace(route, None, window, cx);
+        Self::settled(window, cx, |me, window, cx| {
+            let Some(route) = me.route.filter(|r| *r != Route::Settings) else {
+                return;
+            };
+            let kept = me
+                .read_again
+                .clone()
+                .is_some_and(|again| again(me.term, window, cx));
+            if !kept {
+                return me.open(route, None, window, cx);
+            }
+            me.stale = false;
+            cx.notify();
+        });
+    }
+
+    /// "Reload": the page in place if nothing on it is open, else new from its start.
+    fn reload_page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.default_global::<Busy>().0 {
+            self.go(route, window, cx);
+        } else {
+            self.refresh(window, cx);
+        }
     }
 
     pub(super) fn crumb(&self, cx: &App) -> SharedString {
@@ -204,9 +227,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let update = crate::update::updates(cx);
-        let spectrum = bagel_core::spectrum::data_dir()
-            .map(|d| d.join("registry.json"))
-            .is_some_and(|f| bagel_core::spectrum::read_registry(&f).is_ok());
         div()
             .h(px(28.))
             .flex_none()
@@ -228,15 +248,7 @@ impl Shell {
                 },
                 t,
             ))
-            .child(item(
-                "spectrum",
-                if spectrum {
-                    "Spectrum connected"
-                } else {
-                    "Spectrum not found"
-                },
-                t,
-            ))
+            .child(item("spectrum", self.spectrum, t))
             .when_some(crate::sync::notice(cx), |s, n| {
                 let look = n.ends_with(crate::sync::LOOK);
                 let update = n == crate::sync::UPDATE;
@@ -254,8 +266,11 @@ impl Shell {
             })
             .when_some(self.route.filter(|_| self.stale), |s, route| {
                 s.child(
-                    link("reload", "sync", "This page has changed · Reload".into(), t)
-                        .on_click(cx.listener(move |this, _, w, cx| this.go(route, w, cx))),
+                    link("reload", "sync", "This page has changed · Reload".into(), t).on_click(
+                        cx.listener(move |this, _, w, cx| {
+                            this.reload_page(route, w, cx);
+                        }),
+                    ),
                 )
             })
             .when_some(crate::undo::offered(cx), |s, (what, n)| {
@@ -270,17 +285,33 @@ impl Shell {
                 )
             })
             .when(!self.status.is_empty(), |s| {
-                s.child(
-                    div()
-                        .text_color(t.mute)
-                        .truncate()
-                        .child(self.status.clone()),
-                )
+                // cut only when nothing else gives way, and whole under the pointer
+                let said = div()
+                    .id("status-said")
+                    .min_w_0()
+                    .text_color(t.mute)
+                    .truncate()
+                    .child(self.status.clone());
+                s.child(ui::whole(said, self.status.clone()))
             })
             .child(div().ml_auto())
+            .when(update.read(cx).updated, |s| {
+                let text = format!("Updated to {} · What's new", bagel_core::update::CURRENT);
+                let update = update.clone();
+                s.child(
+                    link("updated", "check", text.into(), t).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            update.update(cx, |u, _| (u.updated, u.show_notes) = (false, true));
+                            this.open_settings("About", window, cx);
+                        },
+                    )),
+                )
+            })
             .when_some(update.read(cx).notice(), |s, notice| {
                 s.child(
                     link("update", "sync", notice, t)
+                        .flex_shrink(50.)
+                        .min_w_0()
                         .text_color(t.mute)
                         .on_click(move |_, _, cx| update.update(cx, crate::update::Updates::act)),
                 )
@@ -296,6 +327,7 @@ impl Shell {
 /// the record count stay whole.
 fn item(glyph: &str, text: &'static str, t: &BagelTheme) -> gpui_kit::Div {
     div()
+        .flex_shrink(50.)
         .min_w_0()
         .flex()
         .items_center()
@@ -313,7 +345,7 @@ fn link(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     item_link(id, text.clone(), t)
         .child(ui::ui_icon(glyph, 13., t.faint))
-        .child(text)
+        .child(div().min_w_0().truncate().child(text))
 }
 
 /// `link` before its icon and words.

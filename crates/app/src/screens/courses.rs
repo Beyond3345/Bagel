@@ -5,6 +5,7 @@ mod form;
 mod list;
 #[cfg(test)]
 mod tests;
+mod timetable;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -20,7 +21,7 @@ use gpui_kit::{
 };
 
 use super::{count, final_words, heading, main_column, percent};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem, hue_of};
 
@@ -51,9 +52,20 @@ pub struct CoursesPage {
     scroll: ScrollHandle,
     original: bool,
     unsaved: crate::form::Unsaved,
+    /// A timetable file chosen while there is a timetable, waiting for the answer.
+    timetable: Option<std::path::PathBuf>,
 }
 
 impl EventEmitter<Nav> for CoursesPage {}
+
+impl Page for CoursesPage {
+    fn read_again(&mut self, term: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        cx.notify();
+        term == self.current
+    }
+}
 
 impl CoursesPage {
     pub fn new(current: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -72,6 +84,7 @@ impl CoursesPage {
             scroll: ScrollHandle::new(),
             original: false,
             unsaved: crate::form::Unsaved::default(),
+            timetable: None,
         };
         me.load(cx);
         me.follows = me.current == me.default_term();
@@ -239,7 +252,7 @@ fn tile(label: String, value: String, detail: &str, t: &BagelTheme) -> Div {
 
 impl Render for CoursesPage {
     #[allow(clippy::too_many_lines)] // one screen's layout, read top to bottom
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.form != Form::None {
             crate::shell::busy(cx);
         }
@@ -249,11 +262,11 @@ impl Render for CoursesPage {
             .flex_wrap()
             .child(
                 ui::ghost("import", Some("folder"), "Import from the old app", &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                    .on_click(cx.listener(|this, _, w, cx| this.import(w, cx))),
             )
             .child(
                 ui::ghost("timetable", Some("cal"), "Import timetable", &t)
-                    .on_click(cx.listener(|_, _, _, cx| Self::import_timetable(cx))),
+                    .on_click(cx.listener(|_, _, w, cx| Self::import_timetable(w, cx))),
             )
             .child(
                 ui::ghost("add-term", Some("plus"), "Add term", &t).on_click(cx.listener(
@@ -306,8 +319,10 @@ impl Render for CoursesPage {
             .id("courses")
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .child(head)
-            .when(self.form != Form::None, |c| c.child(self.form_view(&t, cx)))
+            .child(head.children(self.timetable_question(&t, cx)))
+            .when(self.form != Form::None, |c| {
+                c.child(self.form_view(&t, window, cx))
+            })
             .when_some(self.problem.as_ref(), |c, p| {
                 c.child(ui::error_box("courses-err", p, self.original, &t, toggle))
             })

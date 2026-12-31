@@ -60,6 +60,7 @@ pub fn with_main(
 /// their page or the window is about to go. They have saved once the queued events have run, so
 /// follow this with a `defer`.
 pub fn save_typed(window: &mut Window, cx: &mut App) {
+    crate::form::remember_field(window, cx);
     window.blur(cx);
     window.draw(cx).clear(cx);
 }

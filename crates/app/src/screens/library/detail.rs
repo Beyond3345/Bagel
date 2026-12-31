@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use bagel_core::courses::Assessment;
-use bagel_core::files;
 use bagel_core::library::{self, Item, Use};
 use bagel_core::rusqlite::Connection;
+use bagel_core::{files, links};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use super::{LibraryPage, Mode, course_chip, kind_icon, kind_name};
 use crate::assets;
+use crate::screens::files::place_then;
 use crate::screens::short_date;
 use crate::shell::{Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -89,10 +90,9 @@ impl LibraryPage {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
                             .child(it.title.clone()),
                     )
-                    .child(ui::muted(sub, t).truncate()),
+                    .child(ui::muted(sub, t)),
             )
             .child(
                 ui::ghost("edit", None, "Edit", t)
@@ -289,7 +289,7 @@ impl LibraryPage {
         .detach();
     }
 
-    /// "Move into COMP1080ABC/Lectures" (or Tutorials) for an item used by a course whose
+    /// "Move into COMP1080ABC/Lectures", or another of its folders, for an item used by a course whose
     /// folder Bagel organises, when the file is not in that course's folder yet. Moves only on click.
     fn move_row(&self, it: &Item, t: &BagelTheme, cx: &mut Context<Self>) -> Option<Div> {
         let file = it.file.clone()?;
@@ -299,7 +299,8 @@ impl LibraryPage {
             .find_map(|u| Some((u.at.course_id?, u.at.course_code.clone()?)))?;
         let conn = db(cx);
         let dir = files::course_dir(&conn, course).ok()??;
-        if file.starts_with(&dir) {
+        // nor into a folder made anew where the course's own should be
+        if links::inside(&dir, &file) || files::gone(&conn, course).ok()?.is_some() {
             return None;
         }
         let subs = files::subfolders(&conn).ok()?;
@@ -308,33 +309,32 @@ impl LibraryPage {
                 .flex_grow(1.)
                 .child(ui::muted(format!("Keep it with {code}'s files:"), t)),
         );
-        for (i, sub) in subs.into_iter().take(2).enumerate() {
+        for (i, sub) in subs.into_iter().enumerate() {
             let (id, file) = (it.id, file.clone());
             let label = format!("Move into {code}/{sub}");
             row = row.child(
                 ui::ghost(("move-into", i), Some("folder"), &label, t).on_click(cx.listener(
-                    move |this, _, w, cx| {
-                        let conn = db(cx);
-                        let r = files::place(&conn, &file, course, &sub, true).and_then(|dest| {
-                            // keep the file where Bagel's record says it is
-                            match set_file(&conn, id, &dest) {
-                                Ok(()) => Ok(dest),
-                                Err(e) => Err(files::undo_place(&conn, e, &file, &dest, true)),
-                            }
-                        });
-                        match r {
-                            Ok(dest) => {
-                                let from = file.clone();
-                                crate::undo::offer("File moved", cx, move |conn| {
-                                    files::move_back(conn, &from, &dest).map(|()| None)
-                                });
-                                this.select(id, w, cx);
-                            }
-                            Err(e) => {
-                                this.problem = Some(e.into());
-                                cx.notify();
-                            }
+                    move |this, _, w, cx| match files::placing(&db(cx), &file, course, &sub, true) {
+                        Ok(placing) => {
+                            let from = file.clone();
+                            place_then(
+                                placing,
+                                w,
+                                cx,
+                                move |conn, dest| {
+                                    set_file(conn, id, dest).map(|()| dest.to_path_buf())
+                                },
+                                move |this, r, w, cx| {
+                                    let r = r.map(|dest| {
+                                        crate::undo::offer("File moved", cx, move |conn| {
+                                            files::move_back(conn, &from, &dest).map(|()| None)
+                                        });
+                                    });
+                                    this.moved(id, r, w, cx);
+                                },
+                            );
                         }
+                        Err(e) => this.moved(id, Err(e), w, cx),
                     },
                 )),
             );
@@ -342,14 +342,38 @@ impl LibraryPage {
         Some(row)
     }
 
+    fn moved(
+        &mut self,
+        id: i64,
+        r: bagel_core::Result<()>,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.selected.as_ref().is_some_and(|it| it.id == id);
+        match r {
+            // another item, or a form, opened meanwhile stays
+            Ok(()) if here && self.mode == Mode::View => self.select(id, window, cx),
+            Ok(()) => {}
+            Err(e) => self.problem = Some(e.into()),
+        }
+        cx.notify();
+    }
+
     /// Points a missing file at its new place.
     fn relink(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
         let Some(id) = self.selected.as_ref().map(|it| it.id) else {
             return;
         };
-        Self::pick_file(window, cx, move |this, path, window, cx| {
-            match set_file(&db(cx), id, &path) {
-                Ok(()) if this.mode == Mode::View => this.select(id, window, cx),
+        let me = cx.weak_entity();
+        crate::pick::one(true, "Choose", window, cx, move |path, window, cx| {
+            let r = set_file(&db(cx), id, &path);
+            crate::pick::done(&me, r, window, cx, move |this, r, window, cx| match r {
+                // another item may be shown by now
+                Ok(()) if this.mode == Mode::View => {
+                    if let Some(shown) = this.selected.as_ref().map(|it| it.id) {
+                        this.select(shown, window, cx);
+                    }
+                }
                 Ok(()) => {
                     // a form opened while choosing stays, and saves this file too
                     if this.mode == Mode::Edit(id) {
@@ -361,7 +385,7 @@ impl LibraryPage {
                     this.problem = Some(e.into());
                     cx.notify();
                 }
-            }
+            });
         });
     }
 }

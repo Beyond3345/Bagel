@@ -3,6 +3,7 @@
 //! for an optional nickname and tags; several at once are linked under their own names.
 //! The same naming step edits a link. Nothing is copied; Spectrum's list is only read.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bagel_core::links::{self, Link, Owner};
@@ -11,8 +12,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, hsla, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, hsla, px,
 };
 
 use super::{ago, registry, short_path};
@@ -34,11 +35,16 @@ struct Naming {
     _subs: [Subscription; 2],
 }
 
+/// Projects listed before a search narrows them.
+const SHOWN: usize = 40;
+
 pub struct LinkSheet {
     owner: Owner,
     naming: Option<Naming>,
     title: String,
     projects: Vec<Project>,
+    /// "edited 2 h ago" for each project's folder, read once: drawing must not ask the disk.
+    edited: HashMap<PathBuf, String>,
     /// Paths already linked somewhere, with where: "Linked to Lab report 1".
     linked: Vec<(PathBuf, String)>,
     search: Entity<InputState>,
@@ -89,6 +95,12 @@ impl LinkSheet {
             owner,
             naming: None,
             title: title.to_owned(),
+            edited: (projects.iter())
+                .filter_map(|p| {
+                    let at = std::fs::metadata(&p.path).and_then(|m| m.modified()).ok()?;
+                    Some((p.path.clone(), format!("edited {}", ago(at))))
+                })
+                .collect(),
             projects,
             linked,
             search,
@@ -283,30 +295,21 @@ impl LinkSheet {
     }
 
     fn choose(files: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files,
-            directories: !files,
-            multiple: true,
-            prompt: Some("Link".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                let kind = if files { "file" } else { "folder" };
-                match paths.as_slice() {
-                    [] => {}
-                    [one] => {
-                        let kind = this.kind_for(kind);
-                        this.name_step(&kind, one.clone(), None, None, window, cx);
-                    }
-                    many => this.link_all(kind, many, cx),
+        let me = cx.weak_entity();
+        crate::pick::many(files, "Link", window, cx, move |paths, window, cx| {
+            let kind = if files { "file" } else { "folder" };
+            let used = me.update(cx, |this, cx| match paths.as_slice() {
+                [] => {}
+                [one] => {
+                    let kind = this.kind_for(kind);
+                    this.name_step(&kind, one.clone(), None, None, window, cx);
                 }
-            })
-            .ok();
-        })
-        .detach();
+                many => this.link_all(kind, many, cx),
+            });
+            if used.is_err() {
+                crate::pick::unused(window, cx);
+            }
+        });
     }
 
     fn naming_body(n: &Naming, t: &crate::theme::BagelTheme) -> gpui_kit::Div {
@@ -357,16 +360,14 @@ impl Render for LinkSheet {
                 cx.notify();
             });
         };
-        let rows: Vec<_> = self
-            .ordered(cx)
+        let found = self.ordered(cx);
+        let more = found.len().saturating_sub(SHOWN);
+        let rows: Vec<_> = found
             .into_iter()
-            .take(40)
+            .take(SHOWN)
             .enumerate()
             .map(|(i, p)| {
-                let edited = std::fs::metadata(&p.path)
-                    .and_then(|m| m.modified())
-                    .map(ago)
-                    .map_or_else(|_| "folder not found".into(), |a| format!("edited {a}"));
+                let edited = (self.edited.get(&p.path)).map_or("folder not found", String::as_str);
                 let elsewhere = self
                     .linked
                     .iter()
@@ -419,14 +420,27 @@ impl Render for LinkSheet {
             Some(_) => "Name this link".to_owned(),
             None => format!("Link to \u{201c}{}\u{201d}", self.title),
         };
+        let part = |id: &'static str| {
+            let d = div().id(id).flex().flex_col().gap(px(10.)).px(px(16.));
+            // a window too small for the sheet scrolls its middle; an error and the buttons stay
+            d.min_h_0().py(px(14.)).overflow_y_scroll()
+        };
+        let foot = || {
+            let d = div().flex_none().flex().flex_col().gap(px(10.)).px(px(16.));
+            d.py(px(10.)).border_t_1().border_color(t.line)
+        };
+        let problem = (self.problem.as_ref())
+            .map(|p| ui::error_box("sheet-err", p, self.original, &t, toggle));
         let card = ui::panel(&t)
             .w(px(560.))
-            .max_h(px(480.))
+            .max_w_full()
+            .max_h_full()
             .rounded(px(12.))
             .overflow_hidden()
             .child(
                 div()
                     .h(px(36.))
+                    .flex_none()
                     .px(px(12.))
                     .flex()
                     .items_center()
@@ -436,18 +450,13 @@ impl Render for LinkSheet {
                     .child(div().flex_grow(1.).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(heading))
                     .child(ui::ghost("cancel", None, "Cancel", &t).on_click(cx.listener(|_, _, _, cx| cx.emit(SheetClosed(false))))),
             )
-            .when_some(self.naming.as_ref(), |c, n| {
+            .map(|c| if let Some(n) = &self.naming {
                 let editing = n.editing.is_some();
-                c.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .px(px(16.))
-                        .py(px(14.))
-                        .child(Self::naming_body(n, &t))
+                c.child(part("naming-body").child(Self::naming_body(n, &t)))
+                .child(
+                    foot()
                         .children(self.unsaved.question(&t, Self::close, |this, _, _| this.unsaved.keep(), cx))
-                        .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, self.original, &t, toggle.clone())))
+                        .children(problem)
                         .child(
                             div()
                                 .flex()
@@ -455,35 +464,29 @@ impl Render for LinkSheet {
                                 .gap(px(8.))
                                 .when(!editing, |d| {
                                     d.child(ui::ghost("back", None, "Back", &t).on_click(cx.listener(|this, _, _, cx| {
-                                        this.naming = None;
-                                        this.problem = None;
-                                        cx.notify();
+                                        if !this.asks(cx) {
+                                            this.naming = None;
+                                            this.problem = None;
+                                        }
                                     })))
                                 })
                                 .child(ui::button("save", Some("link"), if editing { "Save" } else { "Link" }, &t).on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
                         ),
                 )
-            })
-            .when(self.naming.is_none(), |c| c.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .px(px(16.))
-                    .py(px(14.))
-                    .min_h_0()
+            } else {
+                c.child(part("link-body")
                     .child(
                         div()
                             .flex()
+                            .flex_none()
                             .gap(px(8.))
                             .child(ui::button("choose-folder", Some("folder"), "Choose folder", &t).on_click(cx.listener(|_, _, window, cx| Self::choose(false, window, cx))))
                             .child(ui::button("choose-file", Some("file"), "Choose file", &t).on_click(cx.listener(|_, _, window, cx| Self::choose(true, window, cx)))),
                     )
                     .when(count > 0, |c| {
                         c.child(Input::new(&self.search))
-                            .child(ui::panel(&t).id("projects").max_h(px(260.)).overflow_y_scroll().children(rows))
+                            .child(ui::panel(&t).id("projects").flex_none().max_h(px(260.)).overflow_y_scroll().children(rows).children(ui::more(more, &t).map(|m| ui::row(&t, true).child(m))))
                     })
-                    .when_some(self.problem.as_ref(), |c, p| c.child(ui::error_box("sheet-err", p, self.original, &t, toggle.clone())))
                     .child(
                         div()
                             .flex()
@@ -498,8 +501,9 @@ impl Render for LinkSheet {
                                 },
                                 &t,
                             )),
-                    ),
-            ));
+                    ))
+                .children(problem.map(|p| foot().child(p)))
+            });
         form::on_escape(div(), Self::escape, cx)
             .id("sheet-scrim")
             .occlude()
@@ -507,8 +511,15 @@ impl Render for LinkSheet {
             .inset_0()
             .bg(hsla(0., 0., 0., 0.18))
             .flex()
+            .items_start()
             .justify_center()
-            .pt(px(60.))
-            .child(ui::sheet_card("sheet-card", window, cx).child(card))
+            .py(px(24.))
+            .px(px(16.))
+            .child(
+                ui::sheet_card("sheet-card", window, cx)
+                    .max_h_full()
+                    .flex()
+                    .child(card),
+            )
     }
 }

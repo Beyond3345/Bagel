@@ -150,6 +150,12 @@ mod tests {
         );
         assert_eq!(gpa(), Some(4.3));
 
+        // undoing another grading system brings the edited bands back
+        let edited = bands(&c).unwrap();
+        crate::study::set_scale(&c, Scale::Wam).unwrap();
+        crate::study::put_back_scale(&c, Scale::Four, &edited).unwrap();
+        assert_eq!((gpa(), bands(&c).unwrap()), (Some(4.3), edited));
+
         let without: Vec<_> = (bands(&c).unwrap().into_iter())
             .filter(|b| b.grade != "A+")
             .collect();

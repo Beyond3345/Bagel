@@ -1,11 +1,12 @@
 //! The course and term forms, their save logic, and the legacy and timetable imports.
 
 use bagel_core::courses::{self, CourseInput};
-use bagel_core::{Error, grades, import, study, timetable};
+use bagel_core::files::Folder;
+use bagel_core::{Error, grades, import, study};
 use gpui_kit::component::input::Input;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, PathPromptOptions,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 
 use super::{CoursesPage, Form};
@@ -134,7 +135,6 @@ impl CoursesPage {
     pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let conn = db(cx);
         let v = self.values(cx);
-        let mut new = None;
         let result = match self.form {
             Form::None => return,
             Form::Grades(_) => return self.save_grades(cx),
@@ -143,15 +143,15 @@ impl CoursesPage {
                 course_input(&v[0], &v[1], &v[2], &v[3], &bands)
                     .and_then(|input| courses::add_course(&conn, term, &input))
                     .and_then(|id| {
-                        new = Some(id);
-                        courses::colour_new(&conn, id)
+                        courses::colour_new(&conn, id).map(|()| Some(Folder::Course(id)))
                     })
             }
             Form::Term => term_input(&v[0], &v[1..]).and_then(|t| {
                 let tx = conn.unchecked_transaction()?;
                 let id = courses::add_term(&tx, &t.year, &t.name, t.starts, t.ends)?;
                 courses::update_term(&tx, id, &t)?;
-                Ok(tx.commit()?)
+                tx.commit()?;
+                Ok(Some(Folder::Term(id)))
             }),
             Form::EditTerm(id) => {
                 let now = form::values(&self.inputs, cx);
@@ -159,20 +159,22 @@ impl CoursesPage {
                     let term = (terms.iter().find(|t| t.id == id))
                         .ok_or_else(|| Error::Rule("That term no longer exists.".into()))?;
                     let v = self.unsaved.over(&now, term_texts(term).into());
-                    courses::update_term(&conn, id, &term_input(&v[0], &v[1..])?)
+                    courses::update_term(&conn, id, &term_input(&v[0], &v[1..])?)?;
+                    Ok(None)
                 })
             }
         };
-        if let Err(e) = result {
-            return self.fail(e, cx);
-        }
+        let new = match result {
+            Ok(new) => new,
+            Err(e) => return self.fail(e, cx),
+        };
         let what = if matches!(self.form, Form::Course(_)) {
             "course"
         } else {
             "term"
         };
         self.problem = None;
-        if let (Form::Course(_), Some(id)) = (self.form, new) {
+        if let (Form::Course(_), Some(Folder::Course(id))) = (self.form, new) {
             // it stays open for the next course
             let code = courses::normalise_code(&v[0]);
             cx.emit(Nav::Say(format!("{code} added").into()));
@@ -189,7 +191,7 @@ impl CoursesPage {
         // The organised folder gets the new term's or course's folders (no-op when not
         // organising). It is saved by now, so a failure is told without keeping the form open:
         // adding again would only say it already exists.
-        if let Err(e) = bagel_core::files::ensure_all(&conn) {
+        if let Some(Err(e)) = new.map(|n| bagel_core::files::ensure(&conn, n)) {
             let problem = ui::Problem {
                 plain: format!(
                     "The {what} is saved, but its folder couldn't be made. Check that your University folder is there and can be written to. {e}"
@@ -203,7 +205,7 @@ impl CoursesPage {
         cx.notify();
     }
 
-    pub(super) fn import(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn import(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(term) = self.current else {
             return self.fail(
                 Error::Rule(
@@ -212,82 +214,36 @@ impl CoursesPage {
                 cx,
             );
         };
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(dirs))) = paths.await else {
-                return;
-            };
-            let Some(dir) = dirs.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                match import::legacy(&db(cx), &dir, term) {
-                    Ok(r) => {
-                        this.problem = None;
-                        let text = format!(
-                            "Imported {} and {}.",
-                            count(r.courses, "course"),
-                            count(r.assessments, "assessment"),
-                        );
-                        cx.emit(Nav::Say(text.clone().into()));
-                        this.load(cx);
-                        // on the page: each line is something to put right by hand
-                        if !r.skipped.is_empty() {
-                            let e = Error::Rule(format!(
-                                "{text} Check these:\n{}",
-                                r.skipped.join("\n")
-                            ));
-                            this.fail(e, cx);
-                        }
-                        cx.emit(Nav::Changed);
+        crate::pick::here(false, "Import", window, cx, move |this, dir, _, cx| {
+            match import::legacy(&db(cx), &dir, term) {
+                Ok(r) => {
+                    this.problem = None;
+                    let text = format!(
+                        "Imported {} and {}.",
+                        count(r.courses, "course"),
+                        count(r.assessments, "assessment"),
+                    );
+                    cx.emit(Nav::Say(text.clone().into()));
+                    this.load(cx);
+                    // on the page: each line is something to put right by hand
+                    if !r.skipped.is_empty() {
+                        let e =
+                            Error::Rule(format!("{text} Check these:\n{}", r.skipped.join("\n")));
+                        this.fail(e, cx);
                     }
-                    Err(e) => this.fail(e, cx),
+                    cx.emit(Nav::Changed);
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => this.fail(e, cx),
+            }
+            cx.notify();
+        });
     }
 
-    /// Replaces the class timetable with the classes in an .ics file.
-    pub fn import_timetable(cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
+    /// Reads the class timetable from an .ics file.
+    pub fn import_timetable(window: &Window, cx: &mut Context<Self>) {
+        crate::pick::here(true, "Import", window, cx, |this, file, _, cx| {
+            this.timetable_chosen(file, cx);
         });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(file) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let today = chrono::Local::now().date_naive();
-                let r = std::fs::read(&file)
-                    .map_err(Error::from)
-                    .and_then(|bytes| timetable::import(&db(cx), bytes, today));
-                match r {
-                    Ok(did) => {
-                        this.problem = None;
-                        cx.emit(Nav::Say(timetable_said(did).into()));
-                        cx.emit(Nav::Changed);
-                    }
-                    Err(e) => this.fail(e, cx),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Under a term's form: Remove for an empty term, else what to do first.
@@ -324,7 +280,54 @@ impl CoursesPage {
         })
     }
 
-    pub(super) fn form_view(&self, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    /// For "Term 1 (2)", as sync names a term that was added on two computers. It can move the
+    /// courses' folders, which Undo doesn't move back: asked first.
+    fn merge_term_row(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let Form::EditTerm(id) = self.form else {
+            return None;
+        };
+        let (into, name) = bagel_core::files::twin(&db(cx), Folder::Term(id)).ok()??;
+        let question = format!(
+            "Its courses go to {name}, their folders too, and this one is removed. This can't be undone."
+        );
+        let yes = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
+            match bagel_core::files::merge_term(&db(cx), id, into) {
+                Ok(note) => {
+                    this.form = Form::None;
+                    this.problem = None;
+                    this.load(cx);
+                    cx.emit(Nav::Changed);
+                    let said = note.unwrap_or_else(|| "The terms are merged.".into());
+                    cx.emit(Nav::Say(said.into()));
+                    cx.notify();
+                }
+                Err(e) => this.fail(e, cx),
+            }
+        });
+        let label = format!("Merge into {name}");
+        Some(crate::screens::cv::ask_first(
+            "merge-term",
+            &label,
+            question,
+            "Merge",
+            t,
+            window,
+            cx,
+            yes,
+        ))
+    }
+
+    pub(super) fn form_view(
+        &self,
+        t: &BagelTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let target = if Self::on_wam(cx) {
             "Target %"
         } else {
@@ -352,7 +355,10 @@ impl CoursesPage {
                 &["Year", "Name", "Starts", "Ends", "Exams from", "Exams to"],
             ),
         };
-        let widths = [100., 0., 90., 120., 100., 100.];
+        let widths = match self.form {
+            Form::Course(_) => [130., 0., 90., 120., 0., 0.],
+            _ => [100., 0., 110., 110., 110., 110.],
+        };
         let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(12.))
@@ -413,25 +419,9 @@ impl CoursesPage {
                     )
             }))
             .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(self.merge_term_row(t, window, cx))
             .children(self.remove_term_row(t, cx))
     }
-}
-
-/// "Imported 180 classes; left out 2 other events. 12 of them name no course in Bagel."
-fn timetable_said(did: timetable::Imported) -> String {
-    let n = did.classes;
-    let classes = if n == 1 { "class" } else { "classes" };
-    let left_out = match did.skipped {
-        0 => String::new(),
-        some => format!("; left out {}", count(some, "other event")),
-    };
-    let no_course = match did.without_course {
-        0 => String::new(),
-        none if none == n => " None of them names a course in Bagel.".into(),
-        1 => " 1 of them names no course in Bagel.".into(),
-        some => format!(" {some} of them name no course in Bagel."),
-    };
-    format!("Imported {n} {classes}{left_out}.{no_course}")
 }
 
 fn course_input(

@@ -136,13 +136,12 @@ pub fn set_subfolders(conn: &Connection, names: &[String]) -> Result<()> {
 
 /// Starts organising `folder` (it becomes the base folder links are stored against) and makes the
 /// folders of every term and course there that has none yet: one the user has keeps the subfolders
-/// it has. Returns what `links::set_base` left behind.
-pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<usize> {
+/// it has.
+pub fn turn_on(conn: &Connection, folder: &Path, subfolders: &[String]) -> Result<()> {
     reached(folder)?;
-    let left = use_folder(conn, folder)?;
+    use_folder(conn, folder)?;
     set_subfolders(conn, subfolders)?;
-    ensure_all(conn)?;
-    Ok(left)
+    ensure_all(conn).map(|_| ())
 }
 
 /// Refuses a folder that isn't there now.
@@ -157,13 +156,12 @@ pub fn reached(folder: &Path) -> Result<()> {
 }
 
 /// `folder` is the University folder from now on, organised by Bagel.
-fn use_folder(conn: &Connection, folder: &Path) -> Result<usize> {
+fn use_folder(conn: &Connection, folder: &Path) -> Result<()> {
     // a University folder that is gone was moved here; one still in place keeps its links
     let old = settings::get(conn, settings::BASE_FOLDER)?;
     let moved = old.is_some_and(|b| !Path::new(&b).is_dir());
-    let left = links::set_base(conn, folder, moved)?;
-    settings::set(conn, settings::ORGANISE, Some("1"))?;
-    Ok(left)
+    links::set_base(conn, folder, moved)?;
+    settings::set(conn, settings::ORGANISE, Some("1"))
 }
 
 pub fn turn_off(conn: &Connection) -> Result<()> {
@@ -256,6 +254,8 @@ pub fn course_folder(conn: &Connection, course_id: i64) -> Result<(i64, String)>
     if let Some(f) = stored {
         return Ok((term, f));
     }
+    // a name chosen while the folder is away could miss the one the user has for it
+    relocate::reachable(conn)?;
     let taken = names(
         conn,
         "SELECT folder FROM courses WHERE term_id = ?1 AND folder IS NOT NULL",
@@ -367,6 +367,19 @@ pub fn ensure_all(conn: &Connection) -> Result<usize> {
     Ok(courses.len())
 }
 
+/// Makes the folder of one new term or course. Only that one: the folder of another that isn't
+/// there may have been moved or renamed, and an empty one in its place would pass for it.
+pub fn ensure(conn: &Connection, which: Folder) -> Result<()> {
+    match (which, root(conn)?) {
+        (Folder::Course(id), Some(_)) => ensure_course(conn, id).map(drop),
+        (Folder::Term(id), Some(root)) => {
+            relocate::reachable(conn)?;
+            Ok(std::fs::create_dir_all(root.join(term_folder(conn, id)?))?)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `ensure_all`, and the subfolders in every course folder: after the user chose them.
 pub fn fill_all(conn: &Connection) -> Result<()> {
     ensure_all(conn)?;
@@ -458,11 +471,16 @@ pub fn rename_folder(conn: &Connection, which: Folder, new: &str) -> Result<Stri
 pub mod adopt;
 mod bin;
 mod clean;
+mod home;
+mod merge;
 mod place;
 mod relocate;
 pub(crate) use bin::Trashed;
 pub use clean::*;
-pub use place::{move_back, place, undo_place};
+pub(crate) use home::found_in;
+pub use home::{away, choose_folder, gone, plain_name, stray_folders, unknown};
+pub use merge::{merge_course, merge_term, twin};
+pub use place::{Placing, move_back, place, placing, undo_place};
 pub use relocate::move_course;
 use relocate::relocate;
 

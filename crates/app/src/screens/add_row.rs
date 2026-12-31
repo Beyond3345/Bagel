@@ -88,6 +88,15 @@ impl AddRow {
         }
     }
 
+    /// The courses as they are now; a chosen one that is gone is chosen no more.
+    pub fn choose_from(&mut self, choices: Vec<Course>, cx: &mut Context<Self>) {
+        self.course = (self.course.take())
+            .and_then(|c| choices.iter().find(|x| x.id == c.id).cloned())
+            .or_else(|| choices.first().filter(|_| choices.len() == 1).cloned());
+        self.choices = choices;
+        cx.notify();
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.inputs[0].update(cx, |s, cx| s.focus(window, cx));
     }
@@ -355,7 +364,7 @@ impl Render for AddRow {
                     .min_w(px(140.))
                     .child(Input::new(&self.inputs[0])),
             )
-            .when(!project, |r| r.child(fixed(1, 76.)))
+            .when(!project, |r| r.child(fixed(1, 88.)))
             .child(fixed(2, 128.))
             .child(self.calendar_button(t, cx))
             .child(fixed(3, 68.))

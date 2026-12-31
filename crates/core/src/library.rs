@@ -10,10 +10,14 @@ use crate::links::{self, Owner, with_scheme};
 use crate::{Error, Result, pick, search};
 
 mod bib;
+mod doubles;
+mod file;
 mod follow;
 mod view;
 
 pub use bib::{Pasted, add_reference_to_project, paste_bibtex, save_item, set_bibtex};
+pub(crate) use doubles::{hand_over, join_uses};
+pub(crate) use file::{own_file, set_own_file};
 pub use follow::{Synced, forget_bib_reads, sync_project_bib};
 pub use view::{CourseGroup, Filter, Reference, by_course, matching, reference_count, references};
 
@@ -132,10 +136,12 @@ fn load_items(conn: &Connection, filter: &str, args: impl rusqlite::Params) -> R
     let rows: Vec<RawItem> = st
         .query_map(args, item_row)?
         .collect::<rusqlite::Result<_>>()?;
+    let own = file::own_files(conn)?;
     rows.into_iter()
         .map(|(mut item, stored)| {
             if let Some(stored) = stored {
-                let path = links::resolve(conn, &stored)?;
+                let own = own.get(&item.id).map(String::as_str);
+                let path = links::place(conn, "file", &stored, own)?;
                 item.file_missing = !path.is_file();
                 item.file = Some(path);
             }
@@ -155,13 +161,9 @@ pub fn items(conn: &Connection) -> Result<Vec<Item>> {
     load_items(conn, "", [])
 }
 
-/// Checks what was typed; the file as it is stored. A file that is the one the item has already
-/// (`kept`: its path and how it is stored) may be missing, so the rest can still be edited.
-fn check_item(
-    conn: &Connection,
-    i: &ItemInput,
-    kept: Option<(PathBuf, String)>,
-) -> Result<Option<String>> {
+/// Checks what was typed. A file that is the one the item has already (`kept`) may be missing,
+/// so the rest can still be edited.
+fn check_item(i: &ItemInput, kept: Option<&PathBuf>) -> Result<()> {
     if !KINDS.contains(&i.kind.as_str()) {
         return Err(Error::Rule(format!(
             "'{}' is not a kind of Library item Bagel knows. Choose book, paper, standard, datasheet, \
@@ -173,20 +175,19 @@ fn check_item(
         return Err(Error::Rule("Enter a title for this item.".into()));
     }
     match &i.file {
-        Some(f) if kept.as_ref().is_some_and(|(path, _)| path == f) => {
-            Ok(kept.map(|(_, stored)| stored))
+        Some(f) if kept != Some(f) && (!f.is_absolute() || !f.is_file()) => {
+            Err(Error::Rule(format!(
+                "The file {} was not found. Choose it again with Choose file.",
+                f.display()
+            )))
         }
-        Some(f) if !f.is_absolute() || !f.is_file() => Err(Error::Rule(format!(
-            "The file {} was not found. Choose it again with Choose file.",
-            f.display()
-        ))),
-        Some(f) => Ok(Some(links::store_path(conn, f)?)),
-        None => Ok(None),
+        _ => Ok(()),
     }
 }
 
 pub fn add_item(conn: &Connection, i: &ItemInput) -> Result<i64> {
-    let file = check_item(conn, i, None)?;
+    check_item(i, None)?;
+    let (file, _) = file::to_store(conn, i.file.as_ref(), None)?;
     let new_id = crate::db::new_id();
     conn.execute(
         "INSERT INTO library_items (id, kind, title, creators, year, url, file_path, notes, keywords) \
@@ -208,18 +209,9 @@ pub fn add_item(conn: &Connection, i: &ItemInput) -> Result<i64> {
 
 /// Updates what the user typed; the BibTeX entry stays as it was.
 pub fn update_item(conn: &Connection, id: i64, i: &ItemInput) -> Result<()> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT file_path FROM library_items WHERE id = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    let kept = stored
-        .map(|s| Ok::<_, Error>((links::resolve(conn, &s)?, s)))
-        .transpose()?;
-    let file = check_item(conn, i, kept)?;
+    let kept = file::kept(conn, id)?;
+    check_item(i, kept.as_ref().map(|k| &k.path))?;
+    let (file, own) = file::to_store(conn, i.file.as_ref(), kept)?;
     let n = conn.execute(
         "UPDATE library_items SET kind = ?2, title = ?3, creators = ?4, year = ?5, url = ?6, \
          file_path = ?7, notes = ?8, keywords = ?9 WHERE id = ?1",
@@ -238,6 +230,7 @@ pub fn update_item(conn: &Connection, id: i64, i: &ItemInput) -> Result<()> {
     if n == 0 {
         return Err(Error::Rule("That Library item no longer exists.".into()));
     }
+    set_own_file(conn, id, own.as_deref())?;
     reindex(conn, id)
 }
 
@@ -327,10 +320,7 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<()> {
         )));
     }
     conn.execute("DELETE FROM library_items WHERE id = ?1", [id])?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'library' AND row_id = ?1",
-        [id],
-    )?;
+    set_own_file(conn, id, None)?;
     Ok(())
 }
 
@@ -436,7 +426,7 @@ pub fn reindex(conn: &Connection, item_id: i64) -> Result<()> {
             .and_then(|b| bibtex::parse(b).into_iter().next())
             .map(|e| e.key),
     );
-    let mut st = conn.prepare(
+    let mut st = conn.prepare_cached(
         "SELECT c.code, c.name, a.title, u.cite_key FROM library_uses u \
          LEFT JOIN assessments a ON a.id = u.assessment_id \
          LEFT JOIN courses c ON c.id = COALESCE(u.course_id, a.course_id) WHERE u.item_id = ?1",
@@ -469,7 +459,7 @@ pub(crate) fn users(conn: &Connection, owner: Owner) -> Result<Vec<i64>> {
     };
     let (Owner::Course(id) | Owner::Assessment(id)) = owner;
     let ids = conn
-        .prepare(sql)?
+        .prepare_cached(sql)?
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(ids)

@@ -104,7 +104,7 @@ impl AssessmentPage {
             .children(problem)
             .child(match &panel.chosen {
                 Some(c) => Self::chosen_file(c, t, cx),
-                None => Self::file_list(&panel.files, t, cx),
+                None => Self::file_list(&panel.files, panel.more, t, cx),
             })
             .child(ui::field("Hand-in page", Input::new(&panel.link), t))
             .when_some(panel.same.as_ref(), |p, other| {
@@ -165,7 +165,7 @@ impl AssessmentPage {
             })
     }
 
-    fn file_list(files: &[PathBuf], t: &BagelTheme, cx: &mut Context<Self>) -> Div {
+    fn file_list(files: &[PathBuf], more: usize, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
         let mut list = ui::panel(t);
         for (i, path) in files.iter().enumerate() {
             let name = path
@@ -204,8 +204,13 @@ impl AssessmentPage {
             .gap(px(4.))
             .child(ui::label("Which file are you handing in?", t))
             .child(list.child(
-                add_row(other, t).on_click(cx.listener(|_, _, _, cx| Self::choose_other(cx))),
+                add_row(other, t).on_click(cx.listener(|_, _, w, cx| Self::choose_other(w, cx))),
             ))
+            .when(more > 0, |d| {
+                let text =
+                    format!("{more} more not listed. Use \u{201c}{other}\u{201d} for one of them.");
+                d.child(ui::muted(text, t))
+            })
     }
 
     fn chosen_file(c: &Check, t: &BagelTheme, cx: &mut Context<Self>) -> Div {
@@ -261,6 +266,12 @@ impl AssessmentPage {
 mod tests {
     #[test]
     fn a_stored_time_reads_as_a_date() {
+        // this year goes without saying
+        let year = chrono::Local::now().format("%Y");
+        assert_eq!(
+            super::when(&format!("{year}-12-03T14:05")),
+            "3 Dec at 14:05"
+        );
         assert_eq!(super::when("2020-12-03T14:05"), "3 Dec 2020 at 14:05");
         assert_eq!(super::when("soon"), "soon");
     }

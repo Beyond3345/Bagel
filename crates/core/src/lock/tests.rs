@@ -117,6 +117,7 @@ fn the_password_and_the_recovery_key_both_confirm() {
     let key = unlock_any(&dir, "pw").unwrap();
     assert_eq!(*unlock_any(&dir, &recovery.to_lowercase()).unwrap(), *key);
     assert!(unlock_any(&dir, "pW").is_err());
+    assert!(is_recovery_key(&dir, &recovery.to_lowercase()) && !is_recovery_key(&dir, "pw"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

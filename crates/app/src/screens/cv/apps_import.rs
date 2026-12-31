@@ -7,8 +7,8 @@ use bagel_core::cv::{self, ApplicationSeen, ApplicationsFile};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _,
-    Window, div, hsla, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, hsla,
+    px,
 };
 
 use super::{Closed, count, joined, status_tag};
@@ -54,33 +54,17 @@ impl AppsSheet {
     }
 
     fn choose(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Read".into()),
+        crate::pick::here(true, "Read", window, cx, |this, path, _, cx| {
+            let read = cv::read_applications(&path)
+                .and_then(|f| cv::preview_applications(&db(cx), &f).map(|seen| (f, seen)));
+            (this.file, this.seen, this.problem) = match read {
+                Ok((file, seen)) => (file, seen, None),
+                Err(e) => (ApplicationsFile::default(), Vec::new(), Some(e.into())),
+            };
+            this.on = this.seen.iter().map(useful).collect();
+            this.path = Some(path);
+            cx.notify();
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            let Some(path) = files.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let read = cv::read_applications(&path)
-                    .and_then(|f| cv::preview_applications(&db(cx), &f).map(|seen| (f, seen)));
-                (this.file, this.seen, this.problem) = match read {
-                    Ok((file, seen)) => (file, seen, None),
-                    Err(e) => (ApplicationsFile::default(), Vec::new(), Some(e.into())),
-                };
-                this.on = this.seen.iter().map(useful).collect();
-                this.path = Some(path);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {

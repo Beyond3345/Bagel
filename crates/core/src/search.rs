@@ -13,7 +13,7 @@ pub struct Hit {
     pub row_id: i64,
 }
 
-/// The tables behind each area.
+/// The tables behind each area. Its place in this list is part of `rowid`: add at the end.
 const AREAS: [(&str, &str); 9] = [
     ("course", "courses"),
     ("assessment", "assessments"),
@@ -30,50 +30,57 @@ const AREAS: [(&str, &str); 9] = [
 /// TEMP triggers, made on every open like sync's: a migration that rebuilds a table would drop
 /// lasting ones. Rows orphaned by an older Bagel go here too.
 pub(crate) fn install(conn: &Connection) -> Result<()> {
-    for (area, table) in AREAS {
+    for (n, (area, table)) in AREAS.into_iter().enumerate() {
         conn.execute_batch(&format!(
             "DELETE FROM search_index WHERE area = '{area}' AND row_id NOT IN (SELECT id FROM {table});
              CREATE TEMP TRIGGER IF NOT EXISTS search_d_{table} AFTER DELETE ON main.{table} BEGIN
-               DELETE FROM search_index WHERE area = '{area}' AND row_id = OLD.id; END;"
+               DELETE FROM search_index WHERE rowid = OLD.id * 16 + {n}; END;"
         ))?;
     }
     Ok(())
 }
 
-/// Text and queries are both in NFC, so an accent is found however it was typed or copied.
-pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<()> {
-    conn.execute(
-        "DELETE FROM search_index WHERE area = ?1 AND row_id = ?2",
-        params![area, row_id],
-    )?;
-    conn.execute(
-        "INSERT INTO search_index (area, row_id, text) VALUES (?1, ?2, ?3)",
-        params![area, row_id, nfc(text)],
-    )?;
+/// Where a row's text is in the index. The index looks up nothing else without reading all of it,
+/// which made each save and each synced row slower with every Library item.
+fn rowid(area: &str, row_id: i64) -> i64 {
+    let n = AREAS.iter().position(|(a, _)| *a == area).unwrap_or(15);
+    row_id * 16 + i64::try_from(n).unwrap_or(15)
+}
+
+pub(crate) fn remove(conn: &Connection, area: &str, row_id: i64) -> Result<()> {
+    conn.prepare_cached("DELETE FROM search_index WHERE rowid = ?1")?
+        .execute([rowid(area, row_id)])?;
     Ok(())
 }
 
-/// Rewrites, once, the text an older Bagel stored as it was typed. The setting is this device's own, as
-/// the index is: `ui.` settings don't sync.
-pub(crate) fn compose_old(conn: &Connection) -> Result<()> {
-    const DONE: &str = "ui.search_nfc";
+/// Text and queries are both in NFC, so an accent is found however it was typed or copied.
+pub fn index(conn: &Connection, area: &str, row_id: i64, text: &str) -> Result<()> {
+    remove(conn, area, row_id)?;
+    conn.prepare_cached(
+        "INSERT INTO search_index (rowid, area, row_id, text) VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![rowid(area, row_id), area, row_id, nfc(text)])?;
+    Ok(())
+}
+
+/// Writes an older Bagel's index again, once: its text was kept as it was typed, and its rows
+/// under numbers of their own. The setting is this device's own, as the index is: `ui.` settings
+/// don't sync.
+pub(crate) fn renew_old(conn: &Connection) -> Result<()> {
+    const DONE: &str = "ui.search_rows";
     if settings::get(conn, DONE)?.is_some() {
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
-    let rows: Vec<(i64, String)> = tx
-        .prepare("SELECT rowid, text FROM search_index")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(String, i64, String)> = tx
+        .prepare("SELECT area, row_id, text FROM search_index ORDER BY rowid")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (id, text) in rows {
-        let composed = nfc(&text);
-        if composed != text {
-            tx.execute(
-                "UPDATE search_index SET text = ?2 WHERE rowid = ?1",
-                params![id, composed],
-            )?;
-        }
+    tx.execute("DELETE FROM search_index", [])?;
+    for (area, id, text) in rows {
+        index(&tx, &area, id, &text)?;
     }
+    settings::set(&tx, "ui.search_nfc", None)?;
     settings::set(&tx, DONE, Some("1"))?;
     Ok(tx.commit()?)
 }
@@ -188,18 +195,51 @@ mod tests {
         // stored by an older Bagel as it was typed: put right when the file is opened, once
         conn.execute_batch(
             "INSERT INTO search_index (area, row_id, text) VALUES ('course', 5, 'Go\u{308}del again');
-             DELETE FROM settings WHERE key = 'ui.search_nfc'",
+             DELETE FROM settings WHERE key = 'ui.search_rows'",
         )
         .unwrap();
         assert_eq!(ids("Gödel again"), Vec::<i64>::new());
-        compose_old(&conn).unwrap();
+        renew_old(&conn).unwrap();
         assert_eq!(ids("Gödel again"), vec![5]);
+        // under its own number from then on
+        index(&conn, "course", 5, "Renamed").unwrap();
+        assert_eq!(ids("Gödel again"), Vec::<i64>::new());
+        assert_eq!(ids("Renamed"), vec![5]);
         // re-indexing replaces the row
         index(&conn, "library", 3, "Concrete").unwrap();
         assert_eq!(ids("steel"), Vec::<i64>::new());
         // rows an older Bagel left behind go on the next open
         install(&conn).unwrap();
         assert_eq!(ids("beam"), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn a_deleted_row_leaves_and_its_number_in_another_area_stays() {
+        let conn = db::open_in_memory().unwrap();
+        let term = crate::courses::add_term(&conn, "Year 1", "S1", None, None).unwrap();
+        for (area, table) in AREAS {
+            index(&conn, area, term, "concrete").unwrap();
+            // found by its number: reading the whole index at each delete is what made this slow
+            let trigger: String = conn
+                .query_row(
+                    "SELECT sql FROM sqlite_temp_master WHERE name = 'search_d_' || ?1
+                     UNION ALL SELECT sql FROM sqlite_master WHERE name = 'search_d_' || ?1",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(trigger.contains("WHERE rowid ="), "{trigger}");
+        }
+        conn.execute(
+            "INSERT INTO courses (id, term_id, code, name, credits) VALUES (?1, ?1, 'A', 'A', 3)",
+            [term],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM courses WHERE id = ?1", [term])
+            .unwrap();
+        let hits = search(&conn, "concrete").unwrap();
+        assert_eq!(hits.len(), AREAS.len() - 1);
+        assert!(hits.iter().all(|h| h.area != "course"));
     }
 
     #[test]

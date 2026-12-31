@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::history::same_file;
 use super::vault::{self, Device, Header};
-use super::{COPY, set_state, state};
+use super::{COPY, WAITING, set_state, state};
 use super::{Conflict, GONE, Me, OLDER, REMOVED, SEQ, STOPPED, apply, flush, now_ms, peers, seq};
 use crate::{Error, Result};
 
@@ -19,6 +20,9 @@ const GIVE_UP: Duration = Duration::from_hours(30 * 24);
 const AWAY_MS: u64 = 5 * 60 * 1000;
 /// How long the sync drive gets to catch up after that before a batch is called late.
 const CATCH_UP: Duration = Duration::from_hours(1);
+/// How often an entry that says nothing new is written all the same, so that the others see this
+/// device is in use.
+const SAY_AGAIN_MS: u64 = 60 * 60 * 1000;
 /// A clock further ahead than this decides which of two edits wins, wrongly.
 const CLOCK_MS: u64 = 10 * 60 * 1000;
 
@@ -28,7 +32,7 @@ pub struct Report {
     pub sent: usize,
     pub received: usize,
     pub conflicts: Vec<Conflict>,
-    /// Changes waiting for their row or parent to arrive.
+    /// Changes that have waited for more than a day for their row or parent to arrive.
     pub waiting: usize,
     /// A peer runs a newer Bagel: its changes wait until this one is updated.
     pub update_needed: bool,
@@ -43,6 +47,8 @@ pub struct Report {
     pub unreadable: bool,
     /// A device whose clock is ahead of this one's, and by how many milliseconds.
     pub clock: Option<(String, u64)>,
+    /// The other devices in the sync folder.
+    pub peers: Vec<Peer>,
 }
 
 /// One round. An error leaves the changes made here kept and numbered for the next one.
@@ -53,6 +59,7 @@ pub fn run(conn: &Connection) -> Result<Report> {
     if let Some(why) = state(conn, STOPPED)? {
         return Err(Error::Rule(super::stop_words(&why).into()));
     }
+    super::forget_old_removals(conn)?;
     let mine = super::schema(conn)?;
     collect(conn, &m, mine)?;
     if !m.root.is_dir() {
@@ -73,6 +80,8 @@ pub fn run(conn: &Connection) -> Result<Report> {
     let roster = vault::roster(&m.root, &m.key);
     let others: Vec<&Device> = roster.devices.iter().filter(|d| d.id != m.id).collect();
     let read = receive(conn, &m, mine, &others, &mut report)?;
+    // each round, as the drive may bring a file after its row
+    crate::links::follow_courses(conn)?;
 
     let joining = vault::joining(&m.root, &roster.devices);
     // a device may be about to need this log: one still joining, or one whose entry can't be read
@@ -91,8 +100,8 @@ pub fn run(conn: &Connection) -> Result<Report> {
     let now = now_ms();
     let entry = Device {
         id: m.id.clone(),
-        name: m.name,
-        joined: m.joined,
+        name: m.name.clone(),
+        joined: m.joined.clone(),
         seen: now,
         schema: mine,
         seq: my_seq,
@@ -104,9 +113,29 @@ pub fn run(conn: &Connection) -> Result<Report> {
             .filter(|(name, _)| joining.contains(name))
             .map_or_default(|(_, covers)| covers),
     };
-    vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
+    // every minute otherwise, for the sync drive to carry to every computer
+    let there = roster.devices.iter().find(|d| d.id == m.id);
+    let same = there.is_some_and(|d| {
+        now.abs_diff(d.seen) < SAY_AGAIN_MS
+            && *d
+                == Device {
+                    seen: d.seen,
+                    ..entry.clone()
+                }
+    });
+    if !same {
+        vault::put_device(&m.root, &m.key, &entry).map_err(unwritten)?;
+    }
     report.pruned = vault::prune(&m.root, &m.id, upto)?;
-    vault::prune_snapshots(&m.root, &m.id)?;
+    vault::prune_snapshots(&m.root, &m.key)?;
+    // changes that wait for something aren't in the tables yet, but `everything` has them
+    super::join::leave_safe_copy(conn, &m).map_err(unwritten)?;
+    if !hold {
+        let mut all = roster.devices.clone();
+        all.retain(|d| d.id != m.id);
+        all.push(entry);
+        vault::prune_left(&m.root, &all)?;
+    }
 
     let mut ages = roster.unreadable.iter();
     report.unreadable = ages.any(|age| (DAY..GIVE_UP).contains(age));
@@ -115,8 +144,55 @@ pub fn run(conn: &Connection) -> Result<Report> {
         .map(|d| (d.name.clone(), d.seen.saturating_sub(now)))
         .filter(|(_, ahead)| *ahead > CLOCK_MS)
         .max_by_key(|(_, ahead)| *ahead);
-    report.waiting = count(conn, "SELECT count(*) FROM sync_pending")?;
+    report.waiting = waiting(conn)?;
+    report.peers = seen(conn, &m.id, my_seq, &others)?;
     Ok(report)
+}
+
+/// How many changes wait for something that hasn't arrived, once that has lasted a day.
+fn waiting(conn: &Connection) -> Result<usize> {
+    let n = count(conn, "SELECT count(*) FROM sync_pending")?;
+    if n == 0 {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [WAITING])?;
+        return Ok(0);
+    }
+    let since = state(conn, WAITING)?.and_then(|s| s.parse::<u64>().ok());
+    let Some(since) = since else {
+        set_state(conn, WAITING, &now_ms().to_string())?;
+        return Ok(0);
+    };
+    let long = Duration::from_millis(now_ms().saturating_sub(since)) > DAY;
+    Ok(if long { n } else { 0 })
+}
+
+/// Whether the next round may take a moment: a file or a great many changes go out, or a large
+/// batch is there to be read.
+pub fn heavy(conn: &Connection) -> Result<bool> {
+    const LARGE: u64 = 1_000_000;
+    let Some(m) = super::me(conn)? else {
+        return Ok(false);
+    };
+    let out: bool = conn.query_row(
+        "SELECT (SELECT count(*) FROM sync_dirty) > 1000 OR EXISTS
+           (SELECT 1 FROM sync_dirty d JOIN attachments a ON d.tbl = 'attachments' AND a.id = d.id
+             WHERE length(a.bytes) > ?1)",
+        [i64::try_from(LARGE).unwrap_or(0)],
+        |r| r.get(0),
+    )?;
+    let read = peers(conn)?;
+    Ok(out
+        || vault::safe_due(&m.root, &m.id)
+        || vault::log_devices(&m.root, &m.id).iter().any(|d| {
+            let next = vault::log_name(d, read.get(d).copied().unwrap_or(0) + 1);
+            std::fs::metadata(m.root.join(next)).is_ok_and(|f| f.len() > LARGE)
+        }))
+}
+
+/// How many batches this device has read of all the others together. It goes up when changes
+/// came in, also in a round that ends in an error.
+pub fn read_so_far(conn: &Connection) -> Result<i64> {
+    let sql = "SELECT coalesce(sum(seq), 0) FROM sync_peers";
+    Ok(conn.query_row(sql, [], |r| r.get(0))?)
 }
 
 fn count(conn: &Connection, sql: &str) -> Result<usize> {
@@ -198,6 +274,18 @@ fn cut_off(conn: &Connection, m: &Me) -> Result<Option<&'static str>> {
     Ok((next <= sent).then_some(OLDER))
 }
 
+/// When this connection's round before this one was (0 for its first), noting this one. Bagel
+/// that was closed has a new connection.
+fn last_round(conn: &Connection) -> Result<u64> {
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS sync_round (at INTEGER)")?;
+    let last: Option<i64> =
+        conn.query_row("SELECT max(at) FROM temp.sync_round", [], |r| r.get(0))?;
+    conn.execute("DELETE FROM temp.sync_round", [])?;
+    let now = i64::try_from(now_ms()).unwrap_or(0);
+    conn.execute("INSERT INTO temp.sync_round VALUES (?1)", [now])?;
+    Ok(last.and_then(|t| u64::try_from(t).ok()).unwrap_or(0))
+}
+
 /// Applies the peers' batches, each peer's up to one that is missing or isn't whole yet. All at
 /// once, so they go in by stamp: a term one peer emptied and another then removed would, read
 /// first, take the course that was moved out of it. Returns how far this device has read each peer.
@@ -208,8 +296,7 @@ fn receive(
     others: &[&Device],
     report: &mut Report,
 ) -> Result<BTreeMap<String, u64>> {
-    let last = vault::device(&m.root, &m.key, &m.id).map_or(0, |d| d.seen);
-    let away = now_ms().saturating_sub(last) > AWAY_MS;
+    let away = now_ms().saturating_sub(last_round(conn)?) > AWAY_MS;
     let mut read = peers(conn)?;
     let mut ids: BTreeSet<String> = vault::log_devices(&m.root, &m.id).into_iter().collect();
     ids.extend(others.iter().map(|d| d.id.clone()));
@@ -241,6 +328,9 @@ fn receive(
     if !all.is_empty() {
         report.received = all.len();
         report.conflicts = apply(&tx, &all, &m.id)?;
+        let twins = same_file(&tx, &all)?;
+        apply::list(&tx, &twins)?;
+        report.conflicts.extend(twins);
     }
     tx.commit()?;
     report.update_needed = !newer_from.is_empty();
@@ -292,18 +382,15 @@ pub struct Peer {
     pub got: Option<u64>,
     /// It has read everything this computer sent.
     pub up_to_date: bool,
+    /// It has an older Bagel, which can't read this computer's changes.
+    pub older: bool,
 }
 
-/// The other devices in the sync folder.
-pub fn peers_seen(conn: &Connection) -> Result<Vec<Peer>> {
-    let Some(m) = super::me(conn)? else {
-        return Ok(Vec::new());
-    };
-    let my_seq = seq(conn)?;
-    super::devices(conn)?
-        .into_iter()
-        .filter(|d| d.id != m.id)
-        .map(|device| {
+fn seen(conn: &Connection, me: &str, my_seq: u64, others: &[&Device]) -> Result<Vec<Peer>> {
+    let mine = super::schema(conn)?;
+    others
+        .iter()
+        .map(|&device| {
             let got: Option<Option<i64>> = conn
                 .query_row(
                     "SELECT got FROM sync_peers WHERE device = ?1",
@@ -313,8 +400,9 @@ pub fn peers_seen(conn: &Connection) -> Result<Vec<Peer>> {
                 .optional()?;
             Ok(Peer {
                 got: got.flatten().and_then(|t| u64::try_from(t).ok()),
-                up_to_date: device.read.get(&m.id).copied().unwrap_or(0) >= my_seq,
-                device,
+                older: device.schema < mine,
+                up_to_date: device.read.get(me).copied().unwrap_or(0) >= my_seq,
+                device: device.clone(),
             })
         })
         .collect()

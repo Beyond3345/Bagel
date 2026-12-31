@@ -22,8 +22,8 @@ Two independent parts, both chosen at first run and changeable later:
 
 - The change files need a place every device can reach, because there is no Bagel server. With
   the organised folder they sit in `University/.bagelSync/`, so a new device finds both
-  with one folder choice. They are tiny, and deleted once every device has read them, so the
-  folder is usually almost empty.
+  with one folder choice. They are tiny, and deleted once every device has read them, so little
+  but each device's weekly copy stays there.
 - Phase A needs no server, no account and no network code; one new dependency
   (`unicode-normalization`, section 4b).
 - It works with any folder a desktop client already syncs: OneDrive, Synology Drive, Dropbox,
@@ -82,13 +82,15 @@ bagel-sync.json                 plain: {format:1, vault_id, check}  (check = an 
 devices/<device>.json           sealed: name, joined, last seen, and how far it has read each peer {device: seq}
 log/<device>/<seq:08>.ops       one sealed batch per flush, never changed after writing
 snap/<hlc>-<device>.snap        sealed: the full data for a joining device + {device: seq} covered
-blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
+safe/<hlc>-<device>.snap        sealed: the full data once a week, for when every computer is lost
 ```
 
 - Write to `*.tmp`, then rename.
-- A device writes and deletes only names containing its own id, so vendor conflict copies can't
-  arise. The one exception is Remove device (below).
-- **How much is written:** the 60-second timer only reads. A batch is written only when
+- A device writes only names containing its own id (Remove device, below, is the one exception), so
+  vendor conflict copies can't arise. It deletes only its own too, except what a device that left
+  can't: its log, once every registered device has read it, and copies nobody can join from.
+- **How much is written:** each round, every 60 seconds and after a change, writes this device's
+  `devices/` entry again (a few hundred bytes). A batch is written only when
   something changed, holds only the changed fields (a score edit is a few hundred bytes), and
   keeps just the last value of a field edited several times before the batch is written.
 - Readers ignore `.tmp`, unknown names (`-DESKTOP-…`, ` (1)`) and files that fail to decrypt;
@@ -101,19 +103,23 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 ```
 {"h":"<ms:012x>-<ctr:04x>-<device>","t":"assessments","id":812345,"set":{"score":78.5},"was":{"score":"<prev hlc>"}}
 {"h":…,"t":"steps","id":…,"del":1}
-{"h":…,"t":"classes","all":[…rows…]}
-{"h":…,"t":"attachments","id":…,"set":{"name":"cv.pdf","bytes":{"blob":"<hash>","size":123456}}}
+{"h":…,"t":"attachments","id":…,"set":{"name":"cv.pdf","bytes":{"b64":"<the file>"}}}
 ```
 
 **Merge rules**
 - **Per field:** the higher HLC wins. The local clock never falls behind a stamp it has seen, so
   a wrong system clock only decides truly simultaneous edits. Warn when a peer's stamp is more
-  than 10 minutes ahead.
+  than 10 minutes ahead. A field changed on two devices is listed under Conflicts on those two.
+- **Fields that go together:** an assessment with a mark becomes graded when its status came from
+  another device. A mark above the maximum, or a term that ends before it starts, is listed under
+  Conflicts for the user to settle.
 - **Row or parent not there yet:** the change waits in `sync_pending` and is retried each round
-  (covers late files and attachments not yet downloaded).
+  (covers late files). Settings › Sync says so when that has lasted a day.
 - **Deletes:** a deletion beats every edit and is kept. Applying it removes children first; a
   row that only mentions the deleted one (a course and its lecturer) stays. Each removed row is
-  saved in "Changed by sync" with **Restore** for 30 days.
+  saved in "Changed by sync" with **Restore** for 30 days. What went with it (removed at the same
+  time) is counted in its line, and Restore brings all of it back, with the rows that mentioned it
+  pointing at it again. Classes aren't kept: each import replaces them.
 - **Moved, then the old parent removed:** a device sends its removals after its other changes, and
   a round reads every peer's files before applying them in stamp order, so what was moved out
   (a course out of a term) stays. A row moved into a parent that another device removed stays
@@ -131,7 +137,13 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 - **`grade_bands`** go with their scale: a new scale sends all its bands, and a removal of every
   band it doesn't have, under one stamp. Of two scales chosen at once, one wins with its bands.
   An edit of one band is per field.
-- **`classes`:** synced as one unit; the newest import wins whole.
+- **`classes`:** rows like any other. Each import notes the range of ids it gave out in a synced
+  setting (`timetable.import`, and `timetable.added.<id>` for a file added to it); only classes in
+  a noted range show, so of two timetables imported at once the newest wins whole. With none of
+  them there (an older Bagel imported), all show.
+- **The same choice on two computers** (a reference on an assessment, a record or letter for an
+  application, an entry of one `.bib` read into two items): the row with the smaller id stays on
+  every computer, and gets what the other had.
 - **`search_index`:** never synced; touched rows are re-indexed after applying.
 
 **Ids**
@@ -152,15 +164,14 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
 
 **Attachments**
 - `attachments.bytes` and `cv_profile.photo` stay in the local database.
-- In the change files they're a reference to `blobs/…`, named `sha256(key ‖ bytes)`.
-- Blobs follow the deletion rule above.
+- They travel inside the batches and copies (base64).
 
 **Deleting files once every device has read them** (owner's decision, replacing the 30-day rule)
 - Every linked device is registered in `devices/`, so the full set of readers is known.
 - Each device rewrites its own `devices/<device>.json` after applying, with how far it has read
   each peer.
 - An author deletes its log file *N* as soon as every registered device has read past *N*. The
-  folder is then usually close to empty.
+  folder is then usually close to empty, but for the weekly copies below.
 - Nothing is deleted while a device may still be joining (a snapshot under 7 days old that no
   registered device came from) or while a device's entry can't be read (for up to 30 days).
 - Each device's entry says how far it has deleted its log (`gone`) and which snapshot it joined
@@ -171,22 +182,33 @@ blobs/<aa>/<keyed-hash>.blob    sealed attachment bytes
   joining says those changes stay only in the backup.
 - Changes are numbered into `sync_outbox` first and leave it once their file is written, so a
   failed write or a crash sends the same batch again.
-- Blobs are deleted once every device has read the change that references them and no live row
-  uses them.
+- A device that left keeps its log only until every registered device has read it, and for a day.
 - **A device that never comes back** would hold files forever. Settings › Sync lists devices with
   when each was last seen, flags one not seen for 60 days, and offers **Remove device**, which
   deletes its `devices/` entry and leaves `devices/<device>.removed`, which tells it to stop.
   Never automatic. A removed device that returns must join again.
 - Separate from this, rows removed by sync stay in the local "Changed by sync" list with Restore
-  for 30 days; that list lives in each device's database, not in the shared folder.
+  for 30 days; that list lives in each device's database, not in the shared folder. Each round, and
+  each automatic backup, removes what is older.
 
 **Adding a device: a fresh snapshot** (owner's decision)
-- **Add a device** on an existing device writes a fresh snapshot of everything (with blobs) and
+- **Add a device** on an existing device writes a fresh snapshot of everything and
   shows the sync code.
 - The new device loads it at once, records how far the snapshot covers each peer, then reads only
   later logs. It is up to date in one step, with no replay.
-- The snapshot is deleted once the new device has read it, or after 7 days if nobody joins.
+- A snapshot can be joined from once, within 7 days. After that any device deletes it, except the
+  newest whole one: it may be all that is left once every computer is lost.
 - No periodic compaction is needed, because logs no longer pile up.
+
+**A copy for the worst case** (owner, 31 December 2026, changing the two rules above)
+- Once a week each device writes everything, sealed, to `safe/` and deletes its copy from the week
+  before. Nobody joins from it.
+- After every computer is lost, first run with the sync folder and the sync code offers the newest
+  whole copy there, with its date. Sync stays off until it is turned on again.
+- A device that leaves takes its copy with it, unless that is the newest one.
+- Sync is not a backup, and Settings › Sync says so. When joining is refused because the copy was
+  used or is too old, Bagel offers to load that copy with sync off, for someone with no computer
+  left to join. This computer's data is backed up first.
 
 **Starting over**
 - Turning sync on where a `.bagelSync` already is (after a restore, say) offers to start a new
@@ -348,15 +370,22 @@ of them anyway.
   writes to a local `link_local_paths(link_id, path)`, so two devices don't overwrite each other.
 - **Fix first:** `links::resolve` uses `Path::is_absolute`, which reads `C:\…` as relative on a
   Mac. Detect `X:\`, `\\` and `/` on every OS.
-- `library_items.file_path` follows the same rules.
+- `library_items.file_path` follows the same rules; its local path is the setting
+  `links.library.<id>`. An application's Spectrum folder is a link too.
+- **A course renamed or moved on one computer while a file was linked on another:** after each
+  round and after Undo, a relative path that is missing is looked for at the same place in the
+  folder its course has today (`links::follow_courses`).
+- **A course folder that isn't there:** the course page offers the folders no course has, any
+  other folder in the University folder, and last a new one. While sync is on, a course whose
+  linked files haven't arrived isn't renamed or moved.
 
 ## 5. Conflicts and status
 
 - **Settled without asking:** different fields of one row, different rows, identical values.
 - **Shown:** the same field changed on both devices before either saw the other's change. Each
   change carries `was`; it's a conflict when `winner.was < loser.h` and the values differ.
-- **Display:** Settings › Sync › "Changed on both computers": "CIVL2101 Lab 3 score: kept 78
-  (Laptop, 21:04); the other was 87 (Desk PC, 20:50). [Use 87]". "Use" is an ordinary edit.
+- **Display:** Settings › Sync › "Changed on both computers": "CIVL2101 · Lab 3 · mark: kept
+  78, replaced 87." The user types the other value again if that is the right one.
 - **Status bar:** "Synced 2 min ago" · "Syncing…" · "Waiting for OneDrive (3 changes not
   sent)" · "1 change to check" · "Sync folder not found" · "Update Bagel to keep syncing".
 
@@ -431,7 +460,9 @@ copies files between them)
   shows the sync code once (copy, print). Hint: "Mark this folder 'Always keep on this device'".
 - **Add a device:** writes the snapshot and shows the code.
 - **Join** (also on first run): choose the University folder on this computer, enter the code,
-  then "This replaces the data on this computer. A backup is made first."
+  then "This replaces the data on this computer. A backup is made first." When the sync folder is
+  in the University folder, that is set too; else Settings › Sync asks for it.
+- **Choose folder** (while on): the sync folder is somewhere else now. Only the same one is taken.
 - **On:** the folder, last sync, devices with when each was last seen (Remove device on each),
   Sync now, Show sync code (behind the lock), Changed by sync, Turn off.
 
@@ -512,7 +543,7 @@ Decided by the owner (9 December 2026):
 5. **Organised folder and sync are separate.** Course files are plain files in the University
    folder; Bagel's data stays in its encrypted database and syncs through encrypted change files.
    (The owner asked for no Bagel folder; `.bagelSync` holds only those change files,
-   because without a server they need a shared place, and it is usually almost empty.)
+   because without a server they need a shared place, and a sealed copy from each device a week.)
 6. **Change files are deleted once every linked device has read them**, not after 30 days.
 7. **A new device gets a fresh, complete snapshot** from an existing device, so it is up to date
    at once.

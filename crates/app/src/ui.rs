@@ -121,8 +121,43 @@ pub fn icon_button(
 }
 
 fn named(b: Stateful<Div>, name: &'static str) -> Stateful<Div> {
-    b.aria_label(name)
+    b.debug_selector(|| name.to_owned())
+        .aria_label(name)
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+}
+
+/// Hovering over `el` shows the whole of a text that may be cut in it.
+pub fn whole(el: Stateful<Div>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    el.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+}
+
+/// A file's name on one line. Without room for all of it, it is cut before its end, so that
+/// "report v3.docx" and "report v4.docx" still differ.
+pub fn file_name(name: &str) -> Div {
+    cut_before(name, tail_at(name))
+}
+
+/// `text` on one line, where what is from byte `end` on always shows.
+pub fn cut_before(text: &str, end: usize) -> Div {
+    let (start, end) = text.split_at(end);
+    div()
+        .min_w_0()
+        .flex()
+        .child(div().min_w_0().truncate().child(start.to_owned()))
+        .child(div().flex_none().whitespace_nowrap().child(end.to_owned()))
+}
+
+/// Where the part that always shows begins: the type and the four letters before it.
+fn tail_at(name: &str) -> usize {
+    let dot = name.rfind('.').filter(|d| name.len() - d <= 6);
+    let stem = &name[..dot.unwrap_or(name.len())];
+    stem.char_indices().rev().nth(3).map_or(0, |(i, _)| i)
+}
+
+/// The end of a list that shows only its first rows.
+pub fn more(n: usize, t: &BagelTheme) -> Option<Div> {
+    (n > 0).then(|| muted(format!("{n} more. Type to narrow the list."), t))
 }
 
 /// Borderless until hovered; the title bar's and quiet actions' button.
@@ -269,6 +304,11 @@ pub fn title_detail(
     detail: impl Into<SharedString>,
     t: &BagelTheme,
 ) -> Div {
+    title_over(title, muted(detail, t).truncate())
+}
+
+/// `title_detail` with a second line made by the caller.
+pub fn title_over(title: impl Into<SharedString>, below: Div) -> Div {
     div()
         .flex_grow(1.)
         .min_w_0()
@@ -280,7 +320,7 @@ pub fn title_detail(
                 .truncate()
                 .child(title.into()),
         )
-        .child(muted(detail, t).truncate())
+        .child(below)
 }
 
 pub fn muted(text: impl Into<SharedString>, t: &BagelTheme) -> Div {
@@ -401,6 +441,12 @@ pub struct Problem {
     pub original: SharedString,
 }
 
+/// An error's plain words, for a place with no "Original" of its own: that goes to the log.
+pub fn plain(e: &bagel_core::Error) -> String {
+    tracing::error!(original = e.original(), "shown to the user");
+    e.to_string()
+}
+
 impl From<bagel_core::Error> for Problem {
     fn from(e: bagel_core::Error) -> Self {
         Self {
@@ -437,6 +483,7 @@ pub fn error_box(
         p.plain.clone()
     };
     let mut b = div()
+        .debug_selector(|| "problem".into())
         .flex()
         .items_start()
         .gap(px(9.))
@@ -555,4 +602,16 @@ pub fn kind_word(kind: &str) -> String {
     let mut c = kind.chars();
     c.next()
         .map_or_default(|f| f.to_uppercase().chain(c).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cut_file_name_keeps_its_end() {
+        let end = |s: &str| s[super::tail_at(s)..].to_owned();
+        assert_eq!(end("Lab report v3.docx"), "t v3.docx");
+        assert_eq!(end("報告書第三版.pdf"), "書第三版.pdf");
+        assert_eq!(end("Kickstart 2026"), "2026");
+        assert_eq!(end("a.pdf"), "a.pdf");
+    }
 }

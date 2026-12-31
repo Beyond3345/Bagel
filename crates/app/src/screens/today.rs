@@ -18,8 +18,8 @@ use chrono::{Duration, NaiveDateTime};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
-    px, relative,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Subscription, Task,
+    Window, div, px, relative,
 };
 
 use super::add_row::{AddRow, Added};
@@ -27,7 +27,7 @@ use super::courses::average;
 use super::cv::Left;
 use super::files::{self, ago};
 use super::{days_left, heading, main_column, percent, short_date};
-use crate::shell::{Nav, Route, Start, db};
+use crate::shell::{Db, Nav, Page, Route, Start, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 
@@ -40,6 +40,8 @@ struct Working {
     detail: String,
 }
 
+type Newest = (String, (&'static str, Hue), Link, Option<links::FileTime>);
+
 pub struct Today {
     term: Option<Term>,
     courses: HashMap<i64, Course>,
@@ -50,7 +52,9 @@ pub struct Today {
     /// Each with the number of its reference letters still to come.
     deadlines: Vec<(usize, bagel_core::cv::Application)>,
     gpa: Option<(String, String)>,
-    working: Vec<Working>,
+    /// `None` until the linked folders have been read.
+    working: Option<Vec<Working>>,
+    reading: Option<Task<()>>,
     classes: Vec<timetable::Class>,
     /// The next day's with classes, when today has none left.
     next_classes: Vec<timetable::Class>,
@@ -77,6 +81,22 @@ impl EventEmitter<Nav> for Today {}
 
 /// How many days after a term Today asks for its final grades.
 const GRADES_OUT: i64 = 60;
+impl Page for Today {
+    fn read_again(&mut self, term: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.now = chrono::Local::now().naive_local();
+        self.read_deadlines(cx);
+        // another term is another page
+        let same = term == self.term.as_ref().map(|t| t.id);
+        cx.notify();
+        let read = same && self.load(term, cx).is_ok();
+        if let Some((row, _)) = self.add.as_ref().filter(|_| read) {
+            let choices = self.choices();
+            row.update(cx, |row, cx| row.choose_from(choices, cx));
+        }
+        read
+    }
+}
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -98,7 +118,8 @@ impl Today {
             grades: Vec::new(),
             deadlines: Vec::new(),
             gpa: None,
-            working: Vec::new(),
+            working: None,
+            reading: None,
             classes: Vec::new(),
             next_classes: Vec::new(),
             steps: HashMap::new(),
@@ -220,37 +241,7 @@ impl Today {
             }
             (label, average(scale, &g))
         });
-        self.working = links::continue_working(&conn, term_id)?
-            .into_iter()
-            .take(5)
-            .map(|(l, newest)| {
-                let place = match l.owner {
-                    Owner::Course(id) => courses::course(&conn, id)
-                        .ok()
-                        .map(|c| c.short().to_owned()),
-                    Owner::Assessment(id) => courses::assessment(&conn, id).ok().map(|a| a.title),
-                }
-                .unwrap_or_default();
-                let fresh = match (&newest, l.missing) {
-                    (_, true) => "not found".to_owned(),
-                    (Some(f), _) if l.kind == "file" => format!("edited {}", ago(f.modified)),
-                    (Some(f), _) => format!(
-                        "{} edited {}",
-                        f.path
-                            .file_name()
-                            .map_or_default(|n| n.to_string_lossy().into_owned()),
-                        ago(f.modified)
-                    ),
-                    (None, _) => "empty".to_owned(),
-                };
-                Working {
-                    name: files::link_name(&l),
-                    glyph: files::glyph(&l.kind, &l.path),
-                    detail: format!("{place} · {fresh}"),
-                    link: l,
-                }
-            })
-            .collect();
+        self.read_working(links::term_links(&conn, term_id)?, cx);
         self.classes = timetable::classes_on(&conn, self.now.date())?;
         self.read_next_classes(&conn)?;
         self.courses = list
@@ -281,6 +272,70 @@ impl Today {
         Ok(())
     }
 
+    /// The newest of these, for "Continue working". Every linked folder is walked, so that is done
+    /// in the background; what was read before shows until then.
+    fn read_working(&mut self, list: Vec<Link>, cx: &mut Context<Self>) {
+        let work = cx.background_spawn(async move {
+            (links::by_newest(list).into_iter().take(5))
+                .map(|(l, newest)| {
+                    (
+                        files::link_name(&l),
+                        files::glyph(&l.kind, &l.path),
+                        l,
+                        newest,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        // a read still going on for the page as it was is dropped
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let newest = work.await;
+            this.update(cx, |this, cx| {
+                // locked meanwhile: the page goes with it
+                if cx.has_global::<Db>() {
+                    this.working = Some(Self::working(newest, cx));
+                }
+                this.reading = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn working(newest: Vec<Newest>, cx: &Context<Self>) -> Vec<Working> {
+        let conn = db(cx);
+        newest
+            .into_iter()
+            .map(|(name, glyph, l, newest)| {
+                let place = match l.owner {
+                    Owner::Course(id) => courses::course(&conn, id)
+                        .ok()
+                        .map(|c| c.short().to_owned()),
+                    Owner::Assessment(id) => courses::assessment(&conn, id).ok().map(|a| a.title),
+                }
+                .unwrap_or_default();
+                let fresh = match (&newest, l.missing) {
+                    (_, true) => "not found".to_owned(),
+                    (Some(f), _) if l.kind == "file" => format!("edited {}", ago(f.modified)),
+                    (Some(f), _) => format!(
+                        "{} edited {}",
+                        f.path
+                            .file_name()
+                            .map_or_default(|n| n.to_string_lossy().into_owned()),
+                        ago(f.modified)
+                    ),
+                    (None, _) => "empty".to_owned(),
+                };
+                Working {
+                    name,
+                    glyph,
+                    detail: format!("{place} · {fresh}"),
+                    link: l,
+                }
+            })
+            .collect()
+    }
+
     fn read_next_classes(&mut self, conn: &Connection) -> bagel_core::Result<()> {
         self.next_classes = if self.classes.iter().all(|c| c.ends < self.now) {
             timetable::next_classes(conn, self.now.date())?
@@ -303,7 +358,19 @@ impl Today {
         cx.notify();
     }
 
-    /// Opens the add row, or closes it. The term's courses come first, then the projects.
+    /// What can be added to: the term's courses come first, then the projects.
+    fn choices(&self) -> Vec<Course> {
+        let mut choices: Vec<Course> = self.grades.iter().map(|(c, _)| c.clone()).collect();
+        let mut projects: Vec<_> = (self.courses.values())
+            .filter(|c| c.is_project() && !c.archived)
+            .cloned()
+            .collect();
+        projects.sort_by(|a, b| a.name.cmp(&b.name));
+        choices.extend(projects);
+        choices
+    }
+
+    /// Opens the add row, or closes it.
     fn toggle_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.add.is_some() {
             self.close_add(cx);
@@ -312,13 +379,7 @@ impl Today {
         if self.grades.is_empty() {
             return cx.emit(Nav::Start(Route::Courses, Start::NewCourse));
         }
-        let mut choices: Vec<Course> = self.grades.iter().map(|(c, _)| c.clone()).collect();
-        let mut projects: Vec<_> = (self.courses.values())
-            .filter(|c| c.is_project() && !c.archived)
-            .cloned()
-            .collect();
-        projects.sort_by(|a, b| a.name.cmp(&b.name));
-        choices.extend(projects);
+        let choices = self.choices();
         let row = cx.new(|cx| AddRow::new(None, choices, window, cx));
         row.update(cx, |row, cx| row.focus(window, cx));
         let sub = cx.subscribe(&row, |this, _, added, cx| match added {
@@ -375,9 +436,6 @@ impl Today {
 
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.add.is_some() {
-            crate::shell::busy(cx);
-        }
         let t = ui::theme(cx);
         // below this the two columns are too narrow for a title and its detail: stack them
         let narrow = window.viewport_size().width < px(1000.);
@@ -457,7 +515,7 @@ impl Render for Today {
                 m.child(ui::error_box("today-err", p, self.original, &t, toggle))
             })
             .children(add.map(|row| div().flex_none().child(row)))
-            .child(self.week_strip(&t, cx))
+            .child(self.week_strip(narrow, &t, cx))
             .child(
                 div()
                     .flex()

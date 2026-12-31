@@ -15,25 +15,31 @@ use crate::{Error, Result};
 pub mod apply;
 pub mod capture;
 mod clash;
+mod doubles;
 mod history;
 pub mod hlc;
 mod join;
 mod reindex;
+mod removed;
 mod round;
 pub mod vault;
+mod words;
 
 pub use apply::{Conflict, apply};
 pub use capture::{Op, flush, install};
-pub use history::{Listed, clear_conflicts, conflicts, removed, restore};
-pub use join::{add_device, can_join, join};
-pub use round::{Peer, Report, peers_seen, run, unsent};
+pub use history::{Listed, clear_conflicts, conflict_count, conflicts, lists_mark, use_other};
+pub use join::{add_device, can_join, copy_left, join, load_copy};
+pub(crate) use removed::forget_old_removals;
+pub use removed::{Removed, removed, restore};
+pub use round::{Peer, Report, heavy, read_so_far, run, unsent};
 use vault::Device;
 
 /// Reading and writing any synced row by its table's name: Undo does too.
 pub(crate) mod rows {
-    pub(crate) use super::apply::{broke, insert, update};
-    pub(crate) use super::capture::{TABLES, columns, read_row, to_json};
+    pub(crate) use super::apply::{broke, insert, parents, update};
+    pub(crate) use super::capture::{TABLES, columns, from_json, read_row, to_json};
     pub(crate) use super::reindex::reindex;
+    pub(crate) use super::words::name_of;
 }
 
 /// This device's latest clock stamp (local or seen).
@@ -53,6 +59,8 @@ const COPY: &str = "sync.copy";
 const GONE: &str = "sync.gone";
 /// Why this device may no longer sync until it joins again (`REMOVED` or `OLDER`).
 const STOPPED: &str = "sync.stopped";
+/// Since when changes wait for something that hasn't arrived (Unix milliseconds).
+const WAITING: &str = "sync.waiting";
 const REMOVED: &str = "removed";
 const OLDER: &str = "older";
 
@@ -220,6 +228,21 @@ pub fn devices(conn: &Connection) -> Result<Vec<Device>> {
     Ok(vault::roster(&m.root, &m.key).devices)
 }
 
+/// Goes on in `folder`, where this computer's sync folder is now. Refused when what is there is
+/// another one, or none.
+pub fn move_to(conn: &Connection, folder: &Path) -> Result<()> {
+    let Some(m) = me(conn)? else {
+        return Err(off());
+    };
+    let text = folder.to_str().ok_or_else(|| {
+        Error::Rule(
+            "That folder's name has characters that aren't valid text. Choose another.".into(),
+        )
+    })?;
+    vault::check(&vault::root(folder), &m.key)?;
+    set_state(conn, FOLDER, text)
+}
+
 /// The folder `.bagelSync` is in, on this device.
 pub fn state_folder(conn: &Connection) -> Result<Option<String>> {
     state(conn, FOLDER)
@@ -289,13 +312,25 @@ mod tests;
 #[cfg(test)]
 mod tests_beta3;
 #[cfg(test)]
+mod tests_copy;
+#[cfg(test)]
+mod tests_doubles;
+#[cfg(test)]
+mod tests_everything;
+#[cfg(test)]
 mod tests_folder;
+#[cfg(test)]
+mod tests_leftovers;
+#[cfg(test)]
+mod tests_lists;
 #[cfg(test)]
 mod tests_merge;
 #[cfg(test)]
 mod tests_moves;
 #[cfg(test)]
 mod tests_order;
+#[cfg(test)]
+mod tests_places;
 #[cfg(test)]
 mod tests_rows;
 #[cfg(test)]

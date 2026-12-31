@@ -62,12 +62,41 @@ pub fn pick<T: Clone + PartialEq>(saved: T, was: &T, now: &T) -> T {
 pub enum Error {
     #[error("{0}")]
     Rule(String),
-    #[error("The database could not be read or written.")]
+    #[error("{}", sql_words(.0))]
     Sql(#[from] rusqlite::Error),
-    #[error("A file could not be read or written.")]
+    #[error("{}", io_words(.0))]
     Io(#[from] std::io::Error),
     #[error("Spectrum's project list is in a format Bagel does not know.")]
     Registry(#[from] serde_json::Error),
+}
+
+const FULL: &str = "The disk is full. Make room on it, then try again.";
+
+/// Why reading or writing some file failed, and what to do.
+fn io_words(e: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::StorageFull | K::QuotaExceeded => FULL.into(),
+        K::PermissionDenied => format!(
+            "Bagel isn't allowed to use a file or folder ({e}). Check that you may change that folder, then try again."
+        ),
+        _ => format!("A file could not be read or written ({e})."),
+    }
+}
+
+/// The same for the data file. Which rule or statement failed says nothing to the user.
+fn sql_words(e: &rusqlite::Error) -> &'static str {
+    use rusqlite::ErrorCode as C;
+    match e.sqlite_error_code() {
+        Some(C::DiskFull) => FULL,
+        Some(C::CannotOpen) => {
+            "The database could not be read or written: a file it needs couldn't be opened. Check that the disk isn't full and that you may change Bagel's data folder."
+        }
+        Some(C::ReadOnly | C::PermissionDenied) => {
+            "Bagel isn't allowed to change its data file. Check that you may change Bagel's data folder."
+        }
+        _ => "The database could not be read or written.",
+    }
 }
 
 impl Error {
@@ -76,9 +105,7 @@ impl Error {
     pub(crate) fn file(path: &std::path::Path, what: &str, e: &std::io::Error) -> Self {
         use std::io::ErrorKind as K;
         let why = match e.kind() {
-            K::StorageFull | K::QuotaExceeded => {
-                "The disk is full. Make room on it, then try again.".to_owned()
-            }
+            K::StorageFull | K::QuotaExceeded => FULL.to_owned(),
             K::PermissionDenied => format!(
                 "Bagel isn't allowed to ({e}). Close it if it is open in another app, and check that you may change its folder."
             ),

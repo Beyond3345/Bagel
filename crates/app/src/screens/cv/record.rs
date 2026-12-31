@@ -346,7 +346,8 @@ impl CvPage {
                     .when(s.alike.len() > 1, |d| {
                         let arrow = |key: &'static str, glyph, name, up| {
                             ui::icon_ghost(key, glyph, name, t).on_click(cx.listener(
-                                move |this, _, _, cx| {
+                                move |this, e, _, cx| {
+                                    let id = crate::clicks::item(id, e, cx);
                                     let r = cv::shift_entry(&db(cx), id, up);
                                     this.keep(r, cx);
                                 },

@@ -15,12 +15,13 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, px,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 
+use super::more;
 use crate::assets;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 use detail::UsedIn;
@@ -32,6 +33,7 @@ enum Mode {
     Edit(i64),
 }
 
+#[allow(clippy::struct_excessive_bools)] // each is a question or a state of its own
 pub struct LibraryPage {
     /// The item the page was opened on.
     opened_on: Option<i64>,
@@ -42,6 +44,8 @@ pub struct LibraryPage {
     names: HashMap<i64, String>,
     /// Open sections, by course; `None` is "No course".
     open: HashSet<Option<i64>>,
+    /// The most rows of one group shown at once.
+    shown: usize,
     /// Items matching the search, or `None` with an empty search.
     hits: Option<HashSet<i64>>,
     selected: Option<Item>,
@@ -65,9 +69,13 @@ pub struct LibraryPage {
     bib_was: String,
     /// The form as it was opened, to tell whether something in it is unsaved.
     opened: Option<keep::Draft>,
+    /// Where the detail or the form is scrolled to.
+    scroll: ScrollHandle,
     closing: crate::form::Unsaved,
     /// The form came back from a page that was left with unsaved changes.
     back: bool,
+    /// Save was clicked and the form's file is on its way to a course's folder.
+    placing: bool,
     /// Delete was clicked: asking before it goes.
     confirm_delete: bool,
     /// Saves the notes after a pause in typing.
@@ -79,14 +87,31 @@ pub struct LibraryPage {
 
 impl EventEmitter<Nav> for LibraryPage {}
 
+impl Page for LibraryPage {
+    fn read_again(&mut self, _: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        self.load(cx);
+        if let Some(id) = self.selected.as_ref().map(|it| it.id) {
+            if library::item(&db(cx), id).is_ok() {
+                self.select(id, window, cx);
+            } else {
+                self.put_notes_aside(cx);
+                self.selected = None;
+            }
+        }
+        true
+    }
+}
+
 impl LibraryPage {
     pub fn new(item: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let refreshed = Self::take_over(item, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
-        let notes = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Plain text, saved as you type. Notes are included in search.")
-        });
+        let notes = crate::form::area(
+            "Plain text, saved as you type. Notes are included in search.",
+            window,
+            cx,
+        );
         let fields = [
             "Title",
             "Authors, or the publisher of a standard",
@@ -95,9 +120,8 @@ impl LibraryPage {
             "Keywords, separated by commas",
         ]
         .map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
-        let form_notes = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your notes"));
-        let form_bib = cx
-            .new(|cx| TextareaState::new(window, cx).placeholder("@book{key, title = {...}, ...}"));
+        let form_notes = crate::form::area("Your notes", window, cx);
+        let form_bib = crate::form::area("@book{key, title = {...}, ...}", window, cx);
         let subs = vec![
             cx.on_release(Self::leave),
             cx.on_app_quit(|this, cx| {
@@ -106,6 +130,7 @@ impl LibraryPage {
             }),
             cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
+                    this.shown = more::FIRST;
                     this.find(cx);
                 }
             }),
@@ -139,8 +164,11 @@ impl LibraryPage {
             form_bib,
             bib_was: String::new(),
             opened: None,
+            scroll: ScrollHandle::new(),
             closing: crate::form::Unsaved::default(),
             back: false,
+            placing: false,
+            shown: more::FIRST,
             confirm_delete: false,
             saving: None,
             problem: None,
@@ -200,6 +228,7 @@ impl LibraryPage {
 
     /// Shows an item: its uses, the Spectrum folder of each assessment, and its notes.
     fn select(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let was = (self.selected.as_ref().map(|it| it.id)).filter(|_| self.mode == Mode::View);
         let lost = self.put_notes_aside(cx);
         let conn = db(cx);
         let r = (|| -> bagel_core::Result<(Item, Vec<UsedIn>)> {
@@ -253,6 +282,16 @@ impl LibraryPage {
             }
         }
         self.mode = Mode::View;
+        if self.selected.as_ref().map(|it| it.id) != was {
+            self.scroll.set_offset(gpui_kit::Point::default());
+        }
+        cx.notify();
+    }
+
+    /// In a narrow window, from an item to the list again.
+    fn back_to_list(&mut self, cx: &mut Context<Self>) {
+        self.problem = self.put_notes_aside(cx);
+        self.selected = None;
         cx.notify();
     }
 
@@ -307,29 +346,39 @@ impl LibraryPage {
                 continue;
             }
             let n = items.len();
-            let panel =
-                ui::panel(t)
-                    .id(("group-items", gid))
-                    .children(items.into_iter().enumerate().map(|(i, it)| {
-                        let id = it.id;
-                        let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                        ui::row(t, i + 1 == n)
-                            .id(("item", u64::try_from(id).unwrap_or_default()))
-                            .map(|d| ui::press(d, it.title.clone(), t))
-                            .cursor_pointer()
-                            .when(i == 0, |r| r.rounded_t(ui::INSIDE))
-                            .when(selected == Some(id), |r| r.bg(t.subtle))
-                            .hover(|r| r.bg(t.subtle))
-                            .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 24., t))
-                            .child(ui::title_detail(it.title.clone(), detail, t))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
-                            }))
-                    }));
+            // the one selected always shows, however far down
+            let far = |i: usize, it: &Item| i >= self.shown && selected != Some(it.id);
+            let rows = (items.into_iter().enumerate()).filter(|(i, it)| !far(*i, it));
+            let panel = ui::panel(t)
+                .id(("group-items", gid))
+                .children(rows.map(|(i, it)| {
+                    let id = it.id;
+                    let detail = [it.creators.clone(), Some(kind_name(&it.kind))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui::row(t, i + 1 == n)
+                        .id(("item", u64::try_from(id).unwrap_or_default()))
+                        .map(|d| ui::press(d, it.title.clone(), t))
+                        .cursor_pointer()
+                        .when(i == 0, |r| r.rounded_t(ui::INSIDE))
+                        .when(selected == Some(id), |r| r.bg(t.subtle))
+                        .hover(|r| r.bg(t.subtle))
+                        .child(ui::badge_at(kind_icon(&it.kind), Hue::Green, 24., t))
+                        .child(ui::title_detail(it.title.clone(), detail, t))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.unless_unsaved(cx, |this, cx| this.select(id, w, cx));
+                        }))
+                }))
+                .when(n > self.shown, |p| {
+                    p.child(more::show_more(("more", gid), t).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.shown += more::FIRST;
+                            cx.notify();
+                        },
+                    )))
+                });
             // a group opened by hand reveals; groups a search opens appear at once
             col = if self.hits.is_none() {
                 col.child(crate::motion::reveal(
@@ -419,7 +468,7 @@ impl Render for LibraryPage {
             crate::shell::busy(cx);
         }
         let t = ui::theme(cx);
-        // below this the list and the detail are too narrow side by side: stack them
+        // below this the list and the detail are too narrow side by side: one of them shows
         let narrow = window.viewport_size().width < px(1000.);
         let me = cx.entity();
         let toggle = move |_: &mut Window, cx: &mut gpui_kit::App| {
@@ -443,7 +492,7 @@ impl Render for LibraryPage {
                     .border_r_1()
                     .border_color(t.line)
             })
-            .when(narrow, |d| d.border_b_1().border_color(t.line))
+            .when(narrow, |d| d.size_full().overflow_y_scroll())
             .child(div().flex().child(views(false, self.refs, &t, cx.entity())))
             .child(
                 div()
@@ -485,17 +534,41 @@ impl Render for LibraryPage {
             .gap(px(11.))
             .px(px(20.))
             .py(px(16.))
-            .when(!narrow, |d| d.h_full().overflow_y_scroll())
-            .when_some(self.problem.as_ref(), |d, p| {
-                d.child(ui::error_box("lib-err", p, self.original, &t, toggle))
+            .h_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .when(narrow && self.mode == Mode::View, |d| {
+                d.child(
+                    div().flex().child(
+                        ui::ghost("lib-back", None, "Back to the list", &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.back_to_list(cx))),
+                    ),
+                )
             })
             .child(body);
-        div()
-            .id("library")
+        // outside what scrolls, so it is seen from anywhere in a long form
+        let problem = self.problem.as_ref().map(|p| {
+            let b = ui::error_box("lib-err", p, self.original, &t, toggle);
+            div().flex_none().px(px(20.)).pt(px(12.)).child(b)
+        });
+        let detail = self.mode != Mode::View || self.selected.is_some();
+        let page = div()
             .size_full()
             .flex()
-            .when(narrow, |d| d.flex_col().overflow_y_scroll())
-            .child(left)
-            .child(right)
+            .when(!narrow || !detail, |d| d.child(left))
+            .when(!narrow || detail, |d| d.child(right));
+        let page = self.closing.above(
+            page,
+            &t,
+            Self::close_form,
+            |this, _, _| this.closing.keep(),
+            cx,
+        );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(problem)
+            .child(div().flex_1().min_h_0().child(page))
     }
 }

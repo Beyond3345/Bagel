@@ -20,6 +20,11 @@ pub const AUTO_BACKUP_ERROR: &str = "backup.auto_error";
 /// Four letters or digits in the names of this data's automatic backups, so that two computers
 /// sharing a backup folder never delete each other's.
 pub const AUTO_BACKUP_TAG: &str = "backup.auto_tag";
+/// "1" once the data file was rewritten without what had been deleted from it before Bagel
+/// overwrote deleted data itself.
+pub const COMPACTED: &str = "backup.compacted";
+/// The folder the full CV was exported to last.
+pub const CV_FOLDER: &str = "ui.cv_folder";
 /// "1" when Bagel organises the base folder into term and course folders.
 pub const ORGANISE: &str = "files.organise";
 /// The subfolders made in every course folder, as a JSON list of names.

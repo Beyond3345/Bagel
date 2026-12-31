@@ -3,10 +3,12 @@
 
 mod folder;
 mod forms;
+mod gone;
 mod material;
 mod paste;
 mod picker;
 mod place;
+mod remove;
 mod shelf;
 mod standing;
 mod table;
@@ -31,7 +33,7 @@ use super::add_row::AddRow;
 use super::files::{self, HasFiles, sheet::LinkSheet};
 use super::{cv, final_words, main_column};
 use crate::form::{self, Unsaved};
-use crate::shell::{Nav, db};
+use crate::shell::{Nav, Page, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem, hue_of};
 use picker::Picker;
@@ -84,6 +86,8 @@ pub struct CoursePage {
     links: Vec<Link>,
     lectures: Vec<shelf::Shelf>,
     tutorials: Vec<shelf::Shelf>,
+    /// The folders of both are being read.
+    reading: Option<gpui_kit::Task<()>>,
     material: Vec<bagel_core::library::Item>,
     pick_library: bool,
     lib_search: Entity<InputState>,
@@ -97,8 +101,8 @@ pub struct CoursePage {
     problem: Option<Problem>,
     scroll: ScrollHandle,
     original: bool,
-    /// Remove was clicked on a course with this many assessments: asking before removing them.
-    confirm_remove: Option<usize>,
+    /// Remove was clicked: asking first.
+    confirm_remove: Option<remove::Removing>,
     /// The terms to move the course to, or to take it again in, are shown in the edit panel.
     placing: Option<place::Place>,
     /// The row just acted on (marked done, added): its icon pops once.
@@ -111,6 +115,19 @@ pub struct CoursePage {
 }
 
 impl EventEmitter<Nav> for CoursePage {}
+
+impl Page for CoursePage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let id = self.id();
+        if courses::course(&db(cx), id).is_err() {
+            return false;
+        }
+        self.problem = None;
+        self.load(id, cx);
+        cx.notify();
+        true
+    }
+}
 
 impl HasFiles for CoursePage {
     fn owner(&self) -> Option<(Owner, String)> {
@@ -140,7 +157,11 @@ impl CoursePage {
             ("80 or 4.0", "Final grade")
         };
         let edit = ["Code", "Name", "Credits", target, last].map(|ph| input(ph, window, cx));
-        let paste = cx.new(|cx| TextareaState::new(window, cx).placeholder("Paste the assessment table from the course outline: title, weight and due date on each line."));
+        let paste = crate::form::area(
+            "Paste the assessment table from the course outline: title, weight and due date on each line.",
+            window,
+            cx,
+        );
         let lib_search = input("Search the Library to add", window, cx);
         let subs = vec![
             cx.subscribe(&add, |this, _, added, cx| this.on_added(added, cx)),
@@ -166,6 +187,7 @@ impl CoursePage {
             links: Vec::new(),
             lectures: Vec::new(),
             tutorials: Vec::new(),
+            reading: None,
             material: Vec::new(),
             pick_library: false,
             lib_search,
@@ -208,7 +230,7 @@ impl CoursePage {
             self.trials.retain(|(id, _)| open(*id));
             self.standing = Some(courses::standing(&conn, id)?);
             self.links = links::links(&conn, Owner::Course(id))?;
-            (self.lectures, self.tutorials) = shelf::load(&conn, id, &self.links);
+            self.read_shelves(id, cx);
             self.material = bagel_core::library::by_course(&conn)?
                 .into_iter()
                 .find(|g| g.course_id == Some(id))
@@ -425,10 +447,20 @@ impl Render for CoursePage {
                     .children(self.each_grade(&bands, &t, cx))
             })
             .when(self.tab == Tab::Lectures, |m| {
-                m.child(self.shelf_tab(links::LECTURES, "lectures", &t, cx))
+                m.children(self.gone_bar(&t, cx)).child(self.shelf_tab(
+                    links::LECTURES,
+                    "lectures",
+                    &t,
+                    cx,
+                ))
             })
             .when(self.tab == Tab::Tutorials, |m| {
-                m.child(self.shelf_tab(links::TUTORIALS, "tutorials", &t, cx))
+                m.children(self.gone_bar(&t, cx)).child(self.shelf_tab(
+                    links::TUTORIALS,
+                    "tutorials",
+                    &t,
+                    cx,
+                ))
             })
             .when(self.tab == Tab::Library, |m| {
                 m.child(self.material_panel(&t, cx))

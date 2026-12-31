@@ -288,7 +288,8 @@ original, and shows "not found" if that moves. So finish all the moving **before
 
 Paths inside the university folder are saved relative to it, so they still work when the whole folder
 moves or on a second computer. Files outside it are saved with their full path, which only suits this
-computer. Bring outside files into the course folder if the user agrees.
+computer; with sync on, each computer can be pointed at its own copy. Bring outside files into the
+course folder if the user agrees.
 
 ### What becomes a link
 
@@ -659,7 +660,8 @@ the section too.
   Bagel after the import (section 4).
 - **31 December 2026 (after 1.0.0-beta.3):** term folders may carry a year, terms and courses already in
   Bagel are recognised by folder and place, a score may have a decimal comma, second dates and wrong bands
-  are listed, and credits can be given for any folder answered Course. More words give an assessment's
+  are listed, and credits can be given for any folder answered Course. With sync on, each computer can
+  point a file outside the university folder at its own copy. More words give an assessment's
   kind (section 4), and classes find their course in more ways (section 6). A
   term without an end date is current until the next one starts. A folder lands on the Lectures or
   Tutorials tab by a word that starts with `lect` or `tut`, no longer by any part of its name, also when

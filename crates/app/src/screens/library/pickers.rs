@@ -1,7 +1,7 @@
 //! The form's choices: the kind, the course, and where a file goes in the course's folder.
 
-use bagel_core::files;
 use bagel_core::library::KINDS;
+use bagel_core::{files, links};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
@@ -145,9 +145,10 @@ impl LibraryPage {
         let file = self.file.as_ref()?;
         let conn = db(cx);
         let dirs: Vec<_> = (self.form_courses.iter())
+            .filter(|c| !matches!(files::gone(&conn, **c), Ok(Some(_))))
             .filter_map(|c| Some((*c, files::course_dir(&conn, *c).ok()??)))
             .collect();
-        if dirs.iter().any(|(_, dir)| file.starts_with(dir)) {
+        if dirs.iter().any(|(_, dir)| links::inside(dir, file)) {
             return None;
         }
         let id = dirs.first()?.0;

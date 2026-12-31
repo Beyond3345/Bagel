@@ -226,6 +226,8 @@ impl CvPage {
     pub(super) fn visit(&mut self, at: CvAt, window: &mut Window, cx: &mut Context<Self>) {
         if self.leave(window, cx) {
             self.choose(at, window, cx);
+            // also the one already open, which may be out of view
+            self.show_top(at, window);
         }
     }
 
@@ -234,7 +236,12 @@ impl CvPage {
     pub(super) fn keep(&mut self, r: Result<()>, cx: &mut Context<Self>) {
         self.problem = None;
         self.load(cx);
-        if let Some(id) = self.record.as_ref().map(|s| s.entry.id) {
+        // a new record that was just saved is the one the page is on, not the one read before it
+        let shown = match (self.new, self.at) {
+            (None, CvAt::Record(id)) => Some(id),
+            _ => self.record.as_ref().map(|s| s.entry.id),
+        };
+        if let Some(id) = shown {
             match Self::read_record(id, cx) {
                 Ok(s) => self.record = Some(s),
                 Err(e) => self.problem = Some(e.into()),

@@ -76,6 +76,18 @@ fn an_exam_sat_is_done_and_a_long_list_is_folded(cx: &mut TestAppContext) {
     let status = window.update(|_, cx| courses::assessment(&db(cx), exam).unwrap().status);
     assert_eq!(status, "submitted");
     assert!(work(window, course).contains(&("Lab report".into(), "pending".into())));
+
+    // Undo reads the page again and leaves what is open open; the keyboard is out of the row
+    click("Add assessment", window);
+    opened(window);
+    window.update(Window::blur);
+    window.run_until_parked();
+    window.dispatch_action(gpui_kit::component::input::Undo);
+    window.run_until_parked();
+    let status = window.update(|_, cx| courses::assessment(&db(cx), exam).unwrap().status);
+    assert_eq!(status, "pending");
+    assert!(bounds(window, "Mark done").is_some(), "read again");
+    assert!(bounds(window, "Quiz 9").is_some() && bounds(window, "Add").is_some());
 }
 
 #[gpui_kit::test]

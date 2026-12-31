@@ -21,18 +21,20 @@ use super::cv::{bar, guard, second_click, status_tag};
 use super::{days_left, main_column};
 use crate::assets;
 use crate::form::Unsaved;
-use crate::shell::{Nav, Route, db};
+use crate::shell::{CvAt, Nav, Page, Route, db};
 use crate::theme::Hue;
 use crate::ui::{self, Problem};
 pub use export::ExportSheet;
 
-#[allow(clippy::struct_excessive_bools)] // independent switches of one screen
+#[allow(clippy::struct_excessive_bools)] // each is one part of the page, open or not
 pub struct ApplicationPage {
     id: i64,
     app: Option<Application>,
     found: Match,
     ticked: HashSet<i64>,
     show_unrelated: bool,
+    /// The advert is shown in full, not its first lines.
+    whole_advert: bool,
     show_missing: bool,
     letters: Vec<Letter>,
     /// The other letters, while choosing one to add.
@@ -56,6 +58,17 @@ pub struct ApplicationPage {
 }
 
 impl EventEmitter<Nav> for ApplicationPage {}
+
+impl Page for ApplicationPage {
+    fn read_again(&mut self, _: Option<i64>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        if cv::application(&db(cx), self.id).is_err() {
+            return false;
+        }
+        self.problem = None;
+        self.load(cx);
+        true
+    }
+}
 
 /// What can happen next to an application: the button's words and the status it sets.
 fn next_status(status: &str) -> &'static [(&'static str, &'static str)] {
@@ -84,7 +97,7 @@ impl ApplicationPage {
             "The cover letter's address block, one line each",
             "Notes for yourself: interview, contacts, what is still missing",
         ]
-        .map(|ph| cx.new(|cx| TextareaState::new(window, cx).placeholder(ph)));
+        .map(|ph| crate::form::area(ph, window, cx));
         guard(cx, Self::leaving);
         let mut me = Self {
             id,
@@ -92,6 +105,7 @@ impl ApplicationPage {
             found: Match::default(),
             ticked: HashSet::new(),
             show_unrelated: false,
+            whole_advert: false,
             show_missing: false,
             letters: Vec::new(),
             picking: None,
@@ -167,6 +181,19 @@ impl ApplicationPage {
             cv::set_application_status(conn, id, status)
         });
         self.done(r, window, cx);
+    }
+
+    fn save_to_cv(&mut self, cx: &mut Context<Self>) {
+        match cv::save_application(&db(cx), self.id) {
+            Ok(entry) => {
+                cx.emit(Nav::Changed);
+                cx.emit(Nav::Go(Route::Cv(CvAt::Record(entry))));
+            }
+            Err(e) => {
+                self.problem = Some(e.into());
+                cx.notify();
+            }
+        }
     }
 
     /// Ticks exactly these records, with Undo.
@@ -329,6 +356,12 @@ impl Render for ApplicationPage {
                     }
                 }))
             }))
+            .when(a.status == "successful", |d| {
+                d.child(
+                    ui::ghost("a-to-cv", None, "Save as CV record", &t)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_to_cv(cx))),
+                )
+            })
             .child(div().flex_grow(1.))
             .child(
                 ui::button("a-export", Some("spectrum"), "Export to Spectrum", &t)

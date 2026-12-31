@@ -343,10 +343,6 @@ pub fn remove_course(conn: &Connection, id: i64, with_assessments: bool) -> Resu
         library::reindex(&tx, i)?;
     }
     tx.commit()?;
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'course' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 
@@ -497,10 +493,6 @@ pub fn remove_assessment(conn: &Connection, id: i64) -> Result<()> {
     for i in items {
         library::reindex(conn, i)?;
     }
-    conn.execute(
-        "DELETE FROM search_index WHERE area = 'assessment' AND row_id = ?1",
-        [id],
-    )?;
     Ok(())
 }
 

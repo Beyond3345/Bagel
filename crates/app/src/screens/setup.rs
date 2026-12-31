@@ -7,7 +7,7 @@ mod tests;
 mod view;
 
 use bagel_core::grades::Scale;
-use bagel_core::{Error, courses, files, links, settings as saved, study};
+use bagel_core::{Error, courses, files, settings as saved, study};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -19,7 +19,7 @@ use gpui_kit::{
 use crate::form::{self, Unsaved};
 use crate::screens::cv::{self, Left};
 use crate::screens::{settings, term_input, term_texts};
-use crate::shell::{Nav, Route, db};
+use crate::shell::{Nav, Page, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui::{self, Problem};
 use terms::Filled;
@@ -59,6 +59,8 @@ pub struct Setup {
 }
 
 impl EventEmitter<Nav> for Setup {}
+
+impl Page for Setup {}
 
 impl Setup {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -197,21 +199,10 @@ impl Setup {
     }
 
     fn choose_folder(window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
+        crate::pick::here(false, "Choose", window, cx, |this, p, _, cx| {
+            this.folder = Some(p);
+            cx.notify();
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            this.update(cx, |this, cx| {
-                this.folder = p.into_iter().next();
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Whether to go on to the import: there is something in the folder, and it isn't the one
@@ -267,28 +258,25 @@ impl Setup {
                         let subs = files::subfolders(&db(cx))?;
                         files::turn_on(&db(cx), f, &subs)
                     }
-                    None if self.again => files::turn_off(&db(cx)).map(|()| 0),
-                    None => Ok(0),
+                    None if self.again => files::turn_off(&db(cx)),
+                    None => Ok(()),
                 })
-                .map(|left| (folder, links::left_behind(left)))
+                .map(|()| folder)
         });
-        let go = |route, note: Option<String>| {
-            note.map_or(Nav::Go(route), |n| Nav::GoSay(route, n.into()))
-        };
         if terms_saved {
             self.settle(cx);
         }
         match result {
             // a folder that already has work in Y1T1-style terms: offer to read it next
-            Ok((Some(_), note)) if import => {
+            Ok(Some(_)) if import => {
                 cx.emit(Nav::Changed);
-                cx.emit(go(Route::ImportFolder, note));
+                cx.emit(Nav::Go(Route::ImportFolder));
             }
-            Ok((_, note)) if self.again => {
+            Ok(_) if self.again => {
                 cx.emit(Nav::Changed);
-                cx.emit(go(Route::Settings, note));
+                cx.emit(Nav::Go(Route::Settings));
             }
-            Ok((_, note)) => cx.emit(go(Route::Today, note)),
+            Ok(_) => cx.emit(Nav::Go(Route::Today)),
             Err(e) => {
                 let mut p = Problem::from(e);
                 if terms_saved {
@@ -411,7 +399,7 @@ impl Render for Setup {
                     .gap(px(16.))
                     .child(ui::field("Your terms", kind, &t))
                     .when(self.kind == 2, |c| c.child(ui::field("How many", count, &t)))
-                    .child(ui::field("This year is called", div().w(px(140.)).child(Input::new(&self.year)), &t)),
+                    .child(ui::field("This year is called", div().w(px(220.)).child(Input::new(&self.year)), &t)),
             )
 
             .child(self.term_rows(&t))

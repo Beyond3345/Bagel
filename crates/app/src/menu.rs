@@ -2,9 +2,13 @@
 //! actions, not a screen's, so they work wherever the focus is, and also while the hand-in window
 //! is in front.
 
+use std::rc::Rc;
+
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_kit::{Action, App, Context, KeyBinding, Menu, MenuItem, OsAction, Window};
+use gpui_kit::{
+    Action, App, Context, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, Window,
+};
 
 use crate::hand_browser;
 use crate::root::Root;
@@ -56,6 +60,16 @@ pub fn init(cx: &mut App) {
         if cfg!(target_os = "linux") {
             cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
         }
+    }
+
+    // Tab leaves a field of several lines too, where the kit's own binding types spaces
+    for (key, action) in [("tab", "root::Tab"), ("shift-tab", "root::TabPrev")] {
+        let field = KeyBindingContextPredicate::parse("Input").ok().map(Rc::new);
+        let bound = cx
+            .build_action(action, None)
+            .ok()
+            .and_then(|action| KeyBinding::load(key, action, field, false, None, cx).ok());
+        cx.bind_keys(bound);
     }
 
     on(cx, |_: &Quit, root, window, cx| root.quit(window, cx));

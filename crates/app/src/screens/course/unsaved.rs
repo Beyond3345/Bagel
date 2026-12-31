@@ -88,7 +88,12 @@ impl CoursePage {
         if self.course.is_none() {
             return Left::Unchanged;
         }
-        if self.sheet_asks(cx) || !self.close(cx) {
+        if self.sheet_asks(cx) {
+            return Left::Stay;
+        }
+        // nothing is lost with it, and it would cover a question on the page
+        *self.sheet() = None;
+        if !self.close(cx) {
             return Left::Stay;
         }
         if self.add.update(cx, AddRow::may_close) {

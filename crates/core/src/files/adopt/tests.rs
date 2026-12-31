@@ -302,7 +302,7 @@ fn reading_a_course_file_again_only_adds() {
 }
 
 #[test]
-fn importing_another_folder_says_what_stays_behind() {
+fn importing_another_folder_keeps_library_files() {
     let root = temp("left", &["one", "two/Y1T1/ELEC1010", "sync"]);
     let c = db::open_in_memory().unwrap();
     turn_on(&c, &root.join("one"), &[]).unwrap();
@@ -311,13 +311,15 @@ fn importing_another_folder_says_what_stays_behind() {
     let input = crate::library::ItemInput {
         kind: "slides".into(),
         title: "Week 1".into(),
-        file: Some(file),
+        file: Some(file.clone()),
         ..Default::default()
     };
-    crate::library::add_item(&c, &input).unwrap();
+    let id = crate::library::add_item(&c, &input).unwrap();
     crate::sync::turn_on(&c, &root.join("sync"), "A").unwrap();
     let added = import(&c, &plan(&root.join("two"), "Y1T1", &["ELEC1010"], true)).unwrap();
-    assert_eq!(added.problems, [links::left_behind(1).unwrap()]);
+    assert_eq!(added.problems.len(), 0);
+    let item = crate::library::item(&c, id).unwrap();
+    assert_eq!((item.file, item.file_missing), (Some(file), false));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -488,7 +490,7 @@ fn with_course_file(name: &str, text: &str) -> (Connection, PathBuf, i64, Added)
 #[test]
 fn a_course_file_sets_the_look_and_the_places() {
     let (c, root, id, added) = with_course_file(
-        "lookplaces",
+        "look-places",
         "icon: digital SYSTEMS\ncolour: Emerald\nguide: Outline.pdf\nlectures: Slides; Lectures\n",
     );
     assert!(added.problems.is_empty(), "{:?}", added.problems);

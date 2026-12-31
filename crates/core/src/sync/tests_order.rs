@@ -109,8 +109,8 @@ fn edit(c: &Connection, what: usize, mut pick: impl FnMut(u64) -> usize) {
             let _ = c.execute("UPDATE courses SET target = ?1, credits = 4", [to]);
         }
         8 => {
-            if let Some((id, ..)) = removed(c).unwrap().first() {
-                let _ = restore(c, *id);
+            if let Some(r) = removed(c).unwrap().first() {
+                let _ = restore(c, r.id);
             }
         }
         9 => {

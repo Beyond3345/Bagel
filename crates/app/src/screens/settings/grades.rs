@@ -82,24 +82,10 @@ impl SettingsPage {
                     }),
                 ),
             ),
-            opt(
-                "Grading system",
-                "4.0 (A = 4.0), 4.3 (A+ = 4.3), the 7-point GPA (HD = 7), or WAM, the credit-weighted average mark.",
-                ui::seg(
-                    "scale",
-                    &["4.0", "4.3", "7-point", "WAM"],
-                    scale_i,
-                    t,
-                    Self::pick(cx, move |this, i, _, cx| {
-                        let pick = Scale::ALL[i];
-                        this.scale_pending = (pick != scale).then_some(pick);
-                        cx.notify();
-                    }),
-                ),
-            ),
         ];
-        if let Some(p) = self.scale_pending {
-            out.push(opt(
+        // the question takes the place of the switch, so that it is in view wherever that was
+        out.push(if let Some(p) = self.scale_pending {
+            opt(
                 "Change the grading system?",
                 scale_question(p, cx),
                 div()
@@ -116,15 +102,39 @@ impl SettingsPage {
                     .child(
                         ui::button("scale-ok", None, "Change", t).on_click(cx.listener(
                             move |this, _, window, cx| {
-                                let r = study::set_scale(&db(cx), p);
+                                let conn = db(cx);
+                                let old = study::scale(&conn).ok().flatten();
+                                let bands = study::bands(&conn).unwrap_or_default();
+                                let r = study::set_scale(&conn, p);
+                                if let (Ok(()), Some(old)) = (&r, old) {
+                                    crate::undo::offer("Grading system changed", cx, move |c| {
+                                        study::put_back_scale(c, old, &bands).map(|()| None)
+                                    });
+                                }
                                 this.scale_pending = None;
                                 this.load_bands(window, cx);
                                 this.done(r, cx);
                             },
                         )),
                     ),
-            ));
-        }
+            )
+        } else {
+            opt(
+                "Grading system",
+                "4.0 (A = 4.0), 4.3 (A+ = 4.3), the 7-point GPA (HD = 7), or WAM, the credit-weighted average mark.",
+                ui::seg(
+                    "scale",
+                    &["4.0", "4.3", "7-point", "WAM"],
+                    scale_i,
+                    t,
+                    Self::pick(cx, move |this, i, _, cx| {
+                        let pick = Scale::ALL[i];
+                        this.scale_pending = (pick != scale).then_some(pick);
+                        cx.notify();
+                    }),
+                ),
+            )
+        });
         out.extend(self.averages(scale, t, cx));
         if !self.bands.is_empty() {
             out.extend(self.band_options(t, cx));

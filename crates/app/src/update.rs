@@ -38,9 +38,14 @@ pub struct Updates {
     failed: Option<Release>,
     /// Settings › About shows the release notes.
     pub show_notes: bool,
+    /// This version runs for the first time: the status bar says so until its notes are opened.
+    pub updated: bool,
     /// Tells the download under way to stop.
     stop: Arc<AtomicBool>,
 }
+
+/// What's new in this version.
+pub const NOTES: &str = include_str!("../../../docs/release-notes.md");
 
 struct Shared(Entity<Updates>);
 impl Global for Shared {}
@@ -67,7 +72,7 @@ pub fn start(cx: &mut App) {
                 let busy = !matches!(
                     u.state,
                     State::Idle | State::UpToDate | State::Nothing(_) | State::Failed(_)
-                );
+                ) || !update::automatic(&cx.global::<DataDir>().0);
                 if !busy {
                     u.state = State::Checking;
                     cx.notify();
@@ -91,6 +96,19 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Called once the data is open.
+pub fn greet(cx: &mut App) {
+    let first = update::just_updated(&crate::shell::db(cx));
+    match first {
+        Ok(true) => updates(cx).update(cx, |u, cx| {
+            u.updated = true;
+            cx.notify();
+        }),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(original = e.original(), "can't note this version"),
+    }
 }
 
 impl Updates {
@@ -135,7 +153,7 @@ impl Updates {
             Ok(Answer::Newer(release)) => State::Available(release),
             Ok(Answer::UpToDate) => State::UpToDate,
             Ok(Answer::Nothing(why)) => State::Nothing(why),
-            Err(e) => State::Failed(e.to_string()),
+            Err(e) => State::Failed(crate::ui::plain(&e)),
         };
         cx.notify();
     }
@@ -196,7 +214,7 @@ impl Updates {
 
     fn fail(&mut self, release: Release, e: &bagel_core::Error, cx: &mut Context<Self>) {
         self.failed = Some(release);
-        self.state = State::Failed(e.to_string());
+        self.state = State::Failed(crate::ui::plain(e));
         cx.notify();
     }
 

@@ -22,15 +22,18 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut p = ui::panel(t);
-        if self.working.is_empty() {
+        let Some(working) = &self.working else {
+            return p.child(ui::row(t, true).child(ui::muted("Reading your files…", t)));
+        };
+        if working.is_empty() {
             return p.child(ui::row(t, true).child(ui::muted(
                 "Link a folder or file to an assessment and it shows here.",
                 t,
             )));
         }
         let me = cx.entity();
-        let n = self.working.len();
-        for (i, work) in self.working.iter().enumerate() {
+        let n = working.len();
+        for (i, work) in working.iter().enumerate() {
             let (link, (glyph, hue)) = (&work.link, work.glyph);
             let (k, fill) = t.hue(hue);
             let path = link.path.clone();
@@ -76,6 +79,7 @@ impl Today {
     /// Seven days side by side leave room for a word or two, so the course comes first.
     pub(super) fn week_strip(
         &self,
+        narrow: bool,
         t: &BagelTheme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -86,7 +90,7 @@ impl Today {
                 .flex_1()
                 .min_w_0()
                 .min_h(px(52.))
-                .px(px(8.))
+                .px(px(if narrow { 3. } else { 8. }))
                 .py(px(6.))
                 .flex()
                 .flex_col()
@@ -113,6 +117,7 @@ impl Today {
                 let (code, _, hue) = self.identity(a.course_id);
                 let id = a.id;
                 let name = format!("{code} {}", a.title);
+                let at = a.due_at().map_or_default(at_time);
                 cell = cell.child(
                     div()
                         .id(("week", u64::try_from(id).unwrap_or_default()))
@@ -123,7 +128,13 @@ impl Today {
                         .flex()
                         .items_center()
                         .cursor_pointer()
-                        .child(ui::tag(name, Some(hue), t).max_w_full().overflow_hidden())
+                        .map(|d| ui::whole(d, format!("{name}{at}")))
+                        .child(
+                            ui::tag(name, Some(hue), t)
+                                .max_w_full()
+                                .overflow_hidden()
+                                .when(narrow, |d| d.px(px(5.))),
+                        )
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(Nav::Go(Route::Assessment(id)));
                         })),

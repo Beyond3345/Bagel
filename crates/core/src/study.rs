@@ -137,6 +137,15 @@ pub fn set_scale(conn: &Connection, scale: Scale) -> Result<()> {
     Ok(())
 }
 
+/// Undo for `set_scale`: the grading system and bands as they were.
+pub fn put_back_scale(conn: &Connection, scale: Scale, bands: &[Band]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("UPDATE study SET scale = ?1 WHERE id = 1", [scale.key()])?;
+    set_bands(&tx, bands)?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// The bands, highest first. Empty for WAM.
 pub fn bands(conn: &Connection) -> Result<Vec<Band>> {
     let mut st = conn.prepare(

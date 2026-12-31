@@ -37,8 +37,9 @@ fn taken_by(conn: &Connection, me: Option<i64>, folder: &Path) -> Result<Option<
     Ok(None)
 }
 
-/// Where to export: the application's linked folder, else a new one in `parent` named after its
-/// title and organisation, with a number when that name is taken. The full CV (`None`) goes to
+/// Where to export: the application's linked folder, unless not even the folder it was in is on
+/// this computer; else a new one in `parent` named after its title and organisation, with a
+/// number when that name is taken. The full CV (`None`) goes to
 /// `full-cv`, and to the same folder next time.
 pub fn suggest_folder(
     conn: &Connection,
@@ -47,6 +48,8 @@ pub fn suggest_folder(
 ) -> Result<PathBuf> {
     if let Some(id) = application
         && let Some(f) = application_folder(conn, id)?
+        // on another computer the folder may be in a place that isn't here
+        && (f.is_dir() || f.parent().is_some_and(Path::is_dir))
     {
         return Ok(f);
     }

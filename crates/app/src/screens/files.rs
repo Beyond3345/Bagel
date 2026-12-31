@@ -3,6 +3,7 @@
 //! "not found" with Relink. Shared by Assessment, Course and Today.
 
 mod facts;
+mod place;
 pub mod sheet;
 
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use chrono::NaiveDateTime;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, PathPromptOptions, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 
 use crate::shell::{Nav, db};
@@ -24,6 +25,7 @@ use crate::theme::{BagelTheme, Hue};
 use crate::ui;
 use facts::Fact;
 pub use facts::glyph;
+pub use place::place_then;
 use sheet::{LinkSheet, SheetClosed};
 
 /// Reloads the owning screen after a relink, rename or removal, or shows why it failed by the link.
@@ -65,13 +67,19 @@ fn plain_name(l: &Link) -> String {
 
 /// The name a row shows: the nickname, else Spectrum's project name, else the folder or file.
 pub fn link_name(l: &Link) -> String {
+    let listed = l.label.is_none() && (l.kind == "spectrum" || l.kind == "notes");
+    name_among(l, &if listed { registry() } else { Vec::new() })
+}
+
+/// `link_name` with Spectrum's list already read.
+pub fn name_among(l: &Link, projects: &[spectrum::Project]) -> String {
     if l.label.is_some() || (l.kind != "spectrum" && l.kind != "notes") {
         return plain_name(l);
     }
-    registry()
-        .into_iter()
+    projects
+        .iter()
         .find(|p| l.spectrum_id.as_deref() == Some(p.id.as_str()) || p.path == l.path)
-        .map_or_else(|| plain_name(l), |p| p.name)
+        .map_or_else(|| plain_name(l), |p| p.name.clone())
 }
 
 /// Spectrum's project list, or empty when Spectrum is not installed or its format is unknown.
@@ -276,30 +284,14 @@ fn ask_row(id: u64, link_id: i64, t: &BagelTheme, refresh: Refresh) -> Div {
 
 fn relink_button(id: u64, l: &Link, t: &BagelTheme, refresh: Refresh) -> gpui_kit::Stateful<Div> {
     let (link_id, is_file) = (l.id, l.kind == "file");
-    ui::button(("relink", id), None, "Relink", t).on_click(move |_, _, cx| {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: is_file,
-            directories: !is_file,
-            multiple: false,
-            prompt: Some("Relink".into()),
-        });
+    ui::button(("relink", id), None, "Relink", t).on_click(move |_, window, cx| {
         let refresh = refresh.clone();
-        // a restore or encrypting meanwhile closes this data; the link's id means nothing in the
-        // data opened after it
-        let conn = Rc::downgrade(&db(cx));
-        cx.spawn(async move |cx| {
-            let Ok(Ok(Some(p))) = paths.await else { return };
-            let Some(p) = p.into_iter().next() else {
-                return;
-            };
-            cx.update(|cx| {
-                let Some(conn) = conn.upgrade() else { return };
-                let r = links::relink(&conn, link_id, &p);
-                drop(conn);
-                refresh(link_id, r, cx);
-            });
-        })
-        .detach();
+        crate::pick::one(is_file, "Relink", window, cx, move |p, window, cx| {
+            let r = links::relink(&db(cx), link_id, &p);
+            refresh(link_id, r, cx);
+            // the page may have been left and opened again meanwhile
+            crate::root::reload(window, cx);
+        });
     })
 }
 
@@ -311,13 +303,12 @@ fn name_and_detail(l: &Link, name: String, detail: String, placed: bool, t: &Bag
         .items_center()
         .gap(px(6.))
         .min_w_0()
-        .child(
-            div()
+        .child(ui::whole(
+            ui::file_name(&name)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .truncate()
-                .min_w_0()
-                .child(name),
-        )
+                .id(("link-name", u64::try_from(l.id).unwrap_or_default())),
+            name,
+        ))
         .children(
             tags.take(3)
                 .map(|tag| ui::dot_tag(tag, t).max_w(px(90.)).text_size(px(11.))),

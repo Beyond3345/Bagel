@@ -20,3 +20,6 @@ ALTER TABLE assessments ADD COLUMN notes TEXT;
 ALTER TABLE assessments ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0 CHECK (bonus IN (0, 1));
 ALTER TABLE assessments ADD COLUMN best_group TEXT;
 ALTER TABLE assessments ADD COLUMN keep_best INTEGER CHECK (keep_best > 0);
+-- What was removed on this computer, kept 30 days to put back: the rows as JSON, as Undo has them.
+CREATE TABLE recently_removed (id INTEGER PRIMARY KEY, what TEXT NOT NULL, name TEXT NOT NULL,
+  at TEXT NOT NULL, data TEXT NOT NULL);

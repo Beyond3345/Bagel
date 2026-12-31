@@ -30,8 +30,8 @@ pub use applications::{
     APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, Printing,
     add_application, application, application_entries, application_folder, application_letters,
     applications, duplicate_application, include_entries, include_entry, include_letter,
-    remove_application, set_application_folder, set_application_status, set_left_out, set_printing,
-    upcoming_deadlines, used_in,
+    remove_application, save_application, set_application_folder, set_application_status,
+    set_left_out, set_printing, upcoming_deadlines, used_in,
 };
 pub use edit::{
     edit_application, edit_contact, edit_entry, edit_letter, edit_person, edit_profile,
@@ -55,6 +55,7 @@ pub use import::{
     take_top,
 };
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
+pub(crate) use people::reindex_letters;
 pub use people::{
     LETTER_STATUSES, Letter, LetterInput, Person, PersonInput, add_letter, add_person, letter,
     letters, people, person, remove_letter, remove_person,

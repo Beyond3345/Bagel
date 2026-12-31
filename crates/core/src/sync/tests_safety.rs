@@ -235,10 +235,7 @@ fn time_with_bagel_closed_is_not_a_delay() {
         b.execute(sql, [h * 3_600_000]).unwrap();
     };
     hours(48);
-    let (root, key) = (vault::root(&dir), vault::key_of(&code).unwrap());
-    let mut d = vault::device(&root, &key, &this_device(&b).unwrap().unwrap()).unwrap();
-    d.seen -= 48 * 3_600_000;
-    vault::put_device(&root, &key, &d).unwrap();
+    b.execute("DELETE FROM temp.sync_round", []).unwrap();
     assert_eq!(run(&b).unwrap().late.len(), 0);
     assert_eq!(run(&b).unwrap().late.len(), 0);
     // open for two hours since, and still missing

@@ -18,10 +18,10 @@ const SHOWN: usize = 8;
 
 impl Today {
     /// "COMP1080 · Quiz · 10%", or "Kickstart · Deadline" for a project's; work of another term
-    /// names that.
-    fn detail(&self, code: &str, a: &Assessment, kind: bool) -> String {
+    /// names that. Second, what may be cut first: the other term, and its steps.
+    fn detail(&self, code: &str, a: &Assessment, kind: bool) -> (String, String) {
         let course = self.courses.get(&a.course_id);
-        let mut detail = if course.is_some_and(Course::is_project) {
+        let detail = if course.is_some_and(Course::is_project) {
             let (word, _) = bagel_core::next::IMPORTANCE[bagel_core::next::importance(a.weight)];
             format!("{code} · Deadline · {word}")
         } else if kind {
@@ -29,10 +29,9 @@ impl Today {
         } else {
             format!("{code} · {}%", a.weight)
         };
-        for more in [self.elsewhere.get(&a.course_id), self.steps.get(&a.id)] {
-            detail.extend(more.into_iter().flat_map(|m| [" · ", m]));
-        }
-        detail
+        let more = [self.elsewhere.get(&a.course_id), self.steps.get(&a.id)];
+        let more = more.into_iter().flatten().flat_map(|m| [" · ", m]);
+        (detail, more.collect())
     }
 
     /// Late work in red, or exams and presentations that took place, which are never late.
@@ -60,7 +59,7 @@ impl Today {
                 .child(open_title(
                     id,
                     &a.title,
-                    self.detail(&code, a, false),
+                    &self.detail(&code, a, false),
                     t,
                     cx,
                 ))
@@ -128,7 +127,7 @@ impl Today {
                 .child(open_title(
                     a.id,
                     &a.title,
-                    self.detail(&code, a, true),
+                    &self.detail(&code, a, true),
                     t,
                     cx,
                 ))
@@ -186,7 +185,7 @@ impl Today {
                 .child(open_title(
                     a.id,
                     &a.title,
-                    self.detail(&code, a, true),
+                    &self.detail(&code, a, true),
                     t,
                     cx,
                 ))
@@ -239,7 +238,7 @@ fn fold(id: &'static str, text: String, last: bool, t: &BagelTheme) -> gpui_kit:
 fn open_title(
     id: i64,
     title: &str,
-    detail: String,
+    (detail, more): &(String, String),
     t: &BagelTheme,
     cx: &mut Context<Today>,
 ) -> impl IntoElement + use<> {
@@ -249,6 +248,16 @@ fn open_title(
         .flex_grow(1.)
         .min_w_0()
         .cursor_pointer()
-        .child(ui::title_detail(title.to_owned(), detail, t))
+        .child({
+            // what it counts for is never what is cut
+            let end = detail.rfind(" · ").unwrap_or(0);
+            let below = div()
+                .flex()
+                .text_size(px(11.5))
+                .text_color(t.mute)
+                .child(ui::cut_before(detail, end))
+                .child(div().flex_1().min_w_0().truncate().child(more.clone()));
+            ui::title_over(title.to_owned(), below)
+        })
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(Route::Assessment(id)))))
 }

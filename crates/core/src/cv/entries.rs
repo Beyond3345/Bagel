@@ -238,20 +238,10 @@ pub fn move_entry(conn: &Connection, id: i64, section_id: i64) -> Result<()> {
 
 /// Removes a record with its earlier roles and files.
 pub fn remove_entry(conn: &Connection, id: i64) -> Result<()> {
-    let ids: Vec<i64> = conn
-        .prepare("SELECT id FROM cv_entries WHERE id = ?1 OR parent_id = ?1")?
-        .query_map([id], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
     found(
         conn.execute("DELETE FROM cv_entries WHERE id = ?1", [id])?,
         "That record",
     )?;
-    for id in ids {
-        conn.execute(
-            "DELETE FROM search_index WHERE area = 'cv_entry' AND row_id = ?1",
-            [id],
-        )?;
-    }
     Ok(())
 }
 
