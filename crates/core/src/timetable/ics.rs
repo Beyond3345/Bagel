@@ -64,24 +64,58 @@ pub(super) fn text(file: &[u8]) -> String {
 /// The class meetings in `text` in this computer's time, weekly repeats written out up to
 /// `horizon`, and how many events were left out. A meeting that was moved shows at its new time.
 // ponytail: no VTIMEZONE maths (a TZID time is taken as the computer's local time), and only
-// weekly repeats (others keep their first meeting)
+// weekly and plain daily repeats (others keep their first meeting)
 pub fn parse(text: &str, horizon: NaiveDate) -> (Vec<Class>, usize) {
-    parse_at(text, horizon, |utc| {
-        Utc.from_utc_datetime(&utc)
-            .with_timezone(&Local)
-            .naive_local()
-    })
+    parse_at(text, horizon, local)
 }
 
-/// `parse`, with UTC times turned into local ones by `local`.
-pub(super) fn parse_at(
-    text: &str,
-    horizon: NaiveDate,
-    local: impl Fn(NaiveDateTime) -> NaiveDateTime,
-) -> (Vec<Class>, usize) {
+fn local(utc: NaiveDateTime) -> NaiveDateTime {
+    Utc.from_utc_datetime(&utc)
+        .with_timezone(&Local)
+        .naive_local()
+}
+
+/// An event that marks a moment rather than a meeting, as a learning site's calendar has them.
+pub(super) struct Moment {
+    pub uid: Option<String>,
+    pub title: String,
+    pub about: String,
+    /// A bare date is the end of that day.
+    pub at: NaiveDateTime,
+}
+
+/// The deadlines in `text`: events of one day or without a length. The others are classes.
+pub(super) fn moments(text: &str) -> Vec<Moment> {
     let here = |s: Stamp| if s.utc { local(s.at) } else { s.at };
-    let mut events = events(text);
-    // an event sent again after a change
+    let end_of_day = Duration::days(1) - Duration::minutes(1);
+    (newest(events(text)).into_iter())
+        .filter(|e| !e.cancelled && e.replaces.is_none() && e.rule.is_none())
+        .filter_map(|e| {
+            let starts = e.starts?;
+            let length = if starts.day {
+                // the end of a day event is the day after it
+                e.ends.map(|end| end.at - starts.at - Duration::days(1))
+            } else {
+                e.ends.map(|end| here(end) - here(starts)).or(e.length)
+            };
+            let one = length.is_none_or(|l| l <= Duration::zero());
+            (one && !e.title.trim().is_empty()).then(|| Moment {
+                at: here(starts)
+                    + if starts.day {
+                        end_of_day
+                    } else {
+                        Duration::zero()
+                    },
+                uid: e.uid,
+                title: e.title,
+                about: e.about,
+            })
+        })
+        .collect()
+}
+
+/// Without the older ones of an event sent again after a change.
+fn newest(mut events: Vec<Event>) -> Vec<Event> {
     let sent: Vec<_> = (events.iter())
         .map(|e| (e.uid.clone(), e.replaces, e.sequence))
         .collect();
@@ -91,6 +125,17 @@ pub(super) fn parse_at(
         };
         e.uid.is_none() || !sent.iter().any(newer)
     });
+    events
+}
+
+/// `parse`, with UTC times turned into local ones by `local`.
+pub(super) fn parse_at(
+    text: &str,
+    horizon: NaiveDate,
+    local: impl Fn(NaiveDateTime) -> NaiveDateTime,
+) -> (Vec<Class>, usize) {
+    let here = |s: Stamp| if s.utc { local(s.at) } else { s.at };
+    let mut events = newest(events(text));
     for i in 0..events.len() {
         // a moved meeting may leave out what hasn't changed
         if events[i].replaces.is_some() && events[i].title.is_empty() {
@@ -271,7 +316,10 @@ fn repeats(
         rule.split(';')
             .find_map(|p| p.strip_prefix(key)?.strip_prefix('='))
     };
-    if part("FREQ") != Some("WEEKLY") {
+    // every day is every week on all its days
+    let once = part("INTERVAL").is_none_or(|n| n == "1");
+    let daily = part("FREQ") == Some("DAILY") && once;
+    if part("FREQ") != Some("WEEKLY") && !daily {
         return (vec![first], false);
     }
     let every = part("INTERVAL")
@@ -295,7 +343,9 @@ fn repeats(
     };
     let mut days: Vec<Weekday> =
         part("BYDAY").map_or_default(|d| d.split(',').filter_map(weekday).collect());
-    if days.is_empty() {
+    if days.is_empty() && daily {
+        days.extend((0..7).filter_map(|d| Weekday::try_from(d).ok()));
+    } else if days.is_empty() {
         days.push(start.weekday());
     }
     // which weeks a class every two weeks is in depends on the day the week starts

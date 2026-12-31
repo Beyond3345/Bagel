@@ -18,3 +18,7 @@ ALTER TABLE assessments ADD COLUMN notes TEXT;
 -- What was removed on this computer, kept 30 days to put back: the rows as JSON, as Undo has them.
 CREATE TABLE recently_removed (id INTEGER PRIMARY KEY, what TEXT NOT NULL, name TEXT NOT NULL,
   at TEXT NOT NULL, data TEXT NOT NULL);
+
+-- The event of a learning site's calendar file an assessment came from, so that reading the file
+-- again moves it instead of adding it twice.
+ALTER TABLE assessments ADD COLUMN calendar_uid TEXT;

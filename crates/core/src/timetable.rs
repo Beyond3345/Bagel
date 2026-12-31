@@ -9,6 +9,10 @@ use crate::{Error, Result, courses};
 
 mod current;
 pub use current::count;
+mod deadlines;
+pub use deadlines::{Deadline, add_deadlines, deadlines};
+mod export;
+pub use export::export;
 mod ics;
 mod owner;
 pub use ics::parse;
@@ -98,13 +102,18 @@ fn time(stored: &str) -> NaiveDateTime {
 
 /// The classes on `day`, earliest first.
 pub fn classes_on(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
+    classes_between(conn, day, day)
+}
+
+/// The classes from `from` to `to`, both days included, earliest first.
+pub fn classes_between(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<Class>> {
     let mut st = conn.prepare(&format!(
         "SELECT course_id, title, location, starts, ends FROM classes
-         WHERE substr(starts, 1, 10) = ?1 AND {} ORDER BY starts",
+         WHERE substr(starts, 1, 10) BETWEEN ?1 AND ?2 AND {} ORDER BY starts",
         current::only(conn)?
     ))?;
     Ok(st
-        .query_map([day.format("%Y-%m-%d").to_string()], |r| {
+        .query_map([from, to].map(|d| d.format("%Y-%m-%d").to_string()), |r| {
             Ok(Class {
                 course_id: r.get(0)?,
                 title: r.get(1)?,
@@ -119,5 +128,7 @@ pub fn classes_on(conn: &Connection, day: NaiveDate) -> Result<Vec<Class>> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_deadlines;
 #[cfg(test)]
 mod tests_files;
