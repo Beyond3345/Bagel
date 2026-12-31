@@ -163,8 +163,11 @@ impl CvPage {
     }
 
     /// Moves a contact line one place up (`-1`) or down.
-    fn move_contact(&mut self, i: usize, up: bool, cx: &mut Context<Self>) {
+    fn move_contact(&mut self, id: i64, up: bool, cx: &mut Context<Self>) {
         let mut ids: Vec<i64> = self.contacts.iter().map(|c| c.id).collect();
+        let Some(i) = ids.iter().position(|c| *c == id) else {
+            return;
+        };
         let j = if up { i.checked_sub(1) } else { Some(i + 1) };
         let Some(j) = j.filter(|j| *j < ids.len()) else {
             return;
@@ -212,7 +215,7 @@ impl CvPage {
         let has_photo = self.profile.as_ref().is_some_and(|p| p.has_photo);
         let n = self.contacts.len();
         let mut contacts = ui::panel(t);
-        for (i, c) in self.contacts.iter().enumerate() {
+        for c in &self.contacts {
             let (id, key) = (c.id, uid(c.id));
             let glyph = CONTACT_KINDS
                 .iter()
@@ -226,11 +229,17 @@ impl CvPage {
                     .child(ui::ui_icon(glyph, 15., t.mute))
                     .child(ui::title_detail(c.label.clone(), c.href(), t))
                     .child(ui::icon_ghost(("c-up", key), "chu", "Move up", t).on_click(
-                        cx.listener(move |this, _, _, cx| this.move_contact(i, true, cx)),
+                        cx.listener(move |this, e, _, cx| {
+                            let id = crate::clicks::item(id, e, cx);
+                            this.move_contact(id, true, cx);
+                        }),
                     ))
                     .child(
                         ui::icon_ghost(("c-down", key), "chd", "Move down", t).on_click(
-                            cx.listener(move |this, _, _, cx| this.move_contact(i, false, cx)),
+                            cx.listener(move |this, e, _, cx| {
+                                let id = crate::clicks::item(id, e, cx);
+                                this.move_contact(id, false, cx);
+                            }),
                         ),
                     )
                     .child(ui::icon_ghost(("c-edit", key), "pen", "Edit", t).on_click(

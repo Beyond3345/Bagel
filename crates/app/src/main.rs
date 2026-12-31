@@ -11,6 +11,7 @@ use gpui_kit::{
 
 mod assets;
 mod calendar;
+mod clicks;
 mod fingerprint;
 mod form;
 mod hand_browser;

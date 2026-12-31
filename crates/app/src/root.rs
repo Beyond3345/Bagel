@@ -18,6 +18,8 @@ use crate::screens::{cv, library::keep};
 use crate::shell::{Route, Shell};
 use crate::ui::OpenSheet;
 
+#[cfg(test)]
+mod click_tests;
 mod data;
 mod open_error;
 #[cfg(test)]

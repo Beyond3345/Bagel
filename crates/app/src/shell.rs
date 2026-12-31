@@ -205,6 +205,11 @@ impl Shell {
             .and_then(|id| self.terms.iter().find(|t| t.id == id))
     }
 
+    #[cfg(test)]
+    pub fn on(&self) -> Option<Route> {
+        self.route
+    }
+
     fn show<V: Render + EventEmitter<Nav>>(
         &mut self,
         view: &Entity<V>,
@@ -461,6 +466,7 @@ impl Render for Shell {
         cx.default_global::<Busy>().0 = false;
         let t = ui::theme(cx);
         let set_up = self.route.is_some();
+        let me = cx.weak_entity();
         let body = div()
             .flex_grow(1.)
             .min_h_0()
@@ -483,6 +489,11 @@ impl Render for Shell {
             .text_color(t.text)
             .text_size(px(12.5))
             .font(BagelTheme::ui_font())
+            .child(crate::clicks::watch(move |cx| {
+                let shell = me.upgrade()?;
+                let shell = shell.read(cx);
+                Some((shell.screen.clone(), shell.palette.is_some()))
+            }))
             .child(self.title_bar(&t, cx))
             .child(body)
             .when(set_up, |w| w.child(self.status_bar(&t, cx)))

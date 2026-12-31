@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::ApplicationPage;
 use crate::assets;
-use crate::screens::cv::{count, day, joined, letter_tag, span};
+use crate::screens::cv::{count, day, joined, letter_tag, second_click, span};
 use crate::screens::files::{add_row, ago, open_in_spectrum, short_path};
 use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -49,7 +49,11 @@ impl ApplicationPage {
                     .cursor_pointer()
                     .child(k.clone())
                     .child(ui::icon(assets::course_icon("cross"), 10., green))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, e, _, cx| {
+                        // nothing is written, so the shell can't tell that the chips closed up
+                        if second_click(e) {
+                            return;
+                        }
                         this.removed.push(word.clone());
                         this.load(cx);
                     })),

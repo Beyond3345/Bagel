@@ -121,7 +121,8 @@ pub fn icon_button(
 }
 
 fn named(b: Stateful<Div>, name: &'static str) -> Stateful<Div> {
-    b.aria_label(name)
+    b.debug_selector(|| name.to_owned())
+        .aria_label(name)
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
 }
 
