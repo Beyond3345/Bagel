@@ -75,10 +75,12 @@ pub fn now(cx: &mut App) {
         return;
     }
     let conn = db(cx);
-    if !sync::is_on(&conn).unwrap_or(false) {
-        return;
-    }
-    let r = sync::run(&conn);
+    let r = match sync::is_on(&conn) {
+        Ok(false) => return,
+        Ok(true) => sync::run(&conn),
+        // not the same as off: nothing syncs, and the user has to know
+        Err(e) => Err(e),
+    };
     syncer(cx).update(cx, |s, cx| {
         match r {
             Ok(report) => {
@@ -103,11 +105,16 @@ pub const UPDATE: &str = "Update Bagel to keep syncing";
 /// The status bar's words, when sync is on: the first thing that is wrong, or when it last synced.
 pub fn notice(cx: &App) -> Option<SharedString> {
     let conn = db(cx);
-    if !cx.has_global::<Shared>() || !sync::is_on(&conn).unwrap_or(false) {
+    let see = |what: &str| Some(format!("{what}{LOOK}").into());
+    if !cx.has_global::<Shared>() {
         return None;
     }
+    match sync::is_on(&conn) {
+        Ok(false) => return None,
+        Ok(true) => {}
+        Err(_) => return see("Sync failed"),
+    }
     let s = syncer(cx).read(cx);
-    let see = |what: &str| Some(format!("{what}{LOOK}").into());
     if s.error.is_some() {
         let stopped = sync::stopped(&conn).ok().flatten().is_some();
         return see(if stopped {

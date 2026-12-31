@@ -153,6 +153,10 @@ impl Shell {
             .py(px(10.))
             .border_r_1()
             .border_color(t.line)
+            .children(self.unread.clone().map(|why| {
+                let red = t.hue(Hue::Red).0;
+                ui::muted(why, t).px(px(8.)).pb(px(6.)).text_color(red)
+            }))
             .child(side)
             .child(div().h(px(1.)).flex_none().mx(px(4.)).my(px(6.)).bg(t.line))
             .child(

@@ -129,7 +129,9 @@ Use a copy of your University folder.
 - [ ] VoiceOver reads the names of buttons, rows and icon-only buttons.
 - [ ] Menu bar: Edit works in a text field; ⌘M, ⌘H, ⌘W and ⌘, do what they say. The red button quits.
 - [ ] Palette: "quiz comp" finds a quiz by course code; Add assessment, Back up now, Sync now and Lock now work; ⌘K works right after unlocking.
-- [ ] Lock: a wrong password says so and you can type again at once. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
+- [ ] Start Bagel a second time on the same data: it says that Bagel is already open and stops. Force-quit the first one, and the next start works.
+- [ ] Press ⌘Q while "Encrypting your data…" shows: it asks first.
+- [ ] Lock: a wrong password says so and you can type again at once. The refused text is selected, so the next try replaces it; the same in the restore sheet. Touch ID asks at launch, not straight after Lock now, and cancelling is no error.
 - [ ] Idle lock at 5 min: typing Chinese or scrolling keeps Bagel open; leaving it, or 6 minutes of sleep, locks it. Unlocking returns to the same page.
 - [ ] Choose Dark with a light system and the lock on: the lock screen is dark. Small grey text is easy to read in both themes.
 - [ ] Move the window and reopen Bagel: same place. Unplug that display: it opens in the middle.

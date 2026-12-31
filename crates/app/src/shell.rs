@@ -3,6 +3,8 @@
 
 mod chrome;
 mod sidebar;
+#[cfg(test)]
+mod tests;
 
 use std::rc::Rc;
 
@@ -130,6 +132,8 @@ pub struct Shell {
     status: SharedString,
     /// The data changed under the page while it was busy; it still shows the old data.
     stale: bool,
+    /// Why the sidebar's lists couldn't be read; they show what they had.
+    unread: Option<SharedString>,
     records: i64,
     library: usize,
     palette: Option<(Entity<Palette>, Subscription)>,
@@ -152,6 +156,7 @@ impl Shell {
             sidebar: true,
             status: SharedString::default(),
             stale: false,
+            unread: None,
             records: 0,
             library: 0,
             palette: None,
@@ -174,29 +179,33 @@ impl Shell {
 
     /// Reloads terms, the chosen term's courses and the record count.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
-        let conn = db(cx);
-        self.terms = courses::terms(&conn).unwrap_or_default();
+        let read = self.read(&db(cx));
+        self.unread = read.err().map(|e| {
+            tracing::error!(original = e.original(), "the sidebar's lists can't be read");
+            format!("Lists here may be old or empty. {e}").into()
+        });
+        cx.notify();
+    }
+
+    fn read(&mut self, conn: &bagel_core::rusqlite::Connection) -> bagel_core::Result<()> {
+        self.terms = courses::terms(conn)?;
         self.picked = (self.picked).filter(|id| self.terms.iter().any(|t| t.id == *id));
         self.term = self.picked.or_else(|| self.default_term());
-        self.courses = self
-            .term
-            .and_then(|id| courses::courses(&conn, id).ok())
-            .unwrap_or_default();
-        self.projects = courses::projects(&conn).unwrap_or_default();
+        self.courses = match self.term {
+            Some(id) => courses::courses(conn, id)?,
+            None => Vec::new(),
+        };
+        self.projects = courses::projects(conn)?;
         self.projects.retain(|p| !p.archived);
-        self.records = conn
-            .query_row(
-                "SELECT (SELECT count(*) FROM courses) + (SELECT count(*) FROM assessments)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        self.library = conn
-            .query_row("SELECT count(*) FROM library_items", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map_or(0, |n| usize::try_from(n).unwrap_or_default());
-        cx.notify();
+        self.records = conn.query_row(
+            "SELECT (SELECT count(*) FROM courses) + (SELECT count(*) FROM assessments)",
+            [],
+            |r| r.get(0),
+        )?;
+        let library: i64 =
+            conn.query_row("SELECT count(*) FROM library_items", [], |r| r.get(0))?;
+        self.library = usize::try_from(library).unwrap_or_default();
+        Ok(())
     }
 
     fn default_term(&self) -> Option<i64> {

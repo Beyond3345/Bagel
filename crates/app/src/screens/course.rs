@@ -244,6 +244,14 @@ impl CoursePage {
         cx.notify();
     }
 
+    /// What was read, or nothing and the page says why.
+    fn or_say<T: Default>(&mut self, r: bagel_core::Result<T>) -> T {
+        r.unwrap_or_else(|e| {
+            self.problem.get_or_insert_with(|| e.into());
+            T::default()
+        })
+    }
+
     /// Shows a problem and scrolls to it: under the open panel at the top, else at the end,
     /// below the add row.
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
@@ -279,7 +287,7 @@ impl Render for CoursePage {
                 .child(ui::muted("This course no longer exists.", &t))
                 .into_any_element();
         };
-        let bands = bagel_core::study::bands(&db(cx)).unwrap_or_default();
+        let bands = self.or_say(bagel_core::study::bands(&db(cx)));
         let left = self.list.iter().filter(|a| a.status == "pending").count();
         let detail = if c.is_project() {
             vec![
@@ -291,7 +299,7 @@ impl Render for CoursePage {
                 format!("{left} deadline{} to go", if left == 1 { "" } else { "s" }),
             ]
         } else {
-            let terms = courses::terms(&db(cx)).unwrap_or_default();
+            let terms = self.or_say(courses::terms(&db(cx)));
             let term = terms.iter().find(|t| Some(t.id) == c.term_id);
             [
                 Some(c.code.clone()),

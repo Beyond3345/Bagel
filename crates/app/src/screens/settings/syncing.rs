@@ -101,8 +101,13 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<Opt> {
         let conn = db(cx);
-        if !sync::is_on(&conn).unwrap_or(false) {
-            return self.sync_off(t, cx);
+        match sync::is_on(&conn) {
+            Ok(true) => {}
+            Ok(false) => return self.sync_off(t, cx),
+            Err(e) => {
+                let why = format!("Bagel can't tell whether sync is on, so nothing syncs. {e}");
+                return vec![opt("Sync", why, div())];
+            }
         }
         let folder = sync::state_folder(&conn).ok().flatten().unwrap_or_default();
         let s = crate::sync::syncer(cx).read(cx);
@@ -209,7 +214,12 @@ impl SettingsPage {
         if let Some(name) = sync::this_name(&conn).ok().flatten() {
             list = list.child(line(name, "This computer".into()));
         }
-        for p in sync::peers_seen(&conn).unwrap_or_default() {
+        let peers = sync::peers_seen(&conn);
+        if let Err(e) = &peers {
+            let why = format!("The other computers couldn't be listed. {e}");
+            list = list.child(ui::muted(why, t));
+        }
+        for p in peers.unwrap_or_default() {
             let (id, name) = (p.device.id.clone(), p.device.name.clone());
             let number = id_number(&id);
             let row = div().w_full().flex().items_center().gap(px(8.));
@@ -278,8 +288,14 @@ impl SettingsPage {
 
     fn history(t: &BagelTheme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Opt> {
         let conn = db(cx);
-        let conflicts = sync::conflicts(&conn).unwrap_or_default();
-        let removed = sync::removed(&conn).unwrap_or_default();
+        let read = sync::conflicts(&conn).and_then(|c| Ok((c, sync::removed(&conn)?)));
+        let (conflicts, removed) = match read {
+            Ok(both) => both,
+            Err(e) => {
+                let why = format!("The list of changes couldn't be read. {e}");
+                return vec![opt("Changed by sync", why, div())];
+            }
+        };
         let mut out = Vec::new();
         if !conflicts.is_empty() {
             let mut list = div().flex().flex_col().gap(px(4.));

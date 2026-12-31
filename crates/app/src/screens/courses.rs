@@ -106,9 +106,19 @@ impl CoursesPage {
     }
 
     fn tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> Div {
+        self.read_tiles(t, cx).unwrap_or_else(|e| {
+            ui::muted(
+                format!("Your credits and averages couldn't be read. {e}"),
+                t,
+            )
+            .text_color(t.hue(crate::theme::Hue::Red).0)
+        })
+    }
+
+    fn read_tiles(&self, t: &BagelTheme, cx: &Context<Self>) -> bagel_core::Result<Div> {
         let conn = db(cx);
         let all: Vec<Course> = self.terms.iter().flat_map(|(_, c)| c.clone()).collect();
-        let (credits, earned) = grades::credits(&conn, &all).unwrap_or_default();
+        let (credits, earned) = grades::credits(&conn, &all)?;
         let in_progress =
             grades::total(all.iter().filter(|c| c.grade.is_none()).map(|c| c.credits));
         let current: Vec<Course> = self
@@ -119,21 +129,18 @@ impl CoursesPage {
         let show = |g: Option<(grades::Scale, grades::Gpa)>| {
             g.map_or("–".to_owned(), |(s, g)| average(s, &g))
         };
-        let cumulative = study::gpa(&conn, &all).ok().flatten();
+        let cumulative = study::gpa(&conn, &all)?;
         let projected = cumulative.as_ref().is_some_and(|(_, g)| g.projected);
-        let this_term = study::gpa(&conn, &current).ok().flatten();
+        let this_term = study::gpa(&conn, &current)?;
         let estimate = this_term.as_ref().is_none_or(|(_, g)| g.projected);
-        let word = study::scale(&conn)
-            .ok()
-            .flatten()
-            .map_or("GPA", grades::Scale::word);
+        let word = study::scale(&conn)?.map_or("GPA", grades::Scale::word);
         let from = if projected {
             "includes marks so far"
         } else {
             "from final grades"
         };
         // a grade entered under another grading system: say so, or the average is silently wrong
-        let left_out = grades::left_out(&conn, &all).unwrap_or_default();
+        let left_out = grades::left_out(&conn, &all)?;
         let from = match left_out.as_slice() {
             [] => from.to_owned(),
             [one] => format!("{from}, without {one}: its final grade isn't in this scale"),
@@ -145,7 +152,7 @@ impl CoursesPage {
                 more.len()
             ),
         };
-        div()
+        Ok(div()
             .flex()
             .gap(px(14.))
             .child(tile(
@@ -179,7 +186,7 @@ impl CoursesPage {
                     "from final grades"
                 },
                 t,
-            ))
+            )))
     }
 }
 
