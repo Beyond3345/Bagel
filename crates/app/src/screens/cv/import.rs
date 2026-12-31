@@ -1,10 +1,11 @@
 //! Import a CV you already have: choose a .docx, .txt or .md file, see what it becomes, then add
 //! it. Headings become sections and bullets become a record's lines. Each record can be left out;
-//! the ones the CV has already start that way.
+//! the ones the CV has already start that way,
+//! and so do those that differ from what it has.
 
 use std::path::PathBuf;
 
-use bagel_core::cv::{self, Imported};
+use bagel_core::cv::{self, Imported, There};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -25,8 +26,8 @@ pub struct ImportSheet {
     focus: FocusHandle,
     file: Option<PathBuf>,
     parsed: Vec<Imported>,
-    /// For each record of `parsed`: the CV has the same one.
-    there: Vec<Vec<bool>>,
+    /// For each record of `parsed`: what the CV has of it.
+    there: Vec<Vec<There>>,
     /// For each record of `parsed`: add it.
     on: Vec<Vec<bool>>,
     problem: Option<Problem>,
@@ -72,7 +73,7 @@ impl ImportSheet {
                     Ok((parsed, there)) => {
                         this.on = there
                             .iter()
-                            .map(|s| s.iter().map(|there| !there).collect())
+                            .map(|s| s.iter().map(|t| *t == There::No).collect())
                             .collect();
                         (this.parsed, this.there) = (parsed, there);
                         this.problem = None;
@@ -170,8 +171,12 @@ impl Render for ImportSheet {
                 });
                 let lines = (!r.lines.is_empty()).then(|| count(r.lines.len(), "line"));
                 // adding would skip it, so it can't be ticked
-                let have = self.there[i][j];
-                let there = have.then(|| "in your CV already".to_owned());
+                let have = self.there[i][j] == There::Same;
+                let there = match self.there[i][j] {
+                    There::No => None,
+                    There::Same => Some("in your CV already".to_owned()),
+                    There::Changed => Some("differs from your CV".to_owned()),
+                };
                 p = p.child(
                     ui::row(&t, j + 1 == n)
                         .id(("imp-rec", i * 10_000 + j))
@@ -197,7 +202,7 @@ impl Render for ImportSheet {
                         }),
                 );
             }
-            let new = self.there[i].iter().filter(|there| !**there).count();
+            let new = self.there[i].iter().filter(|t| **t != There::Same).count();
             let all = new > 0 && self.on[i].iter().filter(|on| **on).count() == new;
             preview = preview
                 .child(
@@ -213,7 +218,7 @@ impl Render for ImportSheet {
                         .child(ui::label(format!("{} · {n}", s.title), &t))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             for (on, there) in this.on[i].iter_mut().zip(&this.there[i]) {
-                                *on = !all && !there;
+                                *on = !all && *there != There::Same;
                             }
                             cx.notify();
                         })),

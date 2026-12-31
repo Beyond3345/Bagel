@@ -45,7 +45,8 @@ pub use files::{
     remove_attachment, write_attachment,
 };
 pub use import::{
-    ImportReport, Imported, ImportedRecord, add_imported, already_there, parse_file, parse_text,
+    ImportReport, Imported, ImportedRecord, There, add_imported, already_there, parse_file,
+    parse_text,
 };
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub use people::{
