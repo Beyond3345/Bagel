@@ -258,7 +258,36 @@ pub fn upcoming_deadlines(
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// Changes only an application's status.
+pub fn set_application_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
+    if !APPLICATION_STATUSES.contains(&status) {
+        return Err(Error::Rule(format!(
+            "'{status}' is not an application status."
+        )));
+    }
+    let done = conn.execute(
+        "UPDATE applications SET status = ?2 WHERE id = ?1",
+        params![id, status],
+    )?;
+    found(done, "That application")
+}
+
 // ---- what an application uses
+
+/// Ticks exactly these records for an application and no others.
+pub fn include_entries(conn: &Connection, application_id: i64, entries: &[i64]) -> Result<()> {
+    crate::links::atomic(conn, || {
+        for old in application_entries(conn, application_id)? {
+            if !entries.contains(&old) {
+                include(conn, application_id, "entry_id", old, false)?;
+            }
+        }
+        for id in entries {
+            include(conn, application_id, "entry_id", *id, true)?;
+        }
+        Ok(())
+    })
+}
 
 /// Ticks (`true`) or unticks a record for an application. Ticking twice keeps one.
 pub fn include_entry(

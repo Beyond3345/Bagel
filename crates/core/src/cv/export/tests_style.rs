@@ -128,6 +128,8 @@ fn a_folder_in_use_gets_a_new_one_inside() {
     assert_eq!(inside, dir.join("full-cv"));
     export(&c, &job(&inside, None)).unwrap();
     assert_eq!(new_folder(&c, None, &inside).unwrap(), inside, "an export");
+    let again = folder_beside(&c, None, &inside).unwrap();
+    assert_eq!(again, dir.join("full-cv-2"));
 
     // the full CV's folder gets the letters with its first application
     let app = ApplicationInput {

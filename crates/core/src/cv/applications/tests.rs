@@ -312,3 +312,38 @@ fn a_letter_is_found_by_its_referees_new_name() {
     };
     assert_eq!((letters("Newname"), letters("Oldname")), (1, 0));
 }
+
+#[test]
+fn ticks_and_status_change_at_once() {
+    let c = db::open_in_memory().unwrap();
+    let app = add_application(&c, &input("Job", Some("2026-12-11 17:00"), "drafting")).unwrap();
+    let section = add_section(&c, "Experience", "entries", false).unwrap();
+    let [a, b, d] = ["One", "Two", "Three"].map(|title| {
+        let e = EntryInput {
+            title: title.into(),
+            ..EntryInput::default()
+        };
+        add_entry(&c, section, &e).unwrap()
+    });
+    let ticked = || {
+        let mut ids = application_entries(&c, app).unwrap();
+        ids.sort_unstable();
+        ids
+    };
+    let sorted = |mut ids: Vec<i64>| {
+        ids.sort_unstable();
+        ids
+    };
+    include_entries(&c, app, &[a, b]).unwrap();
+    include_entries(&c, app, &[b, d]).unwrap();
+    assert_eq!(ticked(), sorted(vec![b, d]));
+    // one that is gone changes nothing
+    assert!(include_entries(&c, app, &[a, -1]).is_err());
+    assert_eq!(ticked(), sorted(vec![b, d]));
+
+    let before = application(&c, app).unwrap();
+    set_application_status(&c, app, "submitted").unwrap();
+    let after = application(&c, app).unwrap();
+    assert_eq!((&*after.status, &after.due), ("submitted", &before.due));
+    assert!(set_application_status(&c, app, "sent").is_err());
+}

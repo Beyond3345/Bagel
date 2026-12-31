@@ -333,6 +333,15 @@ fn files_kept_inside_the_database() {
         }
     }
     assert_eq!(write_attachment(&c, id, &open).unwrap(), out, "twice");
+    // saved copies are ordinary files and replace nothing
+    assert_eq!(
+        save_attachments(&c, FileOwner::Entry(award), &dir).unwrap(),
+        1
+    );
+    save_attachments(&c, FileOwner::Entry(award), &dir).unwrap();
+    for name in ["Certificate.pdf", "Certificate 2.pdf"] {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"%PDF-1.7 sample");
+    }
     clear_copies(&open).unwrap();
     assert!(!open.exists());
     clear_copies(&open).unwrap();

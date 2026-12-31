@@ -213,6 +213,24 @@ impl Today {
                     .child(ui::badge_at(assets::ui_icon("award"), Hue::Magenta, 24., t))
                     .child(ui::title_detail(a.title.clone(), when, t))
                     .child(ui::tag(word, hue, t))
+                    .child(
+                        ui::ghost(
+                            ("sent", u64::try_from(id).unwrap_or_default()),
+                            None,
+                            "Mark submitted",
+                            t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let done = crate::undo::record("Status changed", cx, |conn| {
+                                bagel_core::cv::set_application_status(conn, id, "submitted")
+                            });
+                            this.reload(cx);
+                            if let Err(e) = done {
+                                this.problem = Some(e.into());
+                            }
+                        })),
+                    )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(Nav::Go(Route::Application(id)));
                     })),

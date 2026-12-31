@@ -188,9 +188,15 @@ impl CvPage {
                                 .child(k.name.clone()),
                         )
                         .child(ui::muted(detail, t).flex_none().max_w(px(140.)).truncate())
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.visit(CvAt::Section(id), w, cx);
-                        })),
+                        .on_click({
+                            let skill = (*k).clone();
+                            cx.listener(move |this, _, w, cx| {
+                                this.visit(CvAt::Section(id), w, cx);
+                                if this.at == CvAt::Section(id) {
+                                    this.fill_skill_row(Some(&skill), w, cx);
+                                }
+                            })
+                        }),
                 );
             }
             // a section opened by hand reveals; sections a search opens appear at once

@@ -33,6 +33,8 @@ pub struct ExportSheet {
     /// The folder is a new one inside the folder that was picked, which holds other files.
     inside: bool,
     /// Letters and symbols of the CV that the plain LaTeX style can't print.
+    /// An application with no record ticked.
+    no_records: bool,
     missing: String,
     /// "3 records · 6 skills · 3 languages", or why nothing can be exported yet.
     counts: Result<String, Problem>,
@@ -82,6 +84,7 @@ impl ExportSheet {
         let missing = document
             .as_ref()
             .map_or_else(|_| String::new(), cv::missing_letters);
+        let no_records = id.is_some() && document.as_ref().is_ok_and(|d| d.counts().0 == 0);
         let counts = document
             .map(|d| {
                 let (records, skills, languages) = d.counts();
@@ -107,6 +110,7 @@ impl ExportSheet {
             folder,
             inside: false,
             missing,
+            no_records,
             counts,
             problem: None,
             original: false,
@@ -284,6 +288,31 @@ impl Render for ExportSheet {
                         .on_click(cx.listener(|_, _, w, cx| Self::pick(true, w, cx))),
                 ),
             );
+        let own_style = ui::panel(&t).child(
+            style_row(
+                true,
+                "folder",
+                "The folder's own".into(),
+                "Copied there by an earlier export".into(),
+            )
+            .border_b_0()
+            .child(
+                ui::button("st-again", None, "Start again in a new folder", &t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let Some(folder) = &this.folder else { return };
+                        match cv::folder_beside(&db(cx), this.id, folder) {
+                            Ok(new) => {
+                                this.folder = Some(new);
+                                this.inside = false;
+                                this.problem = None;
+                            }
+                            Err(e) => this.problem = Some(e.into()),
+                        }
+                        cx.notify();
+                    }),
+                ),
+            ),
+        );
         let counts = match &self.counts {
             Ok(c) => c.clone(),
             Err(p) => p.plain.to_string(),
@@ -327,7 +356,7 @@ impl Render for ExportSheet {
                     )),
             )
             .child(ui::label("Style", &t))
-            .child(styles)
+            .child(if first { styles } else { own_style })
             .child(ui::label("Folder", &t))
             .child(
                 div()
@@ -357,6 +386,9 @@ impl Render for ExportSheet {
             } else {
                 format!("This folder was exported before: only {data} is rewritten, and the photo while it is still Bagel's copy. Your edits in Spectrum stay.")
             }))
+            .when(self.no_records, |d| {
+                d.child(note("No record is ticked for this application, so the CV has only your profile, skills and languages.".into()))
+            })
             .when(self.format == Format::Latex && self.style.is_none() && !self.missing.is_empty(), |d| {
                 let letters: Vec<String> = self.missing.chars().map(String::from).collect();
                 d.child(note(format!(

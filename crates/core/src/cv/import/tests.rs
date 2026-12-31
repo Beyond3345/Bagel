@@ -72,14 +72,7 @@ fn imported_sections_and_records_are_added() {
          # Languages\nEnglish: IELTS 8\nCantonese",
     );
     let report = add_imported(&c, &parsed).unwrap();
-    assert_eq!(
-        report,
-        ImportReport {
-            sections: 2,
-            records: 5,
-            skipped: 0
-        }
-    );
+    assert_eq!((report.sections, report.records, report.skipped), (2, 5, 0));
     let tutor = &entries(&c, exp).unwrap()[0];
     assert_eq!((tutor.title.as_str(), tutor.bullets.len()), ("Tutor", 1));
     let titles: Vec<String> = sections(&c).unwrap().into_iter().map(|s| s.title).collect();
@@ -330,4 +323,51 @@ fn skills_in_capitals_stay_under_their_heading() {
             is("MISC", "X"),
         ]
     );
+}
+
+#[test]
+fn an_import_can_be_taken_back() {
+    let c = crate::db::open_in_memory().unwrap();
+    let text = "# Experience\nIntern, Firm Jun 2024 - Aug 2024\n- Drew plans\nTutor Sep 2023 - Jan 2024\n- Taught\n\n# Skills\n- AutoCAD\n- Python\n";
+    let parsed = parse_text(text);
+    let report = add_imported(&c, &parsed).unwrap();
+    assert_eq!((report.sections, report.records), (2, 4));
+    // one was edited since: it stays, and its section with it
+    let kept = &report.added.entries[0];
+    crate::cv::update_entry(
+        &c,
+        kept.id,
+        &EntryInput {
+            title: "Edited".into(),
+            ..EntryInput::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(remove_imported(&c, &report.added).unwrap(), 1);
+    let left = sections(&c).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(entries(&c, left[0].id).unwrap().len(), 1);
+}
+
+#[test]
+fn doubtful_records_are_pointed_out() {
+    let record = |title: &str, starts: Option<&str>, lines: &[&str]| ImportedRecord {
+        title: title.into(),
+        starts: starts.map(str::to_owned),
+        ends: None,
+        lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+    };
+    let s = Imported {
+        title: "Experience".into(),
+        records: vec![
+            record("Intern", Some("2024-06"), &[]),
+            record("Tutor since 2023", None, &["Taught"]),
+            record("> Tutor", Some("2023-01"), &[]),
+            record("Mong Kok", None, &[]),
+            record("(Part-time) tutor", None, &["Taught"]),
+            record("學生會幹事", Some("2023-01"), &[]),
+        ],
+    };
+    let seen: Vec<bool> = s.records.iter().map(|r| doubtful(r, &s)).collect();
+    assert_eq!(seen, [false, true, true, true, false, false]);
 }

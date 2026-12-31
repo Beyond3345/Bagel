@@ -20,7 +20,7 @@ mod folder;
 mod render;
 mod style;
 
-pub use folder::{new_folder, suggest_folder};
+pub use folder::{folder_beside, new_folder, suggest_folder};
 pub use render::missing_letters;
 
 pub const DATA_LATEX: &str = "cv-data.tex";

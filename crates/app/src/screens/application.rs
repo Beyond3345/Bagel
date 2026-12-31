@@ -26,6 +26,7 @@ use crate::theme::Hue;
 use crate::ui::{self, Problem};
 pub use export::ExportSheet;
 
+#[allow(clippy::struct_excessive_bools)] // independent switches of one screen
 pub struct ApplicationPage {
     id: i64,
     app: Option<Application>,
@@ -34,6 +35,7 @@ pub struct ApplicationPage {
     found: Match,
     ticked: HashSet<i64>,
     show_unrelated: bool,
+    show_missing: bool,
     letters: Vec<Letter>,
     /// The other letters, while choosing one to add.
     picking: Option<Vec<Letter>>,
@@ -57,6 +59,18 @@ pub struct ApplicationPage {
 
 impl EventEmitter<Nav> for ApplicationPage {}
 
+/// What can happen next to an application: the button's words and the status it sets.
+fn next_status(status: &str) -> &'static [(&'static str, &'static str)] {
+    match status {
+        "planning" | "drafting" => &[("Mark submitted", "submitted")],
+        "submitted" => &[
+            ("Successful", "successful"),
+            ("Unsuccessful", "unsuccessful"),
+        ],
+        _ => &[],
+    }
+}
+
 impl ApplicationPage {
     pub fn new(id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let fields = [
@@ -79,6 +93,7 @@ impl ApplicationPage {
             found: Match::default(),
             ticked: HashSet::new(),
             show_unrelated: false,
+            show_missing: false,
             letters: Vec::new(),
             picking: None,
             files: Vec::new(),
@@ -139,6 +154,26 @@ impl ApplicationPage {
         }
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    fn set_status(&mut self, status: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let r = crate::undo::record("Status changed", cx, |conn| {
+            cv::set_application_status(conn, id, status)
+        });
+        self.done(r, window, cx);
+    }
+
+    /// Ticks exactly these records, with Undo.
+    fn tick(&mut self, ids: &[i64], window: &mut Window, cx: &mut Context<Self>) {
+        let (id, before) = (self.id, self.ticked.iter().copied().collect::<Vec<_>>());
+        let r = cv::include_entries(&db(cx), id, ids);
+        if r.is_ok() {
+            crate::undo::offer("Ticks changed", cx, move |conn| {
+                cv::include_entries(conn, id, &before).map(|()| None)
+            });
+        }
+        self.done(r, window, cx);
     }
 
     fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -278,6 +313,14 @@ impl Render for ApplicationPage {
             })
             .when(due.is_none(), |d| d.child(ui::tag("No deadline", None, &t)))
             .child(ui::tag(word, hue, &t))
+            .children(next_status(&a.status).iter().map(|&(label, status)| {
+                ui::ghost(status, None, label, &t).on_click(cx.listener(move |this, e, w, cx| {
+                    // the next buttons stand in the same place
+                    if !second_click(e) {
+                        this.set_status(status, w, cx);
+                    }
+                }))
+            }))
             .child(div().flex_grow(1.))
             .child(
                 ui::button("a-export", Some("spectrum"), "Export to Spectrum", &t)

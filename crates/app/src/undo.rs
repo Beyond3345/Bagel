@@ -46,7 +46,7 @@ pub fn record<T>(
 
 /// Offers to undo something already done that `record` can't note, such as a file moved.
 pub fn offer(
-    what: &'static str,
+    what: impl Into<SharedString>,
     cx: &mut App,
     back: impl FnOnce(&Connection) -> Result<Option<String>> + 'static,
 ) {

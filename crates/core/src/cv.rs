@@ -29,8 +29,8 @@ pub use app_file::{
 pub use applications::{
     APPLICATION_KINDS, APPLICATION_STATUSES, Application, ApplicationInput, add_application,
     application, application_entries, application_folder, application_letters, applications,
-    duplicate_application, include_entry, include_letter, remove_application,
-    set_application_folder, upcoming_deadlines, used_in,
+    duplicate_application, include_entries, include_entry, include_letter, remove_application,
+    set_application_folder, set_application_status, upcoming_deadlines, used_in,
 };
 pub use edit::{
     edit_application, edit_contact, edit_entry, edit_letter, edit_person, edit_profile,
@@ -42,15 +42,15 @@ pub use entries::{
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
-    missing_letters, new_folder, own_photo, suggest_folder,
+    folder_beside, missing_letters, new_folder, own_photo, suggest_folder,
 };
 pub use files::{
     Attachment, FileOwner, MAX_FILE, attach_file, attach_files, attachments, clear_copies,
-    remove_attachment, write_attachment,
+    remove_attachment, save_attachment, save_attachments, write_attachment,
 };
 pub use import::{
-    ImportReport, Imported, ImportedRecord, There, add_imported, already_there, parse_file,
-    parse_text,
+    Added, ImportReport, Imported, ImportedRecord, There, add_imported, already_there, doubtful,
+    parse_file, parse_text, remove_imported,
 };
 pub use matching::{Match, Scored, Tier, advert_keywords, match_records};
 pub use people::{
