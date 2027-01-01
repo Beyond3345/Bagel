@@ -5,8 +5,8 @@ in order of what a mistake would cost: stop and report if anything in parts 1 to
 Tick each one and note what you saw.
 
 Since beta 3 the code has changed a lot (`docs/build-log.md`, "Audit fixes and improvements"), and
-only its main screens, the lock, encryption, a restore and the folder import have been looked at in
-the running app, on macOS with made-up data. Automatic tests cover the rules behind most of the rest.
+its screens, the lock, encryption, a restore and the folder import have been looked at in the
+running app, on macOS with made-up data. Automatic tests cover the rules behind most of the rest.
 
 **Try it without risk.** Use made-up data in a folder of its own, at the smallest size and a large one:
 

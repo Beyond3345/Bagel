@@ -6,8 +6,8 @@ job is to rework it so that Bagel imports it with every course, assessment, mark
 link in place.
 
 **This file is all you need.** You don't need Bagel's source code or any other document. It
-describes Bagel 1.0.0-beta.3 and what was added after it (guide last changed 31 December 2026; see
-"Keeping this guide current"). The released 1.0.0-beta.3 doesn't read `bagel-setup.txt` or `bagel-applications.txt`, or the `icon`,
+describes Bagel 1.0.0-beta.4 (guide last changed 1 January 2027; see
+"Keeping this guide current"). Bagel 1.0.0-beta.3 doesn't read `bagel-setup.txt` or `bagel-applications.txt`, or the `icon`,
 `colour`, `guide`, `notes`, `lectures` and `tutorials` lines: it lists those lines as unknown and
 imports the rest. If the user has that version, tell them to enter these by hand or update first.
 
@@ -661,6 +661,8 @@ the section too.
 
 ### History
 
+- **1 January 2027 (1.0.0-beta.4):** a folder such as `CIVL3110 Steel Structures`, answered **Course**, gives
+  its code and its name.
 - **1 January 2027 (after 1.0.0-beta.3):** term folders in people's own words, also inside year folders, and
   course folders in no term are read; the Terms step has fields for dates; an import again shows what is
   new. The user can choose their own course subfolders. Classes that repeat every day are read in full.

@@ -159,7 +159,7 @@ Checked: fmt, clippy -D warnings, workspace tests (default terms never overlap, 
 **Data file, lock and backups**
 - **Restore** checks the chosen backup first (whole, Bagel's, not from a newer Bagel, its own password when encrypted), shows its date, version, terms and courses, then closes the data, restores and opens it again without a restart. `bagel-pending.txt` is gone. The current data is kept as `bagel-before-restore-<time>.db`; an interrupted restore is finished or undone at the next start (`backup::recover`). A restore turns sync off, and this computer joins again under a new identity.
 - **Before an update** changes the data file, a checked copy `Bagel-before-update-<time>.db` goes to the backup folder, or to Backups beside the data when that folder is away. No copy, no update, and Bagel says why.
-- **Automatic backups**: weekly by default (Off, Daily, Weekly), the last five kept, never of damaged data. Names carry a tag, so two computers can share a folder.
+- **Automatic backups**: weekly by default (Off, Daily, Weekly), the last five kept (and since 1 January 2027 the last of each of the six months before), never of damaged data. Names carry a tag, so two computers can share a folder.
 - **Data that can't be opened** gets its own screen with the reason, Try again, Restore a backup and Show data folder, instead of "Bagel is locked".
 - **The recovery key** works wherever the password is asked for. A new one is shown over any page, and saving it to a file reports the result. After encrypting, Bagel lists the copies that are still readable; it deletes none.
 - Migrations: 011 (`sync_safety`) and 012 (`courses.archived`).
@@ -266,3 +266,10 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - An export replaces a `cv.json` or `cv-data.tex` only if Bagel wrote it (`cv::exported`).
 - In the course spreadsheet a name that starts like a formula gets a `'` before it.
 - A list pasted into "Add a step" becomes as many steps. A linked file says when it was last changed. The hand-in panel says when the chosen file already went in here. Conflicts in Settings have "Open". Markdown links in an imported CV become the record's links. The folder import says which course has no `bagel-course.txt` when others have one.
+- Seen in the running app with made-up data: on the Sync page the buttons for joining go below the code field, and the sidebar shows its chosen row in a small window. In the folder import, `CIVL3110 Steel Structures` answered "Course" gives a code and a name.
+- `sync/tests_model.rs` is a random student with courses, files and Undo, on one computer and on two whose files arrive late. `MODEL_SEED=7` replays one run. It led to three changes: Undo finds a file whose course has moved meanwhile, an added file keeps clear of a name another computer's file is still to arrive under, and two courses with one folder list a file name both use.
+- Known gaps it leaves out: the same file name removed and added again on one computer while the other moves the course; a course renamed before the drive has brought its new file ("File not found", with Relink); Undo of a removed link after choosing another University folder.
+
+## 1.0.0-beta.4, not released yet (1 January 2027)
+- Version and release notes are ready. The data file goes to migration 013, so beta 3 can't open it afterwards.
+- Betas are offered inside Bagel from this version on, once the pre-release `beta-channel` exists (`docs/manual-checklist.md`, part 12).

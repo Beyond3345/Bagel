@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "bagel"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "anyhow",
  "bagel-core",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "bagel-core"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -9529,7 +9529,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

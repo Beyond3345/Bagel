@@ -285,7 +285,8 @@ impl ApplicationPage {
                     ))
                     .child(self.tick_buttons(t, cx)),
             )
-            .child(p)
+            // all may be folded away: no empty box then
+            .when(!shown.is_empty() || all.is_empty(), |d| d.child(p))
             .when(!fold.is_empty(), |d| {
                 d.child(
                     div()

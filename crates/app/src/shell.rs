@@ -445,12 +445,13 @@ impl Shell {
             self.before.drain(..over);
         }
         self.route = Some(route);
-        if matches!(
-            route,
-            Route::Library(_) | Route::References | Route::Cv(_) | Route::Application(_)
-        ) {
-            // the sidebar's last two rows, out of sight in a small window
-            self.side.scroll_to_bottom();
+        // the sidebar's first and last rows may be out of sight in a small window
+        match route {
+            Route::Today | Route::Courses => self.side.set_offset(gpui_kit::Point::default()),
+            Route::Library(_) | Route::References | Route::Cv(_) | Route::Application(_) => {
+                self.side.scroll_to_bottom();
+            }
+            _ => {}
         }
         self.stale = false;
         window.focus(&self.content, cx);
