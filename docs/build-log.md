@@ -270,6 +270,7 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - `sync/tests_model.rs` is a random student with courses, files and Undo, on one computer and on two whose files arrive late. `MODEL_SEED=7` replays one run. It led to three changes: Undo finds a file whose course has moved meanwhile, an added file keeps clear of a name another computer's file is still to arrive under, and two courses with one folder list a file name both use.
 - Known gaps it leaves out: the same file name removed and added again on one computer while the other moves the course; a course renamed before the drive has brought its new file ("File not found", with Relink); Undo of a removed link after choosing another University folder.
 
-## 1.0.0-beta.4, not released yet (1 January 2027)
-- Version and release notes are ready. The data file goes to migration 013, so beta 3 can't open it afterwards.
+## 1.0.0-beta.4 released for Mac (1 January 2027)
+- Same recipe as beta 2 and 3: `cargo xtask package-mac` (ad hoc signed, not notarised), a pre-release made by hand with the release workflow turned off during the tag push. Windows and Linux stay on beta 1. No `latest.json`, and the `beta-channel` pre-release isn't made yet.
+- Checked: the packaged app starts with empty and with made-up data, and the published DMG is the one built here. Dependencies looked up in OSV: no known fault in those the Mac app uses; the D-Bus ones for Linux (`zbus`, `zvariant`, `zgvariant`) need an update before a Linux build. The data file goes to migration 013, so beta 3 can't open it afterwards.
 - Betas are offered inside Bagel from this version on, once the pre-release `beta-channel` exists (`docs/manual-checklist.md`, part 12).
