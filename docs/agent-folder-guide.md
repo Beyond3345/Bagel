@@ -77,6 +77,7 @@ that right?"). Accept "skip" for anything marked optional.
 | Grading system: 4.0, 4.3, 7-point or WAM, and the lowest mark for each grade | Student handbook, transcript | University grading or GPA page | Ask |
 | Whether marks and grades may be written in the files | | | Ask, always |
 | Timetable file (`.ics`) | `.ics` files | The user downloads it from their portal | Optional |
+| Deadlines file (`.ics`) of the learning site | `.ics` files | The user exports it from Canvas, Moodle or similar | Optional |
 
 ### About each course
 
@@ -411,6 +412,13 @@ Still by hand: the **timetable**, after the import (classes are linked to course
 title, or else in their description or place; `COMP-1080` and `COMP1080A` find COMP1080), and **deadlines** of projects, societies and
 competitions, which have an importance of Low, Normal, High or Critical.
 
+**A learning site's calendar file** (an `.ics` export from Canvas, Moodle and the like) can bring deadlines
+too: **Courses › More › Add deadlines from a calendar file**. It has no weights, so the tables in
+`bagel-course.txt` come first; use it to check their dates and times while you prepare. If the user wants
+it in Bagel for later changes, import it after the folder. An event whose course and title are the same as an
+assessment's is matched to it, and its date can be moved; one with another title is offered as new.
+List it in `bagel-setup.txt` as a `#` comment.
+
 ---
 
 ## 7. The CV and applications
@@ -661,6 +669,7 @@ the section too.
 
 ### History
 
+- **1 January 2027 (1.0.0-beta.4):** deadlines from a learning site's calendar file (section 6).
 - **1 January 2027 (1.0.0-beta.4):** a folder such as `CIVL3110 Steel Structures`, answered **Course**, gives
   its code and its name.
 - **1 January 2027 (after 1.0.0-beta.3):** term folders in people's own words, also inside year folders, and
