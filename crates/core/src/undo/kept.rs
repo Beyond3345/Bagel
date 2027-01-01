@@ -104,7 +104,7 @@ impl Undo {
         let files: Vec<Json> = (self.files.iter())
             .map(|f| json!([f.from.to_string_lossy(), f.now.to_string_lossy()]))
             .collect();
-        json!({ "rows": rows, "files": files }).to_string()
+        json!({ "rows": rows, "files": files, "homes": self.homes }).to_string()
     }
 
     fn from_text(text: &str) -> Option<Self> {
@@ -131,6 +131,8 @@ impl Undo {
                 .into_iter()
                 .map(|(from, now)| Trashed { from, now })
                 .collect(),
+            // entries of an older Bagel have none
+            homes: serde_json::from_value(all["homes"].take()).unwrap_or_default(),
         })
     }
 }

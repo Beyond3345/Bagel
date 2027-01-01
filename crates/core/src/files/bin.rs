@@ -92,6 +92,13 @@ fn to_trash(path: &Path) -> std::result::Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The Trash of the test on this thread: one that looks into it sets a folder of its own.
+    pub(crate) static TEST_TRASH: std::cell::RefCell<PathBuf> =
+        std::cell::RefCell::new(std::env::temp_dir().join("bagel-test-trash"));
+}
+
 /// Tests never touch the real Trash: the file goes to a temporary folder, or is refused beside a
 /// `no-trash` file.
 #[cfg(test)]
@@ -99,7 +106,7 @@ fn to_trash(path: &Path) -> std::result::Result<PathBuf, String> {
     if path.with_file_name("no-trash").exists() {
         return Err("refused".into());
     }
-    let bin = std::env::temp_dir().join("bagel-test-trash");
+    let bin = TEST_TRASH.with_borrow(Clone::clone);
     let now = bin.join(crate::db::new_id().to_string());
     std::fs::create_dir_all(&bin)
         .and_then(|()| std::fs::rename(path, &now))

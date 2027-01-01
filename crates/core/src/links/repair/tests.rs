@@ -1,7 +1,7 @@
 use super::*;
 use crate::library::{self, ItemInput};
 use crate::links::{self, Owner};
-use crate::{courses, db, files, settings};
+use crate::{courses, db, files, settings, undo};
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bagel-repair-{name}-{}", std::process::id()));
@@ -133,6 +133,26 @@ fn undo_brings_a_link_back_to_the_folders_new_place() {
     files::move_course(&c, course, terms[1]).unwrap();
     undo.run(&c).unwrap();
     assert!(!links::link(&c, l).unwrap().missing);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn undo_finds_the_file_when_another_course_has_the_old_folder() {
+    let dir = temp("undo-taken");
+    let (c, terms, course) = organised(&dir);
+    let f = file(&dir.join("uni/Y1T1/AA100/Lectures/w1.pdf"));
+    let l = links::add_link(&c, Owner::Course(course), "file", &f, None).unwrap();
+    let ((), undo) = undo::record(&c, || links::remove_link(&c, l)).unwrap();
+    files::move_course(&c, course, terms[1]).unwrap();
+    let again = courses::input_of(&courses::course(&c, course).unwrap());
+    let new = courses::add_course(&c, terms[0], &again).unwrap();
+    files::ensure_course(&c, new).unwrap();
+    // also from "Recently removed", where it is kept as text
+    let kept = undo::keep(&c, "Link removed", &undo).unwrap().unwrap();
+    undo::put_back(&c, kept).unwrap();
+    let link = links::link(&c, l).unwrap();
+    assert_eq!(link.path, dir.join("uni/Y1T2/AA100/Lectures/w1.pdf"));
+    assert!(!link.missing);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

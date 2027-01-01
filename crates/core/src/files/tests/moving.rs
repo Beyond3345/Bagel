@@ -181,3 +181,25 @@ fn a_file_goes_into_a_folder_the_course_has() {
     assert_eq!(at, uni.join("Y1T1/COMP1080/Week 1. Intro./a.pdf"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Another computer's file is linked before the drive brings it: a new one doesn't take its name.
+#[test]
+fn a_new_file_leaves_the_name_of_one_on_its_way() {
+    use links::Owner::Course;
+    let (dir, c, _, course) = organised("awaited");
+    let old = course_dir(&c, course).unwrap().unwrap();
+    let old = old.join("Lectures/w1.pdf");
+    std::fs::write(&old, b"theirs").unwrap();
+    let link = links::add_link(&c, Course(course), "file", &old, None).unwrap();
+    std::fs::rename(&old, dir.join("on its way")).unwrap();
+
+    let new = dir.join("W1.pdf");
+    std::fs::write(&new, b"mine").unwrap();
+    let dest = place(&c, &new, course, "Lectures", true).unwrap();
+    assert_eq!(dest, old.with_file_name("W1 (2).pdf"));
+    links::add_link(&c, Course(course), "file", &dest, None).unwrap();
+    std::fs::rename(dir.join("on its way"), &old).unwrap();
+    assert_eq!(links::link(&c, link).unwrap().path, old);
+    assert_eq!(std::fs::read(&old).unwrap(), b"theirs");
+    let _ = std::fs::remove_dir_all(&dir);
+}

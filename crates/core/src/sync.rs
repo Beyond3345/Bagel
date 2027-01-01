@@ -325,6 +325,10 @@ mod tests_leftovers;
 mod tests_lists;
 #[cfg(test)]
 mod tests_merge;
+// written for a disk that ignores case
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod tests_model;
 #[cfg(test)]
 mod tests_moves;
 #[cfg(test)]

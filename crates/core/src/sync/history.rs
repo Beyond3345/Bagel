@@ -11,7 +11,8 @@ use super::{Conflict, apply, capture};
 use crate::{Error, Result};
 
 /// Two files with one name, linked to the same course or assessment on two computers before they
-/// synced: the drive keeps both and renames one, and both links open the other.
+/// synced: the drive keeps both and renames one, and both links open the other. So it is for two
+/// courses with one folder, as when a course was added on each.
 pub(super) fn same_file(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Conflict>> {
     let mut out: Vec<Conflict> = Vec::new();
     for op in ops {
@@ -24,7 +25,10 @@ pub(super) fn same_file(conn: &Connection, ops: &[capture::Op]) -> Result<Vec<Co
         }
         let mut st = conn.prepare(
             "SELECT o.path FROM links l JOIN links o ON o.id <> l.id AND o.kind = 'file'
-                AND o.course_id IS l.course_id AND o.assessment_id IS l.assessment_id
+                AND (o.course_id IS l.course_id AND o.assessment_id IS l.assessment_id
+                  OR EXISTS (SELECT 1 FROM courses a JOIN courses b ON b.term_id = a.term_id
+                       AND lower(b.folder) = lower(a.folder)
+                     WHERE a.id = l.course_id AND b.id = o.course_id))
               WHERE l.id = ?1 AND l.kind = 'file' AND l.path = ?2 AND l.application_id IS NULL",
         )?;
         let others: Vec<String> = st

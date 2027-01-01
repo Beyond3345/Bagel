@@ -161,6 +161,35 @@ fn one_file_name_on_two_computers_is_said() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// A course added on two computers has one folder on both, and so may have two files of one name.
+#[test]
+fn one_file_name_in_a_folder_of_two_courses_is_said() {
+    let (a, b) = (device(), device());
+    let t = term(&a);
+    let id = course(&a, t, "AA100");
+    a.execute("UPDATE courses SET folder = 'AA100'", [])
+        .unwrap();
+    let other = course(&a, t, "BB200");
+    let add = |c: &Connection, course: i64| {
+        let sql = "INSERT INTO links (id, course_id, kind, path)
+                   VALUES (?1, ?2, 'file', 'Y1T1/AA100/w1.pdf')";
+        c.execute(sql, [db::new_id(), course]).unwrap();
+    };
+    add(&a, id);
+    apply(&b, &flush(&a, "aaaa", 1_000).unwrap(), "bbbb").unwrap();
+    for (folder, said) in [("BB200", 0), ("aa100", 1)] {
+        let sql = "UPDATE courses SET folder = ?2 WHERE id = ?1";
+        a.execute(sql, rusqlite::params![other, folder]).unwrap();
+        add(&a, other);
+        let ops = flush(&a, "aaaa", 2_000).unwrap();
+        apply(&b, &ops, "bbbb").unwrap();
+        assert_eq!(history::same_file(&b, &ops).unwrap().len(), said);
+        a.execute("DELETE FROM links WHERE course_id = ?1", [other])
+            .unwrap();
+        apply(&b, &flush(&a, "aaaa", 3_000).unwrap(), "bbbb").unwrap();
+    }
+}
+
 #[test]
 fn a_round_mends_a_link_with_the_folders_old_name() {
     let dir = folder("mend");

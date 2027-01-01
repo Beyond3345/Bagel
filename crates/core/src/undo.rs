@@ -11,13 +11,15 @@ use serde_json::{Map, Value as Json};
 
 use crate::files::Trashed;
 use crate::sync::rows::{TABLES, broke, columns, insert, read_row, reindex, to_json, update};
-use crate::{Error, Result};
+use crate::{Error, Result, links};
 
 /// What an action changed, in the order it did.
 #[derive(Debug, Default)]
 pub struct Undo {
     rows: Vec<Changed>,
     files: Vec<Trashed>,
+    /// The folders the courses had then.
+    homes: Vec<links::Home>,
 }
 
 #[derive(Debug)]
@@ -39,8 +41,9 @@ fn tables() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// Runs `action` and notes what it changes. When it fails there is nothing to undo.
 pub fn record<T>(conn: &Connection, action: impl FnOnce() -> Result<T>) -> Result<(T, Undo)> {
     start(conn).inspect_err(|_| stop(conn))?;
+    let homes = links::homes(conn).unwrap_or_default();
     let done = action();
-    let undo = read(conn);
+    let undo = read(conn).map(|u| Undo { homes, ..u });
     stop(conn);
     // the action is done: failing to note it only means no Undo
     Ok((done?, undo.unwrap_or_default()))
@@ -196,7 +199,7 @@ impl Undo {
             })
             .collect();
         // what is back may be in a folder that got another name meanwhile. It is back either way
-        let _ = crate::links::follow_courses(conn);
+        let _ = links::follow_since(conn, &self.homes);
         Ok((!left.is_empty()).then(|| left.join(" ")))
     }
 }

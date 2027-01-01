@@ -495,6 +495,8 @@ mod home;
 mod merge;
 mod place;
 mod relocate;
+#[cfg(test)]
+pub(crate) use bin::TEST_TRASH;
 pub(crate) use bin::Trashed;
 pub use clean::*;
 pub(crate) use home::found_in;
