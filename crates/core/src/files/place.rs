@@ -17,6 +17,8 @@ pub struct Placing {
     given: PathBuf,
     file: PathBuf,
     dir: PathBuf,
+    /// Linked there, but not on the disk: another computer's files may be on their way.
+    awaited: Vec<PathBuf>,
     move_it: bool,
 }
 
@@ -80,15 +82,17 @@ pub fn placing(
             "Bagel isn't organising a University folder. Turn it on in Settings › Files.".into(),
         ));
     };
+    // one that is there keeps its name, whatever Bagel would call it
+    let dir = if dir.join(sub).is_dir() {
+        dir.join(sub)
+    } else {
+        dir.join(folder_name(sub))
+    };
     Ok(Placing {
         given: file.to_path_buf(),
         file: links::base(conn)?.map_or_else(|| file.to_path_buf(), |b| links::through(&b, file)),
-        // one that is there keeps its name, whatever Bagel would call it
-        dir: if dir.join(sub).is_dir() {
-            dir.join(sub)
-        } else {
-            dir.join(folder_name(sub))
-        },
+        awaited: super::uses(conn)?.missing_in(&dir),
+        dir,
         move_it,
     })
 }
@@ -114,6 +118,10 @@ impl Placing {
             Some(i) if i > 0 => (&name[..i], &name[i..]),
             _ => (name.as_str(), ""),
         };
+        let awaited = |p: &Path| {
+            let same = |a: &PathBuf| links::strip_base(a, p).is_some_and(|rest| rest.is_empty());
+            self.awaited.iter().any(same)
+        };
         let dest = (1..10_000)
             .map(|i| {
                 dir.join(if i == 1 {
@@ -122,7 +130,7 @@ impl Placing {
                     format!("{stem} ({i}){ext}")
                 })
             })
-            .find(|p| !p.exists())
+            .find(|p| !p.exists() && !awaited(p))
             .unwrap_or_default();
         check_path(&dest)?;
         if self.move_it {

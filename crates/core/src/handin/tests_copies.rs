@@ -3,8 +3,8 @@
 use super::tests::{file, setup, temp};
 use super::*;
 use crate::courses;
-use crate::links::{self, Owner};
 use crate::files;
+use crate::links::{self, Owner};
 
 #[test]
 fn the_record_says_when_it_is_of_an_earlier_time() {

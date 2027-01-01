@@ -125,20 +125,33 @@ pub fn fit(conn: &Connection, folder: &Path) -> Result<Fit> {
 /// Whether it is a Library file, the row, whose list it is on, its course, the path and the kind.
 type Stored = (bool, i64, String, i64, String, String);
 
-/// A link or Library file added on one computer while another renamed or moved its course has the
-/// folder's old name. One that isn't there but is at the same place in the folder its course has
-/// today is pointed at that. Returns how many.
-pub fn follow_courses(conn: &Connection) -> Result<usize> {
-    let Some(root) = base(conn)? else {
-        return Ok(0);
-    };
+/// A course, and its term's and its own folder.
+pub(crate) type Home = (i64, String, String);
+
+pub(crate) fn homes(conn: &Connection) -> Result<Vec<Home>> {
     let mut st = conn.prepare(
         "SELECT c.id, t.folder, c.folder FROM courses c JOIN terms t ON t.id = c.term_id
           WHERE t.folder IS NOT NULL AND c.folder IS NOT NULL",
     )?;
-    let homes: Vec<(i64, String, String)> = st
+    Ok(st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// A link or Library file added on one computer while another renamed or moved its course has the
+/// folder's old name. One that isn't there but is at the same place in the folder its course has
+/// today is pointed at that. Returns how many.
+pub fn follow_courses(conn: &Connection) -> Result<usize> {
+    follow_since(conn, &[])
+}
+
+/// `follow_courses`, also for what is in the folder its course had before (`was`), when another
+/// course has that folder today.
+pub(crate) fn follow_since(conn: &Connection, was: &[Home]) -> Result<usize> {
+    let Some(root) = base(conn)? else {
+        return Ok(0);
+    };
+    let homes = homes(conn)?;
     let mut st = conn.prepare(
         "SELECT 0, l.id, coalesce('c' || l.course_id, 'a' || l.assessment_id),
                 coalesce(l.course_id, a.course_id), l.path, l.kind
@@ -172,7 +185,8 @@ pub fn follow_courses(conn: &Connection) -> Result<usize> {
             continue;
         };
         // a folder that is some course's today is meant as it is
-        if homes.iter().any(|h| same(&h.1, t) && same(&h.2, c)) {
+        let is = |h: &Home| same(&h.1, t) && same(&h.2, c);
+        if homes.iter().any(is) && !was.iter().any(|h| h.0 == course && is(h)) {
             continue;
         }
         let Some(home) = homes.iter().find(|h| h.0 == course) else {

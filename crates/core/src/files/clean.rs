@@ -111,6 +111,14 @@ impl Uses {
         self.all.iter().any(|u| dir.holds(&u.place))
     }
 
+    /// What is linked at or inside `dir` but isn't there, as a file the drive has yet to bring.
+    pub(super) fn missing_in(&self, dir: &Path) -> Vec<PathBuf> {
+        let all = self.all.iter().map(|u| &u.place.path);
+        all.filter(|p| links::strip_base(dir, p).is_some() && !p.exists())
+            .cloned()
+            .collect()
+    }
+
     /// Whether anything but the link `except` is this file, or a linked folder it sits in.
     fn has(&self, file: &Path, except: Option<i64>) -> bool {
         let file = Place::new(file.to_path_buf());
