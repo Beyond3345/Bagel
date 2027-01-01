@@ -254,3 +254,38 @@ fn applications_are_added_once_and_the_sheet_fits(cx: &mut TestAppContext) {
     assert_eq!(count(window), 30);
     assert!(window.debug_bounds("Choose file").is_none());
 }
+
+/// Opening a result and going back, as when working through a reading list.
+#[gpui_kit::test]
+fn the_library_and_references_come_back_where_they_were_left(cx: &mut TestAppContext) {
+    let (root, mut window, _) = bagel(cx, "come-back");
+    let window = &mut window;
+    window.update(|_, cx| {
+        for n in 0..60 {
+            let bib = format!("@book{{b{n:02}, title = {{Book {n:02}}}}}");
+            library::paste_bibtex(&db(cx), &bib).unwrap();
+        }
+    });
+    for page in [Route::Library(None), Route::References] {
+        go(&root, page, window);
+        settle(window);
+        let at = window.debug_bounds("Book 10").unwrap().center();
+        window.simulate_event(gpui_kit::ScrollEvent {
+            position: at,
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
+            ..Default::default()
+        });
+        settle(window);
+        let was = window.debug_bounds("Book 20").unwrap();
+        go(&root, Route::Today, window);
+        go(&root, page, window);
+        settle(window);
+        assert_eq!(window.debug_bounds("Book 20").unwrap(), was);
+    }
+    press("Cited", window);
+    assert!(!in_view("Book 01", window));
+    go(&root, Route::Today, window);
+    go(&root, Route::References, window);
+    settle(window);
+    assert!(!in_view("Book 01", window));
+}

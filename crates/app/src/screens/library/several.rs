@@ -10,8 +10,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, hsla, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, hsla, px,
 };
 
 use super::pickers::{chip, course_pick, kind_chips};
@@ -269,26 +269,33 @@ impl LibraryPage {
     /// Choose file in the form: one goes into the form, more open the list for several. An item
     /// being edited has one file.
     pub(super) fn choose_files(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: self.mode == Mode::Add,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(files))) = paths.await else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| match files.as_slice() {
-                [one] => {
-                    this.file = Some(one.clone());
-                    cx.notify();
+        let (me, mode) = (cx.weak_entity(), self.mode);
+        let used = move |files: Vec<PathBuf>, window: &mut Window, cx: &mut gpui_kit::App| {
+            let used = me.update(cx, |this, cx| {
+                // another item's form may be open by now
+                if this.mode != mode {
+                    return false;
                 }
-                many => this.add_several(many, window, cx),
-            })
-            .ok();
-        })
-        .detach();
+                match files.as_slice() {
+                    [one] => {
+                        this.file = Some(one.clone());
+                        cx.notify();
+                    }
+                    many => this.add_several(many, window, cx),
+                }
+                true
+            });
+            if !used.unwrap_or_default() {
+                crate::pick::unused(window, cx);
+            }
+        };
+        if mode == Mode::Add {
+            crate::pick::many(true, "Choose", window, cx, used);
+        } else {
+            crate::pick::one(true, "Choose", window, cx, move |f, w, cx| {
+                used(vec![f], w, cx);
+            });
+        }
     }
 
     /// Opens the list for files chosen in the form or dropped on the page.

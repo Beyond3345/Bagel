@@ -21,7 +21,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 
-use super::more;
+use super::{left_at, more};
 use crate::assets;
 use crate::shell::{Nav, Page, Route, db};
 use crate::theme::{BagelTheme, Hue};
@@ -33,6 +33,16 @@ enum Mode {
     View,
     Add,
     Edit(i64),
+}
+
+/// The list as the page was left (`left_at`).
+#[derive(Clone, Default)]
+struct ListAt {
+    search: SharedString,
+    only: Option<&'static str>,
+    open: HashSet<Option<i64>>,
+    shown: usize,
+    scroll: ScrollHandle,
 }
 
 #[allow(clippy::struct_excessive_bools)] // each is a question or a state of its own
@@ -75,6 +85,8 @@ pub struct LibraryPage {
     bib_was: String,
     /// The form as it was opened, to tell whether something in it is unsaved.
     opened: Option<keep::Draft>,
+    /// Where the list is scrolled to.
+    list_scroll: ScrollHandle,
     /// Where the detail or the form is scrolled to.
     scroll: ScrollHandle,
     closing: crate::form::Unsaved,
@@ -112,7 +124,13 @@ impl Page for LibraryPage {
 impl LibraryPage {
     pub fn new(item: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let refreshed = Self::take_over(item, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the Library"));
+        // opened on an item, the list is about that one
+        let at: ListAt = item.map_or_else(|| left_at::last(cx), |_| ListAt::default());
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search the Library")
+                .default_value(at.search)
+        });
         let notes = crate::form::area(
             "Plain text, saved as you type. Notes are included in search.",
             window,
@@ -152,9 +170,9 @@ impl LibraryPage {
             courses: HashMap::new(),
             all_courses: Vec::new(),
             names: HashMap::new(),
-            open: HashSet::new(),
+            open: at.open,
             hits: None,
-            only: None,
+            only: at.only,
             same: None,
             several: None,
             selected: None,
@@ -173,11 +191,12 @@ impl LibraryPage {
             form_bib,
             bib_was: String::new(),
             opened: None,
+            list_scroll: at.scroll,
             scroll: ScrollHandle::new(),
             closing: crate::form::Unsaved::default(),
             back: false,
             placing: false,
-            shown: more::FIRST,
+            shown: at.shown.max(more::FIRST),
             confirm_delete: false,
             saving: None,
             problem: None,
@@ -185,7 +204,7 @@ impl LibraryPage {
             _subs: subs,
         };
         me.load(cx);
-        if let Some(first) = me.groups.first() {
+        if let Some(first) = me.groups.first().filter(|_| me.open.is_empty()) {
             me.open.insert(first.course_id);
         }
         if let Some(id) = item {
@@ -501,6 +520,7 @@ impl Render for LibraryPage {
         let over = t.subtle;
         let left = div()
             .id("lib-list")
+            .track_scroll(&self.list_scroll)
             .flex()
             .flex_col()
             .gap(px(9.))

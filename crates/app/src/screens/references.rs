@@ -5,20 +5,21 @@ use std::collections::{HashMap, HashSet};
 
 use bagel_core::courses::{self, Course};
 use bagel_core::library::{self, Filter, Reference};
+use gpui_kit::base::{InteractiveElementExt as _, ScrollBounce};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, hsla, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, hsla, px,
 };
 
 mod sort;
 
 use super::library::{kind_icon, kind_name, views};
-use super::{heading, main_column, more};
+use super::{heading, left_at, main_column, more};
 use crate::form::{self, Unsaved};
 use crate::screens::cv::Left;
 use crate::shell::{Nav, Page, Route, db};
@@ -26,6 +27,16 @@ use crate::theme::{BagelTheme, Hue};
 use crate::ui::{self, Problem, hue_of};
 
 const FILTERS: [Filter; 3] = [Filter::All, Filter::Cited, Filter::Unlinked];
+
+/// The list as the page was left (`left_at`).
+#[derive(Clone, Default)]
+struct ListAt {
+    search: SharedString,
+    filter: usize,
+    order: usize,
+    shown: usize,
+    scroll: ScrollHandle,
+}
 
 pub struct ReferencesPage {
     /// Every reference, read once; a search and the filter only choose among them.
@@ -37,6 +48,7 @@ pub struct ReferencesPage {
     order: usize,
     /// The most rows shown at once.
     shown: usize,
+    scroll: ScrollHandle,
     courses: HashMap<i64, Course>,
     search: Entity<InputState>,
     paste: Option<Entity<TextareaState>>,
@@ -58,22 +70,37 @@ impl Page for ReferencesPage {
 
 impl ReferencesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let at: ListAt = left_at::last(cx);
         let search = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Search title, authors, key, keywords, notes and where it was used")
+                .default_value(at.search)
         });
-        let subs = vec![cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Change) {
-                this.shown = more::FIRST;
-                this.find(cx);
-            }
-        })];
+        let subs = vec![
+            cx.subscribe(&search, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.shown = more::FIRST;
+                    this.find(cx);
+                }
+            }),
+            cx.on_release(|this, cx| {
+                let at = ListAt {
+                    search: this.search.read(cx).value(),
+                    filter: this.filter,
+                    order: this.order,
+                    shown: this.shown,
+                    scroll: this.scroll.clone(),
+                };
+                left_at::keep(at, cx);
+            }),
+        ];
         let mut me = Self {
             all: Vec::new(),
             hits: None,
-            filter: 0,
-            order: 0,
-            shown: more::FIRST,
+            filter: at.filter,
+            order: at.order,
+            shown: at.shown.max(more::FIRST),
+            scroll: at.scroll,
             courses: HashMap::new(),
             search,
             paste: None,
@@ -486,8 +513,9 @@ impl Render for ReferencesPage {
             )
             .child(filter);
         let page = main_column()
-            .id("references")
-            .overflow_y_scrollbar()
+            .h_auto()
+            .min_h_full()
+            .flex_none()
             .child(head)
             .child(search)
             .when(self.paste.is_none(), |m| {
@@ -509,10 +537,35 @@ impl Render for ReferencesPage {
                         &t,
                     )),
             );
+        let page = div()
+            .id("references")
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .child(page);
+        let page = div()
+            .id("references")
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .child(page);
         div()
             .size_full()
             .relative()
-            .child(page)
+            .child(
+                // `overflow_y_scrollbar` with our own handle, for coming back to the same rows
+                div()
+                    .relative()
+                    .size_full()
+                    .child(ScrollBounce::new("refs-bounce", &self.scroll, page))
+                    .vertical_scrollbar(&self.scroll),
+            )
             .when_some(self.paste.clone(), |d, area| {
                 d.child(self.sheet(&area, &t, window, cx))
             })

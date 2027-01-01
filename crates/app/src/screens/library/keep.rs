@@ -11,6 +11,7 @@ use gpui_kit::{App, Context, Global, WeakEntity, Window};
 
 use super::{LibraryPage, Mode};
 use crate::screens::cv::{self, Left};
+use crate::screens::left_at;
 use crate::shell::{Nav, db};
 use crate::ui::Problem;
 
@@ -168,6 +169,14 @@ impl LibraryPage {
 
     /// The page is going away.
     pub(super) fn leave(&mut self, cx: &mut App) {
+        let at = super::ListAt {
+            search: self.search.read(cx).value(),
+            only: self.only,
+            open: self.open.clone(),
+            shown: self.shown,
+            scroll: self.list_scroll.clone(),
+        };
+        left_at::keep(at, cx);
         self.put_notes_aside(cx);
         if self.unsaved(cx) {
             let draft = self.draft(cx);
