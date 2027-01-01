@@ -485,7 +485,7 @@ impl Render for ImportFolder {
             .child(super::heading("Import a folder", "", &t))
             .child(card);
         self.unsaved
-            .above(page, &t, Self::discard, |s, _, _| s.unsaved.keep(), cx)
+            .above(page, &t, None, Self::discard, cx)
             .into_any_element()
     }
 }

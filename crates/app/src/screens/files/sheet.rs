@@ -408,7 +408,9 @@ impl Render for LinkSheet {
                         &t,
                     ))
                     .when_some(elsewhere, |r, w| {
-                        r.child(ui::tag(format!("Linked to {w}"), None, &t).max_w(px(160.)))
+                        let words = gpui_kit::SharedString::from(format!("Linked to {w}"));
+                        let tag = ui::tag(words.clone(), None, &t).max_w(px(160.));
+                        r.child(ui::whole_if_long(tag, &words, 18).flex_none())
                     })
                     .child(
                         ui::button(("link", i), None, "Link", &t).on_click(cx.listener(
@@ -470,7 +472,7 @@ impl Render for LinkSheet {
                 c.child(part("naming-body").child(Self::naming_body(n, &t)))
                 .child(
                     foot()
-                        .children(self.unsaved.question(&t, Self::close, |this, _, _| this.unsaved.keep(), cx))
+                        .children(self.unsaved.question(&t, Some(|this: &mut Self, _, cx| this.save(cx)), Self::close, cx))
                         .children(problem)
                         .child(
                             div()

@@ -126,7 +126,6 @@ impl Render for ProjectsPage {
         }
         let t = ui::theme(cx);
         let me = cx.entity();
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.adding.keep();
         let add = form::keys(ui::panel(&t), Self::add, Self::escape, cx)
             .p(px(10.))
             .gap(px(8.))
@@ -154,7 +153,7 @@ impl Render for ProjectsPage {
                             .on_click(cx.listener(|this, _, w, cx| this.add(w, cx))),
                     ),
             )
-            .children(self.adding.question(&t, Self::clear, keep, cx))
+            .children(self.adding.question(&t, Some(Self::add), Self::clear, cx))
             .child(ui::muted(
                 "For what runs across terms: societies, projects, competitions. They get deadlines without weights, linked files and Library material, and their deadlines show on Today.",
                 &t,

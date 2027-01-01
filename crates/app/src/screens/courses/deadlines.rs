@@ -184,7 +184,6 @@ impl CoursesPage {
                 })
         });
         let n = self.dues.iter().filter(|f| f.on).count();
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(12.))
             .gap(px(6.))
@@ -207,6 +206,6 @@ impl CoursesPage {
                             .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
                     ),
             )
-            .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(self.unsaved.question(t, Some(Self::save), Self::discard, cx))
     }
 }

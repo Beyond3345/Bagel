@@ -378,10 +378,7 @@ impl Render for AddRow {
             .when(!self.choices.is_empty(), |p| p.child(self.chips(t, cx)))
             .child(self.kinds(t, cx))
             .child(fields)
-            .children(
-                self.unsaved
-                    .question(t, Self::clear, |this, _, _| this.unsaved.keep(), cx),
-            );
+            .children(self.unsaved.question(t, Some(Self::add), Self::clear, cx));
         div()
             .flex_none()
             .flex()

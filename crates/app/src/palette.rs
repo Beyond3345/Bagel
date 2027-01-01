@@ -366,9 +366,17 @@ impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = ui::theme(cx);
         let n = self.items.len();
+        let named = |i: &Item| format!("{}, {}", i.title, i.area);
+        // the keyboard stays in the field, so the field's name says which result is chosen
+        let field = match self.items.get(self.selected) {
+            Some(item) => format!("Search or run a command. Chosen: {}", named(item)),
+            None => "Search or run a command. Nothing matches".into(),
+        };
         // the rows sit right inside the scrolling part, which can then bring the chosen one into view
         let list = div()
             .id("results")
+            .role(Role::ListBox)
+            .aria_label("Results")
             .max_h(px(360.))
             .flex()
             .flex_col()
@@ -376,11 +384,10 @@ impl Render for Palette {
             .track_scroll(&self.scroll)
             .children(self.items.iter().enumerate().map(|(i, item)| {
                 let on = i == self.selected;
-                let name = format!("{}, {}", item.title, item.area);
                 div()
                     .id(("result", i))
                     .role(Role::ListBoxOption)
-                    .aria_label(name)
+                    .aria_label(named(item))
                     .aria_selected(on)
                     .flex_none()
                     .px(px(12.))
@@ -420,7 +427,7 @@ impl Render for Palette {
                     .child(
                         div()
                             .flex_grow(1.)
-                            .child(Input::new(&self.input).appearance(false)),
+                            .child(Input::new(&self.input).aria_label(field).appearance(false)),
                     )
                     .child(ui::muted("Esc to close", &t)),
             )

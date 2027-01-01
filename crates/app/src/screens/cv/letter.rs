@@ -426,8 +426,7 @@ impl Render for LetterSheet {
             .child(ui::label(format!("Used in · {}", self.used.len()), &t))
             .child(used)
             .children(remove);
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.asking.keep();
-        let asking = self.asking.question(&t, Self::cancel, keep, cx);
+        let asking = self.asking.question(&t, Some(Self::done), Self::cancel, cx);
         let card = ui::panel(&t)
             .w(px(520.))
             .max_h_full()

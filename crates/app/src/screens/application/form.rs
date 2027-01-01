@@ -169,7 +169,6 @@ impl ApplicationPage {
             cx,
             yes,
         );
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.asking.keep();
         form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(14.))
             .gap(px(10.))
@@ -268,6 +267,6 @@ impl ApplicationPage {
                     .child(div().flex_grow(1.))
                     .child(remove),
             )
-            .children(self.asking.question(t, Self::cancel, keep, cx))
+            .children(self.asking.question(t, Some(Self::save), Self::cancel, cx))
     }
 }

@@ -110,7 +110,6 @@ impl CoursesPage {
                 .child(ui::muted(so_far, t).flex_none())
                 .child(div().w(px(110.)).flex_none().child(Input::new(input)))
         });
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(12.))
             .gap(px(8.))
@@ -137,6 +136,9 @@ impl CoursesPage {
                             .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx))),
                     ),
             )
-            .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(
+                self.unsaved
+                    .question(t, Some(Self::save), Self::discard, cx),
+            )
     }
 }

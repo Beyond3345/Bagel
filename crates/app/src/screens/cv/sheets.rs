@@ -4,7 +4,7 @@ use gpui_kit::{AppContext as _, Context, Window};
 
 use super::{AppsSheet, Closed, CvPage, ImportSheet, LetterSheet};
 use crate::screens::application::ExportSheet;
-use crate::shell::{CvAt, Nav, Route};
+use crate::shell::{CvAt, Nav, Route, Start};
 
 impl CvPage {
     /// The import sheet over the page.
@@ -71,6 +71,9 @@ impl CvPage {
             if e.0 {
                 this.load(cx);
                 cx.emit(Nav::Changed);
+            }
+            if let Some(id) = this.letter_for.take() {
+                cx.emit(Nav::Start(Route::Application(id), Start::Back));
             }
             cx.notify();
         });

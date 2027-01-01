@@ -115,6 +115,8 @@ pub struct CvPage {
     /// The contact or skill being edited in its add row.
     editing: Option<i64>,
     letter_sheet: Option<(Entity<LetterSheet>, [Subscription; 2])>,
+    /// The application the letter was opened from: closing the letter goes back to it.
+    pub letter_for: Option<i64>,
     import_sheet: Option<(Entity<ImportSheet>, [Subscription; 2])>,
     apps_sheet: Option<(Entity<AppsSheet>, [Subscription; 2])>,
     export_sheet: Option<(Entity<ExportSheet>, Subscription)>,
@@ -235,6 +237,7 @@ impl CvPage {
             flag: false,
             editing: None,
             letter_sheet: None,
+            letter_for: None,
             import_sheet: None,
             apps_sheet: None,
             export_sheet: None,

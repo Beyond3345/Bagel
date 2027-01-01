@@ -521,11 +521,10 @@ impl Render for SettingsPage {
                     ),
             ),
         );
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         div()
             .size_full()
             .relative()
-            .child(self.unsaved.above(page, &t, Self::discard_bands, keep, cx))
+            .child(self.unsaved.above(page, &t, None, Self::discard_bands, cx))
             .children(sheet)
     }
 }

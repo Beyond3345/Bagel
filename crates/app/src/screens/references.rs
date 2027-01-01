@@ -251,7 +251,11 @@ impl ReferencesPage {
                     .my(px(-5.))
                     .max_w(px(200.))
                     .cursor_pointer()
-                    .child(ui::tag(label, hue, t).flex_shrink(1.))
+                    .child(ui::whole_if_long(
+                        ui::tag(label.clone(), hue, t).flex_shrink(1.),
+                        &label.into(),
+                        16,
+                    ))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(to)))),
             );
         }
@@ -424,8 +428,8 @@ impl ReferencesPage {
             )
             .children(self.unsaved.question(
                 t,
+                Some(Self::add_pasted),
                 Self::discard_paste,
-                |this, _, _| this.unsaved.keep(),
                 cx,
             ))
             .when_some(self.problem.as_ref(), |c, p| {

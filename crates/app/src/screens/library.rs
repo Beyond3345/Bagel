@@ -604,13 +604,9 @@ impl Render for LibraryPage {
             .flex()
             .when(!narrow || !detail, |d| d.child(left))
             .when(!narrow || detail, |d| d.child(right));
-        let page = self.closing.above(
-            page,
-            &t,
-            Self::close_form,
-            |this, _, _| this.closing.keep(),
-            cx,
-        );
+        let page = self
+            .closing
+            .above(page, &t, Some(Self::save), Self::close_form, cx);
         div()
             .size_full()
             .relative()

@@ -1,12 +1,12 @@
 //! The course and term forms, their save logic, and the legacy and timetable imports.
 
 use bagel_core::courses::{self, CourseInput};
-use bagel_core::files::Folder;
+use bagel_core::files::{self, Folder};
 use bagel_core::{Error, grades, import, study};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{CoursesPage, Form};
@@ -40,6 +40,7 @@ impl CoursesPage {
             return false;
         }
         self.form = form;
+        self.folder = None;
         self.added = None;
         // it opens under the header, perhaps far above the term it was opened from
         self.scroll.scroll_to_item(0);
@@ -64,7 +65,8 @@ impl CoursesPage {
         if self.form == Form::Deadlines {
             return self.dues.iter().map(|d| d.typed(cx)).collect();
         }
-        form::values(&self.inputs, cx)
+        let fields: Vec<_> = self.inputs.iter().chain(&self.folder).cloned().collect();
+        form::values(&fields, cx)
     }
 
     /// Closes the form, or asks when something in it isn't saved. `false` means it asks.
@@ -126,7 +128,9 @@ impl CoursesPage {
         for (input, v) in self.inputs.iter().zip(values) {
             input.update(cx, |s, cx| s.set_value(v, window, cx));
         }
-        self.unsaved = Unsaved::opened(form::values(&self.inputs, cx));
+        self.folder = folder_of(&db(cx), id)
+            .map(|name| cx.new(|cx| InputState::new(window, cx).default_value(name)));
+        self.unsaved = Unsaved::opened(self.typed(cx));
     }
 
     fn values(&self, cx: &Context<Self>) -> [String; 6] {
@@ -157,16 +161,7 @@ impl CoursesPage {
                 tx.commit()?;
                 Ok(Some(Folder::Term(id)))
             }),
-            Form::EditTerm(id) => {
-                let now = form::values(&self.inputs, cx);
-                courses::terms(&conn).and_then(|terms| {
-                    let term = (terms.iter().find(|t| t.id == id))
-                        .ok_or_else(|| Error::Rule("That term no longer exists.".into()))?;
-                    let v = self.unsaved.over(&now, term_texts(term).into());
-                    courses::update_term(&conn, id, &term_input(&v[0], &v[1..])?)?;
-                    Ok(None)
-                })
-            }
+            Form::EditTerm(id) => self.save_term(id, cx).map(|()| None),
         };
         let new = match result {
             Ok(new) => new,
@@ -195,7 +190,7 @@ impl CoursesPage {
         // The organised folder gets the new term's or course's folders (no-op when not
         // organising). It is saved by now, so a failure is told without keeping the form open:
         // adding again would only say it already exists.
-        if let Some(Err(e)) = new.map(|n| bagel_core::files::ensure(&conn, n)) {
+        if let Some(Err(e)) = new.map(|n| files::ensure(&conn, n)) {
             let problem = ui::Problem {
                 plain: format!(
                     "The {what} is saved, but its folder couldn't be made. Check that your University folder is there and can be written to. {e}"
@@ -207,6 +202,27 @@ impl CoursesPage {
         }
         cx.emit(Nav::Changed);
         cx.notify();
+    }
+
+    /// Saves the edited term; its folder first, since a name that is taken saves nothing.
+    fn save_term(&self, id: i64, cx: &mut Context<Self>) -> bagel_core::Result<()> {
+        let conn = db(cx);
+        let terms = courses::terms(&conn)?;
+        let term = (terms.iter().find(|t| t.id == id))
+            .ok_or_else(|| Error::Rule("That term no longer exists.".into()))?;
+        let folder = folder_of(&conn, id);
+        let mut fresh = term_texts(term).to_vec();
+        fresh.extend(folder.clone());
+        let v = self.unsaved.over(&self.typed(cx), fresh);
+        let input = term_input(&v[0], &v[1..6])?;
+        if let Some(name) = v.get(6).filter(|n| folder.as_ref() != Some(*n)) {
+            if name.trim().is_empty() {
+                return Err(Error::Rule("Type a name for the term's folder.".into()));
+            }
+            let name = files::rename_folder(&conn, Folder::Term(id), name)?;
+            cx.emit(Nav::Say(format!("The term's folder is now {name}.").into()));
+        }
+        courses::update_term(&conn, id, &input)
     }
 
     pub(super) fn import(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -262,7 +278,7 @@ impl CoursesPage {
                 .child(
                     ui::ghost("remove-term", None, "Remove term", t).on_click(cx.listener(
                         move |this, _, _, cx| {
-                            let gone = |c: &_| bagel_core::files::remove_term(c, id);
+                            let gone = |c: &_| files::remove_term(c, id);
                             match crate::undo::record("Term removed", cx, gone) {
                                 Ok(()) => {
                                     this.form = Form::None;
@@ -295,7 +311,7 @@ impl CoursesPage {
         let Form::EditTerm(id) = self.form else {
             return None;
         };
-        let (into, name) = bagel_core::files::twin(&db(cx), Folder::Term(id)).ok()??;
+        let (into, name) = files::twin(&db(cx), Folder::Term(id)).ok()??;
         let question = format!(
             "Its courses go to {name}, their folders too, and this one is removed. This can't be undone."
         );
@@ -364,7 +380,6 @@ impl CoursesPage {
             Form::Course(_) => [130., 0., 90., 120., 0., 0.],
             _ => [100., 0., 110., 110., 110., 110.],
         };
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         form::keys(ui::panel(t), Self::save, Self::escape, cx)
             .p(px(12.))
             .gap(px(10.))
@@ -407,6 +422,11 @@ impl CoursesPage {
                             .on_click(cx.listener(|this, _, w, cx| this.discard(w, cx)))
                     }),
             )
+            .children(self.folder.as_ref().map(|name| {
+                ui::field("Folder in your University folder", Input::new(name), t)
+                    .max_w(px(320.))
+                    .debug_selector(|| "term-folder".into())
+            }))
             .children(self.added.as_ref().map(|(id, code)| {
                 let to = Route::Course(*id);
                 div()
@@ -423,10 +443,21 @@ impl CoursesPage {
                         ),
                     )
             }))
-            .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(
+                self.unsaved
+                    .question(t, Some(Self::save), Self::discard, cx),
+            )
             .children(self.merge_term_row(t, window, cx))
             .children(self.remove_term_row(t, cx))
     }
+}
+
+/// The term's folder, when it can be renamed: Bagel organises the University folder, and no other
+/// term has this one too.
+fn folder_of(conn: &bagel_core::rusqlite::Connection, id: i64) -> Option<String> {
+    files::root(conn).ok().flatten()?;
+    let name = files::term_folder(conn, id).ok()?;
+    (!files::folder_shared(conn, Folder::Term(id)).unwrap_or(true)).then_some(name)
 }
 
 fn course_input(

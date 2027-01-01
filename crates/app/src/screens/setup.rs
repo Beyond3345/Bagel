@@ -484,7 +484,6 @@ impl Render for Setup {
                 .p(px(24.))
                 .child(card),
         );
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
-        self.unsaved.above(page, &t, Self::discard, keep, cx)
+        self.unsaved.above(page, &t, None, Self::discard, cx)
     }
 }

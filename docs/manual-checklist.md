@@ -66,6 +66,7 @@ Use a copy of your University folder.
 - [ ] Import the folder: every course folder is adopted, nothing is renamed, and Lectures and Tutorials list the right files. Going back a step and choosing another folder starts the questions again.
 - [ ] Prepare a folder with an agent and `docs/agent-folder-guide.md`, then import it: the Terms step shows its dates and asks about the grading system, the Courses step lists icon, colour, course guide and lectures, and a mistake in either file is named before Import.
 - [ ] Change a course code, then "Rename folder to …": its files still open. Move a course to another term: its folder and links go along.
+- [ ] Edit a term and give its folder another name, such as `大一下`: the folder has it in Finder, and the files of its courses still open.
 - [ ] Remove a linked file in a course folder: Bagel offers Cancel, Unlink only and Move to Trash. A file that is linked twice, or that the Library uses, only offers Unlink.
 - [ ] Remove a course with files: its folder is in the Trash, and a linked file elsewhere is untouched. If a project links into the folder, it stays and Bagel says so.
 - [ ] Add file on a course: Copy in keeps the original, Move in doesn't, and both open.
@@ -122,7 +123,7 @@ Use a copy of your University folder.
 - [ ] Choose a kind above the list, search as well, and choose it again: the list narrows and comes back. In References, sort four ways, copy a key and Copy all shown, at 860×520 too.
 - [ ] A reference with only a DOI has Open link. Add one whose key the project uses for another work: "Add as …-2" adds it.
 - [ ] Relink an item whose file is missing, and delete an item: the question about its file is right.
-- [ ] Rename and move steps; long ones wrap.
+- [ ] Rename and move steps; long ones wrap. Paste a list of several lines into "Add a step": as many steps, and Undo takes them away.
 
 ## 8. CV
 

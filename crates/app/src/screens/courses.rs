@@ -49,6 +49,8 @@ pub struct CoursesPage {
     form: Form,
     inputs: [Entity<InputState>; 6],
     /// The courses in the final-grades form, each with its field.
+    /// The edited term's folder, when Bagel organises the University folder.
+    folder: Option<Entity<InputState>>,
     finals: Vec<(Course, Entity<InputState>)>,
     /// The deadlines in the open calendar file.
     dues: Vec<deadlines::Found>,
@@ -86,6 +88,7 @@ impl CoursesPage {
             open: HashSet::new(),
             form: Form::None,
             inputs,
+            folder: None,
             finals: Vec::new(),
             dues: Vec::new(),
             more: false,
@@ -133,6 +136,7 @@ impl CoursesPage {
     }
 
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
+        crate::form::stay(cx);
         self.problem = Some(e.into());
         // the page's children: the header, the form when open, the problem
         self.scroll
