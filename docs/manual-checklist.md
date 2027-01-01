@@ -4,7 +4,8 @@ Checks that need a person, a second computer, a real website or another operatin
 in order of what a mistake would cost: stop and report if anything in parts 1 to 4 goes wrong.
 Tick each one and note what you saw.
 
-Since beta 3 the code has changed a lot (`docs/build-log.md`, "Audit fixes and improvements"), and
+Beta 4 was released for Mac on 1 January 2027 with the checks below still open. Since beta 3 the
+code has changed a lot (`docs/build-log.md`, "Audit fixes and improvements"), and
 its screens, the lock, encryption, a restore and the folder import have been looked at in the
 running app, on macOS with made-up data. Automatic tests cover the rules behind most of the rest.
 

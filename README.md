@@ -5,7 +5,7 @@ each assessment, and your CV, in one native window. Built in Rust with
 [GPUI](https://www.gpui.rs) through gpui-kit. Your data stays on your computer, in a SQLite
 database you can encrypt.
 
-**Status:** 1.0.0 beta, used on macOS. The Windows and Linux builds are behind and little tested.
+**Status:** 1.0.0 beta 4 on macOS. Windows and Linux are still on beta 1 and little tested.
 Feedback is welcome in Issues.
 
 ## What it does
@@ -13,13 +13,18 @@ Feedback is welcome in Issues.
 - **Courses and grades.** Terms (semesters, trimesters or your own), courses, weighted assessments,
   what you've banked so far and what you need on the rest to reach a target (as a percentage,
   a GPA or a grade). 4.0, 4.3, 7-point and WAM scales, pass/fail courses, and weights and
-  credits with decimals. Today shows what to do next, upcoming
-  exams and today's classes from an imported `.ics` timetable.
-- **Files.** Link files and folders to courses and assessments, or let Bagel keep an organised
+  credits with decimals, best-of groups, bonus marks and several what-if scores. Today shows what
+  to do next, upcoming exams and today's classes from an imported `.ics` timetable.
+- **Bring your work in.** Import a whole University folder (terms, courses, assessments, marks and
+  files), a CV from Word or text, a list of applications, or deadlines from a calendar file. You see
+  a preview before anything is added. Deadlines also go out to a calendar, and courses and grades to
+  a spreadsheet.
+- **Files.** Link files, folders and web pages to courses and assessments, or let Bagel keep an organised
   University folder (`Y1T1/COMP1080/Lectures…`, in English or 中文).
-- **Hand in.** Pick the files, see warnings when one looks like the wrong one, and open the hand-in
+- **Hand in.** Pick one or several files, see warnings when one looks like the wrong one, and open the hand-in
   page in a window that can only attach those files (macOS). Elsewhere, your browser opens beside a
-  folder holding just those files. Bagel keeps a copy of what you handed in.
+  folder holding just those files. Bagel keeps a copy of what you handed in, and the
+  hand-in page as a PDF if you choose. Tried on a practice page only, not yet on a real university site.
 - **Library.** References and reading, with BibTeX paste and a project `.bib` that stays in step.
   A reference removed from a `.bib` is never removed from Bagel.
 - **CV.** Records, applications and letters, exported through LaTeX or Typst styles.
@@ -33,9 +38,14 @@ Feedback is welcome in Issues.
 
 ## Download
 
-Installers for macOS (Apple silicon), Windows (64-bit) and Linux (x86_64) are on the
-[Releases](https://github.com/Beyond3345/Bagel/releases) page. The beta isn't notarised or
-code-signed yet; the release notes say how to open it.
+On the [Releases](https://github.com/Beyond3345/Bagel/releases) page:
+
+- **macOS (Apple silicon):** [beta 4](https://github.com/Beyond3345/Bagel/releases/tag/v1.0.0-beta.4).
+- **Windows (64-bit) and Linux (x86_64):** [beta 1](https://github.com/Beyond3345/Bagel/releases/tag/v1.0.0-beta.1),
+  without what was added since.
+
+The beta isn't notarised or code-signed yet; the release notes say how to open it. Copy your data
+folder before you update: an older Bagel can't open data that a newer one has used.
 
 ## Build from source
 
