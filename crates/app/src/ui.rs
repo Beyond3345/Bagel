@@ -327,7 +327,7 @@ pub fn title_over(title: impl Into<SharedString>, below: Div) -> Div {
 
 /// `line` with all of `text` on hover when it has more than `fits` letters.
 // ponytail: counts letters instead of measuring, so a long one in a wide row shows it too
-fn whole_if_long(line: Div, text: &SharedString, fits: usize) -> Div {
+pub fn whole_if_long(line: Div, text: &SharedString, fits: usize) -> Div {
     if text.chars().count() <= fits {
         return line;
     }

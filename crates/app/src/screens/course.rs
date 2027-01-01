@@ -274,6 +274,7 @@ impl CoursePage {
     /// Shows a problem and scrolls to it: under the open panel at the top, else at the end,
     /// below the add row.
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
+        form::stay(cx);
         self.problem = Some(e.into());
         if self.panel == Panel::None {
             self.scroll.scroll_to_bottom();

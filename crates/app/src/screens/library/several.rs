@@ -238,12 +238,7 @@ impl Render for SeveralSheet {
                                     .on_click(cx.listener(|this, _, w, cx| this.close(w, cx))),
                             ),
                     )
-                    .children(self.unsaved.question(
-                        &t,
-                        Self::close,
-                        |this, _, _| this.unsaved.keep(),
-                        cx,
-                    )),
+                    .children(self.unsaved.question(&t, Some(Self::save), Self::close, cx)),
             );
         form::keys(div(), Self::save, Self::escape, cx)
             .id("several-scrim")

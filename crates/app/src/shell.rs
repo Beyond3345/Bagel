@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 
 use crate::palette::Palette;
-use crate::screens::cv::{Left, may_leave};
+use crate::screens::cv::Left;
 use crate::screens::{
     application::ApplicationPage, assessment::AssessmentPage, course::CoursePage,
     courses::CoursesPage, cv::CvPage, library::LibraryPage, references::ReferencesPage,
@@ -421,7 +421,10 @@ impl Shell {
         self.close_palette(window, cx);
         self.term_menu = false;
         // the CV's forms save themselves first, or stay to say why they can't
-        let left = may_leave(window, cx);
+        let me = cx.weak_entity();
+        let left = crate::form::may_leave_then(window, cx, move |window, cx| {
+            let _ = me.update(cx, |me, cx| me.go_and(route, start, window, cx));
+        });
         if left == Left::Stay {
             return cx.notify();
         }
@@ -514,6 +517,11 @@ impl Shell {
             }
             Route::Cv(at) => {
                 let v = cx.new(|cx| CvPage::new(at, window, cx));
+                if let (CvAt::Letters(Some(_)), Some(Route::Application(id))) =
+                    (at, self.before.last())
+                {
+                    v.update(cx, |v, _| v.letter_for = Some(*id));
+                }
                 self.show(&v, window, cx);
             }
             Route::Application(id) => {

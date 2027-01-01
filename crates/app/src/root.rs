@@ -19,6 +19,8 @@ use crate::shell::{Route, Shell};
 use crate::ui::OpenSheet;
 
 #[cfg(test)]
+mod asked_tests;
+#[cfg(test)]
 mod click_tests;
 mod data;
 #[cfg(test)]
@@ -213,8 +215,14 @@ impl Root {
             self.with_shell(cx, |shell, cx| shell.close_palette(window, cx));
         }
         // a CV form that can't be saved stays and says why
-        if !locked && cv::may_leave(window, cx) == cv::Left::Stay {
-            return;
+        if !locked {
+            let me = cx.weak_entity();
+            let left = crate::form::may_leave_then(window, cx, move |window, cx| {
+                let _ = me.update(cx, |this, cx| this.quit(window, cx));
+            });
+            if left == cv::Left::Stay {
+                return;
+            }
         }
         if self.told_key(cx) {
             let detail = if locked {

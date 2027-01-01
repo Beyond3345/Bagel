@@ -84,12 +84,12 @@ impl CvPage {
     }
 
     pub(super) fn question(&self, t: &BagelTheme, cx: &Context<Self>) -> Option<Div> {
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.asking.keep();
-        self.asking.question(t, Self::cancel_form, keep, cx)
+        self.asking
+            .question(t, Some(Self::save_form), Self::cancel_form, cx)
     }
 
     pub(super) fn row_question(&self, t: &BagelTheme, cx: &Context<Self>) -> Option<Div> {
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.asking.keep();
-        self.asking.question(t, Self::cancel_row, keep, cx)
+        self.asking
+            .question(t, Some(Self::save_row), Self::cancel_row, cx)
     }
 }

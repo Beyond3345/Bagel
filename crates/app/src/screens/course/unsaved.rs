@@ -75,11 +75,10 @@ impl CoursePage {
             Panel::Paste => Self::import_paste,
             _ => Self::save_edit,
         };
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         let col = div().flex_none().flex().flex_col().gap(px(8.));
         form::keys(col, save, Self::escape, cx)
             .child(panel)
-            .children(self.unsaved.question(t, Self::discard, keep, cx))
+            .children(self.unsaved.question(t, Some(save), Self::discard, cx))
     }
 
     /// Before another page replaces this one.

@@ -107,23 +107,11 @@ impl AssessmentPage {
                 this.keep_step(cx);
                 async {}
             }),
-            cx.subscribe_in(
-                &new_step,
-                window,
-                |this, input, e: &InputEvent, window, cx| {
-                    if matches!(e, InputEvent::PressEnter { .. }) {
-                        let text = input.read(cx).value();
-                        let r = this
-                            .a
-                            .as_ref()
-                            .map_or(Ok(0), |a| steps::add_step(&db(cx), a.id, &text));
-                        if r.is_ok() {
-                            input.update(cx, |s, cx| s.set_value("", window, cx));
-                        }
-                        this.done(r.map(|_| ()), cx);
-                    }
-                },
-            ),
+            cx.subscribe_in(&new_step, window, |this, _, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::PressEnter { .. }) {
+                    this.add_step(window, cx);
+                }
+            }),
             cx.observe_window_activation(window, Self::window_back),
             cx.subscribe_in(&score, window, |this, _, e: &InputEvent, _, cx| match e {
                 InputEvent::PressEnter { .. } => this.save_score(cx),
@@ -201,6 +189,7 @@ impl AssessmentPage {
     /// Shows a problem and scrolls to it: at the top of the open hand-in panel, else under the
     /// tags.
     fn fail(&mut self, e: impl Into<Problem>, cx: &mut Context<Self>) {
+        crate::form::stay(cx);
         self.problem = Some(e.into());
         // the page's children: the header, the edit panel when open, then the hand-in panel or
         // the tags, the handed-in line and the problem
@@ -487,8 +476,8 @@ impl Render for AssessmentPage {
                         .child(ScrollBounce::new("assessment-bounce", &self.scroll, page))
                         .vertical_scrollbar(&self.scroll),
                     &t,
+                    Some(Self::save_loose),
                     Self::discard_loose,
-                    |this, _, _| this.loose.keep(),
                     cx,
                 ),
             )

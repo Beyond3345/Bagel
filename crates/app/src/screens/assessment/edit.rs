@@ -2,7 +2,7 @@
 
 use bagel_core::Error;
 use bagel_core::courses::{self, Assessment, AssessmentInput, KINDS};
-use bagel_core::{cv, grades};
+use bagel_core::{cv, grades, steps};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -176,6 +176,27 @@ impl AssessmentPage {
         self.score_unsaved(cx) || !self.new_step.read(cx).value().trim().is_empty()
     }
 
+    /// Saves the score, then the step; one that can't be saved holds back the other.
+    pub(super) fn save_loose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.score_unsaved(cx) {
+            self.save_score(cx);
+        }
+        if !self.score_unsaved(cx) && self.loose_unsaved(cx) {
+            self.add_step(window, cx);
+        }
+    }
+
+    /// Adds the step typed under the list.
+    pub(super) fn add_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.new_step.read(cx).value();
+        let add = |a: &Assessment| steps::add_step(&db(cx), a.id, &text);
+        let r = self.a.as_ref().map_or(Ok(0), add);
+        if r.is_ok() {
+            (self.new_step).update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.done(r.map(|_| ()), cx);
+    }
+
     pub(super) fn discard_loose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for input in [&self.score, &self.new_step] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -323,7 +344,6 @@ impl AssessmentPage {
         let words = bagel_core::next::IMPORTANCE.map(|(w, _)| w);
         let kinds = KINDS.map(ui::kind_word);
         let pick = cx.entity();
-        let keep = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| this.unsaved.keep();
         form::keys(ui::panel(t), Self::save_edit, Self::escape_edit, cx)
             .p(px(12.))
             .gap(px(10.))
@@ -471,6 +491,9 @@ impl AssessmentPage {
                     .child(div().flex_grow(1.))
                     .child(self.remove_row(project, t, cx)),
             )
-            .children(self.unsaved.question(t, Self::discard_edit, keep, cx))
+            .children(
+                self.unsaved
+                    .question(t, Some(Self::save_edit), Self::discard_edit, cx),
+            )
     }
 }

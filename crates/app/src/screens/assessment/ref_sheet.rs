@@ -417,8 +417,8 @@ impl Render for RefSheet {
                     )
                     .children(self.unsaved.question(
                         &t,
+                        Some(|this: &mut Self, _, cx| this.add_pasted(cx)),
                         Self::close,
-                        |this, _, _| this.unsaved.keep(),
                         cx,
                     )),
             );
