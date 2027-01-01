@@ -251,6 +251,35 @@ fn marks_of_lists() {
         read("# Work\n**Tutor**, *HKU*, May 2025\n- 5 * 3 * 2 snake_case"),
         ["Work: Tutor, HKU [2025-05/] (5 * 3 * 2 snake_case)"]
     );
+    assert_eq!(
+        read("# Work\n_Tutor_, May 2025\n- See https://example.com/_a_/b"),
+        ["Work: Tutor [2025-05/] (See https://example.com/_a_/b)"]
+    );
+}
+
+#[test]
+fn markdown_links_become_the_records_own() {
+    let text = "# Projects\n## [Truss solver](https://example.com/truss)\n- Wrote the [manual](https://example.com/m) alone\n- [Code](https://example.com/c) | [Demo](https://example.com/d)\n- Used [brackets] (and these)";
+    let r = &parse_text(text)[0].records[0];
+    assert_eq!(r.title, "Truss solver");
+    assert_eq!(
+        r.lines,
+        ["Wrote the manual alone", "Used [brackets] (and these)"]
+    );
+    let links: Vec<_> = r
+        .links
+        .iter()
+        .map(|l| (&*l.label, l.url.rsplit('/').next().unwrap()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("Truss solver", "truss"),
+            ("manual", "m"),
+            ("Code", "c"),
+            ("Demo", "d")
+        ]
+    );
 }
 
 #[test]

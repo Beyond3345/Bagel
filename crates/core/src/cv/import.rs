@@ -8,8 +8,8 @@ use rusqlite::Connection;
 
 use super::months::month_year;
 use super::{
-    Entry, EntryInput, Section, Skill, add_entry, add_section, add_skill, entries, entry,
-    remove_entry, remove_skill, roles, sections, skills,
+    Entry, EntryInput, EntryLink, Section, Skill, add_entry, add_section, add_skill, entries,
+    entry, remove_entry, remove_skill, roles, sections, skills,
 };
 use crate::{Error, Result};
 
@@ -32,6 +32,7 @@ pub struct ImportedRecord {
     /// `YYYY-MM` or `present`.
     pub ends: Option<String>,
     pub lines: Vec<String>,
+    pub links: Vec<EntryLink>,
 }
 
 impl ImportedRecord {
@@ -155,7 +156,9 @@ pub fn parse_text(text: &str) -> Vec<Imported> {
         let records = if is_skills(&title) {
             records::skills(items)
         } else {
-            records::read(items)
+            let mut records = records::read(items);
+            records.iter_mut().for_each(take_links);
+            records
         };
         if !records.is_empty() {
             out.push(Imported { title, records });
@@ -174,6 +177,23 @@ pub fn parse_text(text: &str) -> Vec<Imported> {
         }
     }
     out
+}
+
+/// Markdown's links in a record become the record's own.
+fn take_links(r: &mut ImportedRecord) {
+    r.links = lines::take_links(&mut r.title);
+    if let (true, Some(link)) = (r.title.is_empty(), r.links.first()) {
+        r.title.clone_from(&link.label);
+    }
+    for line in &mut r.lines {
+        r.links.extend(lines::take_links(line));
+    }
+    r.lines.retain(|l| !l.is_empty());
+}
+
+/// A line without its bullet or number.
+pub(crate) fn unmarked(line: &str) -> &str {
+    lines::marked(line).map_or(line, |(_, rest)| rest)
 }
 
 /// The section a heading's records go to: one of the same name (case ignored).
@@ -339,7 +359,7 @@ pub fn add_imported(conn: &Connection, parsed: &[Imported], places: bool) -> Res
                     starts: r.starts.clone(),
                     ends: r.ends.clone(),
                     bullets: r.lines.clone(),
-                    ..EntryInput::default()
+                    links: r.links.clone(),
                 },
             )?;
             report.added.entries.push(entry(&tx, new)?);

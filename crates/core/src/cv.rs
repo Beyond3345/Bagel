@@ -43,12 +43,13 @@ pub use entries::{
 };
 pub use export::{
     DATA_LATEX, DATA_TYPST, DocSection, Document, Export, Format, LetterParts, document, export,
-    folder_beside, missing_letters, new_folder, own_photo, suggest_folder,
+    exported, folder_beside, missing_letters, new_folder, own_photo, suggest_folder,
 };
 pub use files::{
     Attachment, FileOwner, MAX_FILE, attach_file, attach_files, attachments, clear_copies,
     remove_attachment, save_attachment, save_attachments, write_attachment,
 };
+pub(crate) use import::unmarked;
 pub use import::{
     Added, AddedTop, ImportReport, Imported, ImportedRecord, There, Top, add_imported, add_top,
     already_there, doubtful, news as top_news, parse_file, parse_text, remove_imported, remove_top,

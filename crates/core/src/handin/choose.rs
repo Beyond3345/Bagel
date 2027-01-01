@@ -330,6 +330,15 @@ pub fn check(conn: &Connection, id: i64, path: &Path) -> Result<Check> {
             title?
         ));
     }
+    let handed = super::get(conn, id)?;
+    if let Some((_, at)) =
+        (handed.handed.as_ref()).filter(|_| handed.files.iter().any(|f| f.1 == sha))
+    {
+        let day = at.split('T').next().unwrap_or(at);
+        warnings.push(format!(
+            "You already handed in this same file here, on {day}."
+        ));
+    }
     if let Some(app) = apple(path) {
         warnings.push(format!(
             "Only {app} opens this file. Unless the assignment asks for it, export a PDF (File › Export To › PDF) and hand that in."

@@ -124,3 +124,36 @@ fn classes_every_day_are_all_read() {
     let other = summer.replace("DAILY;", "DAILY;INTERVAL=2;");
     assert_eq!(import(&conn, other, day(3, 1)).unwrap().skipped, 1);
 }
+
+#[test]
+fn two_deadlines_of_one_title_stay_two() {
+    let (conn, _, course) = course();
+    let one = "BEGIN:VEVENT\nUID:r-1\nSUMMARY:Reflection [CIVL2101]\nDTSTART:20270305T170000\nEND:VEVENT\n";
+    let add = |events: &str| {
+        let file = format!("BEGIN:VCALENDAR\n{events}END:VCALENDAR\n");
+        let found = deadlines(&conn, file).unwrap().0;
+        let chosen: Vec<_> = found.into_iter().map(|d| (d, 5.0)).collect();
+        add_deadlines(&conn, &chosen).unwrap().len()
+    };
+    assert_eq!(add(one), 1);
+    let two = one.replace("r-1", "r-2").replace("0305T", "0312T");
+    let both = format!("{two}{one}");
+    assert_eq!(add(&both), 1, "only the later one is new");
+    assert_eq!(add(&both), 0);
+    let due: Vec<_> = (courses::assessments(&conn, course).unwrap().iter())
+        .map(|a| a.due_at().unwrap().date())
+        .collect();
+    assert_eq!(due, [day(3, 5), day(3, 12)]);
+}
+
+#[test]
+fn an_absurd_length_is_left_out() {
+    let file = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:CIVL2101\nDTSTART:20270304T090000\nDURATION:P99999999W\nEND:VEVENT\nEND:VCALENDAR";
+    let (conn, ..) = course();
+    let _ = import(&conn, file, day(3, 1));
+    let all = classes_between(&conn, day(3, 1), day(3, 7)).unwrap();
+    assert!(
+        all.iter()
+            .all(|c| c.ends - c.starts < chrono::Duration::days(2))
+    );
+}

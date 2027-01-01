@@ -470,5 +470,6 @@ fn duration(s: &str) -> Option<Duration> {
         total = total.checked_add(&Duration::try_seconds(secs)?)?;
         n.clear();
     }
-    Some(total)
+    // no class or deadline lasts longer; a date far beyond it can't be written
+    (total <= Duration::days(366)).then_some(total)
 }

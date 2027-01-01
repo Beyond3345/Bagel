@@ -253,6 +253,7 @@ impl ImportFolder {
             });
             self.terms[i].dates_text = text.unwrap_or_default();
         }
+        let some = self.courses.iter().any(|q| q.file.is_some());
         let places = self.others.iter_mut().flat_map(|o| &mut o.places);
         let all = (self.courses.iter_mut()).chain(places.filter_map(|p| p.course.as_mut()));
         for q in all {
@@ -261,7 +262,7 @@ impl ImportFolder {
             q.known = seen.and_then(|s| s.known.clone());
             q.quiet = seen
                 .is_some_and(|s| s.known.is_some() && s.news.is_empty() && s.problems.is_empty());
-            q.notes = seen.map_or_else(Vec::new, |s| notes(s, q.file.as_ref()));
+            q.notes = seen.map_or_else(Vec::new, |s| notes(s, q.file.as_ref(), some));
         }
         Ok(())
     }
@@ -365,7 +366,7 @@ fn term_word(have: &[courses::Term], scan: &adopt::Scan) -> String {
 }
 
 /// "New in bagel-course.txt: Quiz 1 (10%, 2025-10-01, 8/10), target 80%", then what can't be used.
-fn notes(s: &adopt::CourseSeen, file: Option<&adopt::FileText>) -> Vec<String> {
+fn notes(s: &adopt::CourseSeen, file: Option<&adopt::FileText>, some: bool) -> Vec<String> {
     let name = adopt::COURSE_FILE;
     let news = s.news.join(", ");
     let had = if s.known.is_some() {
@@ -378,6 +379,8 @@ fn notes(s: &adopt::CourseSeen, file: Option<&adopt::FileText>) -> Vec<String> {
         Some(Ok(_)) if news.is_empty() => out.push(format!("{had}Nothing new in {name}.")),
         Some(Ok(_)) => out.push(format!("{had}New in {name}: {news}.")),
         // one that can't be read is named above the list
+        // said only where other courses have one: many folders have none at all
+        None if had.is_empty() && some => out.push(format!("It has no {name}.")),
         Some(Err(_)) | None if had.is_empty() => {}
         Some(Err(_)) | None => out.push(had.trim_end().to_owned()),
     }

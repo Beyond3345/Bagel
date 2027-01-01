@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::stacked;
 use crate::screens::cv::ask_first;
 use crate::screens::settings::{Opt, SettingsPage, opt};
-use crate::shell::{Nav, db};
+use crate::shell::{CvAt, Nav, Route, db};
 use crate::theme::BagelTheme;
 use crate::ui;
 
@@ -70,6 +70,19 @@ fn more(
     }))
 }
 
+/// The page that shows what a conflict is about, for what has one.
+fn page_of(c: &Listed) -> Option<Route> {
+    let id = c.row?;
+    match c.table.as_str() {
+        "courses" => Some(Route::Course(id)),
+        "assessments" => Some(Route::Assessment(id)),
+        "library_items" => Some(Route::Library(Some(id))),
+        "cv_entries" => Some(Route::Cv(CvAt::Record(id))),
+        "applications" => Some(Route::Application(id)),
+        _ => None,
+    }
+}
+
 impl SettingsPage {
     pub(super) fn history(
         &self,
@@ -100,6 +113,12 @@ impl SettingsPage {
                         format!("{} ({})", c.says(), c.at.replace('T', " ")),
                         t,
                     )))
+                    .when_some(page_of(c), |d, page| {
+                        d.child(
+                            ui::ghost(("open-changed", i), None, "Open", t)
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Nav::Go(page)))),
+                        )
+                    })
                     .when(c.usable, |d| {
                         d.child(
                             ui::ghost(("use-other", i), None, "Use the other", t).on_click(

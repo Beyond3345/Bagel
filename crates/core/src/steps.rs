@@ -41,6 +41,31 @@ pub fn add_step(conn: &Connection, assessment_id: i64, text: &str) -> Result<i64
     Ok(new_id)
 }
 
+/// The lines of a pasted list, each without its bullet, number or tick box.
+pub fn listed(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(|line| {
+            let line = line.trim();
+            let line = crate::cv::unmarked(line);
+            let boxed = ["[ ]", "[x]", "[X]"]
+                .iter()
+                .find_map(|b| line.strip_prefix(b));
+            boxed.unwrap_or(line).trim()
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// Adds several, in their order: all or none. Returns their ids.
+pub fn add_steps(conn: &Connection, assessment_id: i64, texts: &[&str]) -> Result<Vec<i64>> {
+    let tx = conn.unchecked_transaction()?;
+    let ids = (texts.iter())
+        .map(|text| add_step(&tx, assessment_id, text))
+        .collect::<Result<_>>()?;
+    tx.commit()?;
+    Ok(ids)
+}
+
 /// Changes a step's words; its tick and place stay.
 pub fn rename_step(conn: &Connection, id: i64, text: &str) -> Result<()> {
     let text = text.trim();
@@ -148,5 +173,20 @@ mod tests {
         );
         remove_step(&c, ids[1]).unwrap();
         assert!(rename_step(&c, ids[1], "gone").is_err());
+    }
+
+    #[test]
+    fn a_pasted_list_is_as_many_steps() {
+        let list =
+            "- [ ] Read the brief\n  \u{2022} Collect data\n\n3) Write up\n- [x] Check - twice";
+        assert_eq!(
+            listed(list),
+            [
+                "Read the brief",
+                "Collect data",
+                "Write up",
+                "Check - twice"
+            ]
+        );
     }
 }

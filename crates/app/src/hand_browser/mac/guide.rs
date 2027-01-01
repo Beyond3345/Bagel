@@ -10,8 +10,8 @@ use objc2::{
     DefinedClass as _, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
 };
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse, NSPopUpButton,
-    NSView, NSWindow, NSWindowDelegate,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSModalResponse,
+    NSModalResponseAbort, NSPopUpButton, NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
     NSArray, NSData, NSError, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -94,6 +94,10 @@ define_class!(
             // closed by hand: AppKit is still using the window, so it goes at the end of the event
             if let Some(window) = OPEN.take() {
                 window.setDelegate(None);
+                // as `close`: an alert that waits behind another gets its answer
+                for sheet in window.sheets() {
+                    window.endSheet_returnCode(&sheet, NSModalResponseAbort);
+                }
                 let _ = Retained::autorelease_ptr(window);
             }
         }

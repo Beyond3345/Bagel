@@ -69,7 +69,7 @@ fn dated_record(title: &str, dates: Option<Span>) -> ImportedRecord {
         title: tidy(title),
         starts,
         ends,
-        lines: Vec::new(),
+        ..ImportedRecord::default()
     }
 }
 

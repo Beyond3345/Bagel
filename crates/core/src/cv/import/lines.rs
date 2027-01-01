@@ -1,5 +1,7 @@
 //! The lines of a CV's text, each with the mark it starts with.
 
+use crate::cv::EntryLink;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mark {
     None,
@@ -106,12 +108,14 @@ fn page_number(line: &str, name: &str) -> bool {
 /// Takes Markdown's stars off words set in bold or italics; `5 * 3` keeps its star.
 fn without_stars(text: &str) -> String {
     let mut out = text.to_owned();
-    for star in ["***", "**", "*", "__"] {
+    for star in ["***", "**", "*", "__", "_"] {
         let mut from = 0;
         while let Some(open) = out[from..].find(star).map(|i| from + i) {
             let inner = open + star.len();
             let opens = !out[..open].ends_with(char::is_alphanumeric)
-                && out[inner..].starts_with(|c: char| !c.is_whitespace());
+                && out[inner..].starts_with(|c: char| !c.is_whitespace())
+                // part of an address
+                && !(star == "_" && out[..open].ends_with(['/', '.', '-', '=', '&', '?', '#', '@']));
             let close = out[inner..]
                 .match_indices(star)
                 .map(|(i, _)| inner + i)
@@ -130,6 +134,40 @@ fn without_stars(text: &str) -> String {
         }
     }
     out
+}
+
+/// Takes Markdown's links (`[GitHub](https://…)`) out of `text`, which keeps their words; one that
+/// is nothing but links is left empty.
+pub(super) fn take_links(text: &mut String) -> Vec<EntryLink> {
+    let (mut out, mut rest, mut kept, mut other) = (Vec::new(), &**text, String::new(), false);
+    while let Some((before, label, url, after)) = first_link(rest) {
+        kept.push_str(before);
+        kept.push_str(label);
+        other |= before.contains(char::is_alphanumeric);
+        out.push(EntryLink {
+            label: label.to_owned(),
+            url: url.to_owned(),
+        });
+        rest = after;
+    }
+    if out.is_empty() {
+        return out;
+    }
+    kept.push_str(rest);
+    other |= rest.contains(char::is_alphanumeric);
+    *text = if other { kept } else { String::new() };
+    out
+}
+
+/// What is before it, its words, its address and what is after it.
+fn first_link(text: &str) -> Option<(&str, &str, &str, &str)> {
+    text.match_indices("](http").find_map(|(at, _)| {
+        let open = text[..at].rfind('[')?;
+        let (url, after) = text[at + 2..].split_once(')')?;
+        let label = text[open + 1..at].trim();
+        let fits = !label.is_empty() && !url.contains(char::is_whitespace);
+        fits.then_some((&text[..open], label, url, after))
+    })
 }
 
 /// One line without its mark and stars.

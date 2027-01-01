@@ -21,11 +21,12 @@ impl Today {
             let (code, icon, hue) = self.identity(a.course_id);
             let (id, due) = (a.id, a.due_at().unwrap_or(self.now));
             let title = format!("{code} {}", a.title);
-            let detail = if note.is_empty() {
-                "Put the room and seat in its notes".to_owned()
+            let about = if note.is_empty() {
+                "put the room and seat in its notes"
             } else {
-                note.clone()
+                note
             };
+            let detail = format!("{} · {about}", due_text(due));
             ui::row(t, i + 1 == n)
                 .id(("exam", u64::try_from(id).unwrap_or_default()))
                 .map(|r| ui::press(r, title.clone(), t))
@@ -34,13 +35,6 @@ impl Today {
                 .child(ui::badge(&icon, hue, 24., t))
                 .child(ui::title_detail(title, detail, t))
                 .child(ui::tag(days_left(due, self.now), None, t))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.5))
-                        .text_color(t.mute)
-                        .child(due_text(due)),
-                )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(Nav::Go(Route::Assessment(id)));
                 }))

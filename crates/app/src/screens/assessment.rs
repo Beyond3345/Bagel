@@ -232,7 +232,8 @@ impl AssessmentPage {
             courses::remove_assessment(c, a.id)
         }) {
             Ok(()) => {
-                handin::forget(a.id, cx);
+                // what is out stays noted: Undo brings the assessment back
+                handin::close_for(a.id, cx);
                 self.a = None;
                 cx.emit(Nav::Changed);
                 cx.emit(Nav::Go(Route::Course(a.course_id)));

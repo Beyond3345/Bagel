@@ -90,19 +90,17 @@ impl CoursePage {
             let credits = grades::parse_credits(&credits)?;
             let bands = bagel_core::study::bands(&conn).unwrap_or_default();
             let target = grades::parse_target(&target, &bands)?;
-            courses::save_course(
-                &conn,
-                c.id,
-                &CourseInput {
-                    code,
-                    name,
-                    credits,
-                    target,
-                    icon: c.icon.clone(),
-                    hue: c.hue.clone(),
-                },
-                Some(grade.as_str()),
-            )
+            let input = CourseInput {
+                code,
+                name,
+                credits,
+                target,
+                icon: c.icon.clone(),
+                hue: c.hue.clone(),
+            };
+            crate::undo::record("Course changed", cx, |conn| {
+                courses::save_course(conn, c.id, &input, Some(grade.as_str()))
+            })
         })();
         if r.is_ok() {
             self.panel = Panel::None;

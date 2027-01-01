@@ -42,11 +42,16 @@ pub fn close_window(cx: &mut App) {
     cx.spawn(async |_| hand_browser::close()).detach();
 }
 
-/// Forgets the copies that are out for this assessment.
-pub(super) fn forget(id: i64, cx: &mut App) {
+/// Closes the hand-in window if it is this assessment's.
+pub(super) fn close_for(id: i64, cx: &mut App) {
     if cx.default_global::<OpenFor>().0 == Some(id) {
         close_window(cx);
     }
+}
+
+/// Forgets the copies that are out for this assessment.
+pub(super) fn forget(id: i64, cx: &mut App) {
+    close_for(id, cx);
     if let Err(e) = handin::forget_out(&db(cx), id) {
         tracing::error!(
             original = e.original(),

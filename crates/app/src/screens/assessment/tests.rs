@@ -3,7 +3,9 @@
 use bagel_core::courses::{self, AssessmentInput};
 use bagel_core::handin;
 use bagel_core::library::{self, ItemInput};
-use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use gpui_kit::{
+    AppContext as _, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point, px, size,
+};
 
 use super::AssessmentPage;
 use crate::root::DataDir;
@@ -202,4 +204,27 @@ fn a_web_page_is_linked_from_its_address(cx: &mut TestAppContext) {
         let address = page.and_then(|l| l.path.to_str());
         assert_eq!(address, Some("https://www.example.edu/quiz"));
     });
+}
+
+#[gpui_kit::test]
+fn a_pasted_list_is_as_many_steps(cx: &mut TestAppContext) {
+    let (root, mut window, id) = bagel(cx, "paste-steps");
+    let window = &mut window;
+    let steps = |window: &mut VisualTestContext| {
+        let all = window.update(|_, cx| bagel_core::steps::steps(&db(cx), id).unwrap());
+        all.into_iter().map(|s| s.text).collect::<Vec<_>>()
+    };
+    go(&root, Route::Assessment(id), window);
+    window.write_to_clipboard(ClipboardItem::new_string("- Read\n- Write".into()));
+    click("Add a step", window);
+    window.dispatch_action(gpui_kit::component::input::Paste);
+    window.run_until_parked();
+    assert_eq!(steps(window), ["Read", "Write"]);
+    window.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.with_shell(cx, |shell, cx| shell.undo_last(window, cx));
+        });
+    });
+    window.run_until_parked();
+    assert_eq!(steps(window), [""; 0]);
 }

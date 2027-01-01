@@ -287,8 +287,26 @@ pub fn export(conn: &Connection, e: &Export) -> Result<PathBuf> {
     written
 }
 
+/// Whether Bagel exported into `folder` before: a data file by that name may be the user's own.
+pub fn exported(folder: &Path, format: Format) -> bool {
+    std::fs::read_to_string(folder.join(format.data_file())).is_ok_and(|text| match format {
+        Format::Latex => text.starts_with("% cv-data.tex: written by Bagel"),
+        Format::Typst => serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| {
+            ["name_alt", "main", "side", "letter"]
+                .iter()
+                .all(|k| v.get(k).is_some())
+        }),
+    })
+}
+
 fn write(conn: &Connection, e: &Export, doc: &Document) -> Result<PathBuf> {
     let data = e.folder.join(e.format.data_file());
+    if data.exists() && !exported(e.folder, e.format) {
+        return Err(Error::Rule(format!(
+            "The {} in this folder isn't one Bagel wrote, and the export would replace it. Choose another folder.",
+            e.format.data_file()
+        )));
+    }
     if !data.exists() {
         if let Some(style) = e.style {
             copy_style(style, e)?;

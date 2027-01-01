@@ -29,10 +29,10 @@ pub fn spreadsheet(conn: &Connection) -> Result<String> {
             }
             .worth(scale.unwrap_or(Scale::Four), &bands);
             let cells = [
-                t.year.clone(),
-                t.name.clone(),
-                c.code.clone(),
-                c.name.clone(),
+                words(&t.year),
+                words(&t.name),
+                words(&c.code),
+                words(&c.name),
                 c.credits.to_string(),
                 c.grade.clone().unwrap_or_default(),
                 so_far.map_or_default(|p| format!("{p:.1}")),
@@ -61,6 +61,15 @@ pub fn spreadsheet(conn: &Connection) -> Result<String> {
     Ok(out)
 }
 
+/// A name as text: one that starts like a formula would be run as one.
+fn words(name: &str) -> String {
+    if name.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 fn line(out: &mut String, cells: impl IntoIterator<Item = impl AsRef<str>>) {
     for (i, cell) in cells.into_iter().enumerate() {
         let cell = cell.as_ref();
@@ -78,6 +87,12 @@ fn line(out: &mut String, cells: impl IntoIterator<Item = impl AsRef<str>>) {
 mod tests {
     use super::*;
     use crate::courses::CourseInput;
+
+    #[test]
+    fn a_name_is_never_a_formula() {
+        assert_eq!(words("=1+2"), "'=1+2");
+        assert_eq!(words("Maths -1"), "Maths -1");
+    }
 
     #[test]
     fn courses_and_totals_as_a_table() {

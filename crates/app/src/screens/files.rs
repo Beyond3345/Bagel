@@ -135,10 +135,14 @@ fn detail(l: &Link, fact: Option<&Fact>) -> String {
         (links::WEB, _) => "Web page".into(),
         _ => "Linked file".into(),
     };
-    let Some(fact) = fact.filter(|_| l.kind != "file" && l.kind != links::WEB) else {
+    let Some(fact) = fact.filter(|_| l.kind != links::WEB) else {
         return what;
     };
     let f = &fact.fresh;
+    if l.kind == "file" {
+        let at = f.newest.as_ref().map(|n| ago(n.modified));
+        return at.map_or(what.clone(), |at| format!("{what} · changed {at}"));
+    }
     let name = |t: &FileTime| {
         t.path
             .file_name()

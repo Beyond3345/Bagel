@@ -26,6 +26,15 @@ fn the_record_says_when_it_is_of_an_earlier_time() {
     put_back_out(&c, &root, one, &staged).unwrap();
     let again = out(&c, &root, one).unwrap().unwrap();
     assert_eq!(again.files, staged);
+    // not over a newer copy made since
+    drop_out(&c, &root, one).unwrap();
+    file(&report, "abcd", 0);
+    let newer = stage(&root, one, std::slice::from_ref(&report)).unwrap();
+    note_out(&c, one, &newer).unwrap();
+    put_back_out(&c, &root, one, &staged).unwrap();
+    assert_eq!(std::fs::read(&newer[0].path).unwrap(), b"abcd");
+    drop_out(&c, &root, one).unwrap();
+    put_back_out(&c, &root, one, &staged).unwrap();
     record(&c, &root, one, &again.files).unwrap();
     assert_eq!(kept(&root, one, &get(&c, one).unwrap()).len(), 1);
 

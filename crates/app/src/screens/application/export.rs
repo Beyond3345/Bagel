@@ -242,7 +242,10 @@ impl Render for ExportSheet {
         let me2 = me.clone();
         let (green, _) = t.hue(Hue::Emerald);
         let data = self.format.data_file();
-        let first = self.folder.as_ref().is_none_or(|f| !f.join(data).exists());
+        let first = self
+            .folder
+            .as_ref()
+            .is_none_or(|f| !cv::exported(f, self.format));
         let holds = if self.id.is_some() {
             "The folder holds the CV, the cover letter, and letter and CV: compile the one you need."
         } else {

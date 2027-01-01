@@ -1,7 +1,7 @@
 //! The Steps card: tick, rename in place, move and remove steps, and add one at the end.
 
 use bagel_core::steps::{self, Step};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
@@ -23,6 +23,27 @@ pub(super) struct Editing {
 }
 
 impl AssessmentPage {
+    /// A list pasted into the field is as many steps; one line goes into the field as always.
+    fn paste_steps(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let text = (cx.read_from_clipboard()).and_then(|c| c.text());
+        let text = text.unwrap_or_default();
+        let lines = steps::listed(&text);
+        let Some(a) = self.a.as_ref().filter(|_| lines.len() > 1) else {
+            return;
+        };
+        cx.stop_propagation();
+        let r = steps::add_steps(&db(cx), a.id, &lines);
+        let r = r.map(|ids| {
+            crate::undo::offer(format!("{} steps added", ids.len()), cx, move |conn| {
+                for id in &ids {
+                    steps::remove_step(conn, *id)?;
+                }
+                Ok(None)
+            });
+        });
+        self.done(r, cx);
+    }
+
     fn rename_step(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
         self.save_step(false, cx);
         let text = step.text.clone();
@@ -96,6 +117,8 @@ impl AssessmentPage {
                     .child(
                         div()
                             .flex_grow(1.)
+                            .debug_selector(|| "Add a step".into())
+                            .capture_action(cx.listener(Self::paste_steps))
                             .child(Input::new(&self.new_step).appearance(false)),
                     ),
             )

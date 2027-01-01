@@ -1,5 +1,7 @@
 //! Deadlines from a learning site's calendar file (Canvas, Moodle and the like).
 
+use std::collections::HashSet;
+
 use chrono::NaiveDateTime;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -59,7 +61,22 @@ pub fn deadlines(conn: &Connection, file: impl AsRef<[u8]>) -> Result<(Vec<Deadl
             continue;
         };
         if known.is_none() {
-            let same = |a: &Assessment| a.title.to_lowercase() == title.to_lowercase();
+            // a site can have two of one title; each of them is one of Bagel's at most
+            let at = m.at.format(STORED).to_string();
+            let mut st = conn.prepare(
+                "SELECT id FROM assessments
+                  WHERE course_id = ?1 AND (calendar_uid IS NULL OR due = ?2)",
+            )?;
+            let free: HashSet<i64> = st
+                .query_map(params![course_id, at], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let taken =
+                |id| (out.iter()).any(|d: &Deadline| d.known.as_ref().is_some_and(|k| k.id == id));
+            let same = |a: &Assessment| {
+                a.title.to_lowercase() == title.to_lowercase()
+                    && free.contains(&a.id)
+                    && !taken(a.id)
+            };
             known = (courses::assessments(conn, course_id)?.into_iter()).find(same);
         }
         out.push(Deadline {

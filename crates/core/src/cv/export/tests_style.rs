@@ -129,6 +129,32 @@ fn a_folder_in_use_gets_a_new_one_inside() {
     assert_eq!(inside, dir.join("full-cv"));
     export(&c, &job(&inside, None)).unwrap();
     assert_eq!(new_folder(&c, None, &inside).unwrap(), inside, "an export");
+    // the student's own files by the names an export uses
+    for (format, text) in [
+        (Format::Typst, r#"{"basics": {}}"#),
+        (Format::Latex, "% mine"),
+    ] {
+        let mine = dir.join(format.data_file().replace('.', "-"));
+        let file = mine.join(format.data_file());
+        std::fs::create_dir(&mine).unwrap();
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(new_folder(&c, None, &mine).unwrap(), mine.join("full-cv"));
+        let over = Export {
+            format,
+            ..job(&mine, None)
+        };
+        assert!(export(&c, &over).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        // its own it writes again
+        let own = mine.join("full-cv");
+        let job = Export {
+            format,
+            ..job(&own, None)
+        };
+        export(&c, &job).unwrap();
+        export(&c, &job).unwrap();
+        assert_eq!(new_folder(&c, None, &own).unwrap(), own);
+    }
     let again = folder_beside(&c, None, &inside).unwrap();
     assert_eq!(again, dir.join("full-cv-2"));
 

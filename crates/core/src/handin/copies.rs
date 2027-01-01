@@ -242,7 +242,11 @@ pub fn drop_out(conn: &Connection, data_dir: &Path, id: i64) -> Result<()> {
 }
 
 /// Undo of "Mark submitted": the kept copies are out again, so that marking again is about them.
+/// Not when newer ones were made since.
 pub fn put_back_out(conn: &Connection, data_dir: &Path, id: i64, files: &[Staged]) -> Result<()> {
+    if out(conn, data_dir, id)?.is_some() {
+        return Ok(());
+    }
     let dir = folder(data_dir, id);
     std::fs::create_dir_all(&dir)?;
     for s in files {

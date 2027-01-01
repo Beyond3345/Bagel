@@ -131,6 +131,20 @@ pub fn merge_term(conn: &Connection, from: i64, into: i64) -> Result<Option<Stri
     }
     let one_folder = a.1.is_none() || a.1 == b.1;
     let mut notes = Vec::new();
+    let other = |code: &str| format!("{code} (from {from})");
+    // one a try before this moved and then couldn't merge
+    let all = courses::courses(conn, into)?;
+    for c in &all {
+        if let Some(left) = all.iter().find(|l| l.code == other(&c.code)) {
+            notes.extend(merge_course(conn, left.id, c.id)?);
+        }
+    }
+    let rename = |id: i64, code: &str| {
+        conn.execute(
+            "UPDATE courses SET code = ?2 WHERE id = ?1",
+            params![id, code],
+        )
+    };
     for c in courses::courses(conn, from)? {
         let there: Option<i64> = conn
             .query_row(
@@ -140,12 +154,9 @@ pub fn merge_term(conn: &Connection, from: i64, into: i64) -> Result<Option<Stri
             )
             .optional()?;
         // a course already there takes this one in, once both are in one term under two names
-        let moved = there.is_some().then(|| format!("{} (from {from})", c.code));
+        let moved = there.is_some().then(|| other(&c.code));
         if let Some(name) = &moved {
-            conn.execute(
-                "UPDATE courses SET code = ?2 WHERE id = ?1",
-                params![c.id, name],
-            )?;
+            rename(c.id, name)?;
         }
         if one_folder {
             conn.execute(
@@ -153,7 +164,11 @@ pub fn merge_term(conn: &Connection, from: i64, into: i64) -> Result<Option<Stri
                 [c.id, into],
             )?;
         } else {
-            notes.extend(move_course(conn, c.id, into)?);
+            let done = move_course(conn, c.id, into);
+            if done.is_err() && moved.is_some() {
+                rename(c.id, &c.code)?;
+            }
+            notes.extend(done?);
         }
         if let Some(there) = there {
             notes.extend(merge_course(conn, c.id, there)?);
@@ -269,6 +284,12 @@ mod tests {
             twin(&conn, Folder::Term(two)).unwrap(),
             Some((one, "Term 1".into()))
         );
+        // a drive that isn't there refuses it, and the next try still finds the twin
+        let away = dir.with_extension("away");
+        let _ = std::fs::remove_dir_all(&away);
+        std::fs::rename(&dir, &away).unwrap();
+        assert!(merge_term(&conn, two, one).is_err());
+        std::fs::rename(&away, &dir).unwrap();
         merge_term(&conn, two, one).unwrap();
         let left: Vec<i64> = (courses::courses(&conn, one).unwrap().iter())
             .map(|c| c.id)

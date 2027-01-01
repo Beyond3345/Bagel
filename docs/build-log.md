@@ -258,3 +258,11 @@ What to try is in `docs/manual-checklist.md`, most important first.
 - An item without a link opens its DOI, arXiv number, or the address under `howpublished` or `note`. That link is read from the entry each time and not saved, so a corrected DOI is followed.
 - When a project uses the key for another work, "Add as smith2020-2" adds the entry under a free key there. The Library keeps its own key.
 - `crates/core/src/bibtex/bib-cases.json` holds cases that every program writing to the same `.bib` should read alike: pairs of entries with the answer a person would give, and how authors and DOIs are read.
+
+## After an independent review (1 January 2027)
+- Undoing "Marked submitted" never replaces newer copies made for the hand-in page since. Removing an assessment keeps the note of what is out, so putting it back is complete.
+- Two deadlines of one title in a calendar file stay two. A deadline of another event is matched by its title only at the same time.
+- Merging two terms that can't finish leaves the course's code as it was, and the next try goes on.
+- An export replaces a `cv.json` or `cv-data.tex` only if Bagel wrote it (`cv::exported`).
+- In the course spreadsheet a name that starts like a formula gets a `'` before it.
+- A list pasted into "Add a step" becomes as many steps. A linked file says when it was last changed. The hand-in panel says when the chosen file already went in here. Conflicts in Settings have "Open". Markdown links in an imported CV become the record's links. The folder import says which course has no `bagel-course.txt` when others have one.

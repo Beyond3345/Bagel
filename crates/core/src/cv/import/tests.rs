@@ -356,6 +356,7 @@ fn doubtful_records_are_pointed_out() {
         starts: starts.map(str::to_owned),
         ends: None,
         lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+        ..ImportedRecord::default()
     };
     let s = Imported {
         title: "Experience".into(),

@@ -277,7 +277,8 @@ fn record_keeps_the_name_time_and_hash() {
         check(&c, two, &report).unwrap().warnings,
         ["You already handed in this same file for Assignment 1."]
     );
-    assert_eq!(check(&c, one, &report).unwrap().warnings, NONE);
+    let here = check(&c, one, &report).unwrap().warnings;
+    assert!(here[0].starts_with("You already handed in this same file here, on 2"));
 
     // a new version is copied but not handed in: the proof of the first stays
     file(&report, "abcd", 0);

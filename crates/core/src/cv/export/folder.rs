@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use super::{DATA_LATEX, DATA_TYPST};
+use super::{Format, exported};
 use crate::cv::{application_folder, applications};
 use crate::{Error, Result};
 
@@ -23,6 +23,10 @@ fn slug(words: &str, fallback: &str) -> String {
         "" => fallback.to_owned(),
         n => n.to_owned(),
     }
+}
+
+fn ours(folder: &Path) -> bool {
+    exported(folder, Format::Latex) || exported(folder, Format::Typst)
 }
 
 /// The application that `folder` is linked to, other than `me`.
@@ -59,9 +63,7 @@ pub fn suggest_folder(
 /// The folder to export to when the user picked `chosen`. One that holds other things gets a new
 /// folder inside it: the export would lie loose among them, and a `cv.tex` there would win.
 pub fn new_folder(conn: &Connection, application: Option<i64>, chosen: &Path) -> Result<PathBuf> {
-    let exported = [DATA_LATEX, DATA_TYPST]
-        .iter()
-        .any(|d| chosen.join(d).exists());
+    let exported = ours(chosen);
     let hidden = |n: &std::ffi::OsStr| {
         // the system's own notes about a folder
         n.to_string_lossy().starts_with('.') || n.eq_ignore_ascii_case("desktop.ini")
@@ -106,9 +108,7 @@ fn free_folder(
     };
     let first = parent.join(&name);
     let usable = |f: &Path| {
-        let ours = !new
-            && application.is_none()
-            && (f.join(DATA_LATEX).exists() || f.join(DATA_TYPST).exists());
+        let ours = !new && application.is_none() && self::ours(f);
         // linked but missing here still counts as taken: it may be on another computer
         (ours || !f.exists()) && matches!(taken_by(conn, application, f), Ok(None))
     };

@@ -124,6 +124,10 @@ impl LibraryPage {
     ) {
         let draft = self.draft(cx);
         let conn = db(cx);
+        // a copy can be deleted by itself; a file that was moved needs a way back
+        let moved = (self.file.clone().zip(placed))
+            .filter(|(from, (_, dest))| self.file_action == 2 && from != dest)
+            .map(|(from, (_, dest))| (from, dest.to_path_buf()));
         let r = (|| -> bagel_core::Result<(i64, Option<String>)> {
             if let Some((placing, dest)) = placed {
                 placing.keep(&conn, dest)?;
@@ -154,6 +158,11 @@ impl LibraryPage {
         })();
         match r {
             Ok((id, followed)) => {
+                if let Some((from, dest)) = moved {
+                    crate::undo::offer("File moved", cx, move |conn| {
+                        files::move_back(conn, &from, &dest).map(|()| None)
+                    });
+                }
                 self.mode = Mode::View;
                 self.load(cx);
                 self.select(id, window, cx);

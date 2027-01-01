@@ -53,6 +53,8 @@ pub struct Listed {
     /// The replaced value is all here, so it can take the kept one's place (`use_other`).
     pub usable: bool,
     pub table: String,
+    /// The row it is about; a setting has none.
+    pub row: Option<i64>,
     pub column: String,
     /// What it is about: "COMP1080 · Quiz 1".
     pub name: String,
@@ -91,6 +93,7 @@ pub fn conflicts(conn: &Connection) -> Result<Vec<Listed>> {
             kept: text(2)?,
             replaced: text(3)?,
             at: r.get(4)?,
+            row: r.get(5).unwrap_or_default(),
             table,
             column,
         });

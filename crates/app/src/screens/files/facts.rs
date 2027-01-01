@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bagel_core::links::{self, Freshness, Link};
+use bagel_core::links::{self, FileTime, Freshness, Link};
 use gpui_kit::{App, AppContext as _, Context, EntityId, Global};
 
 use super::link_name;
@@ -129,8 +129,17 @@ pub(super) fn read<V: 'static>(list: &[Link], cx: &mut Context<V>) {
     let task = cx.background_spawn(async move {
         old.into_iter()
             .map(|l| {
-                let fresh = if l.kind == "file" || l.kind == links::WEB || l.missing {
+                let fresh = if l.kind == links::WEB || l.missing {
                     Freshness::default()
+                } else if l.kind == "file" {
+                    let at = std::fs::metadata(&l.path).and_then(|m| m.modified()).ok();
+                    Freshness {
+                        newest: at.map(|modified| FileTime {
+                            path: l.path.clone(),
+                            modified,
+                        }),
+                        ..Freshness::default()
+                    }
                 } else {
                     links::freshness(&l.path)
                 };
