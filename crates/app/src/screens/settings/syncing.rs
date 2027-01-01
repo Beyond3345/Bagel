@@ -416,13 +416,15 @@ impl SettingsPage {
             self.confirm_join(t, cx).or_else(|| self.offer_copy(t, cx)).unwrap_or_else(|| opt(
                 "Join another computer",
                 "Already syncing Bagel elsewhere? Choose Add a device there, then type its sync code here and choose the same folder. This computer's Bagel data is backed up, then replaced by the other computer's.",
+                // its own width: the buttons go below the field, not into the text
                 div()
+                    .w(px(240.))
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
                     .child(
                         div()
-                            .w(px(240.))
+                            .w_full()
                             .on_action(cx.listener(|this, _: &Enter, w, cx| this.join(w, cx)))
                             .child(Input::new(&self.sync.code)),
                     )

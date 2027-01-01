@@ -445,6 +445,13 @@ impl Shell {
             self.before.drain(..over);
         }
         self.route = Some(route);
+        if matches!(
+            route,
+            Route::Library(_) | Route::References | Route::Cv(_) | Route::Application(_)
+        ) {
+            // the sidebar's last two rows, out of sight in a small window
+            self.side.scroll_to_bottom();
+        }
         self.stale = false;
         window.focus(&self.content, cx);
         if left == Left::Saved {

@@ -80,6 +80,18 @@ pub fn course_code(name: &str) -> Option<String> {
     ok.then_some(code)
 }
 
+/// `CIVL3110 Steel Structures` as its code and name, for a folder the user says is a course.
+pub fn code_and_name(folder: &str) -> Option<(String, String)> {
+    let breaks = folder.match_indices([' ', '_', '-']).map(|(i, _)| i);
+    breaks.take(2).find_map(|i| {
+        let name = folder[i..].trim_start_matches([' ', '_', '-']);
+        let code = course_code(&folder[..i])?;
+        // a number may still belong to the code
+        let named = name.starts_with(char::is_alphabetic);
+        named.then(|| (code, name.to_owned()))
+    })
+}
+
 pub(super) fn dirs(path: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(path).map_or_default(|e| {
         e.flatten()

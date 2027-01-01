@@ -84,7 +84,8 @@ impl ImportFolder {
                 if f.code.is_some() {
                     self.courses.push(q);
                 } else {
-                    let code = courses::normalise_code(&f.folder);
+                    let code = adopt::code_and_name(&f.folder)
+                        .map_or_else(|| courses::normalise_code(&f.folder), |(code, _)| code);
                     let place = Place {
                         term: Some(ti),
                         path,
@@ -327,8 +328,13 @@ fn course_question(
     let file = f.file.as_ref();
     let file = file.map(|t| adopt::course_file(t, Year::nearest()));
     let (name, credits) = file.map_or((None, None), |f| (f.name, f.credits));
-    // "Course" makes a folder's name the code
-    let code = (f.code.clone()).unwrap_or_else(|| courses::normalise_code(&f.folder));
+    // "Course" makes a folder's name the code, or its code and its name
+    let split = (f.code.is_none()).then(|| adopt::code_and_name(&f.folder));
+    let (code, named) = match split.flatten() {
+        Some((code, name)) => (Some(code), Some(name)),
+        None => (f.code.clone(), None),
+    };
+    let code = code.unwrap_or_else(|| courses::normalise_code(&f.folder));
     CourseQ {
         term,
         folder: f.folder.clone(),
@@ -337,7 +343,7 @@ fn course_question(
         name: cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Course name (optional)")
-                .default_value(name.unwrap_or_default())
+                .default_value(name.or(named).unwrap_or_default())
         }),
         credits: input(credits.unwrap_or(3.0).to_string(), window, cx),
         file: f.file.clone(),

@@ -425,3 +425,15 @@ fn folders_in_peoples_own_words_are_imported_where_they_are() {
         assert_eq!(import(&c, &p).unwrap().courses, 0, "known when read again");
     }
 }
+
+#[test]
+fn a_folder_with_code_and_name_gives_both() {
+    let both = |f: &str| super::code_and_name(f);
+    let steel = Some(("CIVL3110".to_owned(), "Steel Structures".to_owned()));
+    assert_eq!(both("CIVL3110 Steel Structures"), steel);
+    assert_eq!(both("civl 3110 - Steel Structures"), steel);
+    assert_eq!(both("CIVL3110_Steel Structures"), steel);
+    for none in ["CIVL3110", "ELEC 1010", "Notes", "Hydrology and Water"] {
+        assert_eq!(both(none), None, "{none}");
+    }
+}

@@ -157,8 +157,9 @@ terms stand in year folders. Hidden folders (starting with `.`) and loose files 
   - Not recognised: `ENGL`, `Kickstart`, `CTF`, `Notes`, `ELEC 1010 Digital Electronics`.
 - Put the name in `bagel-course.txt`, not in the folder name. Suggest renaming `English` to its code.
 - If the university's codes have another shape, keep the user's names. During the import the user can
-  answer **Course** for any folder **inside a term folder**. Its name is offered as the code, and its
-  `bagel-course.txt` is read like any other. Code, name and credits can be changed there; without
+  answer **Course** for any folder **inside a term folder**. Its name is offered as the code
+  (`CIVL3110 Steel Structures` as the code `CIVL3110` and the name), and its `bagel-course.txt` is read
+  like any other. Code, name and credits can be changed there; without
   credits in the file Bagel offers 3.
 - One folder per course in a term. If two folders spell one code (`ELEC1010`, `ELEC 1010`), Bagel makes
   one course and links the second folder to it. Offer to merge them first.
